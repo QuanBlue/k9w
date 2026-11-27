@@ -1,0 +1,27 @@
+# build output
+/bin/
+/dist/
+web/dist/*
+!web/dist/.gitkeep
+web/node_modules/
+*.tsbuildinfo
+
+# test and tooling output
+coverage.out
+coverage.html
+*.test
+*.prof
+
+# local state, never commit
+.env
+.env.*
+*.kubeconfig
+kubeconfig
+/dev-users.json
+/.w9s/
+
+# editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

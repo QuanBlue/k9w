@@ -1,0 +1,159 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/QuanBlue/w9s/internal/config"
+	"github.com/QuanBlue/w9s/internal/kube"
+)
+
+type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
+
+// api wraps a GET API handler: authentication, timeout, no caching.
+func (s *Server) api(h apiHandler) http.Handler {
+	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id, err := s.auth.Identify(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		defer cancel()
+		h(w, r.WithContext(ctx), id)
+	}))
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, id kube.Identity) {
+	groups := id.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Username  string          `json:"username"`
+		Groups    []string        `json:"groups"`
+		Features  config.Features `json:"features"`
+		CSRFToken string          `json:"csrfToken"`
+	}{id.Username, groups, s.cfg.Features, s.csrf})
+}
+
+func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	c, ok := s.client(w, id)
+	if !ok {
+		return
+	}
+	ns, err := c.Namespaces(r.Context())
+	if err != nil {
+		s.kubeError(w, err)
+		return
+	}
+	if ns == nil {
+		ns = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"namespaces": ns})
+}
+
+func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	c, ok := s.client(w, id)
+	if !ok {
+		return
+	}
+	rs, err := c.Resources(r.Context())
+	if err != nil {
+		s.kubeError(w, err)
+		return
+	}
+	if rs == nil {
+		rs = []kube.APIResource{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"resources": rs})
+}
+
+func (s *Server) client(w http.ResponseWriter, id kube.Identity) (*kube.Client, bool) {
+	c, err := s.kube.For(id)
+	if err != nil {
+		s.log.Error("no client for identity", "err", err)
+		writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
+		return nil, false
+	}
+	return c, true
+}
+
+// handleHealthz says the process is up. It reveals nothing else.
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleReadyz reports whether the API server is reachable. The result is
+// cached so an unauthenticated caller cannot amplify load on the API server.
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if s.ready(r.Context()) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "not_ready", "not ready")
+}
+
+func (s *Server) ready(ctx context.Context) bool {
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
+	if time.Since(s.readyAt) < s.readyTTL {
+		return s.readyOK
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	err := s.readyFunc(ctx)
+	if err != nil {
+		s.log.Warn("readiness check failed", "err", err)
+	}
+	s.readyOK, s.readyAt = err == nil, time.Now()
+	return s.readyOK
+}
+
+func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+}
+
+// kubeError passes Kubernetes errors through with their status. Other
+// errors (network, decoding) become 502 with a generic message.
+func (s *Server) kubeError(w http.ResponseWriter, err error) {
+	if se, ok := kube.AsStatus(err); ok && se.Code >= 400 && se.Code < 600 {
+		writeError(w, se.Code, snake(se.Reason), se.Message)
+		return
+	}
+	s.log.Error("kubernetes request failed", "err", err)
+	writeError(w, http.StatusBadGateway, "upstream_error", "cannot reach the Kubernetes API server")
+}
+
+// snake turns a Kubernetes reason ("NotFound") into an error code ("not_found").
+func snake(reason string) string {
+	if reason == "" {
+		return "error"
+	}
+	var b strings.Builder
+	for i, r := range reason {
+		if unicode.IsUpper(r) {
+			if i > 0 {
+				b.WriteByte('_')
+			}
+			r = unicode.ToLower(r)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}

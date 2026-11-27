@@ -1,0 +1,539 @@
+package ws
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/kube"
+)
+
+// Source lists and watches Tables for one identity.
+type Source interface {
+	ListTable(ctx context.Context, gvr kube.GVR, ns, cont string) (*kube.Table, error)
+	WatchTable(ctx context.Context, gvr kube.GVR, ns, rv string) (Stream, error)
+}
+
+// Stream is an open watch.
+type Stream interface {
+	Next() (kube.Event, error)
+	Close() error
+}
+
+// SourceFunc returns the Source acting as an identity.
+type SourceFunc func(kube.Identity) (Source, error)
+
+// ClientSource adapts kube.Factory to SourceFunc.
+func ClientSource(f *kube.Factory) SourceFunc {
+	return func(id kube.Identity) (Source, error) {
+		c, err := f.For(id)
+		if err != nil {
+			return nil, err
+		}
+		return clientSource{c}, nil
+	}
+}
+
+type clientSource struct{ c *kube.Client }
+
+func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns, cont string) (*kube.Table, error) {
+	return s.c.ListTable(ctx, gvr, ns, cont)
+}
+
+func (s clientSource) WatchTable(ctx context.Context, gvr kube.GVR, ns, rv string) (Stream, error) {
+	return s.c.WatchTable(ctx, gvr, ns, rv)
+}
+
+// HubOptions tunes the hub. Zero values get the defaults.
+type HubOptions struct {
+	Linger      time.Duration // keep a watch this long after the last subscriber leaves (30 s)
+	Tick        time.Duration // coalescing interval (200 ms)
+	RetryBase   time.Duration // first retry delay after a failure (1 s)
+	MaxRetries  int           // consecutive list failures before giving up (5)
+	ListTimeout time.Duration // per page (60 s)
+	Logger      *slog.Logger
+}
+
+func (o *HubOptions) defaults() {
+	if o.Linger == 0 {
+		o.Linger = 30 * time.Second
+	}
+	if o.Tick == 0 {
+		o.Tick = 200 * time.Millisecond
+	}
+	if o.RetryBase == 0 {
+		o.RetryBase = time.Second
+	}
+	if o.MaxRetries == 0 {
+		o.MaxRetries = 5
+	}
+	if o.ListTimeout == 0 {
+		o.ListTimeout = 60 * time.Second
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+}
+
+// Hub owns the watches. A watch is keyed by (identity, gvr, namespace), so a
+// watch opened for one identity never feeds another.
+type Hub struct {
+	src SourceFunc
+	opt HubOptions
+
+	mu      sync.Mutex
+	watches map[watchKey]*watch
+}
+
+type watchKey struct {
+	identity string
+	gvr      kube.GVR
+	ns       string
+}
+
+// NewHub creates a hub.
+func NewHub(src SourceFunc, opt HubOptions) *Hub {
+	opt.defaults()
+	return &Hub{src: src, opt: opt, watches: map[watchKey]*watch{}}
+}
+
+// Sub is one subscriber stream.
+type Sub struct {
+	ID string
+	// Send queues a complete frame. It must not block.
+	Send func(frame []byte)
+	// Ended is called after the server sent a terminal err frame and
+	// released the subscription.
+	Ended func()
+
+	w *watch // guarded by Hub.mu
+}
+
+// Subscribe attaches s to the watch for key, starting it if needed. The
+// subscriber receives cols and rows for the current table right away when
+// the watch already has one.
+func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error {
+	k := watchKey{identity: id.Key(), gvr: gvr, ns: ns}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := h.watches[k]
+	if w == nil {
+		src, err := h.src(id)
+		if err != nil {
+			return err
+		}
+		w = newWatch(h, k, src)
+		h.watches[k] = w
+	}
+	w.mu.Lock()
+	w.lingerGen++ // cancels a pending linger expiry
+	if w.linger != nil {
+		w.linger.Stop()
+		w.linger = nil
+	}
+	w.flushLocked() // existing subscribers first, so the new one starts from a current table
+	w.subs[s] = struct{}{}
+	s.w = w
+	w.snapshotLocked(s)
+	w.mu.Unlock()
+	return nil
+}
+
+// Unsubscribe detaches s. The watch stops Linger after its last subscriber leaves.
+func (h *Hub) Unsubscribe(s *Sub) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := s.w
+	if w == nil {
+		return
+	}
+	s.w = nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.subs, s)
+	if len(w.subs) > 0 || w.closed {
+		return
+	}
+	w.lingerGen++
+	gen := w.lingerGen
+	w.linger = time.AfterFunc(h.opt.Linger, func() { h.expire(w, gen) })
+}
+
+func (h *Hub) expire(w *watch, gen uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed || gen != w.lingerGen || len(w.subs) > 0 {
+		return
+	}
+	w.closed = true
+	if h.watches[w.key] == w {
+		delete(h.watches, w.key)
+	}
+	w.cancel()
+}
+
+// Watches returns the number of open watches.
+func (h *Hub) Watches() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.watches)
+}
+
+// Close stops every watch.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, w := range h.watches {
+		w.mu.Lock()
+		w.closed = true
+		w.mu.Unlock()
+		w.cancel()
+		delete(h.watches, k)
+	}
+}
+
+type pend struct {
+	e       entry
+	deleted bool
+}
+
+type watch struct {
+	hub    *Hub
+	key    watchKey
+	src    Source
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	subs      map[*Sub]struct{}
+	cols      []byte           // cols frame body; nil until the first page arrives
+	listing   bool             // the initial list (or a re-list) is still paging
+	table     map[string]entry // current rows by UID
+	pending   map[string]pend  // events of the current tick by UID
+	linger    *time.Timer
+	lingerGen uint64
+	closed    bool
+}
+
+func newWatch(h *Hub, k watchKey, src Source) *watch {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &watch{
+		hub: h, key: k, src: src, cancel: cancel,
+		subs:    map[*Sub]struct{}{},
+		table:   map[string]entry{},
+		pending: map[string]pend{},
+	}
+	go w.run(ctx)
+	return w
+}
+
+// msg is what the fetch goroutine hands to the run loop.
+type msg struct {
+	cols  []byte // set on the first page of a (re-)list: fresh snapshot
+	rows  []entry
+	more  bool
+	event kube.EventType // set for watch events
+	fail  []byte         // terminal err body
+}
+
+func (w *watch) run(ctx context.Context) {
+	msgs := make(chan msg, 4)
+	go w.fetch(ctx, msgs)
+	t := time.NewTicker(w.hub.opt.Tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m := <-msgs:
+			if m.fail != nil {
+				w.terminate(m.fail)
+				return
+			}
+			w.mu.Lock()
+			w.apply(m)
+			w.mu.Unlock()
+		case <-t.C:
+			w.mu.Lock()
+			w.flushLocked()
+			w.mu.Unlock()
+		}
+	}
+}
+
+func (w *watch) apply(m msg) {
+	if m.event != "" {
+		for _, e := range m.rows {
+			if e.uid == "" {
+				continue
+			}
+			w.pending[e.uid] = pend{e: e, deleted: m.event == kube.Deleted}
+		}
+		return
+	}
+	if m.cols != nil {
+		w.cols = m.cols
+		w.table = make(map[string]entry, len(m.rows))
+		clear(w.pending)
+		w.broadcast(m.cols)
+	}
+	w.listing = m.more
+	for _, e := range m.rows {
+		w.table[e.uid] = e
+	}
+	w.broadcast(rowsBody(m.rows, m.more))
+}
+
+// flushLocked sends the coalesced events of this tick as one diff. The last
+// event per UID wins; whether it is an add or an update depends on whether
+// subscribers already have the row.
+func (w *watch) flushLocked() {
+	if len(w.pending) == 0 {
+		return
+	}
+	var add, upd []entry
+	var del []string
+	for uid, p := range w.pending {
+		_, had := w.table[uid]
+		switch {
+		case p.deleted:
+			if had {
+				del = append(del, uid)
+				delete(w.table, uid)
+			}
+		case had:
+			upd = append(upd, p.e)
+			w.table[uid] = p.e
+		default:
+			add = append(add, p.e)
+			w.table[uid] = p.e
+		}
+	}
+	clear(w.pending)
+	if len(add)+len(upd)+len(del) > 0 {
+		w.broadcast(diffBody(add, upd, del))
+	}
+}
+
+// snapshotLocked sends the current table to one subscriber.
+func (w *watch) snapshotLocked(s *Sub) {
+	if w.cols == nil {
+		return // the first page has not arrived; it is broadcast when it does
+	}
+	s.Send(withID(s.ID, w.cols))
+	rows := make([]entry, 0, len(w.table))
+	for _, e := range w.table {
+		rows = append(rows, e)
+	}
+	slices.SortFunc(rows, func(a, b entry) int {
+		return cmp.Or(cmp.Compare(a.ns, b.ns), cmp.Compare(a.name, b.name))
+	})
+	for i := 0; ; i += kube.PageSize {
+		end := min(i+kube.PageSize, len(rows))
+		last := end == len(rows)
+		s.Send(withID(s.ID, rowsBody(rows[i:end], !last || w.listing)))
+		if last {
+			return
+		}
+	}
+}
+
+func (w *watch) broadcast(body []byte) {
+	for s := range w.subs {
+		s.Send(withID(s.ID, body))
+	}
+}
+
+// terminate sends a terminal err to every subscriber and removes the watch.
+func (w *watch) terminate(body []byte) {
+	h := w.hub
+	h.mu.Lock()
+	if h.watches[w.key] == w {
+		delete(h.watches, w.key)
+	}
+	w.mu.Lock()
+	w.closed = true
+	if w.linger != nil {
+		w.linger.Stop()
+	}
+	subs := w.subs
+	w.subs = map[*Sub]struct{}{}
+	for s := range subs {
+		s.w = nil
+	}
+	w.mu.Unlock()
+	h.mu.Unlock()
+	w.cancel()
+	for s := range subs {
+		s.Send(withID(s.ID, body))
+		if s.Ended != nil {
+			s.Ended()
+		}
+	}
+}
+
+// fetch lists, then watches, re-listing on watch failure. It runs until ctx
+// ends or a non-retryable error occurs.
+func (w *watch) fetch(ctx context.Context, out chan<- msg) {
+	log := w.hub.opt.Logger.With("gvr", w.key.gvr.String(), "ns", w.key.ns)
+	send := func(m msg) bool {
+		select {
+		case out <- m:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	failures := 0
+	for {
+		rv, err := w.list(ctx, send)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			failures++
+			if !retryable(err) || failures > w.hub.opt.MaxRetries {
+				log.Debug("list failed", "err", err)
+				send(msg{fail: failBody(err)})
+				return
+			}
+			log.Debug("list failed, retrying", "err", err, "attempt", failures)
+			if !sleep(ctx, backoff(w.hub.opt.RetryBase, failures)) {
+				return
+			}
+			continue
+		}
+		failures = 0
+		for {
+			start := time.Now()
+			err = w.watchOnce(ctx, rv, send, &rv)
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, io.EOF) {
+				// Clean end (server timeout): resume from the last version.
+				if time.Since(start) < time.Second && !sleep(ctx, w.hub.opt.RetryBase) {
+					return
+				}
+				continue
+			}
+			if se, ok := kube.AsStatus(err); ok && !retryable(err) {
+				log.Debug("watch failed", "err", err)
+				send(msg{fail: failBody(se)})
+				return
+			}
+			// 410 Gone or a network error: re-list and send a fresh snapshot.
+			log.Debug("watch failed, re-listing", "err", err)
+			if !isGone(err) && !sleep(ctx, w.hub.opt.RetryBase) {
+				return
+			}
+			break
+		}
+	}
+}
+
+// list pages through the collection, streaming every page. It returns the
+// resource version to watch from.
+func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
+	cont := ""
+	first := true
+	for {
+		pctx, cancel := context.WithTimeout(ctx, w.hub.opt.ListTimeout)
+		t, err := w.src.ListTable(pctx, w.key.gvr, w.key.ns, cont)
+		cancel()
+		if err != nil {
+			return "", err
+		}
+		m := msg{rows: make([]entry, 0, len(t.Rows)), more: t.Metadata.Continue != ""}
+		for i := range t.Rows {
+			e, err := encodeRow(&t.Rows[i])
+			if err != nil || e.uid == "" {
+				continue
+			}
+			m.rows = append(m.rows, e)
+		}
+		if first {
+			m.cols = colsBody(t.Columns)
+			first = false
+		}
+		if !send(m) {
+			return "", ctx.Err()
+		}
+		if !m.more {
+			return t.Metadata.ResourceVersion, nil
+		}
+		cont = t.Metadata.Continue
+	}
+}
+
+func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, lastRV *string) error {
+	st, err := w.src.WatchTable(ctx, w.key.gvr, w.key.ns, rv)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for {
+		ev, err := st.Next()
+		if err != nil {
+			return err
+		}
+		m := msg{event: ev.Type, rows: make([]entry, 0, len(ev.Rows))}
+		for i := range ev.Rows {
+			if v := ev.Rows[i].Meta().ResourceVersion; v != "" {
+				*lastRV = v
+			}
+			e, err := encodeRow(&ev.Rows[i])
+			if err != nil {
+				continue
+			}
+			m.rows = append(m.rows, e)
+		}
+		if !send(m) {
+			return ctx.Err()
+		}
+	}
+}
+
+func isGone(err error) bool {
+	se, ok := kube.AsStatus(err)
+	return ok && se.Code == http.StatusGone
+}
+
+// retryable: network errors, 410, 429 and 5xx.
+func retryable(err error) bool {
+	se, ok := kube.AsStatus(err)
+	if !ok {
+		return true
+	}
+	return se.Code == http.StatusGone || se.Code == http.StatusTooManyRequests || se.Code >= 500
+}
+
+func failBody(err error) []byte {
+	if se, ok := kube.AsStatus(err); ok {
+		return errBody(se.Code, se.Message)
+	}
+	return errBody(http.StatusBadGateway, "cannot reach the Kubernetes API server")
+}
+
+func backoff(base time.Duration, n int) time.Duration {
+	d := base << min(n-1, 5)
+	return min(d, 30*time.Second)
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}

@@ -1,0 +1,220 @@
+// Package kube talks to the Kubernetes API server: client construction per
+// identity, Table API list and watch, API discovery.
+package kube
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"k8s.io/client-go/rest"
+)
+
+// Client makes raw HTTP requests to the API server with the credentials of
+// one identity. It is safe for concurrent use.
+type Client struct {
+	hc   *http.Client
+	base *url.URL
+}
+
+func newClient(cfg *rest.Config) (*Client, error) {
+	hc, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return nil, err
+	}
+	base, _, err := rest.DefaultServerUrlFor(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{hc: hc, base: base}, nil
+}
+
+// StatusError is an error response from the API server.
+type StatusError struct {
+	Code    int
+	Reason  string
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("kubernetes: %d %s: %s", e.Code, e.Reason, e.Message)
+}
+
+// AsStatus returns the StatusError in err's chain, if any.
+func AsStatus(err error) (*StatusError, bool) {
+	var se *StatusError
+	ok := errors.As(err, &se)
+	return se, ok
+}
+
+// GVR identifies a resource type.
+type GVR struct {
+	Group    string
+	Version  string
+	Resource string
+}
+
+func (g GVR) String() string {
+	if g.Group == "" {
+		return g.Version + "/" + g.Resource
+	}
+	return g.Group + "/" + g.Version + "/" + g.Resource
+}
+
+var (
+	reGroup = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+	reName  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+)
+
+// ParseGVR parses "group/version/resource", "version/resource" (core group)
+// or "_/version/resource".
+func ParseGVR(s string) (GVR, error) {
+	parts := strings.Split(s, "/")
+	var g GVR
+	switch len(parts) {
+	case 2:
+		g = GVR{Version: parts[0], Resource: parts[1]}
+	case 3:
+		g = GVR{Group: parts[0], Version: parts[1], Resource: parts[2]}
+		switch g.Group {
+		case "_":
+			g.Group = ""
+		case "":
+			return GVR{}, fmt.Errorf("invalid gvr %q", s)
+		}
+	default:
+		return GVR{}, fmt.Errorf("invalid gvr %q", s)
+	}
+	if len(s) > 253 ||
+		(g.Group != "" && !reGroup.MatchString(g.Group)) ||
+		!reName.MatchString(g.Version) ||
+		!reGroup.MatchString(g.Resource) {
+		return GVR{}, fmt.Errorf("invalid gvr %q", s)
+	}
+	return g, nil
+}
+
+// ValidNamespace reports whether ns is "" (all namespaces) or a valid name.
+func ValidNamespace(ns string) bool {
+	return ns == "" || (len(ns) <= 63 && reName.MatchString(ns))
+}
+
+// path returns the collection path for gvr in ns ("" = all namespaces).
+func (g GVR) path(ns string) []string {
+	var p []string
+	if g.Group == "" {
+		p = []string{"api", g.Version}
+	} else {
+		p = []string{"apis", g.Group, g.Version}
+	}
+	if ns != "" {
+		p = append(p, "namespaces", ns)
+	}
+	return append(p, g.Resource)
+}
+
+const (
+	acceptTable    = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json"
+	acceptMetaList = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io,application/json"
+
+	maxErrorBody = 64 << 10
+)
+
+// get issues a GET and returns the response when the status is 2xx.
+// Other statuses are converted to *StatusError.
+func (c *Client) get(ctx context.Context, path []string, q url.Values, accept string) (*http.Response, error) {
+	u := c.base.JoinPath(path...)
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", accept)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		return nil, statusFromBody(resp)
+	}
+	return resp, nil
+}
+
+func statusFromBody(resp *http.Response) error {
+	var st struct {
+		Code    int    `json:"code"`
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	_ = json.Unmarshal(body, &st)
+	e := &StatusError{Code: resp.StatusCode, Reason: st.Reason, Message: st.Message}
+	if e.Reason == "" {
+		e.Reason = strings.ReplaceAll(http.StatusText(resp.StatusCode), " ", "")
+	}
+	if e.Message == "" {
+		e.Message = http.StatusText(resp.StatusCode)
+	}
+	return e
+}
+
+func getJSON(ctx context.Context, c *Client, path []string, q url.Values, accept string, v any) error {
+	resp, err := c.get(ctx, path, q, accept)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		return fmt.Errorf("decode %s: %w", strings.Join(path, "/"), err)
+	}
+	return nil
+}
+
+// Ready checks that the API server answers its readiness endpoint.
+func (c *Client) Ready(ctx context.Context) error {
+	resp, err := c.get(ctx, []string{"readyz"}, nil, "text/plain")
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	return resp.Body.Close()
+}
+
+// Namespaces returns the names of all namespaces the identity can list.
+func (c *Client) Namespaces(ctx context.Context) ([]string, error) {
+	var names []string
+	cont := ""
+	for {
+		var list struct {
+			Metadata struct {
+				Continue string `json:"continue"`
+			} `json:"metadata"`
+			Items []struct {
+				Metadata struct {
+					Name string `json:"name"`
+				} `json:"metadata"`
+			} `json:"items"`
+		}
+		q := url.Values{"limit": {"500"}}
+		if cont != "" {
+			q.Set("continue", cont)
+		}
+		if err := getJSON(ctx, c, []string{"api", "v1", "namespaces"}, q, acceptMetaList, &list); err != nil {
+			return nil, err
+		}
+		for _, it := range list.Items {
+			names = append(names, it.Metadata.Name)
+		}
+		cont = list.Metadata.Continue
+		if cont == "" {
+			return names, nil
+		}
+	}
+}

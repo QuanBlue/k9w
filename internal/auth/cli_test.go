@@ -1,0 +1,165 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/store"
+)
+
+type cliRun struct {
+	code           int
+	stdout, stderr string
+}
+
+func runCLI(t *testing.T, deps CLIDeps, stdin string, args ...string) cliRun {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := RunUserCommand(context.Background(), args, strings.NewReader(stdin), &out, &errb, deps)
+	return cliRun{code, out.String(), errb.String()}
+}
+
+func TestCLILifecycleFileStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.json")
+	var auditBuf bytes.Buffer
+	deps := CLIDeps{Auditor: audit.New(&auditBuf), PasswordParams: testParams, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
+	ff := "--users-file=" + path
+	users := store.NewUserStore(store.NewFileBackend(path))
+	ctx := context.Background()
+
+	steps := []struct {
+		stdin string
+		args  []string
+		code  int
+		out   string
+	}{
+		{testPassword + "\n", []string{"add", "alice", "--group", "w9s:admin", ff}, 0, "user alice created"},
+		{testPassword + "\r\n", []string{"add", "bob", "--group", "w9s:viewer", "--group=w9s:editor", "--users-file", path}, 0, "user bob created"},
+		{testPassword + "\n", []string{"add", "alice", "--group", "w9s:admin", ff}, 1, ""},
+		{"", []string{"list", ff}, 0, "alice"},
+		{"another-fake-password\n", []string{"passwd", "alice", ff}, 0, "password changed"},
+		{"", []string{"disable", "alice", ff}, 0, "disabled"},
+		{"", []string{"enable", "alice", ff}, 0, "enabled"},
+		{"", []string{"reset-2fa", "alice", ff}, 0, "TOTP and recovery codes removed"},
+		{"", []string{"delete", "bob", ff}, 0, "user bob deleted"},
+		{"", []string{"delete", "bob", ff}, 1, ""},
+		{"", []string{"disable", "nobody", ff}, 1, ""},
+	}
+	for _, s := range steps {
+		r := runCLI(t, deps, s.stdin, s.args...)
+		if r.code != s.code || !strings.Contains(r.stdout, s.out) {
+			t.Fatalf("%v: code %d out %q err %q", s.args, r.code, r.stdout, r.stderr)
+		}
+		for _, leak := range []string{testPassword, "another-fake-password", "$argon2id"} {
+			if strings.Contains(r.stdout, leak) || strings.Contains(r.stderr, leak) {
+				t.Fatalf("%v leaked %q", s.args, leak)
+			}
+		}
+	}
+	u, err := users.Get(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// passwd, disable and reset-2fa each bumped the epoch.
+	if u.SessionEpoch != 3 || u.Disabled || u.TOTP.Enabled {
+		t.Fatalf("alice %+v", u)
+	}
+	if ok, _, _ := verifyPassword(u.PasswordHash, "another-fake-password"); !ok {
+		t.Fatal("passwd did not change the hash")
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	lines := strings.Split(strings.TrimSpace(auditBuf.String()), "\n")
+	if len(lines) != len(steps) {
+		t.Fatalf("%d audit lines for %d commands", len(lines), len(steps))
+	}
+	for _, leak := range []string{testPassword, "another-fake-password", "argon2"} {
+		if strings.Contains(auditBuf.String(), leak) {
+			t.Fatalf("audit leaked %q", leak)
+		}
+	}
+	if !strings.Contains(lines[0], `"action":"user_add"`) || !strings.Contains(lines[0], `"name":"alice"`) || !strings.Contains(lines[0], `"outcome":"success"`) {
+		t.Fatalf("audit line %s", lines[0])
+	}
+	if !strings.Contains(lines[2], `"outcome":"failure"`) {
+		t.Fatalf("duplicate add not a failure: %s", lines[2])
+	}
+}
+
+func TestCLIRejects(t *testing.T) {
+	users := store.NewUserStore(store.NewMemoryBackend())
+	rec := &audit.Recorder{}
+	deps := CLIDeps{Users: users, Auditor: rec, PasswordParams: testParams}
+	tests := []struct {
+		name  string
+		stdin string
+		args  []string
+		code  int
+		err   string
+	}{
+		{"no command", "", nil, 2, "missing command"},
+		{"unknown command", "", []string{"frob", "x"}, 2, "unknown command"},
+		{"unknown flag", "", []string{"list", "--password=x"}, 2, "unknown flag"},
+		{"password flag", testPassword, []string{"add", "x", "--group", "w9s:viewer", "--password", testPassword}, 2, "unknown flag"},
+		{"flag without value", "", []string{"add", "x", "--group"}, 2, "needs a value"},
+		{"missing name", "", []string{"passwd"}, 2, "wrong number"},
+		{"extra args", "", []string{"list", "x"}, 2, "wrong number"},
+		{"group on passwd", "", []string{"passwd", "x", "--group", "w9s:admin"}, 2, "only valid with add"},
+		{"no group", testPassword, []string{"add", "carol"}, 1, "at least one --group"},
+		{"system:masters", testPassword, []string{"add", "carol", "--group", "system:masters"}, 1, "system:"},
+		{"system:authenticated", testPassword, []string{"add", "carol", "--group", "system:authenticated"}, 1, "system:"},
+		{"system:serviceaccounts", testPassword, []string{"add", "carol", "--group", "system:serviceaccounts"}, 1, "system:"},
+		{"serviceaccount", testPassword, []string{"add", "carol", "--group", "system:serviceaccount:ns:name"}, 1, "system:"},
+		{"unlisted group", testPassword, []string{"add", "carol", "--group", "w9s:root"}, 1, "allowlist"},
+		{"bad username", testPassword, []string{"add", "Carol", "--group", "w9s:viewer"}, 1, "invalid username"},
+		{"short password", "short-fake\n", []string{"add", "carol", "--group", "w9s:viewer"}, 1, "at least 12"},
+		{"long password", strings.Repeat("p", 400) + "\n", []string{"add", "carol", "--group", "w9s:viewer"}, 1, "at most"},
+		{"empty stdin", "", []string{"add", "carol", "--group", "w9s:viewer"}, 1, "no password"},
+		{"no newline needed", testPassword, []string{"add", "dave", "--group", "w9s:viewer"}, 0, ""},
+		{"help", "", []string{"--help"}, 0, ""},
+		{"positional after --", testPassword, []string{"add", "--group", "w9s:viewer", "--", "erin"}, 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runCLI(t, deps, tt.stdin, tt.args...)
+			if r.code != tt.code || !strings.Contains(r.stderr, tt.err) {
+				t.Fatalf("code %d stderr %q", r.code, r.stderr)
+			}
+			if strings.Contains(r.stderr, testPassword) || strings.Contains(r.stdout, testPassword) {
+				t.Fatal("password printed")
+			}
+		})
+	}
+	if _, err := users.Get(context.Background(), "carol"); err == nil {
+		t.Fatal("carol was created")
+	}
+	for _, e := range rec.Events() {
+		if e.User != "" || e.Resource != "users" {
+			t.Fatalf("event %+v", e)
+		}
+	}
+	// Outside a cluster and without --users-file the CLI says so.
+	r := runCLI(t, CLIDeps{Auditor: rec}, "", "list")
+	if r.code != 1 || !strings.Contains(r.stderr, "--users-file") {
+		t.Fatalf("in-cluster fallback: %d %q", r.code, r.stderr)
+	}
+}
+
+// Users created by the CLI can log in through the service.
+func TestCLIUserCanLogIn(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	r := runCLI(t, CLIDeps{Users: h.users, Auditor: audit.Nop{}, PasswordParams: testParams}, testPassword+"\n", "add", "frank", "--group", "w9s:viewer")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	if rr := h.browser().login("frank", testPassword); rr.Code != 200 {
+		t.Fatalf("login %d %s", rr.Code, rr.Body)
+	}
+}

@@ -1,0 +1,198 @@
+// Package audit writes the w9s security audit log: one JSON object per line
+// with exactly the fields time, user, sourceIP, action, resource, namespace,
+// name and outcome.
+//
+// The API is closed on purpose. Actions and outcomes are fixed values of
+// unexported struct types, the source IP is a netip.Addr, and the free-text
+// fields accept only characters that occur in usernames and Kubernetes
+// resource names (anything else is written as "<invalid>"). There is no
+// message, reason or map field, so a password, TOTP code, cookie, token or
+// Secret value has nowhere to go.
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/netip"
+	"sync"
+	"time"
+)
+
+// Action is what happened. Use the predefined values.
+type Action struct{ name string }
+
+// String returns the action name as written to the log.
+func (a Action) String() string {
+	if a.name == "" {
+		return "unknown"
+	}
+	return a.name
+}
+
+// Authentication and user-management actions are emitted by internal/auth;
+// the rest are for the server (exec, writes, Secret reveal).
+var (
+	Login         = Action{"login"}
+	TOTPVerify    = Action{"totp_verify"}
+	TOTPEnroll    = Action{"totp_enroll"}
+	RecoveryCode  = Action{"recovery_code"}
+	StepUp        = Action{"stepup"}
+	Logout        = Action{"logout"}
+	LogoutAll     = Action{"logout_all"}
+	Lockout       = Action{"lockout"}
+	UserAdd       = Action{"user_add"}
+	UserList      = Action{"user_list"}
+	UserPasswd    = Action{"user_passwd"}
+	UserDisable   = Action{"user_disable"}
+	UserEnable    = Action{"user_enable"}
+	UserReset2FA  = Action{"user_reset_2fa"}
+	UserDelete    = Action{"user_delete"}
+	ExecStart     = Action{"exec_start"}
+	ExecEnd       = Action{"exec_end"}
+	SecretReveal  = Action{"secret_reveal"}
+	ObjectApply   = Action{"apply"}
+	ObjectDelete  = Action{"delete"}
+	ObjectScale   = Action{"scale"}
+	ObjectRestart = Action{"restart"}
+	PortForward   = Action{"port_forward"}
+	FeatureDenied = Action{"feature_denied"}
+)
+
+// Outcome is the result of an action.
+type Outcome struct{ name string }
+
+// String returns the outcome as written to the log.
+func (o Outcome) String() string {
+	if o.name == "" {
+		return "unknown"
+	}
+	return o.name
+}
+
+// Outcomes. Denied means a policy refused the request (rate limit, lockout,
+// RBAC, feature flag); Failure means it was attempted and failed.
+var (
+	Success = Outcome{"success"}
+	Failure = Outcome{"failure"}
+	Denied  = Outcome{"denied"}
+)
+
+// Event is one audit record. Time defaults to the time of Record.
+type Event struct {
+	Time      time.Time
+	User      string // w9s username without the "w9s:" prefix; empty for the local CLI or an unknown user
+	SourceIP  netip.Addr
+	Action    Action
+	Resource  string // e.g. "v1/pods", "apps/v1/deployments", "users"
+	Namespace string
+	Name      string
+	Outcome   Outcome
+}
+
+// Auditor records events. Implementations must be safe for concurrent use.
+type Auditor interface {
+	Record(Event)
+}
+
+// Nop discards events.
+type Nop struct{}
+
+// Record implements Auditor.
+func (Nop) Record(Event) {}
+
+// Logger writes events as JSON lines.
+type Logger struct {
+	mu  sync.Mutex
+	w   io.Writer
+	now func() time.Time
+}
+
+// New returns a Logger writing to w (stdout in production).
+func New(w io.Writer) *Logger { return &Logger{w: w, now: time.Now} }
+
+// line fixes the field names and order of the log format.
+type line struct {
+	Time      string `json:"time"`
+	User      string `json:"user"`
+	SourceIP  string `json:"sourceIP"`
+	Action    string `json:"action"`
+	Resource  string `json:"resource"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Outcome   string `json:"outcome"`
+}
+
+// Record implements Auditor. Write errors are ignored: an audit sink that is
+// down must not take the server down with it.
+func (l *Logger) Record(e Event) {
+	t := e.Time
+	if t.IsZero() {
+		t = l.now()
+	}
+	ip := ""
+	if e.SourceIP.IsValid() {
+		ip = e.SourceIP.String()
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(line{
+		Time:      t.UTC().Format(time.RFC3339Nano),
+		User:      clean(e.User, 64, isUserChar),
+		SourceIP:  ip,
+		Action:    e.Action.String(),
+		Resource:  clean(e.Resource, 253, isNameChar),
+		Namespace: clean(e.Namespace, 63, isNameChar),
+		Name:      clean(e.Name, 253, isNameChar),
+		Outcome:   e.Outcome.String(),
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, _ = l.w.Write(buf.Bytes())
+}
+
+const invalid = "<invalid>"
+
+func isUserChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+}
+
+// isNameChar covers Kubernetes object and resource names, group/version
+// paths and RBAC-style names.
+func isNameChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '-' || c == '_' || c == '.' || c == ':' || c == '/'
+}
+
+func clean(s string, max int, ok func(byte) bool) string {
+	if len(s) > max {
+		return invalid
+	}
+	for i := 0; i < len(s); i++ {
+		if !ok(s[i]) {
+			return invalid
+		}
+	}
+	return s
+}
+
+// Recorder keeps events in memory, for tests.
+type Recorder struct {
+	mu     sync.Mutex
+	events []Event
+}
+
+// Record implements Auditor.
+func (r *Recorder) Record(e Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, e)
+}
+
+// Events returns a copy of the recorded events.
+func (r *Recorder) Events() []Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Event(nil), r.events...)
+}

@@ -1,0 +1,563 @@
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/store"
+)
+
+// Cookie, header and timing constants.
+const (
+	CookieName = "__Host-w9s"
+	CSRFHeader = "X-CSRF-Token"
+
+	DefaultIdleTimeout     = 30 * time.Minute
+	DefaultAbsoluteTimeout = 12 * time.Hour
+	DefaultUserCacheTTL    = 5 * time.Second
+	// StepUpWindow is how long a TOTP verification counts as recent (spec 8.5).
+	StepUpWindow = 15 * time.Minute
+
+	// pendingTTL limits the time between password and TOTP/enrollment.
+	pendingTTL = 10 * time.Minute
+	// refreshAfter: lastSeen slides by re-issuing the cookie at most this often.
+	refreshAfter = time.Minute
+	// clockSkew tolerated for timestamps in a cookie.
+	clockSkew = time.Minute
+
+	maxSessions = 10000
+)
+
+// Options configure a Service. Users, Keys and ExternalOrigin are required.
+type Options struct {
+	Users store.Users
+	Keys  *store.Keys
+	// ExternalOrigin is the browser-visible origin, "https://w9s.example.com"
+	// (no path). Pre-session requests must carry exactly this Origin header.
+	ExternalOrigin string
+
+	IdleTimeout     time.Duration // default 30 m
+	AbsoluteTimeout time.Duration // default 12 h
+	// TOTPOptional turns require2FA off. The zero value requires TOTP, which
+	// is the safe default.
+	TOTPOptional bool
+	// AllowedGroups is the impersonation allowlist; nil means DefaultGroups.
+	AllowedGroups []string
+	// TrustedProxies are the peers whose X-Forwarded-For is believed.
+	TrustedProxies []netip.Prefix
+
+	Auditor audit.Auditor // default: discard
+	Logger  *slog.Logger  // operational log, default: discard
+	Now     func() time.Time
+
+	// PasswordParams for new hashes; zero means DefaultPasswordParams.
+	PasswordParams PasswordParams
+	// MaxConcurrentHashes bounds parallel argon2 runs (default 1, which is
+	// what a 128 MiB memory limit allows at m=64 MiB).
+	MaxConcurrentHashes int
+	// UserCacheTTL is how long a user record is reused by Authenticate; it is
+	// the staleness window for changes made outside this process.
+	UserCacheTTL time.Duration
+	RateLimits   RateLimits
+	// Issuer is the label shown in authenticator apps (default "w9s").
+	Issuer string
+}
+
+// Service implements local-account authentication. It is safe for
+// concurrent use.
+type Service struct {
+	users      store.Users
+	keys       *store.Keys
+	codec      *codec
+	origin     string
+	idle       time.Duration
+	absolute   time.Duration
+	require2FA bool
+	groups     *GroupPolicy
+	proxies    []netip.Prefix
+	audit      audit.Auditor
+	log        *slog.Logger
+	now        func() time.Time
+	params     PasswordParams
+	hashes     *hashLimiter
+	dummyHash  string
+	ipLim      *ipLimiter
+	userLim    *userLimiter
+	table      *sessionTable
+	cache      *userCache
+	issuer     string
+}
+
+// Session is an authenticated, fully established session.
+type Session struct {
+	Username string   // without the "w9s:" impersonation prefix
+	Groups   []string // validated against the allowlist
+	// CSRFToken must be sent in X-CSRF-Token on state-changing requests.
+	CSRFToken string
+	// StepUpValidUntil is when the last TOTP verification stops counting as
+	// recent; zero when there is none within the window.
+	StepUpValidUntil time.Time
+
+	p payload
+}
+
+// CheckOrigin validates an external origin the way New does and returns its
+// canonical form.
+func CheckOrigin(origin string) (string, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("auth: external origin %q must be scheme://host[:port]", origin)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	switch scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		// Secure cookies on plain HTTP work only where browsers treat the
+		// origin as trustworthy: loopback (ADR 0002, item 6).
+		h := strings.ToLower(u.Hostname())
+		ip := net.ParseIP(h)
+		if h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return "", fmt.Errorf("auth: external origin %q: http is only allowed for loopback hosts", origin)
+		}
+		host = strings.TrimSuffix(host, ":80")
+	default:
+		return "", fmt.Errorf("auth: external origin %q must use https", origin)
+	}
+	return scheme + "://" + host, nil
+}
+
+// New builds a Service.
+func New(o Options) (*Service, error) {
+	if o.Users == nil || o.Keys == nil {
+		return nil, errors.New("auth: Users and Keys are required")
+	}
+	if len(o.Keys.TOTP) != store.KeySize || len(o.Keys.CSRF) != store.KeySize || len(o.Keys.Session) == 0 {
+		return nil, errors.New("auth: incomplete keys")
+	}
+	origin, err := CheckOrigin(o.ExternalOrigin)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newCodec(o.Keys.Session)
+	if err != nil {
+		return nil, err
+	}
+	if o.IdleTimeout == 0 {
+		o.IdleTimeout = DefaultIdleTimeout
+	}
+	if o.AbsoluteTimeout == 0 {
+		o.AbsoluteTimeout = DefaultAbsoluteTimeout
+	}
+	if o.IdleTimeout < 2*refreshAfter || o.AbsoluteTimeout < o.IdleTimeout {
+		return nil, errors.New("auth: need 2m <= idle timeout <= absolute timeout")
+	}
+	gp, err := NewGroupPolicy(o.AllowedGroups)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range o.TrustedProxies {
+		if !p.IsValid() {
+			return nil, errors.New("auth: invalid trusted proxy prefix")
+		}
+	}
+	if o.Auditor == nil {
+		o.Auditor = audit.Nop{}
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.MaxConcurrentHashes <= 0 {
+		o.MaxConcurrentHashes = 1
+	}
+	if o.UserCacheTTL <= 0 {
+		o.UserCacheTTL = DefaultUserCacheTTL
+	}
+	if o.Issuer == "" {
+		o.Issuer = "w9s"
+	}
+	params := o.PasswordParams.orDefault()
+	// Unknown users are verified against this hash, made with the current
+	// parameters, so they cost the same time as real ones.
+	rnd := make([]byte, 24)
+	if _, err := rand.Read(rnd); err != nil {
+		return nil, err
+	}
+	dummy, err := HashPassword(base64.RawStdEncoding.EncodeToString(rnd), params)
+	if err != nil {
+		return nil, err
+	}
+	rl := o.RateLimits.withDefaults()
+	return &Service{
+		users: o.Users, keys: o.Keys, codec: c, origin: origin,
+		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: !o.TOTPOptional,
+		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
+		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
+		dummyHash: dummy, ipLim: newIPLimiter(rl), userLim: newUserLimiter(rl),
+		table: newSessionTable(maxSessions), cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
+		issuer: o.Issuer,
+	}, nil
+}
+
+// ClientIP returns the client address, honouring X-Forwarded-For only from
+// trusted proxies. Use it for audit events emitted outside this package.
+func (s *Service) ClientIP(r *http.Request) netip.Addr { return clientIP(r, s.proxies) }
+
+// --- user cache -----------------------------------------------------------
+
+type userCache struct {
+	mu  sync.Mutex
+	ttl time.Duration
+	m   map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	u     store.User
+	found bool
+	at    time.Time
+}
+
+// cachedUser returns the user record, reusing a read younger than the TTL.
+// Names only reach the cache from authenticated cookies, so it holds at most
+// one entry per account; old entries are still pruned.
+func (s *Service) cachedUser(ctx context.Context, name string, now time.Time) (store.User, error) {
+	c := s.cache
+	c.mu.Lock()
+	e, ok := c.m[name]
+	c.mu.Unlock()
+	if ok && now.Sub(e.at) < c.ttl && !now.Before(e.at) {
+		if !e.found {
+			return store.User{}, store.ErrNotFound
+		}
+		return e.u.Clone(), nil
+	}
+	u, err := s.users.Get(ctx, name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return store.User{}, err
+	}
+	c.mu.Lock()
+	if len(c.m) >= 1024 {
+		for k, v := range c.m {
+			if now.Sub(v.at) >= c.ttl {
+				delete(c.m, k)
+			}
+		}
+	}
+	c.m[name] = cacheEntry{u: u.Clone(), found: err == nil, at: now}
+	c.mu.Unlock()
+	return u, err
+}
+
+func (s *Service) invalidate(name string) {
+	s.cache.mu.Lock()
+	delete(s.cache.m, name)
+	s.cache.mu.Unlock()
+}
+
+// --- cookies --------------------------------------------------------------
+
+func unixTime(sec int64) time.Time {
+	if sec == 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+func (s *Service) readCookie(r *http.Request) (payload, error) {
+	c, err := r.Cookie(CookieName)
+	if err != nil {
+		return payload{}, ErrUnauthenticated
+	}
+	p, err := s.codec.open(c.Value)
+	if err != nil {
+		return payload{}, ErrUnauthenticated
+	}
+	return p, nil
+}
+
+// checkTimes enforces the idle, absolute and pending lifetimes.
+func (s *Service) checkTimes(p payload, now time.Time) error {
+	iat, seen := time.Unix(p.Issued, 0), time.Unix(p.Seen, 0)
+	if iat.After(now.Add(clockSkew)) || seen.After(now.Add(clockSkew)) || seen.Before(iat) {
+		return ErrUnauthenticated
+	}
+	switch p.Stage {
+	case stageFull:
+		if now.Sub(iat) >= s.absolute || now.Sub(seen) >= s.idle {
+			return ErrUnauthenticated
+		}
+	case stageTOTP, stageEnroll:
+		if now.Sub(iat) >= pendingTTL {
+			return ErrUnauthenticated
+		}
+	default:
+		return ErrUnauthenticated
+	}
+	return nil
+}
+
+func (s *Service) expiry(p payload) time.Time {
+	if p.Stage == stageFull {
+		return time.Unix(p.Issued, 0).Add(s.absolute)
+	}
+	return time.Unix(p.Issued, 0).Add(pendingTTL)
+}
+
+// dropSetCookie removes an earlier Set-Cookie for our cookie from this
+// response, so only the last decision reaches the browser.
+func dropSetCookie(w http.ResponseWriter) {
+	h := w.Header()
+	vals := h.Values("Set-Cookie")
+	if len(vals) == 0 {
+		return
+	}
+	h.Del("Set-Cookie")
+	for _, v := range vals {
+		if !strings.HasPrefix(v, CookieName+"=") {
+			h.Add("Set-Cookie", v)
+		}
+	}
+}
+
+func (s *Service) setCookie(w http.ResponseWriter, p payload, now time.Time) error {
+	v, err := s.codec.seal(p)
+	if err != nil {
+		return err
+	}
+	life := s.expiry(p).Sub(now)
+	if p.Stage == stageFull {
+		life = min(life, s.idle)
+	}
+	dropSetCookie(w)
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: v, Path: "/", MaxAge: max(int(life/time.Second), 1),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+	return nil
+}
+
+func (s *Service) clearCookie(w http.ResponseWriter) {
+	dropSetCookie(w)
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// --- authentication -------------------------------------------------------
+
+type ctxKey struct{}
+
+type ctxResult struct {
+	sess Session
+	err  error
+}
+
+// Authenticate returns the full session of the request. Errors are *Error
+// values: ErrUnauthenticated, ErrTOTPRequired, ErrEnrollRequired (401),
+// ErrGroupNotAllowed (403) or ErrUnavailable (503). If Middleware ran for
+// this request its result is reused.
+func (s *Service) Authenticate(r *http.Request) (Session, error) {
+	if res, ok := r.Context().Value(ctxKey{}).(*ctxResult); ok {
+		return res.sess, res.err
+	}
+	sess, err := s.authenticate(r)
+	return sess, err
+}
+
+func (s *Service) authenticate(r *http.Request) (Session, error) {
+	p, err := s.readCookie(r)
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.now()
+	if err := s.checkTimes(p, now); err != nil {
+		return Session{}, err
+	}
+	switch p.Stage {
+	case stageTOTP:
+		return Session{}, ErrTOTPRequired
+	case stageEnroll:
+		return Session{}, ErrEnrollRequired
+	}
+	return s.sessionFor(r.Context(), p, now, true)
+}
+
+// sessionFor turns a full-stage payload into a Session after checking it
+// against the (cached) user record. touch records activity for the WebSocket
+// re-check.
+func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touch bool) (Session, error) {
+	if p.Stage != stageFull {
+		return Session{}, ErrUnauthenticated
+	}
+	if touch {
+		if !s.table.touch(p.SID, now, unixTime(p.StepUp), s.expiry(p)) {
+			return Session{}, ErrUnauthenticated
+		}
+	}
+	_, tStep, revoked := s.table.get(p.SID)
+	if revoked {
+		return Session{}, ErrUnauthenticated
+	}
+	u, err := s.cachedUser(ctx, p.User, now)
+	if errors.Is(err, store.ErrNotFound) {
+		return Session{}, ErrUnauthenticated
+	}
+	if err != nil {
+		s.log.Error("auth: reading user record", "err", err)
+		return Session{}, ErrUnavailable
+	}
+	if u.Disabled || u.SessionEpoch != p.Epoch {
+		return Session{}, ErrUnauthenticated
+	}
+	if err := s.groups.Validate(u.Groups); err != nil {
+		s.log.Warn("auth: user has groups outside the allowlist", "user", u.Username, "err", err)
+		return Session{}, ErrGroupNotAllowed
+	}
+	if s.require2FA && !u.TOTP.Enabled {
+		return Session{}, ErrEnrollRequired
+	}
+	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p}
+	if sess.Groups == nil {
+		sess.Groups = []string{}
+	}
+	stepUp := unixTime(p.StepUp)
+	if tStep.After(stepUp) {
+		stepUp = tStep
+	}
+	if !stepUp.IsZero() && now.Before(stepUp.Add(StepUpWindow)) {
+		sess.StepUpValidUntil = stepUp.Add(StepUpWindow)
+	}
+	return sess, nil
+}
+
+// Middleware slides the idle timeout: on requests with a valid session it
+// re-issues the cookie when lastSeen is more than a minute old, and it clears
+// a cookie that no longer authenticates. It never rejects a request; handlers
+// call Authenticate, which reuses the result computed here.
+func (s *Service) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := r.Cookie(CookieName); err != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		sess, err := s.authenticate(r)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ctxResult{sess: sess, err: err}))
+		now := s.now()
+		switch {
+		case err == nil && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= refreshAfter:
+			p := sess.p
+			p.Seen = now.Unix()
+			if err := s.setCookie(w, p, now); err != nil {
+				s.log.Error("auth: refreshing session cookie", "err", err)
+			}
+		case errors.Is(err, ErrUnauthenticated):
+			s.clearCookie(w)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Service) csrfMatches(r *http.Request, sid string) error {
+	got := r.Header.Get(CSRFHeader)
+	if got == "" || !hmac.Equal([]byte(got), []byte(csrfToken(s.keys.CSRF, sid))) {
+		return ErrCSRF
+	}
+	return nil
+}
+
+// CheckCSRF authenticates r and verifies its X-CSRF-Token. GET, HEAD and
+// OPTIONS pass without a token.
+func (s *Service) CheckCSRF(r *http.Request) error {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return nil
+	}
+	sess, err := s.Authenticate(r)
+	if err != nil {
+		return err
+	}
+	return s.csrfMatches(r, sess.p.SID)
+}
+
+// CheckStepUp returns nil if sess had a TOTP verification within the last
+// StepUpWindow, including one made after sess was obtained (for example
+// through /api/auth/stepup while a WebSocket was open), else
+// ErrStepUpRequired.
+func (s *Service) CheckStepUp(sess Session) error {
+	if sess.p.SID == "" {
+		return ErrUnauthenticated
+	}
+	_, tStep, revoked := s.table.get(sess.p.SID)
+	if revoked {
+		return ErrUnauthenticated
+	}
+	t := unixTime(sess.p.StepUp)
+	if tStep.After(t) {
+		t = tStep
+	}
+	if t.IsZero() || !s.now().Before(t.Add(StepUpWindow)) {
+		return ErrStepUpRequired
+	}
+	return nil
+}
+
+// RequireStepUp authenticates r and requires a recent step-up.
+func (s *Service) RequireStepUp(r *http.Request) error {
+	sess, err := s.Authenticate(r)
+	if err != nil {
+		return err
+	}
+	return s.CheckStepUp(sess)
+}
+
+// Revalidate re-checks a session obtained earlier, for long-lived
+// connections (the WebSocket calls it every 60 s). It applies the idle and
+// absolute timeouts, using activity seen on later HTTP requests of the same
+// session, logout, the stored epoch, disabled and deleted users, and the
+// group allowlist. A change of groups also ends the session, because watches
+// are keyed by identity. It does not count as activity. The returned Session
+// carries the current step-up expiry.
+func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error) {
+	p := sess.p
+	if p.SID == "" {
+		return Session{}, ErrUnauthenticated
+	}
+	now := s.now()
+	seen, _, revoked := s.table.get(p.SID)
+	if revoked {
+		return Session{}, ErrUnauthenticated
+	}
+	if !seen.IsZero() && seen.Unix() > p.Seen {
+		p.Seen = seen.Unix()
+	}
+	if err := s.checkTimes(p, now); err != nil {
+		return Session{}, err
+	}
+	ns, err := s.sessionFor(ctx, p, now, false)
+	if err != nil {
+		return Session{}, err
+	}
+	if ns.Username != sess.Username || !slices.Equal(ns.Groups, sess.Groups) {
+		return Session{}, ErrUnauthenticated
+	}
+	return ns, nil
+}

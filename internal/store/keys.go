@@ -1,0 +1,88 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"maps"
+)
+
+// KeySize is the length of every key: 256 bits.
+const KeySize = 32
+
+// Data keys inside the keys blob (Secret w9s-keys).
+const (
+	keyTOTP            = "totp-key"
+	keySession         = "session-key"
+	keySessionPrevious = "session-key-previous"
+	keyCSRF            = "csrf-key"
+)
+
+// Keys are the application secrets.
+type Keys struct {
+	// TOTP encrypts TOTP secrets at rest (AES-256-GCM).
+	TOTP []byte
+	// Session seals session cookies. Session[0] seals new cookies; the others
+	// (an optional "session-key-previous") only open existing ones, which
+	// allows rotation without logging everyone out.
+	Session [][]byte
+	// CSRF derives per-session CSRF tokens.
+	CSRF []byte
+}
+
+// LoadOrCreateKeys reads the keys, generating any that are missing or empty.
+// Existing keys are never replaced. If two processes start at the same time,
+// one write wins the compare-and-swap and the other re-reads and uses the
+// winner's keys.
+//
+// Rotation: move "session-key" to "session-key-previous" and delete
+// "session-key"; a new one is generated on the next start. Deleting
+// "totp-key" makes every enrolled TOTP secret unreadable (users must
+// reset-2fa), so do not.
+func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
+	for range maxRetries {
+		snap, err := b.Load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		changed := false
+		for _, k := range []string{keyTOTP, keySession, keyCSRF} {
+			v := data[k]
+			if len(v) == 0 {
+				nk := make([]byte, KeySize)
+				if _, err := rand.Read(nk); err != nil {
+					return nil, err
+				}
+				data[k] = nk
+				changed = true
+				continue
+			}
+			if len(v) != KeySize {
+				return nil, fmt.Errorf("%w: key %q has %d bytes, want %d; refusing to replace it", ErrCorrupt, k, len(v), KeySize)
+			}
+		}
+		if v, ok := data[keySessionPrevious]; ok && len(v) != KeySize && len(v) != 0 {
+			return nil, fmt.Errorf("%w: key %q has %d bytes, want %d", ErrCorrupt, keySessionPrevious, len(v), KeySize)
+		}
+		if changed {
+			err := b.Save(ctx, snap, data)
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], Session: [][]byte{data[keySession]}}
+		if v := data[keySessionPrevious]; len(v) == KeySize {
+			k.Session = append(k.Session, v)
+		}
+		return k, nil
+	}
+	return nil, ErrConflict
+}

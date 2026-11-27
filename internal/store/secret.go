@@ -1,0 +1,251 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"k8s.io/client-go/rest"
+)
+
+// Names of the two Secrets in the release namespace.
+const (
+	UsersSecretName = "w9s-users"
+	KeysSecretName  = "w9s-keys"
+)
+
+// saNamespaceFile is where the kubelet mounts the pod's namespace.
+const saNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+const (
+	secretRequestTimeout = 15 * time.Second
+	maxSecretResponse    = 4 << 20
+)
+
+var (
+	dnsLabel     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	dnsSubdomain = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+)
+
+// SecretBackend stores a Backend blob in one Kubernetes Secret. The version is
+// the Secret's resourceVersion; a PUT with a stale one gets 409 Conflict.
+//
+// It only issues GET and PUT on the named Secret, so the ServiceAccount needs
+// nothing beyond get/update restricted by resourceNames. It never creates the
+// Secret: create cannot be restricted to a name in RBAC, so the Helm chart
+// creates both Secrets (empty) and the application only fills them.
+type SecretBackend struct {
+	client    *http.Client
+	url       string
+	namespace string
+	name      string
+}
+
+// NewSecretBackend returns a backend for Secret namespace/name using the
+// credentials in cfg. Impersonation settings in cfg are dropped: these
+// requests are made as the w9s ServiceAccount itself.
+func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend, error) {
+	if cfg == nil {
+		return nil, errors.New("store: nil rest config")
+	}
+	if len(namespace) > 63 || !dnsLabel.MatchString(namespace) {
+		return nil, fmt.Errorf("store: invalid namespace %q", namespace)
+	}
+	if len(name) > 253 || !dnsSubdomain.MatchString(name) {
+		return nil, fmt.Errorf("store: invalid secret name %q", name)
+	}
+	c := rest.CopyConfig(cfg)
+	c.Impersonate = rest.ImpersonationConfig{}
+	hc, err := rest.HTTPClientFor(c)
+	if err != nil {
+		return nil, err
+	}
+	host := c.Host
+	if host == "" {
+		return nil, errors.New("store: rest config has no host")
+	}
+	if !strings.Contains(host, "://") {
+		host = "https://" + host
+	}
+	u, err := url.Parse(host)
+	if err != nil {
+		return nil, fmt.Errorf("store: invalid API server URL: %w", err)
+	}
+	u.RawQuery, u.Fragment = "", ""
+	// JoinPath keeps a path prefix in Host (API server behind a proxy).
+	u = u.JoinPath("api", "v1", "namespaces", namespace, "secrets", name)
+	return &SecretBackend{client: hc, url: u.String(), namespace: namespace, name: name}, nil
+}
+
+// InClusterNamespace returns the namespace the pod runs in.
+func InClusterNamespace() (string, error) {
+	b, err := os.ReadFile(saNamespaceFile)
+	if err != nil {
+		return "", fmt.Errorf("store: cannot read pod namespace: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// InClusterBackends returns the users and keys backends for a pod, using its
+// ServiceAccount and namespace. An empty namespace means the pod's own.
+func InClusterBackends(namespace string) (users, keys *SecretBackend, err error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	if namespace == "" {
+		if namespace, err = InClusterNamespace(); err != nil {
+			return nil, nil, err
+		}
+	}
+	if users, err = NewSecretBackend(cfg, namespace, UsersSecretName); err != nil {
+		return nil, nil, err
+	}
+	if keys, err = NewSecretBackend(cfg, namespace, KeysSecretName); err != nil {
+		return nil, nil, err
+	}
+	return users, keys, nil
+}
+
+// secretObject holds the fields we read and write. Metadata is kept raw so a
+// PUT returns labels, annotations and owner references unchanged.
+type secretObject struct {
+	APIVersion string            `json:"apiVersion"`
+	Kind       string            `json:"kind"`
+	Metadata   json.RawMessage   `json:"metadata"`
+	Immutable  *bool             `json:"immutable,omitempty"`
+	Type       string            `json:"type,omitempty"`
+	Data       map[string][]byte `json:"data,omitempty"`
+}
+
+type secretMeta struct {
+	Name            string `json:"name"`
+	Namespace       string `json:"namespace"`
+	ResourceVersion string `json:"resourceVersion"`
+}
+
+// apiStatus is the error body of the API server. Its message never contains
+// Secret data.
+type apiStatus struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+func (s *SecretBackend) do(ctx context.Context, method string, body []byte) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, secretRequestTimeout)
+	defer cancel()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.url, rd)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: %s secret %s/%s: %w", method, s.namespace, s.name, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxSecretResponse+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if len(b) > maxSecretResponse {
+		return nil, resp.StatusCode, fmt.Errorf("store: secret %s/%s response too large", s.namespace, s.name)
+	}
+	return b, resp.StatusCode, nil
+}
+
+func (s *SecretBackend) statusError(method string, code int, body []byte) error {
+	switch code {
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: secret %s/%s does not exist; it must be created at install time (the Helm chart does this)", ErrNotFound, s.namespace, s.name)
+	case http.StatusConflict:
+		return ErrConflict
+	}
+	var st apiStatus
+	_ = json.Unmarshal(body, &st)
+	msg := st.Message
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return fmt.Errorf("store: %s secret %s/%s: HTTP %d %s: %s", method, s.namespace, s.name, code, st.Reason, msg)
+}
+
+// Load implements Backend.
+func (s *SecretBackend) Load(ctx context.Context) (Snapshot, error) {
+	b, code, err := s.do(ctx, http.MethodGet, nil)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if code != http.StatusOK {
+		return Snapshot{}, s.statusError("GET", code, b)
+	}
+	var obj secretObject
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return Snapshot{}, fmt.Errorf("%w: secret %s/%s: %v", ErrCorrupt, s.namespace, s.name, err)
+	}
+	var meta secretMeta
+	if err := json.Unmarshal(obj.Metadata, &meta); err != nil {
+		return Snapshot{}, fmt.Errorf("%w: secret %s/%s metadata: %v", ErrCorrupt, s.namespace, s.name, err)
+	}
+	if meta.Name != s.name || meta.Namespace != s.namespace || meta.ResourceVersion == "" {
+		return Snapshot{}, fmt.Errorf("%w: secret %s/%s: unexpected metadata", ErrCorrupt, s.namespace, s.name)
+	}
+	if obj.Data == nil {
+		obj.Data = map[string][]byte{}
+	}
+	return Snapshot{Data: obj.Data, Version: meta.ResourceVersion, meta: b}, nil
+}
+
+// Save implements Backend.
+func (s *SecretBackend) Save(ctx context.Context, base Snapshot, data map[string][]byte) error {
+	if base.meta == nil || base.Version == "" {
+		return errors.New("store: Save needs a snapshot loaded from this backend")
+	}
+	var obj secretObject
+	if err := json.Unmarshal(base.meta, &obj); err != nil {
+		return err
+	}
+	var meta map[string]json.RawMessage
+	if err := json.Unmarshal(obj.Metadata, &meta); err != nil {
+		return err
+	}
+	// The resourceVersion in the body is the precondition for the update.
+	rv, _ := json.Marshal(base.Version)
+	meta["resourceVersion"] = rv
+	delete(meta, "managedFields")
+	mb, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	obj.Metadata = mb
+	obj.APIVersion, obj.Kind = "v1", "Secret"
+	obj.Data = data
+	body, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	b, code, err := s.do(ctx, http.MethodPut, body)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return s.statusError("PUT", code, b)
+	}
+	return nil
+}

@@ -1,0 +1,272 @@
+// Package store persists w9s user accounts and keys.
+//
+// Both live in versioned key/value blobs (a Backend): a Kubernetes Secret in
+// production, a JSON file for local development. Every write is a
+// compare-and-swap on the blob version, so concurrent writers (the server and
+// the `w9s user` CLI) never overwrite each other's changes.
+//
+//	users := store.NewUserStore(backend)           // Users interface
+//	keys, err := store.LoadOrCreateKeys(ctx, kb)   // TOTP, session and CSRF keys
+//
+// The store does not cache. Callers that read on every request cache on their
+// side and accept the staleness that implies.
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// Errors returned by the store. Compare with errors.Is.
+var (
+	ErrNotFound        = errors.New("store: not found")
+	ErrExists          = errors.New("store: already exists")
+	ErrConflict        = errors.New("store: concurrent modification")
+	ErrInvalidUsername = errors.New("store: invalid username")
+	ErrCorrupt         = errors.New("store: corrupt record")
+)
+
+// MaxUsernameLen bounds usernames. Kubernetes allows 253 bytes for a Secret
+// key; 64 keeps audit lines and impersonated names short.
+const MaxUsernameLen = 64
+
+// User is one account, stored as JSON under its username.
+type User struct {
+	Username           string   `json:"username"`
+	PasswordHash       string   `json:"passwordHash"`
+	Groups             []string `json:"groups"`
+	TOTP               TOTP     `json:"totp"`
+	RecoveryCodeHashes []string `json:"recoveryCodeHashes"`
+	SessionEpoch       uint64   `json:"sessionEpoch"`
+	Disabled           bool     `json:"disabled"`
+}
+
+// TOTP is the second-factor state of a user.
+type TOTP struct {
+	Enabled   bool   `json:"enabled"`
+	SecretEnc string `json:"secretEnc,omitempty"`
+	// LastStep is the 30 s time step of the last accepted code. A code for
+	// this step or an earlier one is rejected, which blocks replay. Kept in the
+	// record (not in memory) so it survives restarts and is updated by the same
+	// compare-and-swap that accepts the code.
+	LastStep int64 `json:"lastStep,omitempty"`
+}
+
+// Clone returns a deep copy.
+func (u User) Clone() User {
+	u.Groups = slices.Clone(u.Groups)
+	u.RecoveryCodeHashes = slices.Clone(u.RecoveryCodeHashes)
+	return u
+}
+
+// ValidateUsername accepts 1–64 bytes of lowercase letters, digits, '-', '_'
+// and '.', starting and ending with a letter or digit. Such a name is a valid
+// Secret data key and contains no ':', so "w9s:"+name cannot collide with a
+// Kubernetes system or ServiceAccount user.
+func ValidateUsername(name string) error {
+	if len(name) == 0 || len(name) > MaxUsernameLen {
+		return fmt.Errorf("%w: must be 1-%d characters", ErrInvalidUsername, MaxUsernameLen)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '-' || c == '_' || c == '.':
+			if i == 0 || i == len(name)-1 {
+				return fmt.Errorf("%w: must start and end with a letter or digit", ErrInvalidUsername)
+			}
+		default:
+			return fmt.Errorf("%w: only a-z, 0-9, '-', '_' and '.' are allowed", ErrInvalidUsername)
+		}
+	}
+	return nil
+}
+
+// Users is the account store.
+type Users interface {
+	// Get returns the user or ErrNotFound.
+	Get(ctx context.Context, name string) (User, error)
+	// List returns all users sorted by name.
+	List(ctx context.Context) ([]User, error)
+	// Create adds a user or returns ErrExists.
+	Create(ctx context.Context, u User) error
+	// Update applies fn to the current record and writes it with a
+	// compare-and-swap, re-reading and re-running fn on conflict. fn may run
+	// more than once and must only modify the record it is given. If fn returns
+	// an error nothing is written and that error is returned.
+	Update(ctx context.Context, name string, fn func(*User) error) (User, error)
+	// Delete removes a user or returns ErrNotFound.
+	Delete(ctx context.Context, name string) error
+}
+
+// maxRetries bounds compare-and-swap retries. Writers are humans and logins,
+// so more than a handful of conflicts in a row means something is wrong.
+const maxRetries = 10
+
+// UserStore implements Users on a Backend, one key per user.
+type UserStore struct {
+	b Backend
+}
+
+// NewUserStore returns a Users backed by b.
+func NewUserStore(b Backend) *UserStore { return &UserStore{b: b} }
+
+var _ Users = (*UserStore)(nil)
+
+func decodeUser(name string, raw []byte) (User, error) {
+	var u User
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return User{}, fmt.Errorf("%w: user %q: %v", ErrCorrupt, name, err)
+	}
+	if u.Username != name {
+		// A record stored under another key would let one user's data stand
+		// in for another's.
+		return User{}, fmt.Errorf("%w: user %q: record carries a different username", ErrCorrupt, name)
+	}
+	return u, nil
+}
+
+func encodeUser(u User) ([]byte, error) {
+	if u.Groups == nil {
+		u.Groups = []string{}
+	}
+	if u.RecoveryCodeHashes == nil {
+		u.RecoveryCodeHashes = []string{}
+	}
+	return json.Marshal(u)
+}
+
+// Get implements Users.
+func (s *UserStore) Get(ctx context.Context, name string) (User, error) {
+	if err := ValidateUsername(name); err != nil {
+		return User{}, ErrNotFound
+	}
+	snap, err := s.b.Load(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	raw, ok := snap.Data[name]
+	if !ok {
+		return User{}, ErrNotFound
+	}
+	return decodeUser(name, raw)
+}
+
+// List implements Users.
+func (s *UserStore) List(ctx context.Context) ([]User, error) {
+	snap, err := s.b.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]User, 0, len(snap.Data))
+	for name, raw := range snap.Data {
+		u, err := decodeUser(name, raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	slices.SortFunc(out, func(a, b User) int {
+		switch {
+		case a.Username < b.Username:
+			return -1
+		case a.Username > b.Username:
+			return 1
+		}
+		return 0
+	})
+	return out, nil
+}
+
+// mutate runs a compare-and-swap loop over the whole blob.
+func (s *UserStore) mutate(ctx context.Context, fn func(data map[string][]byte) error) error {
+	for range maxRetries {
+		snap, err := s.b.Load(ctx)
+		if err != nil {
+			return err
+		}
+		data := make(map[string][]byte, len(snap.Data)+1)
+		for k, v := range snap.Data {
+			data[k] = v
+		}
+		if err := fn(data); err != nil {
+			return err
+		}
+		err = s.b.Save(ctx, snap, data)
+		if errors.Is(err, ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return ErrConflict
+}
+
+// Create implements Users.
+func (s *UserStore) Create(ctx context.Context, u User) error {
+	if err := ValidateUsername(u.Username); err != nil {
+		return err
+	}
+	raw, err := encodeUser(u)
+	if err != nil {
+		return err
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		if _, ok := data[u.Username]; ok {
+			return ErrExists
+		}
+		data[u.Username] = raw
+		return nil
+	})
+}
+
+// Update implements Users.
+func (s *UserStore) Update(ctx context.Context, name string, fn func(*User) error) (User, error) {
+	if err := ValidateUsername(name); err != nil {
+		return User{}, ErrNotFound
+	}
+	var out User
+	err := s.mutate(ctx, func(data map[string][]byte) error {
+		raw, ok := data[name]
+		if !ok {
+			return ErrNotFound
+		}
+		u, err := decodeUser(name, raw)
+		if err != nil {
+			return err
+		}
+		if err := fn(&u); err != nil {
+			return err
+		}
+		if u.Username != name {
+			return errors.New("store: update must not rename a user")
+		}
+		enc, err := encodeUser(u)
+		if err != nil {
+			return err
+		}
+		data[name] = enc
+		out = u
+		return nil
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return out, nil
+}
+
+// Delete implements Users.
+func (s *UserStore) Delete(ctx context.Context, name string) error {
+	if err := ValidateUsername(name); err != nil {
+		return ErrNotFound
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		if _, ok := data[name]; !ok {
+			return ErrNotFound
+		}
+		delete(data, name)
+		return nil
+	})
+}

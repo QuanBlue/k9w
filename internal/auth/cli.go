@@ -1,0 +1,382 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/store"
+)
+
+// CLIDeps are the dependencies of RunUserCommand. All fields are optional.
+type CLIDeps struct {
+	// Users, when set, is used as is (tests, or a caller that already
+	// built the store). Otherwise --users-file selects a file store, and
+	// without it the in-cluster Secret w9s-users is used.
+	Users store.Users
+	// Auditor receives one event per command. Default: JSON lines on
+	// stderr. In a pod, pass a writer to the container log (for example
+	// /proc/1/fd/1), because the stdout of `kubectl exec` is not logged.
+	Auditor audit.Auditor
+	// AllowedGroups is the allowlist, the same as the server's; nil means
+	// DefaultGroups.
+	AllowedGroups []string
+	// PasswordParams for new hashes; zero means DefaultPasswordParams.
+	PasswordParams PasswordParams
+	// Now is the clock for audit events.
+	Now func() time.Time
+}
+
+const userUsage = `usage: w9s user <command> [--users-file PATH] ...
+
+commands:
+  add <name> --group GROUP [--group GROUP ...]   create a user; password from stdin
+  list                                         list users
+  passwd <name>                                set a new password; password from stdin
+  disable <name>                               block login and end sessions
+  enable <name>                                allow login again
+  reset-2fa <name>                             remove TOTP and recovery codes; end sessions
+  delete <name>                                delete the user
+
+The password is read from stdin: asked twice without echo on a terminal,
+read as one line otherwise. It is never accepted as a flag or variable.
+Without --users-file the Secret w9s-users in the pod's namespace is used.
+`
+
+type cliArgs struct {
+	cmd       string
+	name      string
+	groups    []string
+	usersFile string
+}
+
+func parseUserArgs(args []string) (cliArgs, error) {
+	var a cliArgs
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			pos = append(pos, arg)
+			continue
+		}
+		key, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		switch key {
+		case "h", "help":
+			return a, errHelp
+		case "group", "users-file":
+		default:
+			return a, fmt.Errorf("unknown flag %s", arg)
+		}
+		if !hasVal {
+			if i+1 >= len(args) {
+				return a, fmt.Errorf("flag --%s needs a value", key)
+			}
+			i++
+			val = args[i]
+		}
+		if key == "group" {
+			a.groups = append(a.groups, val)
+		} else {
+			a.usersFile = val
+		}
+	}
+	if len(pos) == 0 {
+		return a, errors.New("missing command")
+	}
+	a.cmd = pos[0]
+	want := 1
+	if a.cmd == "list" {
+		want = 0
+	}
+	if len(pos)-1 != want {
+		return a, fmt.Errorf("%s: wrong number of arguments", a.cmd)
+	}
+	if want == 1 {
+		a.name = pos[1]
+	}
+	if len(a.groups) > 0 && a.cmd != "add" {
+		return a, errors.New("--group is only valid with add")
+	}
+	return a, nil
+}
+
+var errHelp = errors.New("help")
+
+// RunUserCommand implements `w9s user ...` (spec 8.6). args are the
+// arguments after "user". It returns the process exit code: 0 success,
+// 1 failure, 2 usage error. Passwords and hashes are never printed.
+func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps CLIDeps) int {
+	a, err := parseUserArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(stdout, userUsage)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "w9s user: %v\n\n%s", err, userUsage)
+		return 2
+	}
+	switch a.cmd {
+	case "add", "list", "passwd", "disable", "enable", "reset-2fa", "delete":
+	default:
+		fmt.Fprintf(stderr, "w9s user: unknown command %q\n\n%s", a.cmd, userUsage)
+		return 2
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.Auditor == nil {
+		deps.Auditor = audit.New(stderr)
+	}
+	users := deps.Users
+	if users == nil {
+		if users, err = openUsers(a.usersFile); err != nil {
+			fmt.Fprintf(stderr, "w9s user: %v\n", err)
+			return 1
+		}
+	}
+	c := &cli{ctx: ctx, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
+	if err := c.run(a); err != nil {
+		fmt.Fprintf(stderr, "w9s user %s: %v\n", a.cmd, err)
+		return 1
+	}
+	return 0
+}
+
+func openUsers(usersFile string) (store.Users, error) {
+	if usersFile != "" {
+		return store.NewUserStore(store.NewFileBackend(usersFile)), nil
+	}
+	ub, _, err := store.InClusterBackends("")
+	if err != nil {
+		return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+	}
+	return store.NewUserStore(ub), nil
+}
+
+type cli struct {
+	ctx    context.Context
+	users  store.Users
+	deps   CLIDeps
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+}
+
+var cliActions = map[string]audit.Action{
+	"add": audit.UserAdd, "list": audit.UserList, "passwd": audit.UserPasswd,
+	"disable": audit.UserDisable, "enable": audit.UserEnable,
+	"reset-2fa": audit.UserReset2FA, "delete": audit.UserDelete,
+}
+
+func (c *cli) run(a cliArgs) error {
+	err := c.dispatch(a)
+	outcome := audit.Success
+	if err != nil {
+		outcome = audit.Failure
+	}
+	name := a.name
+	if store.ValidateUsername(name) != nil {
+		name = ""
+	}
+	// User is empty: the actor is whoever ran the command, which the
+	// Kubernetes audit log records for the exec.
+	c.deps.Auditor.Record(audit.Event{Time: c.deps.Now(), Action: cliActions[a.cmd], Resource: "users", Name: name, Outcome: outcome})
+	return err
+}
+
+func notFound(err error, name string) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("user %q does not exist", name)
+	}
+	return err
+}
+
+func (c *cli) dispatch(a cliArgs) error {
+	if a.cmd != "list" {
+		if err := store.ValidateUsername(a.name); err != nil {
+			return err
+		}
+	}
+	switch a.cmd {
+	case "add":
+		return c.add(a)
+	case "list":
+		return c.list()
+	case "passwd":
+		pw, err := readNewPassword(c.stdin, c.stderr)
+		if err != nil {
+			return err
+		}
+		h, err := HashPassword(pw, c.deps.PasswordParams)
+		if err != nil {
+			return err
+		}
+		return c.update(a.name, "password changed; existing sessions ended", func(u *store.User) {
+			u.PasswordHash = h
+			u.SessionEpoch++
+		})
+	case "disable":
+		return c.update(a.name, "disabled; existing sessions ended", func(u *store.User) {
+			u.Disabled = true
+			u.SessionEpoch++
+		})
+	case "enable":
+		return c.update(a.name, "enabled", func(u *store.User) { u.Disabled = false })
+	case "reset-2fa":
+		return c.update(a.name, "TOTP and recovery codes removed; existing sessions ended", func(u *store.User) {
+			u.TOTP = store.TOTP{}
+			u.RecoveryCodeHashes = nil
+			u.SessionEpoch++
+		})
+	case "delete":
+		if err := c.users.Delete(c.ctx, a.name); err != nil {
+			return notFound(err, a.name)
+		}
+		fmt.Fprintf(c.stdout, "user %s deleted\n", a.name)
+		return nil
+	}
+	return fmt.Errorf("unknown command %q", a.cmd)
+}
+
+func (c *cli) add(a cliArgs) error {
+	if len(a.groups) == 0 {
+		return errors.New("at least one --group is required")
+	}
+	gp, err := NewGroupPolicy(c.deps.AllowedGroups)
+	if err != nil {
+		return err
+	}
+	if err := gp.Validate(a.groups); err != nil {
+		return err
+	}
+	if _, err := c.users.Get(c.ctx, a.name); err == nil {
+		return fmt.Errorf("user %q already exists", a.name)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	pw, err := readNewPassword(c.stdin, c.stderr)
+	if err != nil {
+		return err
+	}
+	h, err := HashPassword(pw, c.deps.PasswordParams)
+	if err != nil {
+		return err
+	}
+	err = c.users.Create(c.ctx, store.User{Username: a.name, PasswordHash: h, Groups: a.groups})
+	if errors.Is(err, store.ErrExists) {
+		return fmt.Errorf("user %q already exists", a.name)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "user %s created with groups %s\n", a.name, strings.Join(a.groups, ","))
+	return nil
+}
+
+func (c *cli) update(name, msg string, fn func(*store.User)) error {
+	_, err := c.users.Update(c.ctx, name, func(u *store.User) error {
+		fn(u)
+		return nil
+	})
+	if err != nil {
+		return notFound(err, name)
+	}
+	fmt.Fprintf(c.stdout, "user %s: %s\n", name, msg)
+	return nil
+}
+
+func (c *cli) list() error {
+	us, err := c.users.List(c.ctx)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tGROUPS\tTOTP\tRECOVERY CODES\tSTATUS")
+	for _, u := range us {
+		totp, status := "no", "enabled"
+		if u.TOTP.Enabled {
+			totp = "yes"
+		}
+		if u.Disabled {
+			status = "disabled"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", u.Username, strings.Join(u.Groups, ","), totp, len(u.RecoveryCodeHashes), status)
+	}
+	return tw.Flush()
+}
+
+// readNewPassword reads a password from stdin: twice without echo when stdin
+// is a terminal, otherwise one line.
+func readNewPassword(stdin io.Reader, stderr io.Writer) (string, error) {
+	var pw string
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fd := int(f.Fd())
+		fmt.Fprint(stderr, "Password: ")
+		a, err := term.ReadPassword(fd)
+		fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprint(stderr, "Repeat password: ")
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		if string(a) != string(b) {
+			return "", errors.New("passwords do not match")
+		}
+		pw = string(a)
+	} else {
+		var err error
+		if pw, err = readLine(stdin); err != nil {
+			return "", err
+		}
+	}
+	if err := CheckPasswordPolicy(pw); err != nil {
+		return "", err
+	}
+	return pw, nil
+}
+
+// readLine reads up to the first newline, byte by byte so nothing past it is
+// consumed, and refuses lines longer than the password limit.
+func readLine(r io.Reader) (string, error) {
+	var buf []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				break
+			}
+			buf = append(buf, b[0])
+			if len(buf) > MaxPasswordLen+1 {
+				return "", errPasswordLong
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	s := strings.TrimSuffix(string(buf), "\r")
+	if s == "" {
+		return "", errors.New("no password on stdin")
+	}
+	return s, nil
+}

@@ -1,0 +1,237 @@
+package auth
+
+import (
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/chacha20poly1305"
+)
+
+// stage is how far a login has got. Only stageFull authenticates requests.
+type stage uint8
+
+const (
+	stageNone   stage = iota
+	stageTOTP         // password accepted, TOTP code pending
+	stageEnroll       // password accepted, TOTP enrollment pending
+	stageFull         // session established
+)
+
+// payload is the cookie content. It is sealed with XChaCha20-Poly1305, so
+// the client can neither read nor change it. Times are Unix seconds.
+type payload struct {
+	V      int    `json:"v"`
+	SID    string `json:"sid"`
+	User   string `json:"u"`
+	Epoch  uint64 `json:"e"`
+	Stage  stage  `json:"st"`
+	Issued int64  `json:"iat"`
+	Seen   int64  `json:"ls"`
+	StepUp int64  `json:"su,omitempty"`
+	// Pending is the TOTP secret during enrollment, between "start" and
+	// "confirm". The cookie is encrypted, so it stays confidential.
+	Pending string `json:"pe,omitempty"`
+}
+
+const (
+	payloadVersion  = 1
+	cookieVersion   = 0x01
+	maxCookieLength = 4096
+)
+
+var errBadCookie = errors.New("auth: invalid session cookie")
+
+// codec seals and opens cookies. aeads[0] seals; all are tried to open.
+type codec struct {
+	aeads []cipher.AEAD
+}
+
+func newCodec(keys [][]byte) (*codec, error) {
+	if len(keys) == 0 {
+		return nil, errors.New("auth: no session key")
+	}
+	c := &codec{}
+	for _, k := range keys {
+		a, err := chacha20poly1305.NewX(k)
+		if err != nil {
+			return nil, err
+		}
+		c.aeads = append(c.aeads, a)
+	}
+	return c, nil
+}
+
+// aad binds the ciphertext to the cookie name and format version.
+var cookieAAD = []byte(CookieName + "\x00v1")
+
+func (c *codec) seal(p payload) (string, error) {
+	pt, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	a := c.aeads[0]
+	out := make([]byte, 1+a.NonceSize(), 1+a.NonceSize()+len(pt)+a.Overhead())
+	out[0] = cookieVersion
+	if _, err := rand.Read(out[1:]); err != nil {
+		return "", err
+	}
+	out = a.Seal(out, out[1:1+a.NonceSize()], pt, cookieAAD)
+	return base64.RawURLEncoding.EncodeToString(out), nil
+}
+
+func (c *codec) open(s string) (payload, error) {
+	if len(s) == 0 || len(s) > maxCookieLength {
+		return payload{}, errBadCookie
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(raw) < 1 || raw[0] != cookieVersion {
+		return payload{}, errBadCookie
+	}
+	raw = raw[1:]
+	for _, a := range c.aeads {
+		if len(raw) < a.NonceSize()+a.Overhead() {
+			return payload{}, errBadCookie
+		}
+		pt, err := a.Open(nil, raw[:a.NonceSize()], raw[a.NonceSize():], cookieAAD)
+		if err != nil {
+			continue
+		}
+		var p payload
+		if err := json.Unmarshal(pt, &p); err != nil || p.V != payloadVersion || p.SID == "" || p.User == "" {
+			return payload{}, errBadCookie
+		}
+		return p, nil
+	}
+	return payload{}, errBadCookie
+}
+
+func newSessionID() (string, error) {
+	b := make([]byte, 18)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// csrfToken is HMAC(csrfKey, sid): nothing to store server-side, and a token
+// is useless for any other session.
+func csrfToken(key []byte, sid string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("w9s/csrf/v1\x00" + sid))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// sessionTable is the small in-memory state that stateless cookies cannot
+// carry: logged-out session IDs, and the latest activity and step-up per
+// session so a long-lived WebSocket sees what later HTTP requests did.
+// Losing it (restart, eviction) only makes sessions end sooner, except that
+// a logged-out cookie becomes usable again after a restart until it expires;
+// logout-all, which bumps the stored epoch, has no such gap.
+type sessionTable struct {
+	mu  sync.Mutex
+	max int
+	m   map[string]*sessionEntry
+}
+
+type sessionEntry struct {
+	seen, stepUp time.Time
+	expires      time.Time
+	revoked      bool
+}
+
+func newSessionTable(max int) *sessionTable {
+	return &sessionTable{max: max, m: map[string]*sessionEntry{}}
+}
+
+func (t *sessionTable) pruneLocked(now time.Time) {
+	for k, e := range t.m {
+		if !now.Before(e.expires) {
+			delete(t.m, k)
+		}
+	}
+}
+
+// makeRoomLocked frees one slot, evicting the least recently seen live
+// session. Revoked entries are never evicted. It reports false when full of
+// revoked entries.
+func (t *sessionTable) makeRoomLocked(now time.Time) bool {
+	if len(t.m) < t.max {
+		return true
+	}
+	t.pruneLocked(now)
+	if len(t.m) < t.max {
+		return true
+	}
+	var victim string
+	var vt time.Time
+	for k, e := range t.m {
+		if !e.revoked && (vt.IsZero() || e.seen.Before(vt)) {
+			victim, vt = k, e.seen
+		}
+	}
+	if victim == "" {
+		return false
+	}
+	delete(t.m, victim)
+	return true
+}
+
+// touch records activity. It returns false if sid is revoked.
+func (t *sessionTable) touch(sid string, now, stepUp, expires time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.m[sid]
+	if !ok {
+		if !t.makeRoomLocked(now) {
+			return true // not tracked; the cookie alone decides
+		}
+		e = &sessionEntry{expires: expires}
+		t.m[sid] = e
+	}
+	if e.revoked {
+		return false
+	}
+	if now.After(e.seen) {
+		e.seen = now
+	}
+	if stepUp.After(e.stepUp) {
+		e.stepUp = stepUp
+	}
+	return true
+}
+
+// get returns the recorded activity and whether sid is revoked.
+func (t *sessionTable) get(sid string) (seen, stepUp time.Time, revoked bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.m[sid]; ok {
+		return e.seen, e.stepUp, e.revoked
+	}
+	return time.Time{}, time.Time{}, false
+}
+
+// revoke marks sid logged out until it would have expired anyway. It
+// returns false if the table is full of revoked sessions; the caller then
+// falls back to bumping the user's epoch.
+func (t *sessionTable) revoke(sid string, now, expires time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.m[sid]
+	if !ok {
+		if !t.makeRoomLocked(now) {
+			return false
+		}
+		e = &sessionEntry{}
+		t.m[sid] = e
+	}
+	e.revoked = true
+	e.expires = expires
+	return true
+}

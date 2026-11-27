@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import type { Row, TableFrame } from "../ws/protocol";
+import { parseFrame } from "../ws/protocol";
+import { TableData } from "./data";
+
+const cols: TableFrame = {
+  id: "1",
+  t: "cols",
+  cols: [
+    { name: "NAME", priority: 0 },
+    { name: "STATUS", priority: 0 },
+  ],
+};
+const row = (uid: string, name: string, status = "Running", ns = "default"): Row => ({ uid, ns, name, cells: [name, status] });
+const names = (d: TableData) => d.order.map((u) => d.rows.get(u)!.name);
+
+describe("TableData: rows paging", () => {
+  it("accumulates pages, stays loading while more is true, sorts by name", () => {
+    const d = new TableData();
+    d.apply(cols);
+    expect(d.loading).toBe(true);
+    let ch = d.apply({ id: "1", t: "rows", rows: [row("c", "pod-c"), row("a", "pod-a")], more: true });
+    expect(d.loading).toBe(true);
+    expect(ch.order).toBe(true);
+    expect(names(d)).toEqual(["pod-a", "pod-c"]);
+    ch = d.apply({ id: "1", t: "rows", rows: [row("b", "pod-b")] });
+    expect(d.loading).toBe(false);
+    expect(names(d)).toEqual(["pod-a", "pod-b", "pod-c"]);
+    expect(ch.updated).toEqual(["b"]);
+  });
+
+  it("treats more:false like an absent more", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "a")], more: false });
+    expect(d.loading).toBe(false);
+  });
+
+  it("an empty list still ends loading", () => {
+    const d = new TableData();
+    d.apply(cols);
+    const ch = d.apply({ id: "1", t: "rows", rows: [] });
+    expect(d.loading).toBe(false);
+    expect(d.order).toEqual([]);
+    expect(ch.order).toBe(true);
+  });
+
+  it("sorts by namespace before name", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("1", "a", "Running", "zz"), row("2", "z", "Running", "aa")] });
+    expect(d.order).toEqual(["2", "1"]);
+  });
+});
+
+describe("TableData: snapshot replace", () => {
+  it("a repeated cols frame drops all rows and restarts loading", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "a"), row("b", "b")] });
+    const ch = d.apply({ ...cols, cols: [{ name: "NAME", priority: 0 }] });
+    expect(ch.reset).toBe(true);
+    expect(d.order).toEqual([]);
+    expect(d.rows.size).toBe(0);
+    expect(d.loading).toBe(true);
+    expect(d.cols).toHaveLength(1);
+    d.apply({ id: "1", t: "rows", rows: [row("c", "c")] });
+    expect(names(d)).toEqual(["c"]);
+  });
+
+  it("clears a previous error", () => {
+    const d = new TableData();
+    d.apply({ id: "1", t: "err", code: 500, message: "boom" });
+    expect(d.error).toEqual({ code: 500, message: "boom" });
+    d.apply(cols);
+    expect(d.error).toBeNull();
+  });
+});
+
+describe("TableData: diff", () => {
+  const seeded = () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "a"), row("c", "c"), row("e", "e")] });
+    return d;
+  };
+
+  it("upd replaces the row without touching order", () => {
+    const d = seeded();
+    const before = [...d.order];
+    const ch = d.apply({ id: "1", t: "diff", upd: [row("c", "c", "CrashLoopBackOff")] });
+    expect(ch.order).toBe(false);
+    expect(ch.updated).toEqual(["c"]);
+    expect(ch.removed).toEqual([]);
+    expect(d.order).toEqual(before);
+    expect(d.rows.get("c")!.cells[1]).toBe("CrashLoopBackOff");
+  });
+
+  it("add inserts in sorted position", () => {
+    const d = seeded();
+    const ch = d.apply({ id: "1", t: "diff", add: [row("d", "d"), row("0", "0")] });
+    expect(ch.order).toBe(true);
+    expect(names(d)).toEqual(["0", "a", "c", "d", "e"]);
+  });
+
+  it("del removes by uid and ignores unknown uids", () => {
+    const d = seeded();
+    const ch = d.apply({ id: "1", t: "diff", del: ["c", "nope"] });
+    expect(ch.removed).toEqual(["c"]);
+    expect(names(d)).toEqual(["a", "e"]);
+    expect(d.text.has("c")).toBe(false);
+  });
+
+  it("upd of an unknown uid behaves as add; add of a known uid as upd", () => {
+    const d = seeded();
+    d.apply({ id: "1", t: "diff", upd: [row("b", "b")] });
+    expect(names(d)).toEqual(["a", "b", "c", "e"]);
+    const ch = d.apply({ id: "1", t: "diff", add: [row("b", "b", "Pending")] });
+    expect(ch.order).toBe(false);
+    expect(d.order).toHaveLength(4);
+  });
+
+  it("handles a diff with all arrays omitted", () => {
+    const d = seeded();
+    const ch = d.apply({ id: "1", t: "diff" });
+    expect(ch).toMatchObject({ order: false, updated: [], removed: [] });
+  });
+
+  it("tracks column widths in characters", () => {
+    const d = seeded();
+    expect(d.widths).toEqual([4, 7]);
+    const ch = d.apply({ id: "1", t: "diff", upd: [row("a", "a", "ImagePullBackOff")] });
+    expect(ch.widths).toBe(true);
+    expect(d.widths[1]).toBe("ImagePullBackOff".length);
+  });
+});
+
+describe("parseFrame", () => {
+  it("parses table frames and rejects others", () => {
+    expect(parseFrame('{"id":"1","t":"rows","rows":[],"more":true}')).toMatchObject({ t: "rows", more: true });
+    expect(parseFrame('{"id":"","t":"err","code":400,"message":"bad"}')).toEqual({ id: "", t: "err", code: 400, message: "bad" });
+    expect(parseFrame('{"id":"2","t":"log","lines":[]}')).toBeNull();
+    expect(parseFrame("not json")).toBeNull();
+    expect(parseFrame('{"t":"rows","rows":[]}')).toBeNull();
+    expect(parseFrame('{"id":"1","t":"cols"}')).toBeNull();
+  });
+});

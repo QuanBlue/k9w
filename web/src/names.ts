@@ -1,0 +1,13 @@
+// Kubernetes name validation shared by the router and the command parser.
+
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const RESOURCE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+
+/** Namespace names are RFC 1123 labels. */
+export function isNamespace(s: string): boolean {
+  return s.length <= 63 && DNS_LABEL.test(s);
+}
+
+export function isResourceName(s: string): boolean {
+  return s.length <= 253 && RESOURCE.test(s);
+}

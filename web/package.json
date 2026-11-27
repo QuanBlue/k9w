@@ -1,0 +1,30 @@
+{
+  "name": "w9s-web",
+  "private": true,
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "size": "node scripts/size.mjs",
+    "mock": "node mock/server.mjs"
+  },
+  "dependencies": {
+    "solid-js": "1.9.20"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vite-plugin-solid": "2.11.17",
+    "vitest": "5.1.2",
+    "ws": "8.23.0"
+  }
+}

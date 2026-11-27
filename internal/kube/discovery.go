@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 )
 
 // APIResource is one entry of /api/resources.
@@ -16,6 +17,7 @@ type APIResource struct {
 	ShortNames []string `json:"shortNames"`
 	Namespaced bool     `json:"namespaced"`
 	Verbs      []string `json:"verbs"`
+	Categories []string `json:"categories,omitempty"`
 }
 
 const acceptAggregated = "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList," +
@@ -37,15 +39,48 @@ type aggregatedList struct {
 				Scope      string   `json:"scope"`
 				ShortNames []string `json:"shortNames"`
 				Verbs      []string `json:"verbs"`
+				Categories []string `json:"categories"`
 			} `json:"resources"`
 		} `json:"versions"`
 	} `json:"items"`
 }
 
-// Resources returns the preferred version of every resource type the API
-// server serves. Subresources are left out.
+// Resources returns every listable resource type, each once, in the most
+// preferred version of its group that serves it (as kubectl api-resources
+// does). Subresources are left out. The result is cached for DiscoveryTTL;
+// callers must not modify it.
 func (c *Client) Resources(ctx context.Context) ([]APIResource, error) {
-	var out []APIResource
+	c.discMu.Lock()
+	defer c.discMu.Unlock()
+	if c.disc != nil && time.Since(c.discAt) < c.discTTL {
+		return c.disc, nil
+	}
+	rs, err := c.fetchResources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.disc, c.discAt = rs, time.Now()
+	return rs, nil
+}
+
+// Scope reports whether gvr is namespaced, according to discovery.
+// found is false when discovery does not list the resource.
+func (c *Client) Scope(ctx context.Context, gvr GVR) (namespaced, found bool, err error) {
+	rs, err := c.Resources(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	for _, r := range rs {
+		// Scope does not change between versions of a resource.
+		if r.Group == gvr.Group && r.Resource == gvr.Resource {
+			return r.Namespaced, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+func (c *Client) fetchResources(ctx context.Context) ([]APIResource, error) {
+	out := []APIResource{} // non-nil, so an empty result is cached too
 	for _, root := range []string{"api", "apis"} {
 		var list aggregatedList
 		if err := getJSON(ctx, c, []string{root}, nil, acceptAggregated, &list); err != nil {
@@ -56,16 +91,19 @@ func (c *Client) Resources(ctx context.Context) ([]APIResource, error) {
 			return c.legacyResources(ctx)
 		}
 		for _, g := range list.Items {
-			if len(g.Versions) == 0 {
-				continue
-			}
-			v := g.Versions[0] // versions are listed in preference order
-			for _, r := range v.Resources {
-				out = append(out, APIResource{
-					Group: g.Metadata.Name, Version: v.Version, Resource: r.Resource,
-					Kind: r.ResponseKind.Kind, ShortNames: nonNil(r.ShortNames),
-					Namespaced: r.Scope == "Namespaced", Verbs: nonNil(r.Verbs),
-				})
+			seen := map[string]bool{}
+			for _, v := range g.Versions { // listed in preference order
+				for _, r := range v.Resources {
+					if seen[r.Resource] || !listable(r.Verbs) {
+						continue
+					}
+					seen[r.Resource] = true
+					out = append(out, APIResource{
+						Group: g.Metadata.Name, Version: v.Version, Resource: r.Resource,
+						Kind: r.ResponseKind.Kind, ShortNames: nonNil(r.ShortNames),
+						Namespaced: r.Scope == "Namespaced", Verbs: nonNil(r.Verbs), Categories: r.Categories,
+					})
+				}
 			}
 		}
 	}
@@ -80,15 +118,18 @@ type resourceList struct {
 		Namespaced bool     `json:"namespaced"`
 		ShortNames []string `json:"shortNames"`
 		Verbs      []string `json:"verbs"`
+		Categories []string `json:"categories"`
 	} `json:"resources"`
 }
 
 func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 	type gv struct{ group, version string }
-	gvs := []gv{{"", "v1"}}
 	var groups struct {
 		Groups []struct {
-			Name             string `json:"name"`
+			Name     string `json:"name"`
+			Versions []struct {
+				Version string `json:"version"`
+			} `json:"versions"`
 			PreferredVersion struct {
 				Version string `json:"version"`
 			} `json:"preferredVersion"`
@@ -97,36 +138,50 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 	if err := getJSON(ctx, c, []string{"apis"}, nil, "application/json", &groups); err != nil {
 		return nil, err
 	}
+	order := [][]gv{{{"", "v1"}}}
 	for _, g := range groups.Groups {
-		gvs = append(gvs, gv{g.Name, g.PreferredVersion.Version})
+		vs := []gv{{g.Name, g.PreferredVersion.Version}}
+		for _, v := range g.Versions {
+			if v.Version != g.PreferredVersion.Version {
+				vs = append(vs, gv{g.Name, v.Version})
+			}
+		}
+		order = append(order, vs)
 	}
-	var out []APIResource
-	for _, x := range gvs {
-		path := []string{"apis", x.group, x.version}
-		if x.group == "" {
-			path = []string{"api", x.version}
-		}
-		var rl resourceList
-		if err := getJSON(ctx, c, path, nil, "application/json", &rl); err != nil {
-			// One broken aggregated API must not hide the rest.
-			if _, ok := AsStatus(err); ok {
-				continue
+	out := []APIResource{}
+	for _, vs := range order {
+		seen := map[string]bool{}
+		for _, x := range vs {
+			path := []string{"apis", x.group, x.version}
+			if x.group == "" {
+				path = []string{"api", x.version}
 			}
-			return nil, err
-		}
-		for _, r := range rl.Resources {
-			if strings.Contains(r.Name, "/") {
-				continue
+			var rl resourceList
+			if err := getJSON(ctx, c, path, nil, "application/json", &rl); err != nil {
+				// One broken aggregated API must not hide the rest.
+				if _, ok := AsStatus(err); ok {
+					continue
+				}
+				return nil, err
 			}
-			out = append(out, APIResource{
-				Group: x.group, Version: x.version, Resource: r.Name, Kind: r.Kind,
-				ShortNames: nonNil(r.ShortNames), Namespaced: r.Namespaced, Verbs: nonNil(r.Verbs),
-			})
+			for _, r := range rl.Resources {
+				if strings.Contains(r.Name, "/") || seen[r.Name] || !listable(r.Verbs) {
+					continue
+				}
+				seen[r.Name] = true
+				out = append(out, APIResource{
+					Group: x.group, Version: x.version, Resource: r.Name, Kind: r.Kind,
+					ShortNames: nonNil(r.ShortNames), Namespaced: r.Namespaced, Verbs: nonNil(r.Verbs),
+					Categories: r.Categories,
+				})
+			}
 		}
 	}
 	sortResources(out)
 	return out, nil
 }
+
+func listable(verbs []string) bool { return slices.Contains(verbs, "list") }
 
 func sortResources(rs []APIResource) {
 	slices.SortFunc(rs, func(a, b APIResource) int {

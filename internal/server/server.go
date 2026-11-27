@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"io/fs"
@@ -20,17 +21,70 @@ import (
 	"github.com/QuanBlue/w9s/internal/ws"
 )
 
-// Authenticator identifies the user behind a request.
+// Authenticator answers every authentication question the server asks.
+// The dev-mode implementation is DevAuth; the auth package provides the
+// real one.
 type Authenticator interface {
+	// Identify returns who is behind r. Errors that implement CodedError
+	// (e.g. code "unauthenticated", "totp_required", "enroll_required") are
+	// sent with their status and code; any other error is 401 unauthenticated.
 	Identify(r *http.Request) (kube.Identity, error)
+	// CSRFToken returns the CSRF token of r's session, for /api/me.
+	CSRFToken(r *http.Request) string
+	// CheckCSRF reports whether r carries a valid X-CSRF-Token header.
+	CheckCSRF(r *http.Request) bool
+	// StepUp reports whether r's session has a recent TOTP step-up and until
+	// when it is valid. It must reflect step-ups made after r was sent:
+	// exec over WebSocket calls it with the (older) upgrade request.
+	StepUp(r *http.Request) (validUntil time.Time, ok bool)
 }
 
+// CodedError is an error with an HTTP status and an API error code.
+type CodedError interface {
+	error
+	HTTPStatus() int
+	ErrorCode() string
+}
+
+// AuthError is a ready-made CodedError.
+type AuthError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *AuthError) Error() string     { return e.Code + ": " + e.Message }
+func (e *AuthError) HTTPStatus() int   { return e.Status }
+func (e *AuthError) ErrorCode() string { return e.Code }
+
 // DevAuth is the dev-mode authenticator: no login, every request is the
-// kubeconfig user. Server refuses it outside dev mode.
-type DevAuth struct{}
+// kubeconfig user, no step-up, one CSRF token per process. The server
+// refuses it outside dev mode.
+type DevAuth struct{ csrf string }
+
+// NewDevAuth creates a DevAuth with a random CSRF token.
+func NewDevAuth() (*DevAuth, error) {
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		return nil, err
+	}
+	return &DevAuth{csrf: base64.RawURLEncoding.EncodeToString(tok)}, nil
+}
 
 // Identify implements Authenticator.
-func (DevAuth) Identify(*http.Request) (kube.Identity, error) { return kube.DevIdentity(), nil }
+func (*DevAuth) Identify(*http.Request) (kube.Identity, error) { return kube.DevIdentity(), nil }
+
+// CSRFToken implements Authenticator.
+func (a *DevAuth) CSRFToken(*http.Request) string { return a.csrf }
+
+// CheckCSRF implements Authenticator.
+func (a *DevAuth) CheckCSRF(r *http.Request) bool {
+	got := r.Header.Get("X-CSRF-Token")
+	return a.csrf != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.csrf)) == 1
+}
+
+// StepUp implements Authenticator. Dev mode has no step-up.
+func (*DevAuth) StepUp(*http.Request) (time.Time, bool) { return time.Time{}, false }
 
 // Options for New.
 type Options struct {
@@ -41,17 +95,34 @@ type Options struct {
 	Static fs.FS
 	Built  bool
 	Logger *slog.Logger
+	// Version is the w9s version reported by /api/me.
+	Version string
+	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
+	// (docs/api.md B.2); the CSRF middleware skips that prefix. Required
+	// outside dev mode.
+	AuthHandler http.Handler
+	// AuthMiddleware wraps the router, inside the host check and body limit
+	// and outside the CSRF check, so every handler sees the session it
+	// resolved (and it can slide the idle timeout). Required outside dev mode.
+	AuthMiddleware func(http.Handler) http.Handler
+	// Auditor records exec start and end. Nil logs them with Logger.
+	Auditor ws.Auditor
+	// WSRecheck validates a WebSocket's session every WSRecheckInterval
+	// (default 60 s). Nil outside dev mode re-runs Auth.Identify on the
+	// upgrade request and requires the same identity.
+	WSRecheck         func(*http.Request) error
+	WSRecheckInterval time.Duration
 }
 
 // Server holds the HTTP handler and its dependencies.
 type Server struct {
-	cfg   *config.Config
-	kube  *kube.Factory
-	auth  Authenticator
-	log   *slog.Logger
-	csrf  string
-	hosts map[string]bool
-	csp   string
+	cfg     *config.Config
+	kube    *kube.Factory
+	auth    Authenticator
+	log     *slog.Logger
+	version string
+	hosts   map[string]bool
+	csp     string
 
 	readyMu   sync.Mutex
 	readyAt   time.Time
@@ -74,54 +145,84 @@ func New(o Options) (*Server, error) {
 	if o.Config == nil || o.Kube == nil || o.Auth == nil || o.Hub == nil {
 		return nil, errors.New("server: missing dependency")
 	}
-	if _, dev := o.Auth.(DevAuth); dev && !o.Config.Dev {
+	_, devAuth := o.Auth.(*DevAuth)
+	if devAuth && !o.Config.Dev {
 		return nil, errors.New("server: dev authenticator outside dev mode")
 	}
-	if !o.Config.Dev {
-		return nil, config.ErrInClusterNeedsAuth
+	if o.Kube.Dev() != o.Config.Dev {
+		return nil, errors.New("server: kube factory mode does not match the configured mode")
 	}
 	if o.Config.ExternalURL == nil {
 		return nil, errors.New("server: external URL is required")
 	}
+	if !o.Config.Dev && (o.AuthHandler == nil || o.AuthMiddleware == nil) {
+		return nil, errors.New("server: login handler and session middleware are required outside dev mode")
+	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	tok := make([]byte, 32)
-	if _, err := rand.Read(tok); err != nil {
-		return nil, err
-	}
 	s := &Server{
-		cfg: o.Config, kube: o.Kube, auth: o.Auth, log: o.Logger,
-		csrf:     base64.RawURLEncoding.EncodeToString(tok),
+		cfg: o.Config, kube: o.Kube, auth: o.Auth, log: o.Logger, version: o.Version,
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
 	}
-	s.readyFunc = func(ctx context.Context) error {
-		c, err := s.kube.For(kube.DevIdentity())
-		if err != nil {
-			return err
-		}
-		return c.Ready(ctx)
-	}
+	s.readyFunc = s.kube.Ready
 
+	recheck := o.WSRecheck
+	if recheck == nil && !o.Config.Dev {
+		recheck = func(r *http.Request) error {
+			id, err := o.Auth.Identify(r)
+			if err != nil {
+				return err
+			}
+			if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
+				return errors.New("identity changed")
+			}
+			return nil
+		}
+	}
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions,
 		Identify: o.Auth.Identify, Logger: o.Logger,
+		Streams:     ws.ClientStreams(o.Kube),
+		ExecEnabled: o.Config.Features.Exec,
+		Dev:         o.Config.Dev,
+		StepUp: func(r *http.Request) error {
+			if _, ok := o.Auth.StepUp(r); !ok {
+				return errors.New("step-up required")
+			}
+			return nil
+		},
+		Recheck:         recheck,
+		RecheckInterval: o.WSRecheckInterval,
+		MaxExec:         o.Config.MaxExecSessions,
+		ExecIdleTimeout: o.Config.ExecIdleTimeout,
+		Auditor:         o.Auditor,
+		ClientIP:        s.clientIP,
 	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.api(s.handleMe))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/resources", s.api(s.handleResources))
+	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleObject))
+	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
+	if o.AuthHandler != nil {
+		mux.Handle("/api/auth/", noStore(o.AuthHandler))
+	}
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))
 	mux.Handle("/healthz", getOnly(http.HandlerFunc(s.handleHealthz)))
 	mux.Handle("/readyz", getOnly(http.HandlerFunc(s.handleReadyz)))
-	mux.Handle("/ws", wsh)
+	mux.Handle("/ws", s.rememberIdentity(wsh))
 	mux.Handle("/", getOnly(newStatic(o.Static, o.Built)))
 
 	var h http.Handler = mux
+	h = s.checkCSRF(h)
+	if o.AuthMiddleware != nil {
+		h = o.AuthMiddleware(h)
+	}
 	h = s.limitBody(h)
 	h = s.checkHost(h)
 	h = s.securityHeaders(h)
@@ -129,6 +230,19 @@ func New(o Options) (*Server, error) {
 	h = s.recoverPanics(h)
 	s.handler = h
 	return s, nil
+}
+
+type identityKey struct{}
+
+// rememberIdentity stores the upgrade's identity key in the request
+// context, so the default re-check can require the same identity later.
+func (s *Server) rememberIdentity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, err := s.auth.Identify(r); err == nil {
+			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id.Key()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Handler returns the root handler.

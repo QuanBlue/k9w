@@ -1,17 +1,25 @@
 package kube
 
 import (
+	"container/list"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
 // Identity is who a request is made for. Every client is obtained through
-// Factory.For(identity), so impersonation can be added without changing callers.
+// Factory.For(identity).
 type Identity struct {
 	Username string
 	Groups   []string
@@ -23,8 +31,8 @@ type Identity struct {
 // DevIdentity is the identity used in dev mode.
 func DevIdentity() Identity { return Identity{Username: "dev", Dev: true} }
 
-// Key returns a stable key that distinguishes identities. Watches are shared
-// only between subscribers with the same key.
+// Key returns a stable key that distinguishes identities. Watches and
+// clients are shared only between callers with the same key.
 func (id Identity) Key() string {
 	g := slices.Clone(id.Groups)
 	slices.Sort(g)
@@ -37,33 +45,101 @@ func (id Identity) Key() string {
 	return string(b)
 }
 
-// Factory hands out API clients per identity.
+// UserPrefix is put in front of every impersonated username. It is a
+// constant on purpose: Kubernetes cannot restrict impersonated usernames by
+// prefix, so this is the control that keeps users out of system:* names.
+const UserPrefix = "w9s:"
+
+// DefaultGroups is the default group allowlist.
+var DefaultGroups = []string{"w9s:viewer", "w9s:editor", "w9s:admin"}
+
+// DefaultClientCacheSize bounds the per-identity client cache.
+const DefaultClientCacheSize = 128
+
+// DiscoveryTTL is how long a client keeps its discovery result.
+var DiscoveryTTL = 60 * time.Second
+
+var (
+	// ErrNoImpersonation is returned when a client is requested for an
+	// identity this factory cannot serve: a user identity from a dev factory,
+	// or the dev identity from an impersonating one. Failing closed here
+	// means a bug never falls back to the server's own credentials.
+	ErrNoImpersonation = errors.New("kube: no client for this identity in this mode")
+	// ErrInvalidIdentity is returned when an identity must not be impersonated.
+	ErrInvalidIdentity = errors.New("kube: identity refused")
+	// ErrImpersonationHeaders is returned by the transport guard when a
+	// request of a user client would leave without its impersonation headers.
+	ErrImpersonationHeaders = errors.New("kube: impersonation headers missing or altered; request not sent")
+)
+
+// IsIdentityError reports whether err means the identity cannot get a client.
+func IsIdentityError(err error) bool {
+	return errors.Is(err, ErrNoImpersonation) || errors.Is(err, ErrInvalidIdentity)
+}
+
+// Factory hands out API clients per identity. A dev factory serves only the
+// dev identity with the kubeconfig credentials. An impersonating factory
+// serves only user identities, each through impersonation.
 type Factory struct {
-	base *rest.Config
-	dev  bool
+	base    *rest.Config
+	dev     bool
+	cluster string
+	allowed map[string]bool
 
 	once   sync.Once
 	devCli *Client
 	devErr error
+
+	cache *clientCache
+
+	// probe uses the server's own credentials, only for /readyz and /version.
+	probeOnce sync.Once
+	probe     *Client
+	probeErr  error
+
+	verMu sync.Mutex
+	ver   string
+	verAt time.Time
 }
 
-// NewDevFactory builds a factory from a local kubeconfig. An empty path uses
-// the client-go loading rules ($KUBECONFIG, then ~/.kube/config); an empty
-// context uses the current context.
-func NewDevFactory(path, context, userAgent string) (*Factory, error) {
+func loadKubeconfig(path, context string) (*rest.Config, string, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if path != "" {
 		rules.ExplicitPath = path
 	}
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: context}
-	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
+	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides)
+	cfg, err := cc.ClientConfig()
+	if err != nil {
+		return nil, "", err
+	}
+	name := context
+	if name == "" {
+		if raw, err := cc.RawConfig(); err == nil {
+			name = raw.CurrentContext
+		}
+	}
+	return cfg, name, nil
+}
+
+func prepare(cfg *rest.Config, userAgent string) {
+	cfg.UserAgent = userAgent
+	// Watches, logs and exec are long-lived; per-request timeouts come from contexts.
+	cfg.Timeout = 0
+}
+
+// NewDevFactory builds a dev-mode factory from a local kubeconfig. An empty
+// path uses the client-go loading rules ($KUBECONFIG, then ~/.kube/config);
+// an empty context uses the current context.
+func NewDevFactory(path, context, userAgent string) (*Factory, error) {
+	cfg, name, err := loadKubeconfig(path, context)
 	if err != nil {
 		return nil, err
 	}
-	cfg.UserAgent = userAgent
-	// Watches are long-lived; per-request timeouts come from contexts.
-	cfg.Timeout = 0
-	return NewDevFactoryForConfig(cfg), nil
+	prepare(cfg, userAgent)
+	f := NewDevFactoryForConfig(cfg)
+	f.cluster = name
+	return f, nil
 }
 
 // NewDevFactoryForConfig builds a dev-mode factory from a ready rest.Config.
@@ -71,19 +147,283 @@ func NewDevFactoryForConfig(cfg *rest.Config) *Factory {
 	return &Factory{base: cfg, dev: true}
 }
 
-// ErrNoImpersonation is returned when a client is requested for a user
-// identity but impersonation is not available. Failing closed here means a
-// bug can never fall back to the server's own credentials.
-var ErrNoImpersonation = errors.New("kube: impersonated clients are not available in this build")
+// NewKubeconfigFactory builds an impersonating factory from a kubeconfig
+// (local auth mode). The kubeconfig identity needs the impersonate verb.
+func NewKubeconfigFactory(path, context, userAgent string, groups []string) (*Factory, error) {
+	cfg, name, err := loadKubeconfig(path, context)
+	if err != nil {
+		return nil, err
+	}
+	prepare(cfg, userAgent)
+	return NewImpersonatingFactory(cfg, name, groups, DefaultClientCacheSize)
+}
 
-// For returns a client acting as id.
+// NewInClusterFactory builds an impersonating factory from the pod's
+// ServiceAccount.
+func NewInClusterFactory(userAgent string, groups []string) (*Factory, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	prepare(cfg, userAgent)
+	return NewImpersonatingFactory(cfg, "in-cluster", groups, DefaultClientCacheSize)
+}
+
+// NewImpersonatingFactory builds a factory whose clients impersonate user
+// identities. groups is the allowlist checked on every For call; cacheSize
+// bounds the number of cached clients (0 = default).
+func NewImpersonatingFactory(cfg *rest.Config, cluster string, groups []string, cacheSize int) (*Factory, error) {
+	if cfg.Impersonate.UserName != "" || cfg.Impersonate.UID != "" || len(cfg.Impersonate.Groups) > 0 || len(cfg.Impersonate.Extra) > 0 {
+		return nil, errors.New("kube: the base credentials already impersonate someone; remove 'as' from the kubeconfig")
+	}
+	if len(groups) == 0 {
+		return nil, errors.New("kube: empty group allowlist")
+	}
+	allowed := map[string]bool{}
+	for _, g := range groups {
+		if err := checkGroupName(g); err != nil {
+			return nil, fmt.Errorf("kube: group allowlist: %w", err)
+		}
+		allowed[g] = true
+	}
+	if cacheSize <= 0 {
+		cacheSize = DefaultClientCacheSize
+	}
+	return &Factory{base: cfg, cluster: cluster, allowed: allowed, cache: newClientCache(cacheSize)}, nil
+}
+
+// For returns a client acting as id. User identities are checked against
+// the rules of section 9 on every call, before the cache is consulted.
 func (f *Factory) For(id Identity) (*Client, error) {
-	if !f.dev || !id.Dev {
+	if id.Dev {
+		if !f.dev {
+			return nil, ErrNoImpersonation
+		}
+		f.once.Do(func() { f.devCli, f.devErr = newClient(f.base) })
+		return f.devCli, f.devErr
+	}
+	if f.dev {
 		return nil, ErrNoImpersonation
 	}
-	f.once.Do(func() { f.devCli, f.devErr = newClient(f.base) })
-	return f.devCli, f.devErr
+	user, groups, err := f.check(id)
+	if err != nil {
+		return nil, err
+	}
+	key := id.Key()
+	if c, ok := f.cache.get(key); ok {
+		return c, nil
+	}
+	c, err := f.impersonated(user, groups)
+	if err != nil {
+		return nil, err
+	}
+	return f.cache.add(key, c), nil
+}
+
+// CheckIdentity applies the impersonation rules to id without building a client.
+func (f *Factory) CheckIdentity(id Identity) error {
+	if id.Dev || f.dev {
+		return ErrNoImpersonation
+	}
+	_, _, err := f.check(id)
+	return err
+}
+
+func (f *Factory) check(id Identity) (string, []string, error) {
+	if err := checkUsername(id.Username); err != nil {
+		return "", nil, err
+	}
+	groups := slices.Clone(id.Groups)
+	slices.Sort(groups)
+	groups = slices.Compact(groups)
+	for _, g := range groups {
+		if err := checkGroupName(g); err != nil {
+			return "", nil, err
+		}
+		if !f.allowed[g] {
+			return "", nil, fmt.Errorf("%w: group %q is not in the allowlist", ErrInvalidIdentity, g)
+		}
+	}
+	return UserPrefix + id.Username, groups, nil
+}
+
+func checkUsername(u string) error {
+	switch {
+	case u == "":
+		return fmt.Errorf("%w: empty username", ErrInvalidIdentity)
+	case len(u) > 128 || !utf8.ValidString(u):
+		return fmt.Errorf("%w: invalid username", ErrInvalidIdentity)
+	case strings.Contains(u, ":"):
+		// Blocks "system:...", "system:serviceaccount:..." and prefix games.
+		return fmt.Errorf("%w: username must not contain ':'", ErrInvalidIdentity)
+	}
+	for _, r := range u {
+		if r <= ' ' || r == 0x7f {
+			return fmt.Errorf("%w: username contains a space or control character", ErrInvalidIdentity)
+		}
+	}
+	return nil
+}
+
+func checkGroupName(g string) error {
+	switch {
+	case g == "" || len(g) > 253 || !utf8.ValidString(g):
+		return fmt.Errorf("%w: invalid group name", ErrInvalidIdentity)
+	case strings.HasPrefix(strings.ToLower(g), "system:"):
+		// system:masters, system:authenticated, system:serviceaccounts:... and the rest.
+		return fmt.Errorf("%w: group %q is reserved", ErrInvalidIdentity, g)
+	}
+	for _, r := range g {
+		if r <= ' ' || r == 0x7f {
+			return fmt.Errorf("%w: group name contains a space or control character", ErrInvalidIdentity)
+		}
+	}
+	return nil
+}
+
+func (f *Factory) impersonated(user string, groups []string) (*Client, error) {
+	cfg := rest.CopyConfig(f.base)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: groups}
+	inner := cfg.WrapTransport
+	// WrapTransport is the innermost wrapper, so the guard sees each request
+	// after client-go's impersonation wrapper has set the headers. This
+	// covers plain requests and the exec upgrade transports alike.
+	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		if inner != nil {
+			rt = inner(rt)
+		}
+		return &impersonationGuard{next: rt, user: user, groups: slices.Clone(groups)}
+	}
+	return newClient(cfg)
+}
+
+// impersonationGuard refuses to send a request unless it carries exactly
+// the impersonation headers of its identity.
+type impersonationGuard struct {
+	next   http.RoundTripper
+	user   string
+	groups []string
+}
+
+func (g *impersonationGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	h := req.Header
+	ok := g.user != "" && len(h.Values("Impersonate-User")) == 1 && h.Get("Impersonate-User") == g.user &&
+		slices.Equal(h.Values("Impersonate-Group"), g.groups) && h.Get("Impersonate-Uid") == ""
+	for k := range h {
+		if strings.HasPrefix(k, "Impersonate-Extra-") {
+			ok = false
+		}
+	}
+	if !ok {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, ErrImpersonationHeaders
+	}
+	return g.next.RoundTrip(req)
 }
 
 // Host returns the API server URL, for logging.
 func (f *Factory) Host() string { return f.base.Host }
+
+// Cluster names the cluster: the kubeconfig context, or "in-cluster".
+func (f *Factory) Cluster() string { return f.cluster }
+
+// Dev reports whether this is a dev-mode factory.
+func (f *Factory) Dev() bool { return f.dev }
+
+// probeClient returns a client with the server's own credentials. It is
+// used only for the fixed, non-sensitive paths /readyz and /version.
+func (f *Factory) probeClient() (*Client, error) {
+	if f.dev {
+		return f.For(DevIdentity())
+	}
+	f.probeOnce.Do(func() { f.probe, f.probeErr = newClient(f.base) })
+	return f.probe, f.probeErr
+}
+
+// Ready checks that the API server answers /readyz.
+func (f *Factory) Ready(ctx context.Context) error {
+	c, err := f.probeClient()
+	if err != nil {
+		return err
+	}
+	return c.Ready(ctx)
+}
+
+// ServerVersion returns the API server's gitVersion, cached for 10 minutes.
+func (f *Factory) ServerVersion(ctx context.Context) (string, error) {
+	f.verMu.Lock()
+	defer f.verMu.Unlock()
+	if f.ver != "" && time.Since(f.verAt) < 10*time.Minute {
+		return f.ver, nil
+	}
+	c, err := f.probeClient()
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	resp, err := c.get(ctx, []string{"version"}, nil, "application/json")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v); err != nil {
+		return "", err
+	}
+	f.ver, f.verAt = v.GitVersion, time.Now()
+	return f.ver, nil
+}
+
+// clientCache is a small LRU of clients keyed by identity.
+type clientCache struct {
+	mu    sync.Mutex
+	max   int
+	ll    *list.List
+	items map[string]*list.Element
+}
+
+type cacheEntry struct {
+	key string
+	c   *Client
+}
+
+func newClientCache(max int) *clientCache {
+	return &clientCache{max: max, ll: list.New(), items: map[string]*list.Element{}}
+}
+
+func (c *clientCache) get(key string) (*Client, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.items[key]; ok {
+		c.ll.MoveToFront(e)
+		return e.Value.(*cacheEntry).c, true
+	}
+	return nil, false
+}
+
+// add stores cl unless another goroutine stored one first; it returns the
+// client to use.
+func (c *clientCache) add(key string, cl *Client) *Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.items[key]; ok {
+		c.ll.MoveToFront(e)
+		return e.Value.(*cacheEntry).c
+	}
+	c.items[key] = c.ll.PushFront(&cacheEntry{key, cl})
+	for c.ll.Len() > c.max {
+		last := c.ll.Back()
+		c.ll.Remove(last)
+		delete(c.items, last.Value.(*cacheEntry).key)
+	}
+	return cl
+}
+
+func (c *clientCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ll.Len()
+}

@@ -116,14 +116,20 @@ func TestConnProtocol(t *testing.T) {
 		{"unknown op", `{"op":"dance","id":"9"}`, frame{ID: "9", T: "err", Code: 400}},
 		{"bad gvr", `{"op":"sub","id":"9","gvr":"../secrets"}`, frame{ID: "9", T: "err", Code: 400}},
 		{"bad ns", `{"op":"sub","id":"9","gvr":"v1/pods","ns":"A/B"}`, frame{ID: "9", T: "err", Code: 400}},
-		{"logs", `{"op":"logs","id":"l","ns":"default","pod":"p"}`, frame{ID: "l", T: "err", Code: 501}},
-		{"exec", `{"op":"exec","id":"e","command":["sh"]}`, frame{ID: "e", T: "err", Code: 501}},
-		{"resize", `{"op":"resize","id":"e","cols":1,"rows":1}`, frame{ID: "e", T: "err", Code: 501}},
-		{"close", `{"op":"close","id":"e"}`, frame{ID: "e", T: "err", Code: 501}},
+		{"bad selector", `{"op":"sub","id":"9","gvr":"v1/pods","labelSelector":"a\nb"}`, frame{ID: "9", T: "err", Code: 400}},
+		{"logs without streams", `{"op":"logs","id":"l","ns":"default","pod":"p"}`, frame{ID: "l", T: "err", Code: 501}},
+		{"exec disabled", `{"op":"exec","id":"e","command":["sh"]}`, frame{ID: "e", T: "err", Code: 403}},
+		{"bad binary", "\x00", frame{ID: "", T: "err", Code: 400}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			write(t, c, tt.send)
+			if tt.name == "bad binary" {
+				if err := c.Write(context.Background(), websocket.MessageBinary, []byte(tt.send)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				write(t, c, tt.send)
+			}
 			f := readFrame(t, c)
 			if f.ID != tt.want.ID || f.T != tt.want.T || f.Code != tt.want.Code || f.Message == "" {
 				t.Fatalf("got %+v, want %+v", f, tt.want)
@@ -184,7 +190,7 @@ func TestSlowClientDropped(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &conn{out: make(chan []byte, 2), cancel: cancel, log: slog.New(slog.DiscardHandler), ws: wc}
+	c := &conn{out: make(chan outFrame, 2), cancel: cancel, log: slog.New(slog.DiscardHandler), ws: wc}
 	c.enqueue([]byte("a"))
 	c.enqueue([]byte("b"))
 	if ctx.Err() != nil {
@@ -197,7 +203,7 @@ func TestSlowClientDropped(t *testing.T) {
 
 	c2ctx, c2cancel := context.WithCancel(context.Background())
 	defer c2cancel()
-	c2 := &conn{out: make(chan []byte, 1024), cancel: c2cancel, log: slog.New(slog.DiscardHandler), ws: wc}
+	c2 := &conn{out: make(chan outFrame, 1024), cancel: c2cancel, log: slog.New(slog.DiscardHandler), ws: wc}
 	c2.enqueue(make([]byte, sendQueueBytes+1)) // byte cap
 	if c2ctx.Err() == nil {
 		t.Fatal("byte cap not enforced")

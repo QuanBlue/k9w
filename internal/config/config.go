@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DevListenHost is the only host dev mode may bind.
@@ -35,25 +37,64 @@ func DefaultFeatures() Features {
 	return Features{ReadOnly: true}
 }
 
+// Mode is how w9s reaches the cluster and authenticates users.
+type Mode string
+
+// Modes.
+const (
+	// ModeDev: local kubeconfig, no login, loopback only.
+	ModeDev Mode = "dev"
+	// ModeLocal: kubeconfig + impersonation + local accounts from a file
+	// (ADR 0002 item 6). For development and testing.
+	ModeLocal Mode = "local"
+	// ModeInCluster: ServiceAccount + impersonation + accounts in Secrets.
+	ModeInCluster Mode = "in-cluster"
+)
+
+// Defaults for the auth settings (spec 11.3).
+const (
+	DefaultSessionIdle     = 30 * time.Minute
+	DefaultSessionAbsolute = 12 * time.Hour
+	DefaultExecIdle        = 15 * time.Minute
+)
+
+// DefaultGroups is the default impersonation group allowlist.
+var DefaultGroups = []string{"w9s:viewer", "w9s:editor", "w9s:admin"}
+
 // Config is the validated server configuration.
 type Config struct {
+	Mode   Mode
 	Listen string
 	// ExternalURL is the URL browsers use to reach w9s. Its origin is what the
 	// WebSocket Origin check compares against.
 	ExternalURL *url.URL
 
-	// Dev mode: use a local kubeconfig, no login, loopback only.
+	// Dev is Mode == ModeDev, kept for callers.
 	Dev bool
-	// Kubeconfig is an explicit kubeconfig path. Empty means the client-go
-	// default loading rules ($KUBECONFIG, then ~/.kube/config).
+	// Kubeconfig is an explicit kubeconfig path (dev and local mode). Empty
+	// in dev mode means the client-go default loading rules.
 	Kubeconfig string
 	// Context selects a kubeconfig context. Empty means the current context.
 	Context string
+	// UsersFile is the file-backed user store (local mode only).
+	UsersFile string
+
+	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
+	TrustedProxies []netip.Prefix
+	Require2FA     bool
+	SessionIdle    time.Duration
+	SessionMax     time.Duration
+	// Groups is the impersonation group allowlist.
+	Groups []string
 
 	Features Features
 
-	// MaxSubscriptions per WebSocket connection.
+	// MaxSubscriptions per WebSocket connection (subscriptions plus logs).
 	MaxSubscriptions int
+	// MaxExecSessions per WebSocket connection.
+	MaxExecSessions int
+	// ExecIdleTimeout ends a shell without input.
+	ExecIdleTimeout time.Duration
 
 	LogLevel slog.Level
 }
@@ -112,6 +153,10 @@ func (d *devKubeconfig) IsBoolFlag() bool { return true }
 
 // Load parses serve flags, with environment variables as defaults.
 // Flags win over the environment. The result is validated.
+//
+// The mode follows from the flags: --dev-kubeconfig is dev mode,
+// --kubeconfig is local mode, and neither inside a pod (the
+// KUBERNETES_SERVICE_HOST variable is set) is in-cluster mode.
 func Load(args []string, getenv func(string) string, out io.Writer) (*Config, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -133,12 +178,27 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		}
 		return b, nil
 	}
+	envDur := func(k string, def time.Duration) (time.Duration, error) {
+		v := getenv(k)
+		if v == "" {
+			return def, nil
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return 0, fmt.Errorf("%s: invalid duration %q", k, v)
+		}
+		return d, nil
+	}
 
 	var (
 		listen      = fs.String("listen", env("W9S_LISTEN", DefaultListen), "address to listen on (env W9S_LISTEN)")
 		externalURL = fs.String("external-url", env("W9S_EXTERNAL_URL", ""), "URL browsers use to reach w9s; required outside dev mode (env W9S_EXTERNAL_URL)")
-		kubeCtx     = fs.String("context", "", "kubeconfig context to use in dev mode (default: current context)")
+		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
 		logLevel    = fs.String("log-level", env("W9S_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env W9S_LOG_LEVEL)")
+		kubeconfig  = fs.String("kubeconfig", env("W9S_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env W9S_KUBECONFIG)")
+		usersFile   = fs.String("users-file", env("W9S_USERS_FILE", ""), "local mode: file-backed user store (env W9S_USERS_FILE)")
+		proxies     = fs.String("trusted-proxies", env("W9S_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env W9S_TRUSTED_PROXIES)")
+		groups      = fs.String("groups", env("W9S_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env W9S_GROUPS)")
 		dev         devKubeconfig
 	)
 	fs.Var(&dev, "dev-kubeconfig", "dev mode: use a local kubeconfig (optional =path, else $KUBECONFIG, else ~/.kube/config); binds 127.0.0.1 only and skips login")
@@ -157,10 +217,30 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if f.PortForward, err = envBool("W9S_FEATURE_PORT_FORWARD", f.PortForward); err != nil {
 		return nil, err
 	}
+	require2FA, err := envBool("W9S_REQUIRE_2FA", true)
+	if err != nil {
+		return nil, err
+	}
+	idle, err := envDur("W9S_SESSION_IDLE_TIMEOUT", DefaultSessionIdle)
+	if err != nil {
+		return nil, err
+	}
+	absolute, err := envDur("W9S_SESSION_ABSOLUTE_TIMEOUT", DefaultSessionAbsolute)
+	if err != nil {
+		return nil, err
+	}
+	execIdle, err := envDur("W9S_EXEC_IDLE_TIMEOUT", DefaultExecIdle)
+	if err != nil {
+		return nil, err
+	}
 	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions (env W9S_READ_ONLY)")
-	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers (env W9S_FEATURE_EXEC)")
-	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (env W9S_FEATURE_SECRET_REVEAL)")
-	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding (env W9S_FEATURE_PORT_FORWARD)")
+	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env W9S_FEATURE_EXEC)")
+	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values; not available yet (env W9S_FEATURE_SECRET_REVEAL)")
+	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env W9S_FEATURE_PORT_FORWARD)")
+	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env W9S_REQUIRE_2FA)")
+	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env W9S_SESSION_IDLE_TIMEOUT)")
+	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env W9S_SESSION_ABSOLUTE_TIMEOUT)")
+	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env W9S_EXEC_IDLE_TIMEOUT)")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -171,14 +251,37 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 	c := &Config{
 		Listen:           *listen,
-		Dev:              dev.set,
-		Kubeconfig:       expandHome(dev.path, getenv),
 		Context:          *kubeCtx,
+		UsersFile:        expandHome(*usersFile, getenv),
+		Require2FA:       require2FA,
+		SessionIdle:      idle,
+		SessionMax:       absolute,
+		ExecIdleTimeout:  execIdle,
 		Features:         f,
 		MaxSubscriptions: 8,
+		MaxExecSessions:  2,
 	}
+	switch {
+	case dev.set && *kubeconfig != "":
+		return nil, errors.New("--dev-kubeconfig and --kubeconfig exclude each other")
+	case dev.set:
+		c.Mode, c.Kubeconfig = ModeDev, expandHome(dev.path, getenv)
+	case *kubeconfig != "":
+		c.Mode, c.Kubeconfig = ModeLocal, expandHome(*kubeconfig, getenv)
+	case getenv("KUBERNETES_SERVICE_HOST") != "" && getenv("KUBERNETES_SERVICE_PORT") != "":
+		c.Mode = ModeInCluster
+	default:
+		return nil, ErrNoMode
+	}
+	c.Dev = c.Mode == ModeDev
 	if err := c.LogLevel.UnmarshalText([]byte(*logLevel)); err != nil {
 		return nil, fmt.Errorf("--log-level: %w", err)
+	}
+	if c.TrustedProxies, err = ParseCIDRs(*proxies); err != nil {
+		return nil, fmt.Errorf("--trusted-proxies: %w", err)
+	}
+	if c.Groups, err = ParseGroups(*groups); err != nil {
+		return nil, fmt.Errorf("--groups: %w", err)
 	}
 
 	if c.Dev {
@@ -204,41 +307,76 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	return c, nil
 }
 
-// ErrInClusterNeedsAuth is returned when the server is started without dev
-// mode. Serving cluster data needs login, which this build does not have.
-var ErrInClusterNeedsAuth = errors.New("in-cluster mode requires authentication, which is not available in this build (milestone M2); use --dev-kubeconfig for local development")
+// ErrNoMode is returned when no mode can be determined.
+var ErrNoMode = errors.New("no mode: use --dev-kubeconfig for local development, --kubeconfig=PATH --users-file=PATH for local accounts, or run inside a cluster")
 
 // Validate checks the configuration. It is called by Load.
 func (c *Config) Validate() error {
-	if !c.Dev {
-		return ErrInClusterNeedsAuth
+	switch c.Mode {
+	case ModeDev, ModeLocal, ModeInCluster:
+	default:
+		return ErrNoMode
 	}
-	if err := ValidateDevListen(c.Listen); err != nil {
-		return err
+	if c.Dev != (c.Mode == ModeDev) {
+		return errors.New("config: Dev and Mode disagree")
 	}
 	if c.ExternalURL == nil {
-		return errors.New("external URL is required")
+		if c.Mode == ModeInCluster {
+			return errors.New("in-cluster mode requires --external-url (needed for the Origin check and the __Host- cookie)")
+		}
+		return errors.New("--external-url is required outside dev mode")
 	}
-	// A non-loopback origin would let a remote site drive the dev server,
-	// which acts with the local kubeconfig credentials.
-	if !isLoopbackHost(c.ExternalURL.Hostname()) {
-		return fmt.Errorf("dev mode: external URL %q must point to a loopback host", c.ExternalURL)
+	if c.Dev {
+		if err := ValidateDevListen(c.Listen); err != nil {
+			return err
+		}
+		// A non-loopback origin would let a remote site drive the dev server,
+		// which acts with the local kubeconfig credentials.
+		if !isLoopbackHost(c.ExternalURL.Hostname()) {
+			return fmt.Errorf("dev mode: external URL %q must point to a loopback host", c.ExternalURL)
+		}
+		if c.UsersFile != "" {
+			return errors.New("--users-file is for local mode, not dev mode")
+		}
+	} else {
+		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+			return fmt.Errorf("--listen %q: %w", c.Listen, err)
+		}
+		// The session cookie is always Secure; browsers accept that over
+		// http only for loopback origins.
+		if c.ExternalURL.Scheme != "https" && !isLoopbackHost(c.ExternalURL.Hostname()) {
+			return fmt.Errorf("external URL %q: http is accepted only for a loopback host; use https", c.ExternalURL)
+		}
+		switch {
+		case c.Mode == ModeLocal && c.UsersFile == "":
+			return errors.New("local mode (--kubeconfig) requires --users-file")
+		case c.Mode == ModeInCluster && c.UsersFile != "":
+			return errors.New("--users-file is for local mode; in-cluster accounts live in a Secret")
+		}
 	}
-	if c.MaxSubscriptions < 1 {
-		return errors.New("max subscriptions must be at least 1")
+	if c.SessionIdle < time.Minute || c.SessionMax < time.Minute || c.SessionIdle > c.SessionMax {
+		return errors.New("session timeouts: need 1m <= idle <= absolute")
+	}
+	if c.SessionMax > 30*24*time.Hour {
+		return errors.New("session absolute timeout must not exceed 30 days")
+	}
+	if c.ExecIdleTimeout < time.Second || c.ExecIdleTimeout > 24*time.Hour {
+		return errors.New("--exec-idle-timeout must be between 1s and 24h")
+	}
+	if len(c.Groups) == 0 {
+		return errors.New("group allowlist is empty")
+	}
+	if c.MaxSubscriptions < 1 || c.MaxExecSessions < 1 {
+		return errors.New("connection limits must be at least 1")
 	}
 	return validateFeatures(c.Features)
 }
 
 // validateFeatures rejects features this build cannot provide safely.
-// They stay off until the step-up and audit pieces exist.
 func validateFeatures(f Features) error {
 	var bad []string
 	if !f.ReadOnly {
 		bad = append(bad, "read-only=false")
-	}
-	if f.Exec {
-		bad = append(bad, "exec")
 	}
 	if f.SecretReveal {
 		bad = append(bad, "secret-reveal")
@@ -250,6 +388,63 @@ func validateFeatures(f Features) error {
 		return fmt.Errorf("features not available in this build: %s", strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// ParseCIDRs parses a comma-separated list of CIDRs; a bare IP is a /32 or /128.
+func ParseCIDRs(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if !strings.Contains(part, "/") {
+			a, err := netip.ParseAddr(part)
+			if err != nil {
+				return nil, fmt.Errorf("%q: not an IP or CIDR", part)
+			}
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("%q: not an IP or CIDR", part)
+		}
+		if p.Bits() == 0 {
+			return nil, fmt.Errorf("%q: trusting every address defeats the purpose", part)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+// ParseGroups parses the group allowlist. Reserved system: groups are
+// refused; the impersonation code checks again at request time.
+func ParseGroups(s string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, g := range strings.Split(s, ",") {
+		g = strings.TrimSpace(g)
+		if g == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(g), "system:") {
+			return nil, fmt.Errorf("group %q is reserved by Kubernetes", g)
+		}
+		for _, r := range g {
+			if r <= ' ' || r == 0x7f {
+				return nil, fmt.Errorf("group %q contains a space or control character", g)
+			}
+		}
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("empty")
+	}
+	return out, nil
 }
 
 // ValidateDevListen enforces that dev mode binds 127.0.0.1 only.

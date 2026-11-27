@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/rest"
 )
@@ -140,7 +143,7 @@ func TestListTable(t *testing.T) {
 		}
 	}))
 	gvr := GVR{Version: "v1", Resource: "pods"}
-	p1, err := c.ListTable(context.Background(), gvr, "kube-system", "")
+	p1, err := c.ListTable(context.Background(), gvr, "kube-system", Selectors{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +156,7 @@ func TestListTable(t *testing.T) {
 	if string(p1.Rows[0].Cells[2]) != "3" || string(p1.Rows[0].Cells[0]) != `"a"` {
 		t.Fatalf("cells %s", p1.Rows[0].Cells)
 	}
-	p2, err := c.ListTable(context.Background(), gvr, "kube-system", p1.Metadata.Continue)
+	p2, err := c.ListTable(context.Background(), gvr, "kube-system", Selectors{}, p1.Metadata.Continue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +170,7 @@ func TestListTableRejectsFullObjects(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"kind":"PodList","items":[{"metadata":{"name":"x"}}]}`)
 	}))
-	_, err := c.ListTable(context.Background(), GVR{Version: "v1", Resource: "pods"}, "", "")
+	_, err := c.ListTable(context.Background(), GVR{Version: "v1", Resource: "pods"}, "", Selectors{}, "")
 	se, ok := AsStatus(err)
 	if !ok || se.Code != http.StatusNotAcceptable {
 		t.Fatalf("err = %v", err)
@@ -180,7 +183,7 @@ func TestStatusPassThrough(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		io.WriteString(w, `{"kind":"Status","status":"Failure","message":"pods is forbidden: User \"x\" cannot list","reason":"Forbidden","code":403}`)
 	}))
-	_, err := c.ListTable(context.Background(), GVR{Group: "apps", Version: "v1", Resource: "deployments"}, "default", "")
+	_, err := c.ListTable(context.Background(), GVR{Group: "apps", Version: "v1", Resource: "deployments"}, "default", Selectors{}, "")
 	se, ok := AsStatus(err)
 	if !ok || se.Code != 403 || se.Reason != "Forbidden" || se.Message == "" {
 		t.Fatalf("err = %#v", err)
@@ -206,7 +209,7 @@ func TestWatchTable(t *testing.T) {
 		fmt.Fprintf(w, `{"type":"DELETED","object":%s}`+"\n", row("a"))
 		fmt.Fprintf(w, `{"type":"ERROR","object":{"kind":"Status","code":410,"reason":"Expired","message":"too old resource version"}}`+"\n")
 	}))
-	wt, err := c.WatchTable(context.Background(), GVR{Group: "apps", Version: "v1", Resource: "deployments"}, "", "42")
+	wt, err := c.WatchTable(context.Background(), GVR{Group: "apps", Version: "v1", Resource: "deployments"}, "", Selectors{}, "42")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +233,7 @@ func TestWatchCleanEOF(t *testing.T) {
 	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", tableCT)
 	}))
-	wt, err := c.WatchTable(context.Background(), GVR{Version: "v1", Resource: "pods"}, "default", "1")
+	wt, err := c.WatchTable(context.Background(), GVR{Version: "v1", Resource: "pods"}, "default", Selectors{}, "1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,17 +261,24 @@ func TestNamespacesPaginates(t *testing.T) {
 }
 
 func TestResourcesAggregated(t *testing.T) {
+	var calls atomic.Int32
 	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
 		switch r.URL.Path {
 		case "/api":
 			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[
-				{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["get","list","watch"],"subresources":[{"subresource":"log"}]},
-				{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","verbs":["list"]}]}]}]}`)
+				{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["get","list","watch"],"categories":["all"],"subresources":[{"subresource":"log"}]},
+				{"resource":"bindings","responseKind":{"kind":"Binding"},"scope":"Namespaced","verbs":["create"]},
+				{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
 		case "/apis":
 			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{"name":"apps"},"versions":[
-				{"version":"v1","resources":[{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","shortNames":["deploy"],"verbs":["get"]}]},
-				{"version":"v1beta1","resources":[{"resource":"old","responseKind":{"kind":"Old"},"scope":"Namespaced"}]}]}]}`)
+				{"version":"v1","resources":[{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","shortNames":["deploy"],"verbs":["get","list"]}]},
+				{"version":"v1beta1","resources":[
+					{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","verbs":["list"]},
+					{"resource":"olds","responseKind":{"kind":"Old"},"scope":"Namespaced","verbs":["list"]}]}]},
+				{"metadata":{"name":"stable.example.com"},"versions":[{"version":"v1","resources":[
+					{"resource":"crontabs","responseKind":{"kind":"CronTab"},"scope":"Namespaced","shortNames":["ct"],"verbs":["list","watch"]}]}]}]}`)
 		default:
 			t.Errorf("unexpected %s", r.URL.Path)
 		}
@@ -278,9 +288,68 @@ func TestResourcesAggregated(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 nodes Node [] false [list]} { v1 pods Pod [po] true [get list watch]} {apps v1 deployments Deployment [deploy] true [get]}]"
+	// Not listable (bindings) is left out; deployments appear once, in the
+	// preferred version; a resource only in an older version is kept.
+	want := "[{ v1 nodes Node [no] false [list] []} { v1 pods Pod [po] true [get list watch] [all]} " +
+		"{apps v1 deployments Deployment [deploy] true [get list] []} {apps v1beta1 olds Old [] true [list] []} " +
+		"{stable.example.com v1 crontabs CronTab [ct] true [list watch] []}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// Cached: no new requests.
+	n := calls.Load()
+	if _, err := c.Resources(context.Background()); err != nil || calls.Load() != n {
+		t.Fatalf("discovery not cached: %v calls %d -> %d", err, n, calls.Load())
+	}
+	for _, tt := range []struct {
+		gvr               GVR
+		namespaced, found bool
+	}{
+		{GVR{"", "v1", "nodes"}, false, true},
+		{GVR{"", "v1", "pods"}, true, true},
+		{GVR{"apps", "v1beta1", "deployments"}, true, true},
+		{GVR{"", "v1", "nope"}, false, false},
+	} {
+		ns, found, err := c.Scope(context.Background(), tt.gvr)
+		if err != nil || ns != tt.namespaced || found != tt.found {
+			t.Errorf("Scope(%v) = %v %v %v", tt.gvr, ns, found, err)
+		}
+	}
+	c.discMu.Lock()
+	c.discAt = time.Now().Add(-2 * DiscoveryTTL)
+	c.discMu.Unlock()
+	if _, err := c.Resources(context.Background()); err != nil || calls.Load() == n {
+		t.Fatal("expired discovery not refreshed")
+	}
+}
+
+func TestDiscoveryCachePerIdentity(t *testing.T) {
+	var users []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		users = append(users, r.Header.Get("Impersonate-User"))
+		mu.Unlock()
+		io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
+	}))
+	defer srv.Close()
+	f, err := NewImpersonatingFactory(&rest.Config{Host: srv.URL}, "test", DefaultGroups, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"alice", "bob", "alice"} {
+		c, err := f.For(Identity{Username: u, Groups: []string{"w9s:viewer"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Resources(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two requests (/api, /apis) per identity; the second alice call is cached.
+	if fmt.Sprint(users) != "[w9s:alice w9s:alice w9s:bob w9s:bob]" {
+		t.Fatalf("requests by %v", users)
 	}
 }
 
@@ -291,11 +360,13 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		case "/api":
 			io.WriteString(w, `{"kind":"APIVersions","versions":["v1"]}`)
 		case "/apis":
-			io.WriteString(w, `{"kind":"APIGroupList","groups":[{"name":"apps","preferredVersion":{"groupVersion":"apps/v1","version":"v1"}},{"name":"broken.io","preferredVersion":{"version":"v1"}}]}`)
+			io.WriteString(w, `{"kind":"APIGroupList","groups":[{"name":"apps","versions":[{"version":"v1"},{"version":"v1beta1"}],"preferredVersion":{"groupVersion":"apps/v1","version":"v1"}},{"name":"broken.io","preferredVersion":{"version":"v1"}}]}`)
 		case "/api/v1":
-			io.WriteString(w, `{"resources":[{"name":"pods","kind":"Pod","namespaced":true,"shortNames":["po"],"verbs":["list"]},{"name":"pods/log","kind":"Pod","namespaced":true}]}`)
+			io.WriteString(w, `{"resources":[{"name":"pods","kind":"Pod","namespaced":true,"shortNames":["po"],"verbs":["list"],"categories":["all"]},{"name":"pods/log","kind":"Pod","namespaced":true},{"name":"bindings","kind":"Binding","namespaced":true,"verbs":["create"]}]}`)
 		case "/apis/apps/v1":
 			io.WriteString(w, `{"resources":[{"name":"deployments","kind":"Deployment","namespaced":true,"verbs":["list"]}]}`)
+		case "/apis/apps/v1beta1":
+			io.WriteString(w, `{"resources":[{"name":"deployments","kind":"Deployment","namespaced":true,"verbs":["list"]},{"name":"olds","kind":"Old","namespaced":true,"verbs":["list"]}]}`)
 		case "/apis/broken.io/v1":
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
@@ -305,7 +376,7 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 pods Pod [po] true [list]} {apps v1 deployments Deployment [] true [list]}]"
+	want := "[{ v1 pods Pod [po] true [list] [all]} {apps v1 deployments Deployment [] true [list] []} {apps v1beta1 olds Old [] true [list] []}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

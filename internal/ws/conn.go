@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,9 +21,18 @@ import (
 const (
 	pingInterval   = 30 * time.Second
 	writeTimeout   = 10 * time.Second
-	readLimit      = 16 << 10
+	readLimit      = 64 << 10 // also bounds one stdin frame
 	sendQueueLen   = 512
 	sendQueueBytes = 4 << 20
+	// Log and exec streams wait while the queue is above these marks, which
+	// stops them reading from the API server. Table frames never wait; the
+	// hard caps above drop the client instead.
+	streamHighBytes = 1 << 20
+	streamHighLen   = sendQueueLen / 2
+
+	defaultRecheck  = 60 * time.Second
+	defaultExecIdle = 15 * time.Minute
+	defaultMaxExec  = 2
 )
 
 // Handler serves /ws.
@@ -32,15 +42,44 @@ type Handler struct {
 	Origin string
 	// Identify authenticates the upgrade request.
 	Identify func(*http.Request) (kube.Identity, error)
-	// MaxSubs is the per-connection subscription limit.
+	// MaxSubs is the per-connection limit on subscriptions plus log streams.
 	MaxSubs int
 	Logger  *slog.Logger
+
+	// Streams opens logs and exec. Nil answers both with 501.
+	Streams StreamerFunc
+	// ExecEnabled is features.exec. When false exec answers 403 feature_disabled.
+	ExecEnabled bool
+	// Dev skips the step-up check: dev mode has no accounts.
+	Dev bool
+	// StepUp is called with the upgrade request at every exec start outside
+	// dev mode; an error answers 401 stepup_required. Nil refuses exec.
+	StepUp func(*http.Request) error
+	// Recheck is called with the upgrade request every RecheckInterval
+	// (default 60 s); an error closes the socket. Nil disables it.
+	Recheck         func(*http.Request) error
+	RecheckInterval time.Duration
+	// MaxExec is the per-connection exec limit (default 2).
+	MaxExec int
+	// ExecIdleTimeout ends an exec session without input (default 15 min).
+	ExecIdleTimeout time.Duration
+	// Auditor records exec start and end (default: slog to Logger).
+	Auditor Auditor
+	// ClientIP returns the client address for audit records (default RemoteAddr).
+	ClientIP func(*http.Request) string
 }
 
 // CheckOrigin reports whether the Origin header exactly matches the
 // configured origin. There is no bypass.
 func CheckOrigin(got, want string) bool {
 	return want != "" && got == want
+}
+
+// codedError matches errors that carry an API error code (server.CodedError).
+type codedError interface {
+	error
+	HTTPStatus() int
+	ErrorCode() string
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +89,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := h.Identify(r)
 	if err != nil {
+		var ce codedError
+		if errors.As(err, &ce) && ce.HTTPStatus() >= 400 {
+			writeErr(w, ce.HTTPStatus(), ce.ErrorCode(), "authentication required")
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
@@ -74,10 +118,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	cn := &conn{
-		ws: c, hub: h.Hub, id: id, maxSubs: h.MaxSubs, cancel: cancel,
-		out:  make(chan []byte, sendQueueLen),
-		subs: map[string]*Sub{},
-		log:  log,
+		h: h, ws: c, hub: h.Hub, id: id, maxSubs: h.MaxSubs, cancel: cancel, ctx: ctx, req: r,
+		out:     make(chan outFrame, sendQueueLen),
+		space:   make(chan struct{}, 1),
+		subs:    map[string]*Sub{},
+		streams: map[string]*ioStream{},
+		log:     log,
 	}
 	cn.run(ctx)
 }
@@ -100,33 +146,48 @@ func writeErr(w http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
+type outFrame struct {
+	bin bool
+	b   []byte
+}
+
 type conn struct {
+	h       *Handler
 	ws      *websocket.Conn
 	hub     *Hub
 	id      kube.Identity
 	maxSubs int
 	log     *slog.Logger
+	ctx     context.Context
 	cancel  context.CancelFunc
+	req     *http.Request
 
-	out    chan []byte
+	out    chan outFrame
 	queued atomic.Int64
+	space  chan struct{} // signalled after each write
 	drop   sync.Once
 
-	mu   sync.Mutex
-	subs map[string]*Sub
+	mu      sync.Mutex
+	subs    map[string]*Sub
+	streams map[string]*ioStream // logs and exec
+
+	wg sync.WaitGroup // stream goroutines
 }
 
 func (c *conn) run(ctx context.Context) {
 	defer c.cleanup()
 	go c.writer(ctx)
 	go c.pinger(ctx)
+	if c.h != nil && c.h.Recheck != nil {
+		go c.rechecker(ctx)
+	}
 	for {
 		typ, data, err := c.ws.Read(ctx)
 		if err != nil {
 			return
 		}
-		if typ != websocket.MessageText {
-			c.enqueue(errFrame("", http.StatusBadRequest, "binary frames are not supported"))
+		if typ == websocket.MessageBinary {
+			c.stdin(data)
 			continue
 		}
 		c.handle(data)
@@ -138,10 +199,16 @@ func (c *conn) cleanup() {
 	c.mu.Lock()
 	subs := c.subs
 	c.subs = map[string]*Sub{}
+	streams := c.streams
+	c.streams = map[string]*ioStream{}
 	c.mu.Unlock()
 	for _, s := range subs {
 		c.hub.Unsubscribe(s)
 	}
+	for _, st := range streams {
+		st.cancel()
+	}
+	c.wg.Wait()
 	_ = c.ws.Close(websocket.StatusNormalClosure, "")
 }
 
@@ -151,13 +218,21 @@ func (c *conn) writer(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case f := <-c.out:
-			c.queued.Add(-int64(len(f)))
+			c.queued.Add(-int64(len(f.b)))
+			typ := websocket.MessageText
+			if f.bin {
+				typ = websocket.MessageBinary
+			}
 			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-			err := c.ws.Write(wctx, websocket.MessageText, f)
+			err := c.ws.Write(wctx, typ, f.b)
 			cancel()
 			if err != nil {
 				c.cancel()
 				return
+			}
+			select {
+			case c.space <- struct{}{}:
+			default:
 			}
 		}
 	}
@@ -182,10 +257,37 @@ func (c *conn) pinger(ctx context.Context) {
 	}
 }
 
-// enqueue queues a frame without blocking. A client that cannot keep up is
-// disconnected instead of letting the queue grow.
-func (c *conn) enqueue(f []byte) {
-	if c.queued.Add(int64(len(f))) > sendQueueBytes {
+// rechecker closes the socket when the session behind it is no longer valid.
+func (c *conn) rechecker(ctx context.Context) {
+	d := c.h.RecheckInterval
+	if d <= 0 {
+		d = defaultRecheck
+	}
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := c.h.Recheck(c.req); err != nil {
+				c.log.Info("closing websocket: session no longer valid", "user", c.id.Username)
+				// Close first so the client sees why; it waits for the client's reply.
+				_ = c.ws.Close(websocket.StatusPolicyViolation, "session ended")
+				c.cancel()
+				return
+			}
+		}
+	}
+}
+
+// enqueue queues a text frame without blocking.
+func (c *conn) enqueue(f []byte) { c.enqueueFrame(outFrame{b: f}) }
+
+// enqueueFrame queues a frame without blocking. A client that cannot keep
+// up is disconnected instead of letting the queue grow.
+func (c *conn) enqueueFrame(f outFrame) {
+	if c.queued.Add(int64(len(f.b))) > sendQueueBytes {
 		c.slow()
 		return
 	}
@@ -204,6 +306,24 @@ func (c *conn) slow() {
 	})
 }
 
+// waitSpace blocks while the send queue is above the stream marks. This is
+// the backpressure for logs and exec: a waiting stream stops reading from
+// the API server. It returns false when ctx ends.
+func (c *conn) waitSpace(ctx context.Context) bool {
+	for c.queued.Load() > streamHighBytes || len(c.out) > streamHighLen {
+		t := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-c.space:
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		}
+		t.Stop()
+	}
+	return ctx.Err() == nil
+}
+
 func (c *conn) handle(data []byte) {
 	m, err := ParseClientMsg(data)
 	if err != nil {
@@ -213,13 +333,46 @@ func (c *conn) handle(data []byte) {
 	switch m.Op {
 	case OpSub:
 		c.sub(m)
-	case OpUnsub:
-		c.unsub(m.ID)
-	case OpLogs, OpExec, OpResize, OpClose:
-		c.enqueue(errFrame(m.ID, http.StatusNotImplemented, "op "+m.Op+" is not available in this build"))
+	case OpUnsub, OpClose:
+		c.release(m.ID)
+	case OpLogs:
+		c.logs(m)
+	case OpExec:
+		c.exec(m)
+	case OpResize:
+		c.resize(m)
 	default:
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "unknown op"))
 	}
+}
+
+// release ends whatever stream uses id. Nothing more is sent for it.
+func (c *conn) release(id string) {
+	c.mu.Lock()
+	s := c.subs[id]
+	delete(c.subs, id)
+	st := c.streams[id]
+	delete(c.streams, id)
+	c.mu.Unlock()
+	if s != nil {
+		c.hub.Unsubscribe(s)
+	}
+	if st != nil {
+		st.cancel()
+	}
+}
+
+// countsLocked returns subscriptions plus log streams, and exec sessions.
+func (c *conn) countsLocked() (subsAndLogs, execs int) {
+	subsAndLogs = len(c.subs)
+	for _, st := range c.streams {
+		if st.exec {
+			execs++
+		} else {
+			subsAndLogs++
+		}
+	}
+	return subsAndLogs, execs
 }
 
 // sub starts a subscription. A sub for an id that is already active
@@ -234,8 +387,12 @@ func (c *conn) sub(m ClientMsg) {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "invalid namespace"))
 		return
 	}
+	if !validSelector(m.LabelSelector) || !validSelector(m.FieldSelector) {
+		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "invalid or too long selector"))
+		return
+	}
 
-	s := &Sub{ID: m.ID}
+	s := &Sub{ID: m.ID, Selectors: kube.Selectors{Label: m.LabelSelector, Field: m.FieldSelector}}
 	// Frames reach the queue only while s is the live sub for its id, so a
 	// replaced or released sub can never write into its successor's stream.
 	s.Send = func(f []byte) {
@@ -254,8 +411,12 @@ func (c *conn) sub(m ClientMsg) {
 	}
 
 	c.mu.Lock()
+	if st := c.streams[m.ID]; st != nil {
+		delete(c.streams, m.ID)
+		st.cancel()
+	}
 	old := c.subs[m.ID]
-	if old == nil && len(c.subs) >= c.maxSubs {
+	if n, _ := c.countsLocked(); old == nil && n >= c.maxSubs {
 		c.mu.Unlock()
 		c.enqueue(errFrame(m.ID, http.StatusTooManyRequests, "too many subscriptions on this connection"))
 		return
@@ -273,7 +434,7 @@ func (c *conn) sub(m ClientMsg) {
 		}
 		c.mu.Unlock()
 		code := http.StatusInternalServerError
-		if errors.Is(err, kube.ErrNoImpersonation) {
+		if kube.IsIdentityError(err) {
 			code = http.StatusForbidden
 		}
 		c.log.Error("subscribe failed", "err", err)
@@ -281,12 +442,16 @@ func (c *conn) sub(m ClientMsg) {
 	}
 }
 
-func (c *conn) unsub(id string) {
-	c.mu.Lock()
-	s := c.subs[id]
-	delete(c.subs, id)
-	c.mu.Unlock()
-	if s != nil {
-		c.hub.Unsubscribe(s)
+func (c *conn) clientIP() string {
+	if c.h != nil && c.h.ClientIP != nil {
+		return c.h.ClientIP(c.req)
 	}
+	if c.req == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(c.req.RemoteAddr)
+	if err != nil {
+		return c.req.RemoteAddr
+	}
+	return host
 }

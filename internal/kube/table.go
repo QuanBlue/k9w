@@ -63,8 +63,9 @@ func tableQuery() url.Values {
 
 // ListTable fetches one page of gvr in ns ("" = all namespaces) as a Table.
 // cont is the continue token of the previous page, "" for the first.
-func (c *Client) ListTable(ctx context.Context, gvr GVR, ns, cont string) (*Table, error) {
+func (c *Client) ListTable(ctx context.Context, gvr GVR, ns string, sel Selectors, cont string) (*Table, error) {
 	q := tableQuery()
+	sel.apply(q)
 	q.Set("limit", strconv.Itoa(PageSize))
 	if cont != "" {
 		q.Set("continue", cont)
@@ -106,8 +107,9 @@ type Watcher struct {
 }
 
 // WatchTable starts a Table watch of gvr in ns from resourceVersion rv.
-func (c *Client) WatchTable(ctx context.Context, gvr GVR, ns, rv string) (*Watcher, error) {
+func (c *Client) WatchTable(ctx context.Context, gvr GVR, ns string, sel Selectors, rv string) (*Watcher, error) {
 	q := tableQuery()
+	sel.apply(q)
 	q.Set("watch", "1")
 	q.Set("resourceVersion", rv)
 	// Let the server end the watch now and then, like client-go does.

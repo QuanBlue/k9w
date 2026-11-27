@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ func (s *Server) api(h apiHandler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		id, err := s.auth.Identify(r)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+			writeAuthError(w, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -29,17 +30,133 @@ func (s *Server) api(h apiHandler) http.Handler {
 	}))
 }
 
-func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, id kube.Identity) {
+// writeAuthError sends a CodedError as is; anything else becomes 401.
+func writeAuthError(w http.ResponseWriter, err error) {
+	var ce CodedError
+	if errors.As(err, &ce) && ce.HTTPStatus() >= 400 && ce.ErrorCode() != "" {
+		msg := "authentication required"
+		if ae, ok := ce.(*AuthError); ok && ae.Message != "" {
+			msg = ae.Message
+		}
+		writeError(w, ce.HTTPStatus(), ce.ErrorCode(), msg)
+		return
+	}
+	writeError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	groups := id.Groups
 	if groups == nil {
 		groups = []string{}
 	}
+	mode := "local"
+	if s.cfg.Dev {
+		mode = "dev"
+	}
+	// The API server version is public information; a failure leaves it empty.
+	k8s, err := s.kube.ServerVersion(r.Context())
+	if err != nil {
+		s.log.Debug("server version", "err", err)
+	}
+	var stepUp string
+	if !s.cfg.Dev {
+		if t, ok := s.auth.StepUp(r); ok && !t.IsZero() {
+			stepUp = t.UTC().Format(time.RFC3339)
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Username  string          `json:"username"`
-		Groups    []string        `json:"groups"`
-		Features  config.Features `json:"features"`
-		CSRFToken string          `json:"csrfToken"`
-	}{id.Username, groups, s.cfg.Features, s.csrf})
+		Username         string          `json:"username"`
+		Groups           []string        `json:"groups"`
+		Features         config.Features `json:"features"`
+		CSRFToken        string          `json:"csrfToken"`
+		Mode             string          `json:"mode"`
+		Cluster          string          `json:"cluster"`
+		Version          string          `json:"version"`
+		K8sVersion       string          `json:"k8sVersion"`
+		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
+	}{id.Username, groups, s.cfg.Features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp})
+}
+
+// objectTarget parses {group}/{version}/{resource}/{ns}/{name} and resolves
+// the scope from discovery: the namespace of a cluster-scoped resource is
+// ignored, a namespaced one needs a namespace.
+func (s *Server) objectTarget(w http.ResponseWriter, r *http.Request, c *kube.Client) (kube.GVR, string, string, bool) {
+	gvr, err := kube.ParseGVR(r.PathValue("group") + "/" + r.PathValue("version") + "/" + r.PathValue("resource"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid group, version or resource")
+		return kube.GVR{}, "", "", false
+	}
+	ns, name := r.PathValue("ns"), r.PathValue("name")
+	if ns == "_" {
+		ns = ""
+	}
+	if ns != "" && !kube.ValidNamespace(ns) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid namespace")
+		return kube.GVR{}, "", "", false
+	}
+	if !kube.ValidName(name) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid name")
+		return kube.GVR{}, "", "", false
+	}
+	if namespaced, found, err := c.Scope(r.Context(), gvr); err == nil && found {
+		if !namespaced {
+			ns = ""
+		} else if ns == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "this resource is namespaced; give a namespace")
+			return kube.GVR{}, "", "", false
+		}
+	}
+	return gvr, ns, name, true
+}
+
+func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	format := r.URL.Query().Get("format")
+	if format != "" && format != "json" && format != "yaml" {
+		writeError(w, http.StatusBadRequest, "bad_request", "format must be json or yaml")
+		return
+	}
+	c, ok := s.client(w, id)
+	if !ok {
+		return
+	}
+	gvr, ns, name, ok := s.objectTarget(w, r, c)
+	if !ok {
+		return
+	}
+	obj, err := c.GetObject(r.Context(), gvr, ns, name)
+	if err != nil {
+		s.kubeError(w, err)
+		return
+	}
+	masked := kube.Sanitize(gvr, obj)
+	if format == "yaml" {
+		y, err := kube.ToYAML(obj)
+		if err != nil {
+			s.log.Error("yaml encoding failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal", "cannot render YAML")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"yaml": y, "masked": masked})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": obj, "masked": masked})
+}
+
+func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	c, ok := s.client(w, id)
+	if !ok {
+		return
+	}
+	gvr, ns, name, ok := s.objectTarget(w, r, c)
+	if !ok {
+		return
+	}
+	text, err := c.Describe(r.Context(), gvr, ns, name)
+	if err != nil {
+		s.kubeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kube.Identity) {
@@ -77,7 +194,7 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube
 func (s *Server) client(w http.ResponseWriter, id kube.Identity) (*kube.Client, bool) {
 	c, err := s.kube.For(id)
 	if err != nil {
-		s.log.Error("no client for identity", "err", err)
+		s.log.Warn("no client for identity", "err", err)
 		writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
 		return nil, false
 	}

@@ -1,0 +1,203 @@
+// Package app assembles w9s: Kubernetes client factory, user store and keys,
+// authentication, audit log, WebSocket hub and HTTP server, for the mode in
+// the configuration. It is the only package that knows both internal/auth
+// and internal/server.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/auth"
+	"github.com/QuanBlue/w9s/internal/config"
+	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/w9s/internal/server"
+	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/w9s/internal/ws"
+)
+
+// Deps are the optional inputs of New. Zero values select production
+// behaviour for the configured mode.
+type Deps struct {
+	Logger  *slog.Logger
+	Static  fs.FS
+	Built   bool
+	Version string
+	// Audit receives the audit log (JSON lines). Default os.Stdout.
+	Audit io.Writer
+
+	// For tests: a ready factory and store backends instead of the ones the
+	// mode implies, a clock, cheap password hashing and a short WebSocket
+	// re-check interval.
+	Factory         *kube.Factory
+	UsersBackend    store.Backend
+	KeysBackend     store.Backend
+	Now             func() time.Time
+	PasswordParams  auth.PasswordParams
+	RecheckInterval time.Duration
+}
+
+// App is an assembled server.
+type App struct {
+	Server  *server.Server
+	Factory *kube.Factory
+	// Auth is nil in dev mode.
+	Auth *auth.Service
+	// UsersFile and KeysFile are set in local mode.
+	UsersFile, KeysFile string
+	// NoUsers reports that the user store was empty at start.
+	NoUsers bool
+
+	hub *ws.Hub
+}
+
+// Close stops the watches.
+func (a *App) Close() { a.hub.Close() }
+
+// startupTimeout bounds reading the stores at start.
+const startupTimeout = 30 * time.Second
+
+// New builds the application for cfg. Outside dev mode it always wires real
+// authentication; there is no configuration that serves cluster data
+// without either dev mode or a login.
+func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
+	if cfg == nil {
+		return nil, errors.New("app: nil config")
+	}
+	log := d.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	if d.Audit == nil {
+		d.Audit = os.Stdout
+	}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	factory := d.Factory
+	if factory == nil {
+		var err error
+		if factory, err = newFactory(cfg, d.Version); err != nil {
+			return nil, err
+		}
+	}
+	// One writer for every audit line: auth events and WebSocket events.
+	auditLog := audit.New(d.Audit)
+
+	a := &App{Factory: factory}
+	opts := server.Options{
+		Config: cfg, Kube: factory, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
+		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
+		WSRecheckInterval: d.RecheckInterval,
+	}
+	if cfg.Dev {
+		da, err := server.NewDevAuth()
+		if err != nil {
+			return nil, err
+		}
+		opts.Auth = da
+	} else {
+		svc, err := a.newAuthService(ctx, cfg, d, auditLog, log, now)
+		if err != nil {
+			return nil, err
+		}
+		ad := NewAuth(svc, factory, log)
+		a.Auth = svc
+		opts.Auth = ad
+		opts.AuthHandler = svc.Handler()
+		opts.AuthMiddleware = ad.Middleware
+		opts.WSRecheck = ad.Recheck
+	}
+	a.hub = ws.NewHub(ws.ClientSource(factory), ws.HubOptions{Logger: log})
+	opts.Hub = a.hub
+	srv, err := server.New(opts)
+	if err != nil {
+		a.hub.Close()
+		return nil, err
+	}
+	a.Server = srv
+	return a, nil
+}
+
+func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {
+	ua := "w9s/" + version
+	switch cfg.Mode {
+	case config.ModeDev:
+		return kube.NewDevFactory(cfg.Kubeconfig, cfg.Context, ua)
+	case config.ModeLocal:
+		return kube.NewKubeconfigFactory(cfg.Kubeconfig, cfg.Context, ua, cfg.Groups)
+	case config.ModeInCluster:
+		return kube.NewInClusterFactory(ua, cfg.Groups)
+	}
+	return nil, config.ErrNoMode
+}
+
+// backends returns the user and key stores for the mode.
+func (a *App) backends(cfg *config.Config, d Deps) (users, keys store.Backend, err error) {
+	if d.UsersBackend != nil || d.KeysBackend != nil {
+		if d.UsersBackend == nil || d.KeysBackend == nil {
+			return nil, nil, errors.New("app: both store backends must be given")
+		}
+		return d.UsersBackend, d.KeysBackend, nil
+	}
+	switch cfg.Mode {
+	case config.ModeLocal:
+		dir := filepath.Dir(cfg.UsersFile)
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			return nil, nil, fmt.Errorf("users file %s: directory %s does not exist", cfg.UsersFile, dir)
+		}
+		a.UsersFile, a.KeysFile = cfg.UsersFile, store.DefaultKeysFile(cfg.UsersFile)
+		if a.KeysFile == a.UsersFile {
+			return nil, nil, fmt.Errorf("users file %s: cannot derive a separate keys file", cfg.UsersFile)
+		}
+		return store.NewFileBackend(a.UsersFile), store.NewFileBackend(a.KeysFile), nil
+	case config.ModeInCluster:
+		ub, kb, err := store.InClusterBackends("")
+		if err != nil {
+			return nil, nil, fmt.Errorf("in-cluster user store: %w", err)
+		}
+		return ub, kb, nil
+	}
+	return nil, nil, config.ErrNoMode
+}
+
+func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al audit.Auditor, log *slog.Logger, now func() time.Time) (*auth.Service, error) {
+	ub, kb, err := a.backends(cfg, d)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	// Read the users once now, so a missing Secret, a bad file mode or a
+	// corrupt record stops the start instead of failing every login.
+	users := store.NewUserStore(ub)
+	list, err := users.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading users: %w", err)
+	}
+	a.NoUsers = len(list) == 0
+	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	if err != nil {
+		return nil, fmt.Errorf("loading keys: %w", err)
+	}
+	return auth.New(auth.Options{
+		Users: users, Keys: keys, ExternalOrigin: cfg.Origin(),
+		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
+		TOTPOptional:   !cfg.Require2FA,
+		AllowedGroups:  cfg.Groups,
+		TrustedProxies: cfg.TrustedProxies,
+		Auditor:        al,
+		Logger:         log,
+		Now:            now,
+		PasswordParams: d.PasswordParams,
+	})
+}

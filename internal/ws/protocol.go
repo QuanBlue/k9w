@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/QuanBlue/w9s/internal/kube"
 )
@@ -20,16 +22,111 @@ const (
 	OpClose  = "close"
 )
 
-// maxIDLen bounds the client-chosen stream id.
-const maxIDLen = 128
+// Limits on client input.
+const (
+	maxIDLen       = 128
+	maxSelectorLen = 1024
+	maxCommandArgs = 64
+	maxCommandLen  = 8 << 10
+	maxTermDim     = 1000
+)
 
-// ClientMsg is a message from the browser. Only the fields of the ops this
-// build supports are decoded.
+// ClientMsg is a message from the browser.
 type ClientMsg struct {
 	Op  string `json:"op"`
 	ID  string `json:"id"`
 	GVR string `json:"gvr"`
 	NS  string `json:"ns"`
+
+	// sub
+	LabelSelector string `json:"labelSelector"`
+	FieldSelector string `json:"fieldSelector"`
+
+	// logs and exec
+	Pod       string `json:"pod"`
+	Container string `json:"container"`
+
+	// logs
+	Follow       bool   `json:"follow"`
+	Previous     bool   `json:"previous"`
+	Timestamps   bool   `json:"timestamps"`
+	TailLines    *int64 `json:"tailLines"`
+	SinceSeconds int64  `json:"sinceSeconds"`
+
+	// exec and resize
+	Command []string `json:"command"`
+	Cols    int      `json:"cols"`
+	Rows    int      `json:"rows"`
+}
+
+// validSelector checks a label or field selector. Its syntax is left to the
+// API server; only the length and control characters are checked here.
+func validSelector(s string) bool {
+	if len(s) > maxSelectorLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// validStreamID reports whether id fits the binary frame layout (printable ASCII).
+func validStreamID(id string) bool {
+	if id == "" || len(id) > 255 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 0x21 || id[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func validCommand(cmd []string) bool {
+	if len(cmd) == 0 || len(cmd) > maxCommandArgs || cmd[0] == "" {
+		return false
+	}
+	n := 0
+	for _, a := range cmd {
+		n += len(a)
+		if strings.ContainsRune(a, 0) {
+			return false
+		}
+	}
+	return n <= maxCommandLen
+}
+
+func validTermSize(cols, rows int) bool {
+	return cols >= 1 && rows >= 1 && cols <= maxTermDim && rows <= maxTermDim
+}
+
+// Binary frames: one byte N (1-255), N bytes of stream id, then the payload.
+
+// encodeBinary builds a binary frame. id must satisfy validStreamID.
+func encodeBinary(id string, payload []byte) []byte {
+	out := make([]byte, 0, 1+len(id)+len(payload))
+	out = append(out, byte(len(id)))
+	out = append(out, id...)
+	return append(out, payload...)
+}
+
+var errBadBinary = errors.New("invalid binary frame")
+
+// decodeBinary splits a binary frame. The payload aliases b.
+func decodeBinary(b []byte) (id string, payload []byte, err error) {
+	if len(b) < 2 || b[0] == 0 || int(b[0]) > len(b)-1 {
+		return "", nil, errBadBinary
+	}
+	n := int(b[0])
+	id = string(b[1 : 1+n])
+	if !validStreamID(id) {
+		return "", nil, errBadBinary
+	}
+	return id, b[1+n:], nil
 }
 
 // ParseClientMsg decodes and checks the envelope of a client message.
@@ -168,4 +265,29 @@ func errBody(code int, message string) []byte {
 // errFrame is a complete err frame for id.
 func errFrame(id string, code int, message string) []byte {
 	return withID(id, errBody(code, message))
+}
+
+// errReasonFrame is an err frame with a machine-readable reason.
+func errReasonFrame(id string, code int, reason, message string) []byte {
+	b, _ := json.Marshal(struct {
+		T       string `json:"t"`
+		Code    int    `json:"code"`
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}{"err", code, reason, message})
+	return withID(id, b)
+}
+
+func logFrame(id string, lines []string) []byte {
+	b, _ := json.Marshal(struct {
+		T     string   `json:"t"`
+		Lines []string `json:"lines"`
+	}{"log", lines})
+	return withID(id, b)
+}
+
+func endFrame(id string) []byte { return withID(id, []byte(`{"t":"end"}`)) }
+
+func exitFrame(id string, code int) []byte {
+	return withID(id, []byte(`{"t":"exit","code":`+strconv.Itoa(code)+`}`))
 }

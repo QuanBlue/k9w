@@ -1,5 +1,6 @@
-// Package kube talks to the Kubernetes API server: client construction per
-// identity, Table API list and watch, API discovery.
+// Package kube talks to the Kubernetes API server: client construction and
+// impersonation per identity, Table API list and watch, API discovery,
+// objects, describe, logs and exec.
 package kube
 
 import (
@@ -12,6 +13,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"k8s.io/client-go/rest"
 )
@@ -21,6 +24,14 @@ import (
 type Client struct {
 	hc   *http.Client
 	base *url.URL
+	// cfg builds the exec transports; it carries the same identity as hc.
+	cfg *rest.Config
+
+	// Discovery is cached per client, and clients are per identity.
+	discMu  sync.Mutex
+	disc    []APIResource
+	discAt  time.Time
+	discTTL time.Duration
 }
 
 func newClient(cfg *rest.Config) (*Client, error) {
@@ -32,7 +43,23 @@ func newClient(cfg *rest.Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{hc: hc, base: base}, nil
+	return &Client{hc: hc, base: base, cfg: cfg, discTTL: DiscoveryTTL}, nil
+}
+
+// Selectors are optional label and field selectors, passed to the API
+// server unchanged.
+type Selectors struct {
+	Label string
+	Field string
+}
+
+func (s Selectors) apply(q url.Values) {
+	if s.Label != "" {
+		q.Set("labelSelector", s.Label)
+	}
+	if s.Field != "" {
+		q.Set("fieldSelector", s.Field)
+	}
 }
 
 // StatusError is an error response from the API server.
@@ -104,6 +131,27 @@ func ParseGVR(s string) (GVR, error) {
 func ValidNamespace(ns string) bool {
 	return ns == "" || (len(ns) <= 63 && reName.MatchString(ns))
 }
+
+// ValidName reports whether s is usable as an object name in a URL path.
+// Names are not always DNS names (RBAC uses "system:..."), so only what
+// could change the path or hide in logs is refused.
+func ValidName(s string) bool {
+	if s == "" || len(s) > 253 || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f || r == '/' || r == '%' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidPodName reports whether s is a DNS subdomain, as pod names are.
+func ValidPodName(s string) bool { return len(s) <= 253 && reGroup.MatchString(s) }
+
+// ValidContainerName reports whether s is "" or a DNS label.
+func ValidContainerName(s string) bool { return s == "" || (len(s) <= 63 && reName.MatchString(s)) }
 
 // path returns the collection path for gvr in ns ("" = all namespaces).
 func (g GVR) path(ns string) []string {

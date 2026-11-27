@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -109,6 +110,68 @@ func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// checkCSRF requires a valid X-CSRF-Token on every state-changing /api/
+// request. /api/auth/ protects itself (Origin check before a session exists).
+func (s *Server) checkCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		safe := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if !safe && (p == "/api" || strings.HasPrefix(p, "/api/")) && !strings.HasPrefix(p, "/api/auth/") && !s.auth.CheckCSRF(r) {
+			writeError(w, http.StatusForbidden, "csrf_failed", "missing or invalid CSRF token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientIP returns the client address. X-Forwarded-For is believed only
+// when the peer is a trusted proxy; then the right-most untrusted hop wins.
+func (s *Server) clientIP(r *http.Request) string {
+	return ClientIP(r, s.cfg.TrustedProxies)
+}
+
+// ClientIP implements the trusted-proxy rule for any caller.
+func ClientIP(r *http.Request, trusted []netip.Prefix) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	isTrusted := func(a netip.Addr) bool {
+		for _, p := range trusted {
+			if p.Contains(a.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
+	if !isTrusted(peer) {
+		return peer.Unmap().String()
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break // unparsable: stop at the last trustworthy address
+		}
+		if !isTrusted(a) {
+			return a.Unmap().String()
+		}
+		peer = a
+	}
+	return peer.Unmap().String()
 }
 
 // getOnly allows GET and HEAD.

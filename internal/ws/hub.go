@@ -16,8 +16,14 @@ import (
 
 // Source lists and watches Tables for one identity.
 type Source interface {
-	ListTable(ctx context.Context, gvr kube.GVR, ns, cont string) (*kube.Table, error)
-	WatchTable(ctx context.Context, gvr kube.GVR, ns, rv string) (Stream, error)
+	ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error)
+	WatchTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, rv string) (Stream, error)
+}
+
+// Scoper is implemented by sources that know from discovery whether a
+// resource is namespaced. found is false for resources discovery lacks.
+type Scoper interface {
+	Scope(ctx context.Context, gvr kube.GVR) (namespaced, found bool, err error)
 }
 
 // Stream is an open watch.
@@ -42,12 +48,44 @@ func ClientSource(f *kube.Factory) SourceFunc {
 
 type clientSource struct{ c *kube.Client }
 
-func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns, cont string) (*kube.Table, error) {
-	return s.c.ListTable(ctx, gvr, ns, cont)
+func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
+	return s.c.ListTable(ctx, gvr, ns, sel, cont)
 }
 
-func (s clientSource) WatchTable(ctx context.Context, gvr kube.GVR, ns, rv string) (Stream, error) {
-	return s.c.WatchTable(ctx, gvr, ns, rv)
+func (s clientSource) WatchTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, rv string) (Stream, error) {
+	return s.c.WatchTable(ctx, gvr, ns, sel, rv)
+}
+
+func (s clientSource) Scope(ctx context.Context, gvr kube.GVR) (bool, bool, error) {
+	return s.c.Scope(ctx, gvr)
+}
+
+func (s clientSource) Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
+	return s.c.Logs(ctx, ns, pod, o)
+}
+
+func (s clientSource) Exec(ctx context.Context, ns, pod string, o kube.ExecOptions) (int, error) {
+	return s.c.Exec(ctx, ns, pod, o)
+}
+
+// Streamer opens log and exec streams for one identity.
+type Streamer interface {
+	Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error)
+	Exec(ctx context.Context, ns, pod string, o kube.ExecOptions) (int, error)
+}
+
+// StreamerFunc returns the Streamer acting as an identity.
+type StreamerFunc func(kube.Identity) (Streamer, error)
+
+// ClientStreams adapts kube.Factory to StreamerFunc.
+func ClientStreams(f *kube.Factory) StreamerFunc {
+	return func(id kube.Identity) (Streamer, error) {
+		c, err := f.For(id)
+		if err != nil {
+			return nil, err
+		}
+		return clientSource{c}, nil
+	}
 }
 
 // HubOptions tunes the hub. Zero values get the defaults.
@@ -95,6 +133,7 @@ type watchKey struct {
 	identity string
 	gvr      kube.GVR
 	ns       string
+	sel      kube.Selectors
 }
 
 // NewHub creates a hub.
@@ -106,6 +145,8 @@ func NewHub(src SourceFunc, opt HubOptions) *Hub {
 // Sub is one subscriber stream.
 type Sub struct {
 	ID string
+	// Selectors narrow the list; they are part of the watch key.
+	Selectors kube.Selectors
 	// Send queues a complete frame. It must not block.
 	Send func(frame []byte)
 	// Ended is called after the server sent a terminal err frame and
@@ -119,15 +160,20 @@ type Sub struct {
 // subscriber receives cols and rows for the current table right away when
 // the watch already has one.
 func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error {
-	k := watchKey{identity: id.Key(), gvr: gvr, ns: ns}
+	src, err := h.src(id)
+	if err != nil {
+		return err
+	}
+	// A cluster-scoped resource asked for under a namespace shares the
+	// cluster-wide watch instead of opening one per namespace.
+	if ns != "" && !namespacedOrUnknown(src, gvr) {
+		ns = ""
+	}
+	k := watchKey{identity: id.Key(), gvr: gvr, ns: ns, sel: s.Selectors}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	w := h.watches[k]
 	if w == nil {
-		src, err := h.src(id)
-		if err != nil {
-			return err
-		}
 		w = newWatch(h, k, src)
 		h.watches[k] = w
 	}
@@ -210,6 +256,7 @@ type watch struct {
 	key    watchKey
 	src    Source
 	cancel context.CancelFunc
+	ns     string // effective namespace; owned by the fetch goroutine
 
 	mu        sync.Mutex
 	subs      map[*Sub]struct{}
@@ -391,6 +438,7 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 			return false
 		}
 	}
+	w.ns = w.key.ns // Subscribe already dropped it for cluster-scoped resources
 	failures := 0
 	for {
 		rv, err := w.list(ctx, send)
@@ -439,6 +487,19 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 	}
 }
 
+// namespacedOrUnknown reports false only when discovery says gvr is
+// cluster-scoped. Discovery is cached by the client, so this is cheap.
+func namespacedOrUnknown(src Source, gvr kube.GVR) bool {
+	sc, ok := src.(Scoper)
+	if !ok {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	namespaced, found, err := sc.Scope(ctx, gvr)
+	return err != nil || !found || namespaced
+}
+
 // list pages through the collection, streaming every page. It returns the
 // resource version to watch from.
 func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
@@ -446,7 +507,7 @@ func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
 	first := true
 	for {
 		pctx, cancel := context.WithTimeout(ctx, w.hub.opt.ListTimeout)
-		t, err := w.src.ListTable(pctx, w.key.gvr, w.key.ns, cont)
+		t, err := w.src.ListTable(pctx, w.key.gvr, w.ns, w.key.sel, cont)
 		cancel()
 		if err != nil {
 			return "", err
@@ -474,7 +535,7 @@ func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
 }
 
 func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, lastRV *string) error {
-	st, err := w.src.WatchTable(ctx, w.key.gvr, w.key.ns, rv)
+	st, err := w.src.WatchTable(ctx, w.key.gvr, w.ns, w.key.sel, rv)
 	if err != nil {
 		return err
 	}

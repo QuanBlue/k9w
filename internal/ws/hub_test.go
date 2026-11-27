@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -20,16 +21,43 @@ type fakeSource struct {
 	pages   [][]kube.Row
 	listErr error
 	lists   int
+	listed  []listCall
 	streams chan *fakeStream
+}
+
+type listCall struct {
+	ns  string
+	sel kube.Selectors
+}
+
+func (f *fakeSource) calls() []listCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]listCall(nil), f.listed...)
+}
+
+// scopedSource adds discovery scope to fakeSource.
+type scopedSource struct {
+	*fakeSource
+	clusterScoped map[string]bool
+}
+
+func (s scopedSource) Scope(ctx context.Context, gvr kube.GVR) (bool, bool, error) {
+	if gvr.Resource == "broken" {
+		return false, false, errors.New("discovery down")
+	}
+	cs, ok := s.clusterScoped[gvr.Resource]
+	return !cs, ok, nil
 }
 
 func newFakeSource(pages ...[]kube.Row) *fakeSource {
 	return &fakeSource{pages: pages, streams: make(chan *fakeStream, 16)}
 }
 
-func (f *fakeSource) ListTable(ctx context.Context, gvr kube.GVR, ns, cont string) (*kube.Table, error) {
+func (f *fakeSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listed = append(f.listed, listCall{ns, sel})
 	i := 0
 	if cont != "" {
 		i = int(cont[0] - '0')
@@ -50,7 +78,7 @@ func (f *fakeSource) ListTable(ctx context.Context, gvr kube.GVR, ns, cont strin
 	return t, nil
 }
 
-func (f *fakeSource) WatchTable(ctx context.Context, gvr kube.GVR, ns, rv string) (Stream, error) {
+func (f *fakeSource) WatchTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, rv string) (Stream, error) {
 	s := &fakeStream{ctx: ctx, ev: make(chan any, 16), done: make(chan struct{})}
 	f.streams <- s
 	return s, nil
@@ -107,7 +135,9 @@ type frame struct {
 	Upd     []wireRow         `json:"upd"`
 	Del     []string          `json:"del"`
 	Code    int               `json:"code"`
+	Reason  string            `json:"reason"`
 	Message string            `json:"message"`
+	Lines   []string          `json:"lines"`
 }
 
 type recorder struct {
@@ -453,6 +483,83 @@ func TestHubRetriesThenFails(t *testing.T) {
 	}
 	if src.listCount() != 3 { // first try + MaxRetries
 		t.Fatalf("lists=%d", src.listCount())
+	}
+}
+
+func TestHubSelectorsInKey(t *testing.T) {
+	src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+	h := testHub(src)
+	defer h.Close()
+	id := kube.DevIdentity()
+	sels := []kube.Selectors{{}, {Label: "app=web"}, {Label: "app=api"}, {Field: "spec.nodeName=n1"}, {Label: "app=web"}}
+	for i, sel := range sels {
+		s, r := newSub(t, fmt.Sprint(i))
+		s.Selectors = sel
+		if err := h.Subscribe(id, pods, "default", s); err != nil {
+			t.Fatal(err)
+		}
+		r.snapshot(t)
+	}
+	if h.Watches() != 4 {
+		t.Fatalf("watches=%d, want 4 (selectors are part of the key)", h.Watches())
+	}
+	got := map[kube.Selectors]bool{}
+	for _, c := range src.calls() {
+		got[c.sel] = true
+	}
+	for _, sel := range sels {
+		if !got[sel] {
+			t.Errorf("selector %+v not passed to the list", sel)
+		}
+	}
+}
+
+func TestHubClusterScopedIgnoresNamespace(t *testing.T) {
+	src := newFakeSource([]kube.Row{testRow("u1", "n1", "Ready")})
+	h := NewHub(func(kube.Identity) (Source, error) {
+		return scopedSource{src, map[string]bool{"nodes": true, "pods": false}}, nil
+	}, HubOptions{Linger: time.Second, Tick: 20 * time.Millisecond})
+	defer h.Close()
+	tests := []struct {
+		gvr    kube.GVR
+		ns     string
+		wantNS string
+	}{
+		{kube.GVR{Version: "v1", Resource: "nodes"}, "default", ""},
+		{kube.GVR{Version: "v1", Resource: "pods"}, "default", "default"},
+		{kube.GVR{Group: "x.io", Version: "v1", Resource: "unknown"}, "default", "default"},
+		{kube.GVR{Group: "x.io", Version: "v1", Resource: "broken"}, "default", "default"},
+	}
+	for _, tt := range tests {
+		s, r := newSub(t, "1")
+		if err := h.Subscribe(kube.DevIdentity(), tt.gvr, tt.ns, s); err != nil {
+			t.Fatal(err)
+		}
+		r.snapshot(t)
+		calls := src.calls()
+		if got := calls[len(calls)-1].ns; got != tt.wantNS {
+			t.Errorf("%v in %q listed in %q, want %q", tt.gvr, tt.ns, got, tt.wantNS)
+		}
+		h.Unsubscribe(s)
+	}
+}
+
+func TestHubClusterScopedSharesOneWatch(t *testing.T) {
+	src := newFakeSource([]kube.Row{testRow("u1", "n1", "Ready")})
+	h := NewHub(func(kube.Identity) (Source, error) {
+		return scopedSource{src, map[string]bool{"nodes": true}}, nil
+	}, HubOptions{Linger: time.Second, Tick: 20 * time.Millisecond})
+	defer h.Close()
+	nodes := kube.GVR{Version: "v1", Resource: "nodes"}
+	for i, ns := range []string{"a", "b", ""} {
+		s, r := newSub(t, fmt.Sprint(i))
+		if err := h.Subscribe(kube.DevIdentity(), nodes, ns, s); err != nil {
+			t.Fatal(err)
+		}
+		r.snapshot(t)
+	}
+	if h.Watches() != 1 || src.listCount() != 1 {
+		t.Fatalf("watches=%d lists=%d, want 1 and 1", h.Watches(), src.listCount())
 	}
 }
 

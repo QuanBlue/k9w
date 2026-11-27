@@ -2,9 +2,11 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string {
@@ -89,14 +91,120 @@ func TestLoad(t *testing.T) {
 		check   func(*testing.T, *Config)
 	}{
 		{
-			name:    "no dev mode refuses to start",
+			name:    "no mode refuses to start",
 			args:    nil,
-			wantErr: "requires authentication",
+			wantErr: "no mode",
 		},
 		{
-			name:    "no dev mode even with external URL",
+			name:    "no mode even with external URL",
 			args:    []string{"--external-url", "https://w9s.example.com", "--listen", "0.0.0.0:8080"},
-			wantErr: "requires authentication",
+			wantErr: "no mode",
+		},
+		{
+			name: "local mode",
+			args: []string{"--kubeconfig=~/kc", "--users-file=/tmp/users.json", "--external-url", "http://localhost:8080", "--context", "kind-x"},
+			env:  map[string]string{"HOME": "/home/x"},
+			check: func(t *testing.T, c *Config) {
+				if c.Mode != ModeLocal || c.Dev || c.Kubeconfig != "/home/x/kc" || c.UsersFile != "/tmp/users.json" || c.Context != "kind-x" {
+					t.Fatalf("got %+v", c)
+				}
+				if !c.Require2FA || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
+					t.Fatalf("defaults %+v", c)
+				}
+				if strings.Join(c.Groups, ",") != "w9s:viewer,w9s:editor,w9s:admin" || len(c.TrustedProxies) != 0 {
+					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
+				}
+			},
+		},
+		{
+			name:    "local mode needs users file",
+			args:    []string{"--kubeconfig=/kc", "--external-url", "http://127.0.0.1:8080"},
+			wantErr: "requires --users-file",
+		},
+		{
+			name:    "local mode refuses http on a real host",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://w9s.example.com"},
+			wantErr: "loopback",
+		},
+		{
+			name:    "local mode needs external URL",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u"},
+			wantErr: "external-url",
+		},
+		{
+			name:    "dev and kubeconfig exclude each other",
+			args:    []string{"--dev-kubeconfig", "--kubeconfig=/kc"},
+			wantErr: "exclude",
+		},
+		{
+			name:    "dev with users file",
+			args:    []string{"--dev-kubeconfig", "--users-file=/u"},
+			wantErr: "local mode",
+		},
+		{
+			name:    "in-cluster needs external URL",
+			env:     map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443"},
+			wantErr: "in-cluster mode requires --external-url",
+		},
+		{
+			name: "in-cluster",
+			args: []string{"--listen", "0.0.0.0:8080", "--trusted-proxies", "10.0.0.0/8, 192.168.1.7,fd00::/8",
+				"--groups", "w9s:viewer,team:ops", "--require-2fa=false", "--session-idle-timeout", "10m", "--exec-idle-timeout", "5m"},
+			env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443", "W9S_EXTERNAL_URL": "https://w9s.example.com",
+				"W9S_SESSION_ABSOLUTE_TIMEOUT": "8h"},
+			check: func(t *testing.T, c *Config) {
+				if c.Mode != ModeInCluster || c.Origin() != "https://w9s.example.com" || c.Require2FA {
+					t.Fatalf("got %+v", c)
+				}
+				if fmt.Sprint(c.TrustedProxies) != "[10.0.0.0/8 192.168.1.7/32 fd00::/8]" || fmt.Sprint(c.Groups) != "[w9s:viewer team:ops]" {
+					t.Fatalf("proxies %v groups %v", c.TrustedProxies, c.Groups)
+				}
+				if c.SessionIdle != 10*time.Minute || c.SessionMax != 8*time.Hour || c.ExecIdleTimeout != 5*time.Minute {
+					t.Fatalf("timeouts %+v", c)
+				}
+			},
+		},
+		{
+			name:    "in-cluster refuses users file",
+			args:    []string{"--users-file=/u", "--external-url", "https://w9s.example.com"},
+			env:     map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443"},
+			wantErr: "local mode",
+		},
+		{
+			name:    "bad trusted proxy",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "10.0.0.0/33"},
+			wantErr: "trusted-proxies",
+		},
+		{
+			name:    "trust everyone refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "0.0.0.0/0"},
+			wantErr: "trusted-proxies",
+		},
+		{
+			name:    "system group refused",
+			args:    []string{"--dev-kubeconfig", "--groups", "w9s:viewer,system:masters"},
+			wantErr: "reserved",
+		},
+		{
+			name:    "empty groups refused",
+			args:    []string{"--dev-kubeconfig", "--groups", " , "},
+			wantErr: "groups",
+		},
+		{
+			name:    "idle longer than absolute",
+			args:    []string{"--dev-kubeconfig", "--session-idle-timeout", "13h"},
+			wantErr: "session timeouts",
+		},
+		{
+			name:    "bad env duration",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"W9S_EXEC_IDLE_TIMEOUT": "soon"},
+			wantErr: "invalid duration",
+		},
+		{
+			name:    "exec idle timeout zero",
+			args:    []string{"--dev-kubeconfig", "--exec-idle-timeout", "0s"},
+			wantErr: "exec-idle-timeout",
 		},
 		{
 			name: "dev defaults",
@@ -182,8 +290,26 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "exec can be enabled",
+			args: []string{"--dev-kubeconfig", "--feature-exec"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.Exec || !c.Features.ReadOnly {
+					t.Fatalf("features %+v", c.Features)
+				}
+			},
+		},
+		{
+			name: "exec off by default",
+			args: []string{"--dev-kubeconfig"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features.Exec {
+					t.Fatal("exec on by default")
+				}
+			},
+		},
+		{
 			name:    "unsafe feature rejected",
-			args:    []string{"--dev-kubeconfig", "--feature-exec"},
+			args:    []string{"--dev-kubeconfig", "--feature-port-forward"},
 			wantErr: "not available",
 		},
 		{
@@ -226,10 +352,14 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresDev(t *testing.T) {
+func TestValidateRequiresMode(t *testing.T) {
 	u, _ := ParseExternalURL("https://w9s.example.com")
 	c := &Config{Listen: "0.0.0.0:8080", ExternalURL: u, Features: DefaultFeatures(), MaxSubscriptions: 8}
-	if err := c.Validate(); !errors.Is(err, ErrInClusterNeedsAuth) {
+	if err := c.Validate(); !errors.Is(err, ErrNoMode) {
 		t.Fatalf("err = %v", err)
+	}
+	c.Mode, c.Dev = ModeInCluster, true
+	if err := c.Validate(); err == nil {
+		t.Fatal("Dev flag with in-cluster mode accepted")
 	}
 }

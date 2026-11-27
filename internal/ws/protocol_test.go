@@ -1,7 +1,10 @@
 package ws
 
 import (
+	"bytes"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/QuanBlue/w9s/internal/kube"
@@ -16,7 +19,11 @@ func TestParseClientMsg(t *testing.T) {
 		{`{"op":"sub","id":"1","gvr":"v1/pods","ns":"default"}`, ClientMsg{Op: "sub", ID: "1", GVR: "v1/pods", NS: "default"}, false},
 		{`{"op":"sub","id":"1","gvr":"apps/v1/deployments"}`, ClientMsg{Op: "sub", ID: "1", GVR: "apps/v1/deployments"}, false},
 		{`{"op":"unsub","id":"x"}`, ClientMsg{Op: "unsub", ID: "x"}, false},
-		{`{"op":"logs","id":"2","pod":"p","follow":true}`, ClientMsg{Op: "logs", ID: "2"}, false},
+		{`{"op":"logs","id":"2","pod":"p","follow":true}`, ClientMsg{Op: "logs", ID: "2", Pod: "p", Follow: true}, false},
+		{`{"op":"sub","id":"1","gvr":"v1/pods","labelSelector":"app=web","fieldSelector":"spec.nodeName=n1"}`,
+			ClientMsg{Op: "sub", ID: "1", GVR: "v1/pods", LabelSelector: "app=web", FieldSelector: "spec.nodeName=n1"}, false},
+		{`{"op":"exec","id":"3","ns":"d","pod":"p","container":"c","command":["sh","-c","x"],"cols":120,"rows":40}`,
+			ClientMsg{Op: "exec", ID: "3", NS: "d", Pod: "p", Container: "c", Command: []string{"sh", "-c", "x"}, Cols: 120, Rows: 40}, false},
 		{`{"op":"sub","gvr":"v1/pods"}`, ClientMsg{}, true},
 		{`{"op":"sub","id":""}`, ClientMsg{}, true},
 		{`{"id":"1"}`, ClientMsg{}, true},
@@ -31,10 +38,103 @@ func TestParseClientMsg(t *testing.T) {
 			if (err != nil) != tt.err {
 				t.Fatalf("err = %v, want err=%v", err, tt.err)
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+	m, err := ParseClientMsg([]byte(`{"op":"logs","id":"2","tailLines":200,"sinceSeconds":30,"previous":true,"timestamps":true}`))
+	if err != nil || m.TailLines == nil || *m.TailLines != 200 || m.SinceSeconds != 30 || !m.Previous || !m.Timestamps {
+		t.Fatalf("logs options %+v %v", m, err)
+	}
+}
+
+func TestBinaryCodec(t *testing.T) {
+	long := strings.Repeat("x", 255)
+	for _, tt := range []struct {
+		id      string
+		payload []byte
+	}{
+		{"3", []byte("echo hi\n")},
+		{"exec-1", nil},
+		{long, []byte{0, 1, 2, 255}},
+	} {
+		b := encodeBinary(tt.id, tt.payload)
+		if b[0] != byte(len(tt.id)) {
+			t.Fatalf("length byte %d", b[0])
+		}
+		id, p, err := decodeBinary(b)
+		if err != nil || id != tt.id || !bytes.Equal(p, tt.payload) {
+			t.Fatalf("round trip %q: %q %q %v", tt.id, id, p, err)
+		}
+	}
+	for _, bad := range [][]byte{
+		nil,
+		{0},
+		{0, 'a'},       // N = 0
+		{5, 'a', 'b'},  // N beyond the frame
+		{1},            // no id byte
+		{1, ' ', 'x'},  // space is not allowed in ids
+		{1, 0x80, 'x'}, // non-ASCII
+		{2, 'a', '\n'}, // control character
+	} {
+		if _, _, err := decodeBinary(bad); err == nil {
+			t.Errorf("decodeBinary(%v) accepted", bad)
+		}
+	}
+}
+
+func TestValidators(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"": true, "app=web": true, "app in (a,b),!canary": true, "spec.nodeName=n1,status.phase!=Running": true,
+		strings.Repeat("a", maxSelectorLen): true, strings.Repeat("a", maxSelectorLen+1): false,
+		"app=web\n": false, "a\x00": false, "a\x7f": false,
+	} {
+		if validSelector(s) != ok {
+			t.Errorf("validSelector(%q) = %v", s, !ok)
+		}
+	}
+	for id, ok := range map[string]bool{"3": true, "term-1_a.b": true, "": false, "a b": false, "é": false, strings.Repeat("a", 256): false} {
+		if validStreamID(id) != ok {
+			t.Errorf("validStreamID(%q) = %v", id, !ok)
+		}
+	}
+	for _, tt := range []struct {
+		cmd []string
+		ok  bool
+	}{
+		{[]string{"sh"}, true},
+		{[]string{"/bin/sh", "-c", "bash || sh"}, true},
+		{nil, false},
+		{[]string{""}, false},
+		{[]string{"sh", "a\x00b"}, false},
+		{make([]string, maxCommandArgs+1), false},
+		{[]string{strings.Repeat("a", maxCommandLen+1)}, false},
+	} {
+		if validCommand(tt.cmd) != tt.ok {
+			t.Errorf("validCommand(%q) = %v", tt.cmd, !tt.ok)
+		}
+	}
+	for _, tt := range []struct {
+		c, r int
+		ok   bool
+	}{{80, 24, true}, {1, 1, true}, {1000, 1000, true}, {0, 24, false}, {80, -1, false}, {1001, 10, false}} {
+		if validTermSize(tt.c, tt.r) != tt.ok {
+			t.Errorf("validTermSize(%d,%d)", tt.c, tt.r)
+		}
+	}
+}
+
+func TestStreamFrames(t *testing.T) {
+	for _, tt := range []struct{ got, want string }{
+		{string(logFrame("2", []string{"a", `b"c`, ""})), `{"id":"2","t":"log","lines":["a","b\"c",""]}`},
+		{string(endFrame("2")), `{"id":"2","t":"end"}`},
+		{string(exitFrame("3", 130)), `{"id":"3","t":"exit","code":130}`},
+		{string(errReasonFrame("3", 401, "stepup_required", "x")), `{"id":"3","t":"err","code":401,"reason":"stepup_required","message":"x"}`},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("got  %s\nwant %s", tt.got, tt.want)
+		}
 	}
 }
 

@@ -7,3 +7,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-contract-clarifications.md) | Contract clarifications for M0 | Accepted |
+| [0002](0002-m1-m3-contract.md) | Contract extensions for M1–M3 | Accepted |

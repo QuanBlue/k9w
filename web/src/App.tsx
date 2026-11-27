@@ -1,280 +1,356 @@
-import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { ApiError, getMe, getNamespaces, type Me } from "./api";
-import { parseCommand } from "./command";
-import { Header } from "./components/Header";
+// The app shell once signed in: header, prompt, the active view, crumbs and
+// flash line, help. Views register a ViewHandle that drives key dispatch.
+
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
+import { errorText, getNamespaces, getResources, logout, logoutAll, type Me } from "./api";
+import { completions, parseCommand } from "./command";
+import { Header, hintsFrom, type Hint } from "./components/Header";
 import { Help } from "./components/Help";
+import { Banner, Frame } from "./components/Frame";
 import { Prompt } from "./components/Prompt";
-import { actionFor, type Action } from "./keys";
-import { lookupResource } from "./resources";
-import type { Router } from "./router";
-import { createTableModel, type TableModel } from "./table/model";
-import { VirtualTable } from "./table/VirtualTable";
+import { crumbsFor } from "./crumbs";
+import { drillsToPods, enterAction } from "./drill";
+import { favourites, useNamespace } from "./favs";
+import { bindingFor, bindingsFor } from "./keys";
+import { FALLBACK, Registry, type ResourceInfo } from "./resources";
+import { ALL_NS, CLUSTER_NS, formatRoute, type Router } from "./router";
+import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
+import { LogsView } from "./views/LogsView";
+import { ShellView } from "./views/ShellView";
+import { ContainersList, ResourceList } from "./views/TableView";
+import { TextView } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 
-const MAIN_GRID = "main-grid";
-const NS_GRID = "ns-grid";
+type Flash = { text: string; level: FlashLevel };
 
-type Flash = { text: string; level: "info" | "err" };
+type ViewSpec =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "list"; res: ResourceInfo }
+  | { kind: "drill"; res: ResourceInfo }
+  | { kind: "containers" }
+  | { kind: "text"; res: ResourceInfo; text: "describe" | "yaml" }
+  | { kind: "logs" }
+  | { kind: "shell" };
 
-export function App(props: { router: Router; ws: WsClient }): JSX.Element {
+export interface AppProps {
+  router: Router;
+  ws: WsClient;
+  me: Me;
+  onLoggedOut: () => void;
+}
+
+export function App(props: AppProps): JSX.Element {
   const { router, ws } = props;
   const route = router.route;
-  const [me, setMe] = createSignal<Me | null>(null);
-  const [meErr, setMeErr] = createSignal<string | null>(null);
+  const [reg, setReg] = createSignal<Registry | null>(null);
+  const [view, setView] = createSignal<ViewHandle | null>(null);
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
-  const [pickerOpen, setPickerOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [flash, setFlashSig] = createSignal<Flash | null>(null);
-  const main = createTableModel();
-  const picker = createTableModel();
-  const active = (): TableModel => (pickerOpen() ? picker : main);
-  const info = () => lookupResource(route().resource);
+  const [nsNames, setNsNames] = createSignal<string[]>([]);
+  const [lastNs, setLastNs] = createSignal(route().ns === CLUSTER_NS ? "default" : route().ns);
+  const cursors = new Map<string, { ns: string; name: string }>();
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
-  function setFlash(f: Flash | null) {
+  function setFlash(text: string, level: FlashLevel = "info") {
     clearTimeout(flashTimer);
-    setFlashSig(f);
-    if (f) flashTimer = setTimeout(() => setFlashSig(null), 5000);
+    setFlashSig({ text, level });
+    flashTimer = setTimeout(() => setFlashSig(null), level === "err" ? 10_000 : 4_000);
   }
-
-  const focusGrid = () => queueMicrotask(() => document.getElementById(pickerOpen() ? NS_GRID : MAIN_GRID)?.focus());
+  onCleanup(() => clearTimeout(flashTimer));
 
   onMount(async () => {
+    ws.start();
     try {
-      setMe(await getMe());
-      ws.start();
+      setReg(new Registry(await getResources()));
     } catch (e) {
-      const msg = e instanceof ApiError ? `${e.status || ""} ${e.message}`.trim() : "failed to load /api/me";
-      setMeErr(msg);
+      setReg(new Registry(FALLBACK));
+      setFlash(`API discovery failed, only pods and namespaces are available: ${errorText(e)}`, "err");
     }
   });
 
-  // One subscription for the current view; replaced when the route changes.
   createEffect(
-    on([me, route], ([m, r]) => {
-      if (!m) return;
-      main.clear();
-      const res = lookupResource(r.resource);
-      if (!res) {
-        main.apply({ id: "", t: "err", code: 404, message: `unknown resource "${r.resource}"` });
-        return;
-      }
-      if (res.resource !== r.resource) {
-        router.navigate({ ns: r.ns, resource: res.resource }, { replace: true });
-        return;
-      }
-      onCleanup(ws.subscribe(res.gvr, r.ns, (f) => main.apply(f)));
+    on(route, (r) => {
+      if (r.ns !== CLUSTER_NS) setLastNs(r.ns);
+      if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) useNamespace(r.ns);
     }),
   );
 
-  async function openPicker() {
-    picker.clear();
-    setPickerOpen(true);
-    focusGrid();
-    try {
-      const names = await getNamespaces();
-      picker.apply({ id: "", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
-      picker.apply({ id: "", t: "rows", rows: names.map((n) => ({ uid: n, ns: "", name: n, cells: [n] })) });
-      const i = picker.keys().indexOf(route().ns);
-      if (i >= 0) picker.moveTo(i);
-    } catch (e) {
-      picker.apply({ id: "", t: "err", code: e instanceof ApiError ? e.status : 0, message: (e as Error).message });
+  // Canonicalise the URL against discovery and pick the view.
+  const spec = createMemo<ViewSpec>(() => {
+    const rg = reg();
+    const r = route();
+    if (!rg) return { kind: "loading" };
+    const hit = rg.byUrlName(r.resource) ?? (() => {
+      const x = rg.resolve(r.resource);
+      return x && "ok" in x ? x.ok : undefined;
+    })();
+    if (!hit) return { kind: "error", message: `unknown resource "${r.resource}"; try :pods or check :help` };
+    const fixNs = hit.namespaced ? (r.ns === CLUSTER_NS ? untrack(lastNs) : r.ns) : CLUSTER_NS;
+    if (hit.urlName !== r.resource || fixNs !== r.ns) {
+      if (r.name !== undefined && hit.namespaced && r.ns === CLUSTER_NS) {
+        return { kind: "error", message: `${hit.resource} are namespaced: the URL needs a namespace instead of "_"` };
+      }
+      queueMicrotask(() => router.navigate({ ...r, ns: fixNs, resource: hit.urlName }, { replace: true }));
+      return { kind: "loading" };
     }
-  }
+    if (r.name === undefined) return { kind: "list", res: hit };
+    if (hit.namespaced && r.ns === ALL_NS) return { kind: "error", message: "an object view needs a namespace, not _all" };
+    const isPod = hit.group === "" && hit.resource === "pods";
+    const v = r.view;
+    if (!v) {
+      const a = enterAction(hit);
+      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : "describe" }, { replace: true }));
+      return { kind: "loading" };
+    }
+    switch (v) {
+      case "describe":
+      case "yaml":
+        return { kind: "text", res: hit, text: v };
+      case "pods":
+        return drillsToPods(hit) ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} do not drill down to pods` };
+      case "containers":
+        return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
+      case "logs":
+        return isPod ? { kind: "logs" } : { kind: "error", message: "logs exist only for pods" };
+      case "shell":
+        return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
+    }
+  });
 
-  function closePicker() {
-    if (!pickerOpen()) return;
-    setPickerOpen(false);
-    focusGrid();
+  const env: Env = {
+    ws,
+    get reg() {
+      return reg() ?? new Registry(FALLBACK);
+    },
+    router,
+    me: props.me,
+    currentNs: lastNs,
+    flash: setFlash,
+    setView,
+    rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
+    recallCursor: (path) => cursors.get(path),
+  };
+
+  async function doLogout(all: boolean) {
+    if (props.me.mode !== "local") {
+      setFlash("dev mode has no login, so there is nothing to sign out of", "warn");
+      return;
+    }
+    try {
+      await (all ? logoutAll() : logout());
+    } catch (e) {
+      setFlash(`sign out failed: ${errorText(e)}`, "err");
+      return;
+    }
+    props.onLoggedOut();
   }
 
   function switchNs(ns: string) {
-    closePicker();
-    router.navigate({ ns, resource: route().resource });
+    const r = route();
+    const rg = reg();
+    const cur = rg?.byUrlName(r.resource);
+    const target = cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
   }
 
   function runCommand(text: string) {
-    const c = parseCommand(text);
+    const rg = reg();
+    if (!rg) return;
+    const c = parseCommand(text, rg);
     if (!c) return;
     switch (c.kind) {
-      case "resource":
-        closePicker();
-        router.navigate({ ns: route().ns, resource: c.resource });
-        break;
+      case "resource": {
+        const ns = !c.res.namespaced ? CLUSTER_NS : c.ns !== undefined ? (c.ns === "" ? ALL_NS : c.ns) : lastNs();
+        router.navigate({ ns, resource: c.res.urlName });
+        return;
+      }
       case "ns":
-        if (c.name) switchNs(c.name);
-        else void openPicker();
-        break;
+        if (c.name !== undefined) switchNs(c.name);
+        else router.navigate({ ns: CLUSTER_NS, resource: rg.byGroupResource("", "namespaces")?.urlName ?? "namespaces" });
+        return;
       case "help":
         setHelpOpen(true);
-        break;
-      case "error":
-        setFlash({ text: c.message, level: "err" });
-        break;
-    }
-  }
-
-  function closePrompt() {
-    setPrompt(null);
-    focusGrid();
-  }
-
-  function act(a: Action) {
-    const m = active();
-    switch (a) {
-      case "down":
-        return m.move(1);
-      case "up":
-        return m.move(-1);
-      case "top":
-        return m.moveTo(0);
-      case "bottom":
-        return m.moveTo(m.keys().length - 1);
-      case "pageDown":
-        return m.page(1);
-      case "pageUp":
-        return m.page(-1);
-      case "filter":
-      case "command":
-        return setPrompt(a === "filter" ? "/" : ":");
-      case "select": {
-        const k = m.selectedKey();
-        if (pickerOpen() && k !== undefined) switchNs(k);
-        return; // drill-down arrives in M1
-      }
-      case "escape":
-        if (m.filter()) m.setFilter("");
-        else if (pickerOpen()) closePicker();
-        else setFlash(null);
         return;
-      case "wide":
-        return m.setWide(!m.wide());
-      case "help":
-        return setHelpOpen(true);
+      case "quit":
+        setFlash("w9s runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
+        return;
+      case "logout":
+        void doLogout(c.all);
+        return;
+      case "error":
+        setFlash(c.message, "err");
+        return;
     }
+  }
+
+  function focusView() {
+    queueMicrotask(() => {
+      const el = document.querySelector<HTMLElement>("#main-grid, .text-view, .log-view, .picker-list");
+      el?.focus({ preventScroll: true });
+    });
+  }
+
+  function openPrompt(kind: ":" | "/") {
+    if (kind === ":") getNamespaces().then(setNsNames, () => {});
+    setPrompt(kind);
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    const a = actionFor(e);
-    if (!a || prompt()) return;
+    if (e.defaultPrevented || prompt()) return;
+    if (document.querySelector("[data-stepup]")) return;
+    const v = view();
     if (helpOpen()) {
-      if (a === "escape" || a === "help") {
+      if (e.key === "Escape" || e.key === "?" || e.key === "q") {
         e.preventDefault();
         setHelpOpen(false);
-        focusGrid();
+        focusView();
       }
       return;
     }
+    if (!v) return;
+    const b = bindingFor(e, v.ctxs);
+    if (!b) return;
     e.preventDefault();
-    act(a);
+    if (b.action === "command") return openPrompt(":");
+    if (b.action === "help") return setHelpOpen(true);
+    if (b.action === "filter" && v.filter) return openPrompt("/");
+    v.act(b, e);
   }
   document.addEventListener("keydown", onKeyDown);
   onCleanup(() => document.removeEventListener("keydown", onKeyDown));
 
-  const title = (m: TableModel) => {
-    const shown = m.keys().length;
-    const total = m.total();
-    return shown === total ? `[${total}]` : `[${shown}/${total}]`;
+  const ctxs = () => view()?.ctxs ?? [];
+  const nsHints = createMemo<Hint[]>(() => {
+    if (!ctxs().includes("nsKeys")) return [];
+    const cur = route().ns;
+    return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, active: (ns === "" ? ALL_NS : ns) === cur }));
+  });
+  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), view()?.labels));
+
+  const connText = () => {
+    const s = ws.state();
+    if (s === "open") return "";
+    if (s === "connecting") return "connecting…";
+    return "offline, reconnecting…";
   };
 
   return (
-    <div class="app">
-      <Header
-        cluster={location.host}
-        me={me()}
-        ns={route().ns}
-        resource={route().resource}
-        conn={ws.state()}
-        retryAt={ws.retryAt()}
-      />
-      <Show when={prompt()} keyed>
-        {(kind) => (
-          <Prompt
-            kind={kind}
-            initial={kind === "/" ? untrack(() => active().filter()) : ""}
-            onInput={kind === "/" ? (v) => active().setFilter(v) : undefined}
-            onSubmit={(v) => {
-              closePrompt();
-              if (kind === ":") runCommand(v);
-            }}
-            onCancel={() => {
-              if (kind === "/") active().setFilter("");
-              closePrompt();
-            }}
-          />
-        )}
-      </Show>
-      <main class="frame">
-        <div class="frame-title">
-          <span class="t-name">{info()?.title ?? route().resource}</span>(<span class="t-ns">{route().ns}</span>)
-          <span class="t-count">{title(main)}</span>
-          <Show when={main.filter()}>
-            <span class="t-filter"> &lt;/{main.filter()}&gt;</span>
-          </Show>
-        </div>
-        <Show when={meErr()}>
-          <div class="banner err" role="alert">
-            Cannot reach the w9s API: {meErr()}
-          </div>
-        </Show>
-        <Show when={main.error()}>
-          {(err) => (
-            <div class="banner err" role="alert">
-              {err().code ? `${err().code}: ` : ""}
-              {err().message} — use :pods to retry
-            </div>
+    <EnvCtx.Provider value={env}>
+      <div class="app">
+        <Header me={props.me} host={location.host} nsHints={nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
+        <Show when={prompt()} keyed>
+          {(kind) => (
+            <Prompt
+              kind={kind}
+              label={kind === "/" ? view()?.filter?.label : undefined}
+              initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
+              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames()) : []) : undefined}
+              onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
+              onSubmit={(v) => {
+                setPrompt(null);
+                focusView();
+                if (kind === ":") runCommand(v);
+              }}
+              onCancel={() => {
+                if (kind === "/") view()?.filter?.set("");
+                setPrompt(null);
+                focusView();
+              }}
+            />
           )}
         </Show>
-        <Show when={main.loading() && !meErr() && !main.error()}>
-          <div class="banner info" role="status">
-            Loading… {main.total() > 0 ? `${main.total()} rows` : ""}
-          </div>
-        </Show>
-        <VirtualTable model={main} id={MAIN_GRID} label={`${info()?.title ?? route().resource} in ${route().ns}`} />
-      </main>
-      <footer class="footer">
-        <span class="crumb">{route().ns}</span>
-        <span class="crumb crumb-active">{route().resource}</span>
-        <Show when={flash()}>
-          {(f) => (
-            <span class={`flash flash-${f().level}`} role={f().level === "err" ? "alert" : "status"}>
-              {f().text}
-            </span>
+        <Show when={formatRoute(route()) + "|" + spec().kind} keyed>
+          {(_key) => (
+            <Switch>
+              <Match when={spec().kind === "loading"}>
+                <Frame title={{ name: "w9s" }}>
+                  <Banner level="info">Loading resources…</Banner>
+                </Frame>
+              </Match>
+              <Match when={spec().kind === "error" && (spec() as { message: string }).message}>
+                {(msg) => <ErrorView message={msg()} setView={setView} back={() => router.back()} />}
+              </Match>
+              <Match when={spec().kind === "list" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <ResourceList route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "drill" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <ResourceList route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "containers"}>
+                <ContainersList route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "text" && (spec() as { res: ResourceInfo; text: "describe" | "yaml" })}>
+                {(s) => <TextView route={untrack(route)} res={s().res} kind={s().text} />}
+              </Match>
+              <Match when={spec().kind === "logs"}>
+                <LogsView route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "shell"}>
+                <ShellView route={untrack(route)} />
+              </Match>
+            </Switch>
           )}
         </Show>
-        <Show when={ws.lastError()}>
-          <span class="flash flash-err">{ws.lastError()}</span>
-        </Show>
-      </footer>
-      <Show when={pickerOpen()}>
-        <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="ns-title">
-          <div class="dialog dialog-ns">
-            <div class="dialog-title" id="ns-title">
-              Namespaces <span class="t-count">{title(picker)}</span>
-              <Show when={picker.filter()}>
-                <span class="t-filter"> &lt;/{picker.filter()}&gt;</span>
-              </Show>
-            </div>
-            <Show when={picker.error()}>
-              {(err) => (
-                <div class="banner err" role="alert">
-                  {err().message}
-                </div>
+        <footer class="footer">
+          <nav class="crumbs" aria-label="Breadcrumbs">
+            <For each={crumbsFor(router.loc())}>
+              {(c, i) => (
+                <button
+                  type="button"
+                  class="crumb"
+                  classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
+                  aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
+                  tabindex="-1"
+                  onClick={() => c.at >= 0 && router.popTo(c.at)}
+                >
+                  &lt;{c.label}&gt;
+                </button>
+              )}
+            </For>
+          </nav>
+          <div class="status-line">
+            <Show when={flash()} fallback={<span class="flash" />}>
+              {(f) => (
+                <span class={`flash flash-${f().level}`} role={f().level === "err" ? "alert" : "status"}>
+                  {f().text}
+                </span>
               )}
             </Show>
-            <VirtualTable model={picker} id={NS_GRID} label="Namespaces" onActivate={switchNs} />
-            <div class="dialog-foot">&lt;Enter&gt; switch · &lt;/&gt; filter · &lt;Esc&gt; close</div>
+            <Show when={ws.lastError()}>
+              <span class="flash flash-err">{ws.lastError()}</span>
+            </Show>
+            <span class={`conn conn-${ws.state()}`} role="status" aria-live="polite">
+              {connText()}
+            </span>
           </div>
-        </div>
-      </Show>
-      <Show when={helpOpen()}>
-        <Help
-          onClose={() => {
-            setHelpOpen(false);
-            focusGrid();
-          }}
-        />
-      </Show>
-    </div>
+        </footer>
+        <Show when={helpOpen()}>
+          <Help
+            title={view()?.helpTitle ?? ""}
+            bindings={bindingsFor(ctxs())}
+            labels={view()?.labels}
+            onClose={() => {
+              setHelpOpen(false);
+              focusView();
+            }}
+          />
+        </Show>
+      </div>
+    </EnvCtx.Provider>
+  );
+}
+
+function ErrorView(props: { message: string; setView: (v: ViewHandle | null) => void; back: () => void }): JSX.Element {
+  props.setView({
+    ctxs: ["global", "ended"],
+    helpTitle: "Error",
+    act: (b) => b.action === "escape" && props.back(),
+  });
+  return (
+    <Frame title={{ name: "Error" }}>
+      <Banner level="err">{props.message}</Banner>
+    </Frame>
   );
 }

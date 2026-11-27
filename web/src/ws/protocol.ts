@@ -1,4 +1,4 @@
-// Wire types for the /ws protocol (docs/api.md section 7 and Appendix A.2).
+// Wire types for the /ws protocol (docs/api.md section 7, Appendix A.2 and B.4).
 
 export interface Col {
   name: string;
@@ -18,6 +18,8 @@ export interface SubMsg {
   id: string;
   gvr: string;
   ns: string;
+  labelSelector?: string;
+  fieldSelector?: string;
 }
 
 export interface UnsubMsg {
@@ -25,7 +27,43 @@ export interface UnsubMsg {
   id: string;
 }
 
-export type ClientMsg = SubMsg | UnsubMsg;
+export interface LogsMsg {
+  op: "logs";
+  id: string;
+  ns: string;
+  pod: string;
+  container: string;
+  follow: boolean;
+  tailLines?: number;
+  previous: boolean;
+  timestamps?: boolean;
+  sinceSeconds?: number;
+}
+
+export interface ExecMsg {
+  op: "exec";
+  id: string;
+  ns: string;
+  pod: string;
+  container: string;
+  command: string[];
+  cols: number;
+  rows: number;
+}
+
+export interface ResizeMsg {
+  op: "resize";
+  id: string;
+  cols: number;
+  rows: number;
+}
+
+export interface CloseMsg {
+  op: "close";
+  id: string;
+}
+
+export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg;
 
 export interface ColsFrame {
   id: string;
@@ -53,12 +91,32 @@ export interface ErrFrame {
   t: "err";
   code: number;
   message: string;
+  reason?: string;
+}
+
+export interface LogFrame {
+  id: string;
+  t: "log";
+  lines: string[];
+}
+
+export interface EndFrame {
+  id: string;
+  t: "end";
+}
+
+export interface ExitFrame {
+  id: string;
+  t: "exit";
+  code: number;
 }
 
 export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame;
+export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame;
+export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame;
 
-/** Parses a text frame. Returns null for anything that is not a known table frame. */
-export function parseFrame(text: string): TableFrame | null {
+/** Parses a text frame. Returns null for anything unknown or malformed. */
+export function parseFrame(text: string): ServerFrame | null {
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -75,16 +133,57 @@ export function parseFrame(text: string): TableFrame | null {
       return Array.isArray(f.rows) ? (f as unknown as RowsFrame) : null;
     case "diff":
       return f as unknown as DiffFrame;
-    case "err":
-      return {
+    case "err": {
+      const e: ErrFrame = {
         id: f.id,
         t: "err",
         code: typeof f.code === "number" ? f.code : 0,
         message: typeof f.message === "string" ? f.message : "",
       };
+      if (typeof f.reason === "string" && f.reason !== "") e.reason = f.reason;
+      return e;
+    }
+    case "log":
+      return Array.isArray(f.lines) ? { id: f.id, t: "log", lines: f.lines.map((l) => (typeof l === "string" ? l : String(l))) } : null;
+    case "end":
+      return { id: f.id, t: "end" };
+    case "exit":
+      return { id: f.id, t: "exit", code: typeof f.code === "number" ? f.code : -1 };
     default:
-      return null; // log/exit and unknown frames are not table frames
+      return null;
   }
+}
+
+// ---- Binary frames (B.4): [N][N bytes of ASCII id][payload] ----
+
+const enc = new TextEncoder();
+
+export function encodeBinary(id: string, payload: Uint8Array | string): Uint8Array<ArrayBuffer> {
+  const idBytes = enc.encode(id);
+  if (idBytes.length < 1 || idBytes.length > 255 || idBytes.length !== id.length) {
+    throw new Error(`invalid stream id for a binary frame: ${JSON.stringify(id)}`);
+  }
+  const body = typeof payload === "string" ? enc.encode(payload) : payload;
+  const out = new Uint8Array(1 + idBytes.length + body.length);
+  out[0] = idBytes.length;
+  out.set(idBytes, 1);
+  out.set(body, 1 + idBytes.length);
+  return out;
+}
+
+/** Returns null for a frame too short for its declared id length. */
+export function decodeBinary(buf: ArrayBuffer | Uint8Array): { id: string; payload: Uint8Array } | null {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (b.length < 1) return null;
+  const n = b[0]!;
+  if (n === 0 || b.length < 1 + n) return null;
+  let id = "";
+  for (let i = 1; i <= n; i++) {
+    const c = b[i]!;
+    if (c > 0x7e || c < 0x20) return null; // ids are printable ASCII
+    id += String.fromCharCode(c);
+  }
+  return { id, payload: b.subarray(1 + n) };
 }
 
 /** Display text for a Table API cell value. */

@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import type { Row, TableFrame } from "../ws/protocol";
+import { TableData } from "./data";
+import { naturalCompare, parseAge, sortValue, toggleSort } from "./sort";
+import { rowState, stateCols } from "./status";
+
+const cols: TableFrame = {
+  id: "1",
+  t: "cols",
+  cols: [
+    { name: "Name", priority: 0 },
+    { name: "Status", priority: 0 },
+    { name: "Restarts", priority: 0 },
+    { name: "Age", priority: 0 },
+  ],
+};
+const row = (uid: string, name: string, status: string, restarts: string, age: string, ns = "default"): Row => ({
+  uid,
+  ns,
+  name,
+  cells: [name, status, restarts, age],
+});
+const names = (d: TableData) => d.order.map((u) => d.rows.get(u)!.name);
+
+function table() {
+  const d = new TableData();
+  d.apply(cols);
+  d.apply({
+    id: "1",
+    t: "rows",
+    rows: [row("a", "web", "Running", "0", "3d"), row("b", "api", "Pending", "12", "45s"), row("c", "db", "Error", "3 (5m ago)", "2h")],
+  });
+  return d;
+}
+
+describe("parseAge / sortValue", () => {
+  it.each([
+    ["45s", 45],
+    ["5m30s", 330],
+    ["2h", 7200],
+    ["3d4h", 3 * 86400 + 4 * 3600],
+    ["2y30d", 2 * 365 * 86400 + 30 * 86400],
+  ])("%s = %d s", (s, n) => {
+    expect(parseAge(s)).toBe(n);
+  });
+  it("unknown ages sort last", () => {
+    expect(parseAge("<unknown>")).toBe(Infinity);
+    expect(parseAge("")).toBe(Infinity);
+  });
+  it("numeric restarts and ready ratios", () => {
+    expect(sortValue("RESTARTS", "3 (5m ago)")).toBe(3);
+    expect(sortValue("READY", "1/2")).toBe(0.5);
+    expect(sortValue("NAME", "Web")).toBe("web");
+  });
+  it("toggleSort reverses on the same column", () => {
+    expect(toggleSort({ col: "", desc: false }, "AGE")).toEqual({ col: "AGE", desc: false });
+    expect(toggleSort({ col: "AGE", desc: false }, "AGE")).toEqual({ col: "AGE", desc: true });
+    expect(toggleSort({ col: "AGE", desc: true }, "NAME")).toEqual({ col: "NAME", desc: false });
+  });
+});
+
+describe("TableData sorting", () => {
+  it("defaults to namespace/name", () => {
+    expect(names(table())).toEqual(["api", "db", "web"]);
+  });
+  it("sorts by age, then reverses", () => {
+    const d = table();
+    expect(d.setSort({ col: "AGE", desc: false })).toBe(true);
+    expect(names(d)).toEqual(["api", "db", "web"]);
+    d.setSort({ col: "AGE", desc: true });
+    expect(names(d)).toEqual(["web", "db", "api"]);
+  });
+  it("sorts by status and restarts (case-insensitive column names)", () => {
+    const d = table();
+    d.setSort({ col: "STATUS", desc: false });
+    expect(names(d)).toEqual(["db", "api", "web"]);
+    d.setSort({ col: "RESTARTS", desc: true });
+    expect(names(d)).toEqual(["api", "db", "web"]);
+  });
+  it("name descending", () => {
+    const d = table();
+    d.setSort({ col: "NAME", desc: true });
+    expect(names(d)).toEqual(["web", "db", "api"]);
+  });
+  it("keeps the order on diffs: inserts and repositions updated rows", () => {
+    const d = table();
+    d.setSort({ col: "AGE", desc: false });
+    d.apply({ id: "1", t: "diff", add: [row("d", "new", "Pending", "0", "1s")] });
+    expect(names(d)).toEqual(["new", "api", "db", "web"]);
+    const ch = d.apply({ id: "1", t: "diff", upd: [row("b", "api", "Running", "12", "9d")] });
+    expect(names(d)).toEqual(["new", "db", "web", "api"]);
+    expect(ch.flash).toEqual([["b", "mod"]]);
+  });
+  it("sorts names naturally (node-2 before node-10), by default and by NAME", () => {
+    const d = new TableData();
+    d.apply(cols);
+    const ns = ["node-10", "node-2", "node-1", "node-02x", "node-100", "Node-3"];
+    d.apply({ id: "1", t: "rows", rows: ns.map((n, i) => row(String(i), n, "Ready", "0", "1d")) });
+    expect(names(d)).toEqual(["Node-3", "node-1", "node-2", "node-02x", "node-10", "node-100"]);
+    d.setSort({ col: "NAME", desc: false });
+    expect(names(d)).toEqual(["node-1", "node-2", "node-02x", "Node-3", "node-10", "node-100"]);
+  });
+  it("naturalCompare", () => {
+    expect(naturalCompare("a2", "a10")).toBe(-1);
+    expect(naturalCompare("a10", "a2")).toBe(1);
+    expect(naturalCompare("a01", "a1")).not.toBe(0);
+    expect(naturalCompare("web-7f6b-x", "web-7f6b-x")).toBe(0);
+    expect(naturalCompare("x99999999999999999999", "x100000000000000000000")).toBe(-1);
+    expect(naturalCompare("abc", "abcd")).toBe(-1);
+  });
+  it("rejects an unknown column", () => {
+    const d = table();
+    expect(d.setSort({ col: "NODE", desc: false })).toBe(false);
+    expect(names(d)).toEqual(["api", "db", "web"]);
+  });
+  it("prepends NAMESPACE in the all-namespaces view", () => {
+    const d = new TableData(true);
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "web", "Running", "0", "1d", "zz"), row("b", "web", "Running", "0", "1d", "aa")] });
+    expect(d.cols.map((c) => c.name)).toEqual(["NAMESPACE", "Name", "Status", "Restarts", "Age"]);
+    expect(d.order).toEqual(["b", "a"]);
+    expect(d.rows.get("a")!.cells[0]).toBe("zz");
+  });
+});
+
+describe("row state colouring", () => {
+  const sc = stateCols(cols.t === "cols" ? cols.cols : []);
+  it.each([
+    [["web", "Running", "0", "1d"], "st-ok"],
+    [["web", "Pending", "0", "1d"], "st-warn"],
+    [["web", "CrashLoopBackOff", "0", "1d"], "st-err"],
+    [["web", "Completed", "0", "1d"], "st-done"],
+    [["web", "Terminating", "0", "1d"], "st-term"],
+  ])("%j -> %s", (cells, want) => {
+    expect(rowState(sc, cells)).toBe(want);
+  });
+  it("Running but not ready is in progress; deployments by READY; events by TYPE", () => {
+    const pods = stateCols([{ name: "NAME", priority: 0 }, { name: "READY", priority: 0 }, { name: "STATUS", priority: 0 }]);
+    expect(rowState(pods, ["x", "1/2", "Running"])).toBe("st-warn");
+    expect(rowState(pods, ["x", "2/2", "Running"])).toBe("st-ok");
+    const dep = stateCols([{ name: "Name", priority: 0 }, { name: "Ready", priority: 0 }]);
+    expect(rowState(dep, ["d", "0/3"])).toBe("st-warn");
+    expect(rowState(dep, ["d", "3/3"])).toBe("st-ok");
+    const ev = stateCols([{ name: "TYPE", priority: 0 }]);
+    expect(rowState(ev, ["Warning"])).toBe("st-err");
+    const jobs = stateCols([{ name: "Completions", priority: 0 }]);
+    expect(rowState(jobs, ["1/1"])).toBe("st-done");
+    const nodes = stateCols([{ name: "Status", priority: 0 }]);
+    expect(rowState(nodes, ["NotReady"])).toBe("st-err");
+    expect(rowState(nodes, ["Ready"])).toBe("st-ok");
+  });
+});

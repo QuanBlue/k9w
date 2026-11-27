@@ -1,32 +1,83 @@
-// "?" overlay, generated from the key table.
+// "?" overlay, generated from the key table for the current view (k9s layout:
+// RESOURCE / GENERAL / NAVIGATION columns, plus the commands).
 
 import { For, onMount, type JSX } from "solid-js";
-import { BINDINGS, displayKey } from "../keys";
+import { displayKey, type Binding, type HelpGroup } from "../keys";
 
-export function Help(props: { onClose: () => void }): JSX.Element {
+const GROUPS: [HelpGroup, string][] = [
+  ["resource", "RESOURCE"],
+  ["general", "GENERAL"],
+  ["navigation", "NAVIGATION"],
+];
+
+const COMMANDS: [string, string][] = [
+  [":<resource> [ns]", "Open a resource (pods, svc, deploy, crd...)"],
+  [":ns [name]", "Namespaces / switch namespace"],
+  [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
+  [":logout", "Sign out"],
+  [":logout-all", "Sign out everywhere"],
+  [":help", "This help"],
+];
+
+export interface HelpProps {
+  title: string;
+  bindings: readonly Binding[];
+  labels?: Partial<Record<string, string>>;
+  onClose: () => void;
+}
+
+export function Help(props: HelpProps): JSX.Element {
   let el!: HTMLDivElement;
   onMount(() => el.focus());
+  const keysOf = (b: Binding) => {
+    if (b.keys.length > 3 && b.keys.every((k) => /^\d$/.test(k))) return `<${b.keys[0]}>-<${b.keys.at(-1)}>`;
+    return b.keys.map((k) => `<${displayKey(k)}>`).join(" ");
+  };
   return (
     <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" tabindex="-1" ref={el}>
-      <div class="dialog">
+      <div class="dialog dialog-help">
         <div class="dialog-title" id="help-title">
-          Help
+          Help({props.title})
         </div>
-        <table class="help">
-          <tbody>
-            <For each={BINDINGS}>
-              {(b) => (
-                <tr>
-                  <td class="help-keys">{b.keys.map((k) => `<${displayKey(k)}>`).join(" ")}</td>
-                  <td>{b.help}</td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
+        <div class="help-cols">
+          <For each={GROUPS}>
+            {([g, name]) => (
+              <section class="help-col" aria-label={name}>
+                <h2 class="help-h">{name}</h2>
+                <table class="help">
+                  <tbody>
+                    <For each={props.bindings.filter((b) => b.group === g)}>
+                      {(b) => (
+                        <tr>
+                          <td class="help-keys">{keysOf(b)}</td>
+                          <td>{props.labels?.[b.action] ?? b.help}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </For>
+          <section class="help-col" aria-label="COMMANDS">
+            <h2 class="help-h">COMMANDS</h2>
+            <table class="help">
+              <tbody>
+                <For each={COMMANDS}>
+                  {([c, d]) => (
+                    <tr>
+                      <td class="help-keys">{c}</td>
+                      <td>{d}</td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </section>
+        </div>
         <div class="dialog-foot">
           <button type="button" class="link" onClick={() => props.onClose()}>
-            Esc to close
+            &lt;esc&gt; close
           </button>
         </div>
       </div>

@@ -1,0 +1,60 @@
+// What the app shell hands to every view, and what a view hands back.
+
+import { createContext, useContext } from "solid-js";
+import type { Me } from "../api";
+import type { Binding, KeyCtx } from "../keys";
+import type { Registry } from "../resources";
+import type { Router } from "../router";
+import type { WsClient } from "../ws/client";
+
+export type FlashLevel = "info" | "warn" | "err";
+
+export interface FilterTarget {
+  value(): string;
+  set(v: string): void;
+  label: string;
+}
+
+/** Registered by the active view; drives key dispatch, hints and help. */
+export interface ViewHandle {
+  ctxs: readonly KeyCtx[];
+  /** Overrides for binding labels, e.g. Enter -> "Containers". */
+  labels?: Partial<Record<string, string>>;
+  helpTitle: string;
+  act(b: Binding, e: KeyboardEvent): void;
+  filter?: FilterTarget;
+}
+
+export interface Env {
+  ws: WsClient;
+  reg: Registry;
+  router: Router;
+  me: Me;
+  /** Last real namespace the user looked at (for cluster-scoped -> namespaced moves). */
+  currentNs(): string;
+  flash(text: string, level?: FlashLevel): void;
+  setView(v: ViewHandle | null): void;
+  /** Cursor memory: the row to reselect when returning to a list. */
+  rememberCursor(path: string, ns: string, name: string): void;
+  recallCursor(path: string): { ns: string; name: string } | undefined;
+}
+
+export const EnvCtx = createContext<Env>();
+
+export function useEnv(): Env {
+  const e = useContext(EnvCtx);
+  if (!e) throw new Error("EnvCtx missing");
+  return e;
+}
+
+/** Namespace for the wire: "" for all namespaces and for cluster-scoped. */
+export function wireNs(seg: string): string {
+  return seg === "_all" || seg === "_" ? "" : seg;
+}
+
+/** Title scope text for a namespace segment. */
+export function scopeOf(seg: string): string | undefined {
+  if (seg === "_all") return "all";
+  if (seg === "_") return undefined;
+  return seg;
+}

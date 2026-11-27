@@ -5,27 +5,42 @@ import { batch, createMemo, createSelector, createSignal, type Accessor, type Si
 import { filterKeys, parseFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
+import { DEFAULT_SORT, toggleSort, type SortSpec } from "./sort";
+import { stateCols, type StateCols } from "./status";
 
-export const ROW_H = 20;
+export const ROW_H = 18;
+/** How long a row added or modified by a diff keeps its highlight. */
+export const HIGHLIGHT_MS = 1500;
+
+export type Highlight = "add" | "mod" | null;
 
 export interface TableModel {
   cols: Accessor<Col[]>;
+  stateCols: Accessor<StateCols>;
   widths: Accessor<number[]>;
   /** Row keys after filtering, in display order. */
   keys: Accessor<readonly string[]>;
   total: Accessor<number>;
   row(key: string): Accessor<Row | undefined>;
+  /** When the current version of a row arrived (epoch ms). */
+  receivedAt(key: string): number;
+  highlight(key: string): Highlight;
   loading: Accessor<boolean>;
   error: Accessor<TableError | null>;
   filter: Accessor<string>;
   setFilter(f: string): void;
   wide: Accessor<boolean>;
   setWide(w: boolean): void;
+  sort: Accessor<SortSpec>;
+  /** Sort by a column (upper-case name); again reverses. Returns false if the column is absent. */
+  toggleSort(col: string): boolean;
   visibleCols: Accessor<number[]>;
   selectedIndex: Accessor<number>;
   selectedKey: Accessor<string | undefined>;
+  selectedRow: Accessor<Row | undefined>;
   isSelected(key: string): boolean;
   select(index: number): void;
+  selectKeyWhere(pred: (r: Row) => boolean): void;
   move(delta: number): void;
   moveTo(index: number): void;
   page(dir: 1 | -1): void;
@@ -35,12 +50,16 @@ export interface TableModel {
   onScrollRequest?: (top: number) => void;
   apply(f: TableFrame): void;
   /** Drop everything and show the loading state (view switch). */
-  clear(): void;
+  clear(withNs?: boolean): void;
+  dispose(): void;
 }
 
 export function createTableModel(): TableModel {
   let data = new TableData();
   const rowSigs = new Map<string, Signal<Row>>();
+  const hlSigs = new Map<string, Signal<Highlight>>();
+  const hlUntil = new Map<string, number>();
+  let hlTimer: ReturnType<typeof setInterval> | undefined;
 
   const [cols, setCols] = createSignal<Col[]>([]);
   const [widths, setWidths] = createSignal<number[]>([]);
@@ -51,12 +70,14 @@ export function createTableModel(): TableModel {
   const [error, setError] = createSignal<TableError | null>(null);
   const [filter, setFilterRaw] = createSignal("");
   const [wide, setWide] = createSignal(false);
+  const [sort, setSortSig] = createSignal<SortSpec>(DEFAULT_SORT);
   const [selKey, setSelKey] = createSignal<string | undefined>(undefined);
   let lastIdx = 0;
   let viewTop = 0;
   let viewHeight = 0;
 
   const filterActive = createMemo(() => parseFilter(filter()) !== null);
+  const sc = createMemo(() => stateCols(cols()));
 
   // equals:false because TableData mutates `order` in place.
   const keys = createMemo(
@@ -111,13 +132,41 @@ export function createTableModel(): TableModel {
     ensureVisible(i);
   }
 
-  function reset() {
-    data = new TableData();
+  function hlSig(k: string): Signal<Highlight> {
+    let s = hlSigs.get(k);
+    if (!s) {
+      s = createSignal<Highlight>(null);
+      hlSigs.set(k, s);
+    }
+    return s;
+  }
+
+  function sweep() {
+    const now = Date.now();
+    batch(() => {
+      for (const [k, t] of hlUntil) {
+        if (t > now) continue;
+        hlUntil.delete(k);
+        hlSigs.get(k)?.[1](null);
+      }
+    });
+    if (hlUntil.size === 0) {
+      clearInterval(hlTimer);
+      hlTimer = undefined;
+    }
+  }
+
+  function reset(withNs: boolean) {
+    data = new TableData(withNs);
+    data.setSort(sort());
     rowSigs.clear();
+    hlSigs.clear();
+    hlUntil.clear();
   }
 
   const model: TableModel = {
     cols,
+    stateCols: sc,
     widths,
     keys,
     total,
@@ -126,13 +175,38 @@ export function createTableModel(): TableModel {
     filter,
     wide,
     setWide,
+    sort,
     visibleCols,
     selectedIndex,
     selectedKey,
+    selectedRow: () => {
+      const k = selectedKey();
+      return k === undefined ? undefined : rowSigs.get(k)?.[0]();
+    },
     isSelected,
     row(key) {
       const s = rowSigs.get(key);
       return s ? s[0] : () => undefined;
+    },
+    receivedAt(key) {
+      return data.at.get(key) ?? Date.now();
+    },
+    highlight(key) {
+      return hlSig(key)[0]();
+    },
+    toggleSort(col) {
+      const next = toggleSort(sort(), col);
+      if (!data.setSort(next)) return false;
+      const k = selectedKey();
+      batch(() => {
+        setSortSig(next);
+        setOrderVer((v) => v + 1);
+      });
+      if (k !== undefined) {
+        const i = keys().indexOf(k);
+        if (i >= 0) moveTo(i);
+      }
+      return true;
     },
     setFilter(f) {
       batch(() => {
@@ -143,6 +217,14 @@ export function createTableModel(): TableModel {
       model.onScrollRequest?.(0);
     },
     select: moveTo,
+    selectKeyWhere(pred) {
+      const ks = keys();
+      const i = ks.findIndex((k) => {
+        const r = data.rows.get(k);
+        return r ? pred(r) : false;
+      });
+      if (i >= 0) moveTo(i);
+    },
     moveTo,
     move(delta) {
       moveTo(Math.max(selectedIndex(), 0) + delta);
@@ -168,7 +250,20 @@ export function createTableModel(): TableModel {
           if (s) s[1](r);
           else rowSigs.set(k, createSignal(r, { equals: false }));
         }
-        for (const k of ch.removed) rowSigs.delete(k);
+        for (const k of ch.removed) {
+          rowSigs.delete(k);
+          hlSigs.delete(k);
+          hlUntil.delete(k);
+        }
+        if (ch.flash.length > 0) {
+          const until = Date.now() + HIGHLIGHT_MS;
+          for (const [k, kind] of ch.flash) {
+            if (!data.rows.has(k)) continue;
+            hlSig(k)[1](kind);
+            hlUntil.set(k, until);
+          }
+          if (!hlTimer) hlTimer = setInterval(sweep, 250);
+        }
         if (ch.widths) setWidths([...data.widths]);
         if (ch.order) setOrderVer((v) => v + 1);
         if (ch.updated.length > 0) setDataVer((v) => v + 1);
@@ -177,9 +272,10 @@ export function createTableModel(): TableModel {
         setError(data.error);
       });
     },
-    clear() {
+    clear(withNs = false) {
       batch(() => {
-        reset();
+        setSortSig(DEFAULT_SORT);
+        reset(withNs);
         setCols([]);
         setWidths([]);
         setTotal(0);
@@ -191,6 +287,10 @@ export function createTableModel(): TableModel {
         setOrderVer((v) => v + 1);
       });
       model.onScrollRequest?.(0);
+    },
+    dispose() {
+      clearInterval(hlTimer);
+      hlTimer = undefined;
     },
   };
   return model;

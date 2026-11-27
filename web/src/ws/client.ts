@@ -1,13 +1,59 @@
 // One multiplexed WebSocket per tab with reconnect and re-subscribe.
+// Table subscriptions are re-sent after a reconnect. Log and exec streams
+// decide for themselves (see StreamHandlers.onReconnect).
 
 import { createSignal, type Accessor } from "solid-js";
-import { parseFrame, type ClientMsg, type SubMsg, type TableFrame } from "./protocol";
+import {
+  decodeBinary,
+  encodeBinary,
+  parseFrame,
+  type ClientMsg,
+  type ExecMsg,
+  type LogsMsg,
+  type StreamFrame,
+  type SubMsg,
+  type TableFrame,
+} from "./protocol";
 
 export type ConnState = "connecting" | "open" | "closed";
+export type GateVerdict = "ok" | "retry" | "stop";
+
+export interface Selectors {
+  labelSelector?: string;
+  fieldSelector?: string;
+}
 
 interface Sub {
   msg: SubMsg;
   onFrame: (f: TableFrame) => void;
+}
+
+export interface StreamHandlers {
+  onFrame: (f: StreamFrame) => void;
+  /** Binary payload (terminal output) for this stream. */
+  onData?: (b: Uint8Array) => void;
+  /**
+   * Called when the socket came back after a drop while the stream was open.
+   * Return the message to re-open the stream with, or null to end it; ending
+   * delivers an err frame with reason "disconnected".
+   */
+  onReconnect?: () => LogsMsg | ExecMsg | null;
+}
+
+export interface StreamHandle {
+  readonly id: string;
+  sendData(b: Uint8Array | string): void;
+  resize(cols: number, rows: number): void;
+  close(): void;
+}
+
+interface Stream {
+  msg: LogsMsg | ExecMsg;
+  h: StreamHandlers;
+  /** Sent on the current socket. */
+  live: boolean;
+  /** Sent on any socket. */
+  sent: boolean;
 }
 
 const BACKOFF_MIN_MS = 500;
@@ -24,6 +70,8 @@ export function wsURL(loc: { protocol: string; host: string }): string {
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws`;
 }
 
+type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id">;
+
 export class WsClient {
   private stateSig = createSignal<ConnState>("closed");
   private retrySig = createSignal<number | null>(null);
@@ -39,11 +87,17 @@ export class WsClient {
 
   private ws: WebSocket | null = null;
   private subs = new Map<string, Sub>();
+  private streams = new Map<string, Stream>();
   private nextId = 1;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private healthyTimer: ReturnType<typeof setTimeout> | undefined;
-  private stopped = false;
+  private stopped = true;
+  /**
+   * Asked before every reconnect (B.5: reconnect only after /api/me answers
+   * 200). "retry" waits another backoff step and asks again; "stop" stops.
+   */
+  gate: (() => Promise<GateVerdict>) | undefined;
 
   constructor(
     private url: string,
@@ -51,29 +105,65 @@ export class WsClient {
   ) {}
 
   start() {
+    if (!this.stopped) return;
     this.stopped = false;
     this.connect();
   }
 
+  /** Close the socket and forget every stream (logout, session end). */
   stop() {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.healthyTimer);
-    this.ws?.close(1000);
+    const ws = this.ws;
     this.ws = null;
+    ws?.close(1000);
+    this.subs.clear();
+    this.streams.clear();
     this.setState("closed");
+    this.setRetryAt(null);
   }
 
   /** Skip the backoff wait, e.g. when the browser comes back online. */
   retryNow() {
-    if (this.state() !== "closed" || this.stopped) return;
+    if (this.state() !== "closed" || this.stopped || this.gating) return;
     clearTimeout(this.retryTimer);
-    this.connect();
+    void this.reconnect();
   }
 
-  subscribe(gvr: string, ns: string, onFrame: (f: TableFrame) => void): () => void {
+  private gating = false;
+
+  private scheduleReconnect() {
+    const delay = backoffDelay(this.attempt++);
+    this.setRetryAt(Date.now() + delay);
+    this.retryTimer = setTimeout(() => void this.reconnect(), delay);
+  }
+
+  private async reconnect() {
+    if (this.stopped) return;
+    let verdict: GateVerdict = "ok";
+    if (this.gate) {
+      this.gating = true;
+      this.setRetryAt(null);
+      try {
+        verdict = await this.gate();
+      } catch {
+        verdict = "retry";
+      } finally {
+        this.gating = false;
+      }
+    }
+    if (this.stopped) return;
+    if (verdict === "stop") this.stop();
+    else if (verdict === "retry") this.scheduleReconnect();
+    else this.connect();
+  }
+
+  subscribe(gvr: string, ns: string, onFrame: (f: TableFrame) => void, sel: Selectors = {}): () => void {
     const id = String(this.nextId++);
     const msg: SubMsg = { op: "sub", id, gvr, ns };
+    if (sel.labelSelector) msg.labelSelector = sel.labelSelector;
+    if (sel.fieldSelector) msg.fieldSelector = sel.fieldSelector;
     this.subs.set(id, { msg, onFrame });
     this.send(msg);
     return () => {
@@ -82,14 +172,52 @@ export class WsClient {
     };
   }
 
+  /** Opens a logs or exec stream. */
+  openStream(open: StreamOpen, h: StreamHandlers): StreamHandle {
+    const id = String(this.nextId++);
+    const msg = { ...open, id } as LogsMsg | ExecMsg;
+    const st: Stream = { msg, h, live: false, sent: false };
+    this.streams.set(id, st);
+    if (this.isOpen()) {
+      this.send(msg);
+      st.live = st.sent = true;
+    }
+    return {
+      id,
+      sendData: (b) => {
+        if (this.streams.get(id)?.live && this.isOpen()) this.ws!.send(encodeBinary(id, b));
+      },
+      resize: (cols, rows) => {
+        const s = this.streams.get(id);
+        if (!s) return;
+        if (s.msg.op === "exec") {
+          s.msg.cols = cols;
+          s.msg.rows = rows;
+        }
+        if (s.live) this.send({ op: "resize", id, cols, rows });
+      },
+      close: () => {
+        const s = this.streams.get(id);
+        if (!s) return;
+        this.streams.delete(id);
+        if (s.live) this.send({ op: "close", id });
+      },
+    };
+  }
+
+  private isOpen(): boolean {
+    return this.ws?.readyState === this.WS.OPEN;
+  }
+
   private send(msg: ClientMsg) {
-    if (this.ws?.readyState === this.WS.OPEN) this.ws.send(JSON.stringify(msg));
+    if (this.isOpen()) this.ws!.send(JSON.stringify(msg));
   }
 
   private connect() {
     this.setState("connecting");
     this.setRetryAt(null);
     const ws = new this.WS(this.url);
+    ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -97,10 +225,31 @@ export class WsClient {
       this.setLastError(null);
       this.healthyTimer = setTimeout(() => (this.attempt = 0), HEALTHY_AFTER_MS);
       for (const s of this.subs.values()) this.send(s.msg);
+      for (const [id, s] of [...this.streams]) {
+        if (!s.sent) {
+          this.send(s.msg);
+          s.live = s.sent = true;
+          continue;
+        }
+        const again = s.h.onReconnect?.() ?? null;
+        if (again) {
+          s.msg = { ...again, id } as LogsMsg | ExecMsg;
+          this.send(s.msg);
+          s.live = true;
+        } else {
+          this.streams.delete(id);
+          s.h.onFrame({ id, t: "err", code: 0, reason: "disconnected", message: "connection to the server was lost" });
+        }
+      }
     };
     ws.onmessage = (ev) => {
-      if (this.ws !== ws || typeof ev.data !== "string") return;
+      if (this.ws !== ws) return;
       this.attempt = 0;
+      if (typeof ev.data !== "string") {
+        const b = decodeBinary(ev.data as ArrayBuffer);
+        if (b) this.streams.get(b.id)?.h.onData?.(b.payload);
+        return;
+      }
       const f = parseFrame(ev.data);
       if (!f) return;
       if (f.id === "") {
@@ -108,19 +257,26 @@ export class WsClient {
         return;
       }
       const sub = this.subs.get(f.id);
-      if (!sub) return; // late frame for a stream we already left
-      if (f.t === "err") this.subs.delete(f.id);
-      sub.onFrame(f);
+      if (sub) {
+        if (f.t === "err") this.subs.delete(f.id);
+        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err") sub.onFrame(f);
+        return;
+      }
+      const st = this.streams.get(f.id);
+      if (!st) return; // late frame for a stream we already left
+      if (f.t === "err" || f.t === "exit" || f.t === "end") this.streams.delete(f.id);
+      if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err") st.h.onFrame(f);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
       clearTimeout(this.healthyTimer);
       this.setState("closed");
+      for (const s of this.streams.values()) s.live = false;
       if (this.stopped) return;
-      const delay = backoffDelay(this.attempt++);
-      this.setRetryAt(Date.now() + delay);
-      this.retryTimer = setTimeout(() => this.connect(), delay);
+      // Covers a refused upgrade (401) and close 1008 "session ended": the
+      // gate asks /api/me before any new socket is opened.
+      this.scheduleReconnect();
     };
     // onerror is always followed by onclose; nothing extra to do.
   }

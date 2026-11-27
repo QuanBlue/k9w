@@ -1,0 +1,39 @@
+// Breadcrumb chips for the navigation stack: "pods › web-0 › logs".
+
+import { parseRoute, type Loc, type Route } from "./router";
+
+export interface Crumb {
+  label: string;
+  /** Stack index to jump back to; -1 for the current view. */
+  at: number;
+}
+
+function routeOf(path: string): Route | null {
+  const [p, q] = path.split("?") as [string, string?];
+  return parseRoute(p, q ? `?${q}` : "");
+}
+
+function labels(r: Route, prev: Route | null): string[] {
+  const res = r.resource.split(".")[0]!;
+  if (r.name === undefined) return [res];
+  const view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
+  if ((r.view === "logs" || r.view === "shell") && r.container) {
+    if (prev?.view === "containers" && prev.name === r.name) return [r.container, view];
+    return [r.name, r.container, view];
+  }
+  return [r.name, view];
+}
+
+export function crumbsFor(loc: Loc): Crumb[] {
+  const out: Crumb[] = [];
+  const all = [...loc.stack.map(routeOf), loc.route];
+  let prev: Route | null = null;
+  all.forEach((r, i) => {
+    if (!r) return;
+    const at = i === all.length - 1 ? -1 : i;
+    // A list followed by its own object view is implied by the object crumb's parent.
+    for (const l of labels(r, prev)) out.push({ label: l, at });
+    prev = r;
+  });
+  return out;
+}

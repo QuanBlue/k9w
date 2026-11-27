@@ -1,0 +1,69 @@
+// Auth state machine (pure). Screens dispatch events; "loading" means the
+// root re-fetches /api/me. Recovery codes live only inside the "recovery"
+// state and are dropped as soon as the user confirms.
+
+import type { LoginNext, Me } from "../api";
+
+export type AuthState =
+  | { s: "loading" }
+  | { s: "login"; notice?: string }
+  | { s: "totp" }
+  | { s: "enroll" }
+  | { s: "recovery"; codes: string[] }
+  | { s: "app"; me: Me }
+  | { s: "error"; message: string }
+  /** /api/me answered 403 forbidden: signed in, but the account may not use w9s. */
+  | { s: "denied"; message: string };
+
+export type AuthEvent =
+  | { e: "me"; me: Me }
+  | { e: "me401"; code: string }
+  | { e: "meFailed"; message: string }
+  | { e: "denied"; message: string }
+  | { e: "login"; next: LoginNext }
+  | { e: "totpOk" }
+  | { e: "enrolled"; codes: string[] }
+  | { e: "codesSaved" }
+  /** A 401 from any call, or /api/me failing after the socket was closed. */
+  | { e: "expired"; code: string }
+  | { e: "loggedOut" }
+  | { e: "retry" };
+
+function from401(code: string, notice?: string): AuthState {
+  if (code === "totp_required") return { s: "totp" };
+  if (code === "enroll_required") return { s: "enroll" };
+  return notice ? { s: "login", notice } : { s: "login" };
+}
+
+export function reduce(st: AuthState, ev: AuthEvent): AuthState {
+  switch (ev.e) {
+    case "me":
+      // While the one-time recovery codes are on screen, stay there.
+      if (st.s === "recovery") return st;
+      return { s: "app", me: ev.me };
+    case "me401":
+      if (st.s === "recovery") return st;
+      return from401(ev.code);
+    case "meFailed":
+      return { s: "error", message: ev.message };
+    case "denied":
+      return { s: "denied", message: ev.message };
+    case "login":
+      if (ev.next === "totp") return { s: "totp" };
+      if (ev.next === "enroll_totp") return { s: "enroll" };
+      return { s: "loading" };
+    case "totpOk":
+      return { s: "loading" };
+    case "enrolled":
+      return { s: "recovery", codes: ev.codes };
+    case "codesSaved":
+      return st.s === "recovery" ? { s: "loading" } : st;
+    case "expired":
+      if (st.s !== "app" && st.s !== "loading") return st;
+      return from401(ev.code, "Your session ended. Sign in again to continue.");
+    case "loggedOut":
+      return { s: "login", notice: "Signed out." };
+    case "retry":
+      return { s: "loading" };
+  }
+}

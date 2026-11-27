@@ -1,35 +1,148 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand } from "./command";
+import { completions, parseCommand, type Command } from "./command";
+import { Registry } from "./resources";
+import { DISCOVERY } from "./test/fixtures";
+
+const reg = new Registry(DISCOVERY);
+
+const res = (c: Command | null) => (c && c.kind === "resource" ? `${c.res.urlName}${c.ns !== undefined ? " ns=" + c.ns : ""}` : c);
+
+describe("Registry.resolve: k9s aliases", () => {
+  it.each([
+    ["pods", "pods"],
+    ["po", "pods"],
+    ["Pod", "pods"],
+    ["svc", "services"],
+    ["service", "services"],
+    ["deploy", "deployments"],
+    ["dp", "deployments"],
+    ["deployment", "deployments"],
+    ["no", "nodes"],
+    ["ing", "ingresses"],
+    ["cm", "configmaps"],
+    ["sec", "secrets"],
+    ["secrets", "secrets"],
+    ["sts", "statefulsets"],
+    ["ds", "daemonsets"],
+    ["pvc", "persistentvolumeclaims"],
+    ["pv", "persistentvolumes"],
+    ["sa", "serviceaccounts"],
+    ["crd", "customresourcedefinitions"],
+    ["crds", "customresourcedefinitions"],
+    ["ev", "events"],
+    ["events", "events"],
+    ["rs", "replicasets"],
+    ["job", "jobs"],
+    ["jo", "jobs"],
+    ["cj", "cronjobs"],
+    ["cert", "certificates.cert-manager.io"],
+    ["certificates.cert-manager.io", "certificates.cert-manager.io"],
+    ["certificates.acme.example.io", "certificates.acme.example.io"],
+    ["events.events.k8s.io", "events.events.k8s.io"],
+    ["events.k8s.io/v1/events", "events.events.k8s.io"],
+    ["v1/pods", "pods"],
+    ["_/v1/pods", "pods"],
+    ["apps/v1/deployments", "deployments"],
+    ["DEPLOY", "deployments"],
+  ])("%s -> %s", (name, want) => {
+    const r = reg.resolve(name);
+    expect(r && "ok" in r ? r.ok.urlName : r).toBe(want);
+  });
+
+  it("prefers the core group for duplicated plurals (events)", () => {
+    const r = reg.resolve("events");
+    expect(r && "ok" in r && r.ok.group).toBe("");
+  });
+
+  it("reports ambiguity when no core resource wins", () => {
+    const r = reg.resolve("certificates");
+    expect(r && "ambiguous" in r && r.ambiguous.map((x) => x.group).sort()).toEqual(["acme.example.io", "cert-manager.io"]);
+  });
+
+  it("ignores subresources and unknown names", () => {
+    expect(reg.resolve("pods/log")).toBeNull();
+    expect(reg.resolve("nope")).toBeNull();
+    expect(reg.resolve("np")).toBeNull(); // alias without a target in discovery
+  });
+
+  it("builds wire gvr and URL names", () => {
+    const d = reg.byUrlName("deployments")!;
+    expect(d.gvr).toBe("apps/v1/deployments");
+    expect(reg.byUrlName("pods")!.gvr).toBe("v1/pods");
+    expect(reg.byUrlName("certificates.cert-manager.io")!.gvr).toBe("cert-manager.io/v1/certificates");
+    expect(reg.byUrlName("events")!.group).toBe("");
+    expect(d.title).toBe("Deployments");
+  });
+});
 
 describe("parseCommand", () => {
   it.each([
-    ["pods", { kind: "resource", resource: "pods" }],
-    [":pods", { kind: "resource", resource: "pods" }],
-    ["  po  ", { kind: "resource", resource: "pods" }],
-    ["Pod", { kind: "resource", resource: "pods" }],
+    ["pods", "pods"],
+    [":pods", "pods"],
+    ["  po  ", "pods"],
+    ["svc kube-system", "services ns=kube-system"],
+    ["deploy all", "deployments ns="],
+    ["po -A", "pods ns="],
+    ["cert", "certificates.cert-manager.io"],
+  ])("%j", (input, want) => {
+    expect(res(parseCommand(input, reg))).toBe(want);
+  });
+
+  it.each([
     ["ns", { kind: "ns" }],
     ["namespaces", { kind: "ns" }],
     ["ns kube-system", { kind: "ns", name: "kube-system" }],
     [":ns   team-a ", { kind: "ns", name: "team-a" }],
+    ["ns all", { kind: "ns", name: "" }],
     ["help", { kind: "help" }],
+    ["q", { kind: "quit" }],
+    ["quit", { kind: "quit" }],
+    ["logout", { kind: "logout", all: false }],
+    ["logout-all", { kind: "logout", all: true }],
   ])("%j", (input, want) => {
-    expect(parseCommand(input)).toEqual(want);
+    expect(parseCommand(input, reg)).toEqual(want);
   });
 
   it("returns null for empty input", () => {
-    expect(parseCommand("")).toBeNull();
-    expect(parseCommand(" : ")).toBeNull();
+    expect(parseCommand("", reg)).toBeNull();
+    expect(parseCommand(" : ", reg)).toBeNull();
   });
 
   it.each([
     ["ns Bad_Name", "invalid namespace"],
     ["ns a b", "usage"],
     ["ns " + "a".repeat(64), "invalid namespace"],
-    ["pods extra", "takes no arguments"],
-    ["deploy", "unknown command"],
+    ["pods a b", "usage"],
+    ["nodes default", "not namespaced"],
+    ["certificates", "ambiguous"],
+    ["bogus", "unknown command"],
+    ["ctx", "context switching"],
   ])("%j is an error", (input, msg) => {
-    const c = parseCommand(input);
+    const c = parseCommand(input, reg);
     expect(c?.kind).toBe("error");
     expect(c && c.kind === "error" ? c.message : "").toContain(msg);
+  });
+});
+
+describe("completions", () => {
+  const ns = ["default", "kube-system", "team-a"];
+  it("completes resource names, plurals first", () => {
+    expect(completions("dep", reg, ns)[0]).toBe("deployments");
+    expect(completions("po", reg, ns)[0]).toBe("pods");
+    expect(completions("se", reg, ns).slice(0, 3)).toEqual(["secrets", "serviceaccounts", "services"]);
+    expect(completions("cert", reg, ns)).toContain("certificates.cert-manager.io");
+    expect(completions("logo", reg, ns)).toEqual(["logout", "logout-all"]);
+  });
+  it("does not suggest the exact text", () => {
+    expect(completions("pods", reg, ns)).not.toContain("pods");
+  });
+  it("completes namespaces as the second word", () => {
+    expect(completions("svc kube", reg, ns)).toEqual(["svc kube-system"]);
+    expect(completions("ns te", reg, ns)).toEqual(["ns team-a"]);
+    expect(completions("po a", reg, ns)).toEqual(["po all"]);
+    expect(completions("nodes de", reg, ns)).toEqual([]); // cluster-scoped
+  });
+  it("is empty for empty input", () => {
+    expect(completions("", reg, ns)).toEqual([]);
   });
 });

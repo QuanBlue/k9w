@@ -1,0 +1,477 @@
+// Login, TOTP, enrollment (QR generated client-side) and recovery codes.
+// Secrets never leave component memory: inputs are uncontrolled, read once
+// on submit and cleared right after; nothing goes to storage.
+
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { ApiError, enrollConfirm, enrollStart, errorText, login, stepUp, verifyRecovery, verifyTotp } from "../api";
+import type { AuthEvent } from "./machine";
+import { finishStepUp } from "./stepup";
+
+type Dispatch = (e: AuthEvent) => void;
+
+function useRateLimit() {
+  const [until, setUntil] = createSignal(0);
+  const [now, setNow] = createSignal(Date.now());
+  const t = setInterval(() => setNow(Date.now()), 500);
+  onCleanup(() => clearInterval(t));
+  const wait = () => Math.max(0, Math.ceil((until() - now()) / 1000));
+  return {
+    wait,
+    note(e: unknown) {
+      if (e instanceof ApiError && e.code === "rate_limited") setUntil(Date.now() + (e.retryAfter ?? 30) * 1000);
+    },
+  };
+}
+
+function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean }): JSX.Element {
+  return (
+    <div class="auth">
+      <pre class="logo auth-logo" aria-hidden="true">
+        {"__      __ ___       \n\\ \\    / // _ \\ ___ \n \\ \\/\\/ / \\_, /(_-< \n  \\_/\\_/   /_/ /__/ "}
+      </pre>
+      <section class="auth-box" classList={{ wide: !!props.wide }} aria-labelledby="auth-title">
+        <h1 class="auth-title" id="auth-title">
+          {props.title}
+        </h1>
+        {props.children}
+      </section>
+    </div>
+  );
+}
+
+function ErrLine(props: { text: string | null; wait?: number }): JSX.Element {
+  return (
+    <div class="auth-err" role="alert" aria-live="assertive">
+      <Show when={props.wait && props.wait > 0} fallback={props.text ?? ""}>
+        Too many attempts. Try again in {props.wait} s.
+      </Show>
+    </div>
+  );
+}
+
+const digitsOnly = (s: string) => s.replace(/\D/g, "");
+
+export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX.Element {
+  let user!: HTMLInputElement;
+  let pass!: HTMLInputElement;
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const rl = useRateLimit();
+  onMount(() => (user.value ? pass : user).focus());
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy() || rl.wait() > 0) return;
+    const u = user.value.trim();
+    let p = pass.value;
+    pass.value = "";
+    if (!u || !p) {
+      setErr("enter a username and a password");
+      (u ? pass : user).focus();
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await login(u, p);
+      p = "";
+      props.dispatch({ e: "login", next: r.next });
+    } catch (ex) {
+      p = "";
+      rl.note(ex);
+      setErr(errorText(ex));
+      pass.focus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthBox title="Sign in to w9s">
+      <Show when={props.notice}>
+        <p class="auth-notice" role="status">
+          {props.notice}
+        </p>
+      </Show>
+      <form class="auth-form" onSubmit={submit} autocomplete="on">
+        <label for="login-user">Username</label>
+        <input ref={user} id="login-user" name="username" autocomplete="username" autocapitalize="off" spellcheck={false} required />
+        <label for="login-pass">Password</label>
+        <input ref={pass} id="login-pass" name="password" type="password" autocomplete="current-password" required />
+        <ErrLine text={err()} wait={rl.wait()} />
+        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+          {busy() ? "Signing in…" : "<Sign in>"}
+        </button>
+      </form>
+    </AuthBox>
+  );
+}
+
+export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
+  let input!: HTMLInputElement;
+  const [recovery, setRecovery] = createSignal(false);
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const rl = useRateLimit();
+  onMount(() => input.focus());
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy() || rl.wait() > 0) return;
+    let v = recovery() ? input.value.trim() : digitsOnly(input.value);
+    input.value = "";
+    if (!recovery() && v.length !== 6) {
+      setErr("enter the 6-digit code from your authenticator app");
+      input.focus();
+      return;
+    }
+    if (recovery() && v === "") {
+      setErr("enter one of your recovery codes");
+      input.focus();
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await (recovery() ? verifyRecovery(v) : verifyTotp(v));
+      v = "";
+      props.dispatch({ e: "totpOk" });
+    } catch (ex) {
+      v = "";
+      rl.note(ex);
+      if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
+        props.dispatch({ e: "me401", code: "unauthenticated" });
+        return;
+      }
+      setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid" : errorText(ex));
+      input.focus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggle() {
+    setRecovery(!recovery());
+    setErr(null);
+    input.value = "";
+    input.focus();
+  }
+
+  return (
+    <AuthBox title="Two-factor verification">
+      <form class="auth-form" onSubmit={submit}>
+        <Show
+          when={recovery()}
+          fallback={
+            <>
+              <label for="totp-code">Authenticator code</label>
+              <input
+                ref={input}
+                id="totp-code"
+                name="code"
+                autocomplete="one-time-code"
+                inputmode="numeric"
+                pattern="[0-9 ]*"
+                maxlength="7"
+                spellcheck={false}
+                required
+              />
+            </>
+          }
+        >
+          <label for="totp-recovery">Recovery code</label>
+          <input ref={input} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
+        </Show>
+        <ErrLine text={err()} wait={rl.wait()} />
+        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+          {busy() ? "Verifying…" : "<Verify>"}
+        </button>
+        <button type="button" class="link" onClick={toggle}>
+          {recovery() ? "Use an authenticator code instead" : "Use a recovery code"}
+        </button>
+      </form>
+    </AuthBox>
+  );
+}
+
+function groupSecret(s: string): string {
+  return s.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
+}
+
+export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
+  let input!: HTMLInputElement;
+  const [secret, setSecret] = createSignal<string | null>(null);
+  const [qr, setQr] = createSignal<{ path: string; size: number } | null>(null);
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const rl = useRateLimit();
+  let alive = true;
+  onCleanup(() => {
+    alive = false;
+    setSecret(null);
+    setQr(null);
+  });
+
+  async function startEnroll() {
+    setErr(null);
+    try {
+      const [r, mod] = await Promise.all([enrollStart(), import("./qr")]);
+      if (!alive) return;
+      setSecret(r.secret);
+      const code = mod.encodeQr(r.otpauthUrl);
+      setQr({ path: mod.qrPath(code), size: code.size + 8 });
+      queueMicrotask(() => input?.focus());
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
+        props.dispatch({ e: "me401", code: "unauthenticated" });
+        return;
+      }
+      setErr(errorText(ex));
+    }
+  }
+  onMount(() => void startEnroll());
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy() || rl.wait() > 0) return;
+    let v = digitsOnly(input.value);
+    input.value = "";
+    if (v.length !== 6) {
+      setErr("enter the 6-digit code your app shows for w9s");
+      input.focus();
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await enrollConfirm(v);
+      v = "";
+      setSecret(null);
+      props.dispatch({ e: "enrolled", codes: r.recoveryCodes ?? [] });
+    } catch (ex) {
+      v = "";
+      rl.note(ex);
+      setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid, check the time on your device" : errorText(ex));
+      input.focus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthBox title="Set up two-factor authentication" wide>
+      <p class="auth-help">
+        This server requires a TOTP authenticator. Scan the code with your app (or type the secret), then enter the 6-digit code it shows.
+      </p>
+      <div class="enroll">
+        <div class="qr-box">
+          <Show when={qr()} fallback={<div class="qr-wait">{err() ? "" : "Generating…"}</div>}>
+            {(q) => (
+              <svg
+                class="qr"
+                viewBox={`0 0 ${q().size} ${q().size}`}
+                role="img"
+                aria-label="QR code with the TOTP secret for your authenticator app"
+                shape-rendering="crispEdges"
+              >
+                <rect width={q().size} height={q().size} fill="#ffffff" />
+                <path d={q().path} fill="#000000" />
+              </svg>
+            )}
+          </Show>
+        </div>
+        <form class="auth-form" onSubmit={submit}>
+          <span class="lbl">Secret</span>
+          <code class="secret" aria-label="TOTP secret">
+            {secret() ? groupSecret(secret()!) : "…"}
+          </code>
+          <label for="enroll-code">Code from your app</label>
+          <input
+            ref={input}
+            id="enroll-code"
+            name="code"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            pattern="[0-9 ]*"
+            maxlength="7"
+            spellcheck={false}
+            disabled={!secret()}
+            required
+          />
+          <ErrLine text={err()} wait={rl.wait()} />
+          <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0}>
+            {busy() ? "Confirming…" : "<Confirm>"}
+          </button>
+          <Show when={err() && !secret()}>
+            <button type="button" class="link" onClick={() => void startEnroll()}>
+              Try again
+            </button>
+          </Show>
+        </form>
+      </div>
+    </AuthBox>
+  );
+}
+
+export function RecoveryScreen(props: { codes: string[]; dispatch: Dispatch }): JSX.Element {
+  const [saved, setSaved] = createSignal(false);
+  const [copied, setCopied] = createSignal<string | null>(null);
+  let list!: HTMLOListElement;
+  let check!: HTMLInputElement;
+  onMount(() => check.focus());
+
+  async function copy() {
+    const text = props.codes.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("Copied to the clipboard.");
+    } catch {
+      // Clipboard API unavailable: select the list so Ctrl-c works.
+      const r = document.createRange();
+      r.selectNodeContents(list);
+      const s = getSelection();
+      s?.removeAllRanges();
+      s?.addRange(r);
+      setCopied("Selected: press Ctrl-c to copy.");
+    }
+  }
+
+  return (
+    <AuthBox title="Recovery codes" wide>
+      <p class="auth-help">
+        Each code works once if you lose your authenticator. They are shown <b>only now</b>; store them somewhere safe.
+      </p>
+      <ol class="codes" ref={list} aria-label="Recovery codes">
+        <For each={props.codes}>{(c) => <li>{c}</li>}</For>
+      </ol>
+      <div class="auth-form">
+        <button type="button" class="btn" onClick={() => void copy()}>
+          &lt;Copy codes&gt;
+        </button>
+        <div class="auth-notice" role="status">
+          {copied() ?? ""}
+        </div>
+        <label class="check">
+          <input ref={check} type="checkbox" checked={saved()} onChange={(e) => setSaved(e.currentTarget.checked)} /> I saved my recovery codes
+        </label>
+        <button type="button" class="btn" disabled={!saved()} onClick={() => props.dispatch({ e: "codesSaved" })}>
+          &lt;Continue&gt;
+        </button>
+      </div>
+    </AuthBox>
+  );
+}
+
+export function ErrorScreen(props: { message: string; onRetry: () => void }): JSX.Element {
+  let btn!: HTMLButtonElement;
+  onMount(() => btn.focus());
+  const t = setTimeout(() => props.onRetry(), 5000);
+  onCleanup(() => clearTimeout(t));
+  return (
+    <AuthBox title="Cannot reach the w9s API">
+      <p class="auth-err" role="alert">
+        {props.message}
+      </p>
+      <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>
+        &lt;Retry&gt;
+      </button>
+    </AuthBox>
+  );
+}
+
+/** /api/me said 403 forbidden: the account exists but may not use w9s. No auto-retry. */
+export function DeniedScreen(props: { message: string; onRetry: () => void }): JSX.Element {
+  let btn!: HTMLButtonElement;
+  onMount(() => btn.focus());
+  return (
+    <AuthBox title="Access denied">
+      <p class="auth-err" role="alert">
+        {props.message}
+      </p>
+      <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>
+        &lt;Retry&gt;
+      </button>
+    </AuthBox>
+  );
+}
+
+/** Modal for stepup_required: posts the code, then the caller retries. */
+export function StepUpDialog(): JSX.Element {
+  let input!: HTMLInputElement;
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const rl = useRateLimit();
+  const prevFocus = document.activeElement as HTMLElement | null;
+  onMount(() => input.focus());
+  onCleanup(() => prevFocus?.focus?.());
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy() || rl.wait() > 0) return;
+    let v = digitsOnly(input.value);
+    input.value = "";
+    if (v.length !== 6) {
+      setErr("enter the 6-digit code from your authenticator app");
+      input.focus();
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await stepUp(v);
+      v = "";
+      finishStepUp(true);
+    } catch (ex) {
+      v = "";
+      rl.note(ex);
+      setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid" : errorText(ex));
+      input.focus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="stepup-title">
+      <div class="dialog dialog-auth">
+        <div class="dialog-title" id="stepup-title">
+          Verify it's you
+        </div>
+        <p class="auth-help">This action needs a recent two-factor verification. Enter the code from your authenticator app.</p>
+        <form
+          class="auth-form"
+          onSubmit={submit}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              finishStepUp(false);
+            }
+          }}
+        >
+          <label for="stepup-code">Code</label>
+          <input
+            ref={input}
+            id="stepup-code"
+            name="code"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            pattern="[0-9 ]*"
+            maxlength="7"
+            spellcheck={false}
+            required
+          />
+          <ErrLine text={err()} wait={rl.wait()} />
+          <div class="row">
+            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+              {busy() ? "Verifying…" : "<Verify>"}
+            </button>
+            <button type="button" class="btn btn-dim" onClick={() => finishStepUp(false)}>
+              &lt;Cancel&gt;
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

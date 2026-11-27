@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { backoffDelay, WsClient, wsURL } from "./client";
-import type { TableFrame } from "./protocol";
+import { decodeBinary, encodeBinary, type TableFrame } from "./protocol";
 
 class FakeWS {
   static OPEN = 1;
@@ -15,8 +15,14 @@ class FakeWS {
     FakeWS.last = this;
     FakeWS.count++;
   }
-  send(s: string) {
-    this.sent.push(JSON.parse(s));
+  binaryType = "blob";
+  bin: Uint8Array[] = [];
+  send(s: string | Uint8Array) {
+    if (typeof s === "string") this.sent.push(JSON.parse(s));
+    else this.bin.push(s);
+  }
+  recvBinary(b: Uint8Array) {
+    this.onmessage?.({ data: b.buffer });
   }
   close() {
     this.readyState = 3;
@@ -105,5 +111,116 @@ describe("WsClient", () => {
     ]);
     FakeWS.last!.recv({ id: "", t: "err", code: 400, message: "bad" });
     expect(c.lastError()).toBe("400 bad");
+  });
+});
+
+describe("WsClient streams (logs, exec)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("sends selectors on sub", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    c.subscribe("v1/pods", "d", () => {}, { labelSelector: "app=web" });
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "sub", id: "1", gvr: "v1/pods", ns: "d", labelSelector: "app=web" });
+  });
+
+  it("opens an exec stream, routes binary output, sends stdin, resize and close", () => {
+    const c = make();
+    const out: string[] = [];
+    const frames: string[] = [];
+    c.start();
+    const h = c.openStream(
+      { op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 },
+      { onFrame: (f) => frames.push(f.t), onData: (b) => out.push(new TextDecoder().decode(b)) },
+    );
+    const ws = FakeWS.last!;
+    ws.open(); // queued until open
+    expect(ws.sent).toEqual([{ op: "exec", id: h.id, ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }]);
+    ws.recvBinary(encodeBinary(h.id, "$ "));
+    ws.recvBinary(encodeBinary("99", "other"));
+    expect(out).toEqual(["$ "]);
+    h.sendData("ls\r");
+    expect(decodeBinary(ws.bin[0]!)).toMatchObject({ id: h.id });
+    h.resize(100, 30);
+    expect(ws.sent.at(-1)).toEqual({ op: "resize", id: h.id, cols: 100, rows: 30 });
+    ws.recv({ id: h.id, t: "exit", code: 0 });
+    expect(frames).toEqual(["exit"]);
+    h.close(); // already ended: nothing sent
+    expect(ws.sent.at(-1)).toMatchObject({ op: "resize" });
+  });
+
+  it("close sends close; later frames are dropped", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const got: string[] = [];
+    const h = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false }, { onFrame: (f) => got.push(f.t) });
+    FakeWS.last!.recv({ id: h.id, t: "log", lines: ["a"] });
+    h.close();
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "close", id: h.id });
+    FakeWS.last!.recv({ id: h.id, t: "log", lines: ["b"] });
+    expect(got).toEqual(["log"]);
+  });
+
+  it("after a reconnect, logs re-open via onReconnect and exec ends as disconnected", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const logs: string[] = [];
+    const exec: string[] = [];
+    const lh = c.openStream(
+      { op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false, tailLines: 200 },
+      { onFrame: (f) => logs.push(f.t), onReconnect: () => ({ op: "logs", id: "", ns: "d", pod: "p", container: "c", follow: true, previous: false, sinceSeconds: 5 }) },
+    );
+    c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 1, rows: 1 }, { onFrame: (f) => exec.push(f.t === "err" ? f.reason ?? "" : f.t), onReconnect: () => null });
+    FakeWS.last!.close();
+    vi.advanceTimersByTime(30_000);
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([{ op: "logs", id: lh.id, ns: "d", pod: "p", container: "c", follow: true, previous: false, sinceSeconds: 5 }]);
+    expect(exec).toEqual(["disconnected"]);
+  });
+
+  it("asks the gate (/api/me) before every reconnect and never opens a socket on stop", async () => {
+    FakeWS.count = 0;
+    const c = make();
+    const verdicts: ("ok" | "retry" | "stop")[] = ["retry", "ok", "stop"];
+    let asked = 0;
+    c.gate = () => {
+      asked++;
+      return Promise.resolve(verdicts.shift()!);
+    };
+    c.start();
+    FakeWS.last!.open();
+    expect(FakeWS.count).toBe(1);
+    FakeWS.last!.close(); // e.g. 1008 "session ended" or a refused upgrade
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked).toBe(1); // "retry": no socket yet
+    expect(FakeWS.count).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(asked).toBe(2); // "ok": now reconnect
+    expect(FakeWS.count).toBe(2);
+    FakeWS.last!.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toBe(3); // "stop": no more sockets, no more checks
+    expect(FakeWS.count).toBe(2);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(asked).toBe(3);
+    expect(c.state()).toBe("closed");
+  });
+
+  it("stop() forgets everything and does not reconnect", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    c.subscribe("v1/pods", "d", () => {});
+    const n = FakeWS.count;
+    c.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.count).toBe(n);
+    c.start();
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([]);
   });
 });

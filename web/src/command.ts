@@ -1,17 +1,33 @@
-// Parser for the ":" command bar.
+// Parser and autocomplete for the ":" command bar.
 
 import { isNamespace } from "./names";
-import { lookupResource } from "./resources";
+import type { Registry, ResourceInfo } from "./resources";
 
+/** ns: a namespace name, or "" for all namespaces. */
 export type Command =
-  | { kind: "resource"; resource: string }
+  | { kind: "resource"; res: ResourceInfo; ns?: string }
   | { kind: "ns"; name?: string }
   | { kind: "help" }
+  | { kind: "quit" }
+  | { kind: "logout"; all: boolean }
   | { kind: "error"; message: string };
 
+const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
+const BUILTINS = ["help", "quit", "q", "logout", "logout-all"];
+
+function tokens(input: string): string[] {
+  return input.trim().replace(/^:/, "").trim().split(/\s+/).filter(Boolean);
+}
+
+function nsArg(arg: string): { ns: string } | { error: string } {
+  if (ALL_NS.has(arg.toLowerCase())) return { ns: "" };
+  if (!isNamespace(arg)) return { error: `invalid namespace name: ${arg}` };
+  return { ns: arg };
+}
+
 /** Returns null for an empty input (the bar just closes). */
-export function parseCommand(input: string): Command | null {
-  const parts = input.trim().replace(/^:/, "").trim().split(/\s+/).filter(Boolean);
+export function parseCommand(input: string, reg: Registry): Command | null {
+  const parts = tokens(input);
   if (parts.length === 0) return null;
   const [head, ...args] = parts as [string, ...string[]];
   const cmd = head.toLowerCase();
@@ -19,16 +35,53 @@ export function parseCommand(input: string): Command | null {
   if (cmd === "ns" || cmd === "namespace" || cmd === "namespaces") {
     if (args.length === 0) return { kind: "ns" };
     if (args.length > 1) return { kind: "error", message: "usage: :ns [name]" };
-    const name = args[0]!;
-    if (!isNamespace(name)) return { kind: "error", message: `invalid namespace name: ${name}` };
-    return { kind: "ns", name };
+    const a = nsArg(args[0]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "ns", name: a.ns };
   }
-  if (cmd === "help" || cmd === "?") return { kind: "help" };
+  if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
+  if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
+  if (cmd === "logout") return { kind: "logout", all: false };
+  if (cmd === "logout-all") return { kind: "logout", all: true };
+  if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
+    return { kind: "error", message: "context switching is not available: one w9s serves one cluster" };
+  }
 
-  const res = lookupResource(cmd);
-  if (res) {
-    if (args.length > 0) return { kind: "error", message: `:${cmd} takes no arguments` };
-    return { kind: "resource", resource: res.resource };
+  const r = reg.resolve(cmd);
+  if (r && "ambiguous" in r) {
+    const forms = r.ambiguous.map((x) => `${x.resource}.${x.group}`).join(", ");
+    return { kind: "error", message: `"${head}" is ambiguous, use one of: ${forms}` };
+  }
+  if (r) {
+    if (args.length === 0) return { kind: "resource", res: r.ok };
+    if (args.length > 1) return { kind: "error", message: `usage: :${cmd} [namespace]` };
+    if (!r.ok.namespaced) return { kind: "error", message: `${r.ok.resource} are not namespaced` };
+    const a = nsArg(args[0]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "resource", res: r.ok, ns: a.ns };
   }
   return { kind: "error", message: `unknown command: ${head}` };
+}
+
+/** Full-input completions for the text typed so far, best first. */
+export function completions(input: string, reg: Registry, namespaces: readonly string[]): string[] {
+  const lead = input.match(/^\s*/)?.[0] ?? "";
+  const body = input.slice(lead.length);
+  if (body === "") return [];
+  const sp = body.indexOf(" ");
+  if (sp < 0) {
+    const p = body.toLowerCase();
+    const plurals = reg.list.map((r) => r.urlName).sort();
+    const others = reg.names().sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...others])];
+    return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
+  }
+  // Second word: namespaces for ":ns" and for namespaced resources.
+  const head = body.slice(0, sp).toLowerCase();
+  const rest = body.slice(sp).replace(/^\s+/, "");
+  if (rest.includes(" ")) return [];
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces";
+  const r = isNs ? null : reg.resolve(head);
+  if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
+  const p = rest.toLowerCase();
+  const prefix = lead + body.slice(0, body.length - rest.length);
+  return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);
 }

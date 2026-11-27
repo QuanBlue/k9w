@@ -1,33 +1,81 @@
 import { describe, expect, it } from "vitest";
-import { createRouter, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
+import { crumbsFor } from "./crumbs";
+import { createRouter, deriveStack, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
 
 function fakeHistory() {
+  // A tiny in-memory history with back() that fires the router's sync like popstate.
+  const entries: { url: string; state: unknown }[] = [{ url: "", state: null }];
+  let i = 0;
   const calls: string[] = [];
+  let onPop: ((url: string, state: unknown) => void) | undefined;
   const h: HistoryLike = {
-    pushState: (_d, _u, url) => void calls.push("push " + url),
-    replaceState: (_d, _u, url) => void calls.push("replace " + url),
+    get state() {
+      return entries[i]!.state;
+    },
+    pushState: (s, _u, url) => {
+      entries.splice(i + 1);
+      entries.push({ url, state: s });
+      i++;
+      calls.push("push " + url);
+    },
+    replaceState: (s, _u, url) => {
+      entries[i] = { url, state: s };
+      calls.push("replace " + url);
+    },
+    back: () => h.go(-1),
+    go: (d) => {
+      i = Math.max(0, Math.min(entries.length - 1, i + d));
+      const e = entries[i]!;
+      onPop?.(e.url, e.state);
+    },
   };
-  return { h, calls };
+  return { h, calls, setPop: (f: typeof onPop) => (onPop = f), url: () => entries[i]!.url };
 }
 
 describe("parseRoute / formatRoute", () => {
   it.each([
-    ["/ns/default/pods", { ns: "default", resource: "pods" }],
-    ["/ns/kube-system/pods/", { ns: "kube-system", resource: "pods" }],
-    ["/ns/a/deployments.apps", { ns: "a", resource: "deployments.apps" }],
-  ])("%s", (path, want) => {
-    expect(parseRoute(path)).toEqual(want);
+    ["/ns/default/pods", "", { ns: "default", resource: "pods" }],
+    ["/ns/kube-system/pods/", "", { ns: "kube-system", resource: "pods" }],
+    ["/ns/a/deployments.apps", "", { ns: "a", resource: "deployments.apps" }],
+    ["/ns/_all/pods", "", { ns: "_all", resource: "pods" }],
+    ["/ns/_/nodes", "", { ns: "_", resource: "nodes" }],
+    ["/ns/_/nodes/node-1/pods", "", { ns: "_", resource: "nodes", name: "node-1", view: "pods" }],
+    ["/ns/default/pods/web-0/describe", "", { ns: "default", resource: "pods", name: "web-0", view: "describe" }],
+    ["/ns/default/secrets/db/yaml", "", { ns: "default", resource: "secrets", name: "db", view: "yaml" }],
+    ["/ns/default/pods/web-0", "", { ns: "default", resource: "pods", name: "web-0" }],
+    ["/ns/default/pods/web-0/logs", "?c=nginx&prev=1", { ns: "default", resource: "pods", name: "web-0", view: "logs", container: "nginx", previous: true }],
+    ["/ns/default/pods/web-0/shell", "?c=nginx&prev=1", { ns: "default", resource: "pods", name: "web-0", view: "shell", container: "nginx" }],
+    ["/ns/_/clusterroles/system%3Acontroller%3Ax/describe", "", { ns: "_", resource: "clusterroles", name: "system:controller:x", view: "describe" }],
+  ])("%s%s", (path, search, want) => {
+    expect(parseRoute(path, search)).toEqual(want);
   });
 
-  it.each(["/", "/ns", "/ns/default", "/ns/Default/pods", "/ns/default/pods/x/y", "/foo/default/pods", "/ns/%E0%A4%A/pods", "/ns/a_b/pods"])(
-    "rejects %s",
-    (path) => {
-      expect(parseRoute(path)).toBeNull();
-    },
-  );
+  it.each([
+    "/",
+    "/ns",
+    "/ns/default",
+    "/ns/Default/pods",
+    "/ns/default/pods/x/y",
+    "/ns/default/pods/x/logs/extra",
+    "/foo/default/pods",
+    "/ns/%E0%A4%A/pods",
+    "/ns/a_b/pods",
+    "/ns/__/pods",
+    "/ns/default/pods/a%2Fb/describe",
+  ])("rejects %s", (path) => {
+    expect(parseRoute(path)).toBeNull();
+  });
 
-  it("round-trips", () => {
+  it("rejects a bad container", () => {
+    expect(parseRoute("/ns/d/pods/p/logs", "?c=Bad_Name")).toBeNull();
+  });
+
+  it("formats every form canonically", () => {
     expect(formatRoute({ ns: "team-a", resource: "pods" })).toBe("/ns/team-a/pods");
+    expect(formatRoute({ ns: "_all", resource: "services" })).toBe("/ns/_all/services");
+    expect(formatRoute({ ns: "d", resource: "pods", name: "p", view: "logs", container: "c", previous: true })).toBe("/ns/d/pods/p/logs?c=c&prev=1");
+    expect(formatRoute({ ns: "d", resource: "pods", name: "p", view: "describe", container: "c" })).toBe("/ns/d/pods/p/describe");
+    expect(formatRoute({ ns: "_", resource: "clusterroles", name: "system:x", view: "yaml" })).toBe("/ns/_/clusterroles/system%3Ax/yaml");
   });
 });
 
@@ -36,11 +84,21 @@ describe("resolve", () => {
     expect(resolve("/")).toEqual({ route: { ns: "default", resource: "pods" }, redirect: "/ns/default/pods" });
     expect(resolve("/nope")).toMatchObject({ redirect: "/ns/default/pods" });
   });
-  it("canonicalises a trailing slash", () => {
+  it("canonicalises a trailing slash and stray query parameters", () => {
     expect(resolve("/ns/x/pods/")).toEqual({ route: { ns: "x", resource: "pods" }, redirect: "/ns/x/pods" });
+    expect(resolve("/ns/x/pods/p/describe", "?c=a")).toMatchObject({ redirect: "/ns/x/pods/p/describe" });
   });
   it("leaves canonical paths alone", () => {
     expect(resolve("/ns/x/pods")).toEqual({ route: { ns: "x", resource: "pods" } });
+    expect(resolve("/ns/x/pods/p/logs", "?c=a")).toEqual({ route: { ns: "x", resource: "pods", name: "p", view: "logs", container: "a" } });
+  });
+});
+
+describe("deriveStack (deep links)", () => {
+  it("puts the list under object views and the containers view under container logs", () => {
+    expect(deriveStack({ ns: "d", resource: "pods" })).toEqual([]);
+    expect(deriveStack({ ns: "d", resource: "deployments", name: "web", view: "pods" })).toEqual(["/ns/d/deployments"]);
+    expect(deriveStack({ ns: "d", resource: "pods", name: "p", view: "logs", container: "c" })).toEqual(["/ns/d/pods", "/ns/d/pods/p/containers"]);
   });
 });
 
@@ -63,8 +121,49 @@ describe("createRouter", () => {
     expect(calls.at(-1)).toBe("replace /ns/b/pods");
 
     // Back button: the browser already changed the URL; sync only reads it.
-    r.sync("/ns/default/pods");
+    r.sync("/ns/default/pods", "", { w9s: 1, stack: [], child: false });
     expect(r.route().ns).toBe("default");
     expect(calls).toHaveLength(3);
+  });
+
+  it("keeps a navigation stack: drill-down pushes, Esc pops with history.back()", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, "/ns/default/deployments");
+    fh.setPop((url, state) => {
+      const [p, q] = url.split("?");
+      r.sync(p!, q ? "?" + q : "", state);
+    });
+    r.navigate({ ns: "default", resource: "deployments", name: "web", view: "pods" }, { child: true });
+    r.navigate({ ns: "default", resource: "pods", name: "web-1", view: "containers" }, { child: true });
+    r.navigate({ ns: "default", resource: "pods", name: "web-1", view: "logs", container: "nginx" }, { child: true });
+    expect(r.loc().stack).toEqual(["/ns/default/deployments", "/ns/default/deployments/web/pods", "/ns/default/pods/web-1/containers"]);
+    expect(crumbsFor(r.loc()).map((c) => c.label)).toEqual(["deployments", "web", "pods", "web-1", "containers", "nginx", "logs"]);
+
+    expect(r.back()).toBe(true);
+    expect(fh.url()).toBe("/ns/default/pods/web-1/containers");
+    expect(r.route().view).toBe("containers");
+    r.back();
+    r.back();
+    expect(r.route()).toEqual({ ns: "default", resource: "deployments" });
+    expect(r.back()).toBe(false);
+  });
+
+  it("a top-level navigation resets the stack; Esc on a deep link replaces with the parent", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, "/ns/default/pods/web-0/describe");
+    expect(r.loc().stack).toEqual(["/ns/default/pods"]);
+    expect(r.back()).toBe(true);
+    expect(fh.calls.at(-1)).toBe("replace /ns/default/pods");
+    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
+    r.navigate({ ns: "default", resource: "pods", name: "x", view: "yaml" }, { child: true });
+    r.navigate({ ns: "_", resource: "nodes" });
+    expect(r.loc().stack).toEqual([]);
+  });
+
+  it("restores the stack from history.state on reload", () => {
+    const fh = fakeHistory();
+    fh.h.replaceState({ w9s: 1, stack: ["/ns/a/deployments", "/ns/a/deployments/w/pods"], child: true }, "", "/ns/a/pods/p/containers");
+    const r = createRouter(fh.h, "/ns/a/pods/p/containers");
+    expect(r.loc().stack).toEqual(["/ns/a/deployments", "/ns/a/deployments/w/pods"]);
   });
 });

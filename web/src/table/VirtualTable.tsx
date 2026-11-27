@@ -1,10 +1,11 @@
 // Hand-written virtual grid: fixed row height, only the visible window
 // (plus overscan) is in the DOM. Rows are keyed by UID.
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cellText } from "../ws/protocol";
+import { AGE_COLS, liveAge } from "./age";
 import { ROW_H, type TableModel } from "./model";
-import { statusClass } from "./status";
+import { rowState } from "./status";
 
 const OVERSCAN = 10;
 
@@ -21,19 +22,34 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   let el!: HTMLDivElement;
   const m = props.model;
   // Viewport in a signal so the window recomputes on scroll/resize.
-  const [vp, setVp] = createSignal({ top: 0, height: 0 }, {
-    equals: (a, b) => a.top === b.top && a.height === b.height,
-  });
+  const [vp, setVp] = createSignal(
+    { top: 0, height: 0 },
+    {
+      equals: (a, b) => a.top === b.top && a.height === b.height,
+    },
+  );
 
   const rowId = (k: string) => `${props.id}-r-${k.replace(/[^\w-]/g, "_")}`;
 
   const template = createMemo(() => {
     const w = m.widths();
     const vis = m.visibleCols();
-    return vis.map((ci, n) => (n === vis.length - 1 ? `minmax(${w[ci]! + 2}ch, 1fr)` : `${w[ci]! + 2}ch`)).join(" ");
+    return vis.map((ci, n) => (n === vis.length - 1 ? `minmax(${w[ci]! + 3}ch, 1fr)` : `${w[ci]! + 3}ch`)).join(" ");
   });
 
-  const statusCol = createMemo(() => m.cols().findIndex((c) => c.name.toUpperCase() === "STATUS"));
+  const sortIdx = createMemo(() => {
+    const s = m.sort();
+    return s.col === "" ? -1 : m.cols().findIndex((c) => c.name.toUpperCase() === s.col);
+  });
+
+  // AGE cells tick once a second, like k9s; only while such a column is shown.
+  const ageCols = createMemo(() => new Set(m.visibleCols().filter((ci) => AGE_COLS.has(m.cols()[ci]?.name.toUpperCase() ?? ""))));
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (ageCols().size === 0) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
+  });
 
   const win = createMemo(() => {
     const ks = m.keys();
@@ -82,8 +98,17 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
         <div role="row" class="tr th" aria-rowindex={1}>
           <For each={m.visibleCols()}>
             {(ci) => (
-              <div role="columnheader" class="td">
-                {m.cols()[ci]?.name}
+              <div
+                role="columnheader"
+                class="td"
+                aria-sort={sortIdx() === ci ? (m.sort().desc ? "descending" : "ascending") : undefined}
+              >
+                {m.cols()[ci]?.name.toUpperCase()}
+                <Show when={sortIdx() === ci}>
+                  <span class="sorter" aria-hidden="true">
+                    {m.sort().desc ? "↓" : "↑"}
+                  </span>
+                </Show>
               </div>
             )}
           </For>
@@ -94,12 +119,16 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
           <For each={win().keys}>
             {(k, i) => {
               const row = m.row(k);
+              const state = createMemo(() => {
+                const r = row();
+                return r ? rowState(m.stateCols(), r.cells) : "st-ok";
+              });
+              const hl = () => m.highlight(k);
               return (
                 <div
                   role="row"
                   id={rowId(k)}
-                  class="tr"
-                  classList={{ sel: m.isSelected(k) }}
+                  class={`tr ${state()}${m.isSelected(k) ? " sel" : ""}${hl() ? ` hl-${hl()}` : ""}`}
                   aria-selected={m.isSelected(k)}
                   aria-rowindex={win().first + i() + 2}
                   data-key={k}
@@ -108,9 +137,12 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                 >
                   <For each={m.visibleCols()}>
                     {(ci) => {
-                      const text = () => cellText(row()?.cells[ci]);
+                      const text = () => {
+                        const t = cellText(row()?.cells[ci]);
+                        return ageCols().has(ci) ? liveAge(t, m.receivedAt(k), now()) : t;
+                      };
                       return (
-                        <div role="gridcell" class={ci === statusCol() ? `td ${statusClass(text())}` : "td"}>
+                        <div role="gridcell" class="td">
                           {text()}
                         </div>
                       );
@@ -121,8 +153,8 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
             }}
           </For>
         </div>
-        <Show when={m.keys().length === 0 && !m.loading()}>
-          <div class="empty">{props.empty ?? "No rows"}</div>
+        <Show when={m.keys().length === 0 && !m.loading() && !m.error()}>
+          <div class="empty">{props.empty ?? "No resources"}</div>
         </Show>
       </div>
     </div>

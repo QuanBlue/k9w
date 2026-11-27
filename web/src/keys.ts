@@ -1,4 +1,5 @@
-// Single source of truth for key bindings; the "?" overlay is generated from it.
+// Single source of truth for key bindings. The header hints and the "?"
+// overlay are generated from this table, per view.
 
 export type Action =
   | "down"
@@ -12,29 +13,98 @@ export type Action =
   | "select"
   | "escape"
   | "wide"
-  | "help";
+  | "help"
+  | "describe"
+  | "yaml"
+  | "logs"
+  | "prevLogs"
+  | "shell"
+  | "sortName"
+  | "sortAge"
+  | "sortStatus"
+  | "sortReady"
+  | "sortRestarts"
+  | "nsFav"
+  | "searchNext"
+  | "searchPrev"
+  | "autoscroll"
+  | "timestamps"
+  | "wrap"
+  | "clear"
+  | "tail";
+
+/**
+ * Key contexts. A view enables a set of them:
+ * - global: ":" and "?" (every view except a running shell)
+ * - nav: cursor/scroll movement
+ * - table: filter, select, back, wide, sort
+ * - res: describe / YAML (resource lists)
+ * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
+ * - pod: logs / previous logs / shell (pods and containers)
+ * - text: search in describe/YAML
+ * - logs: log view toggles
+ * - ended: a finished shell session
+ */
+export type KeyCtx = "global" | "nav" | "table" | "res" | "nsKeys" | "pod" | "text" | "logs" | "ended";
+
+export type HelpGroup = "resource" | "general" | "navigation";
 
 export interface Binding {
-  /** Normalized key names, see keyName(). */
+  /** Normalized key names, see keyName(). The first one is shown in hints. */
   keys: string[];
   action: Action;
   help: string;
+  ctx: KeyCtx;
+  group: HelpGroup;
+  /** Shown in the header hint columns. */
+  hint?: boolean;
 }
 
+const digits = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+
 export const BINDINGS: readonly Binding[] = [
-  { keys: ["j", "ArrowDown"], action: "down", help: "Down" },
-  { keys: ["k", "ArrowUp"], action: "up", help: "Up" },
-  { keys: ["g", "Home"], action: "top", help: "Top" },
-  { keys: ["G", "End"], action: "bottom", help: "Bottom" },
-  { keys: ["C-f", "PageDown"], action: "pageDown", help: "Page down" },
-  { keys: ["C-b", "PageUp"], action: "pageUp", help: "Page up" },
-  { keys: ["/"], action: "filter", help: "Filter (! inverts)" },
-  { keys: [":"], action: "command", help: "Command (:pods, :ns [name])" },
-  { keys: ["Enter"], action: "select", help: "Select" },
-  { keys: ["Escape"], action: "escape", help: "Back / clear" },
+  // navigation
+  { keys: ["j", "ArrowDown"], action: "down", help: "Down", ctx: "nav", group: "navigation" },
+  { keys: ["k", "ArrowUp"], action: "up", help: "Up", ctx: "nav", group: "navigation" },
+  { keys: ["g", "Home"], action: "top", help: "Top", ctx: "nav", group: "navigation" },
+  { keys: ["G", "End"], action: "bottom", help: "Bottom", ctx: "nav", group: "navigation" },
+  { keys: ["C-f", "PageDown"], action: "pageDown", help: "Page down", ctx: "nav", group: "navigation" },
+  { keys: ["C-b", "PageUp"], action: "pageUp", help: "Page up", ctx: "nav", group: "navigation" },
+  // global
+  { keys: [":"], action: "command", help: "Command", ctx: "global", group: "general" },
+  { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
+  // tables
+  { keys: ["/"], action: "filter", help: "Filter (! inverts)", ctx: "table", group: "general" },
+  { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },
+  { keys: ["Escape"], action: "escape", help: "Back / clear filter", ctx: "table", group: "general" },
   // k9s uses Ctrl-w, which browsers reserve for closing the tab.
-  { keys: ["w"], action: "wide", help: "Toggle wide columns" },
-  { keys: ["?"], action: "help", help: "Help" },
+  { keys: ["w"], action: "wide", help: "Toggle wide", ctx: "table", group: "general" },
+  { keys: ["N"], action: "sortName", help: "Sort Name", ctx: "table", group: "resource" },
+  { keys: ["A"], action: "sortAge", help: "Sort Age", ctx: "table", group: "resource" },
+  { keys: ["S"], action: "sortStatus", help: "Sort Status", ctx: "table", group: "resource" },
+  { keys: ["R"], action: "sortReady", help: "Sort Ready", ctx: "table", group: "resource" },
+  { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
+  { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
+  { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
+  { keys: digits(0, 9), action: "nsFav", help: "Namespace favourite (0 = all)", ctx: "nsKeys", group: "general" },
+  { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
+  { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
+  { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  // describe / YAML
+  { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
+  { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },
+  { keys: ["N"], action: "searchPrev", help: "Previous match", ctx: "text", group: "navigation", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "text", group: "general", hint: true },
+  // logs
+  { keys: ["s"], action: "autoscroll", help: "Toggle AutoScroll", ctx: "logs", group: "resource", hint: true },
+  { keys: ["t"], action: "timestamps", help: "Toggle Timestamp", ctx: "logs", group: "resource", hint: true },
+  { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "logs", group: "resource", hint: true },
+  { keys: ["c"], action: "clear", help: "Clear", ctx: "logs", group: "resource", hint: true },
+  { keys: digits(0, 5), action: "tail", help: "Tail / since 1m 5m 15m 30m 1h", ctx: "logs", group: "resource" },
+  { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "logs", group: "general", hint: true },
+  // finished shell
+  { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
 ];
 
 export interface KeyEventLike {
@@ -56,11 +126,12 @@ interface ElementLike {
   tagName?: string;
   type?: string;
   isContentEditable?: boolean;
+  closest?: (sel: string) => unknown;
 }
 
 const NON_TEXT_INPUTS = new Set(["button", "checkbox", "radio", "submit", "reset", "range", "color", "file", "image"]);
 
-/** True when keystrokes belong to a text field rather than to the app. */
+/** True when keystrokes belong to a text field or the terminal rather than to the app. */
 export function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as ElementLike | null;
   if (!el || typeof el.tagName !== "string") return false;
@@ -68,21 +139,47 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   const tag = el.tagName.toUpperCase();
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag === "INPUT") return !NON_TEXT_INPUTS.has((el.type ?? "text").toLowerCase());
+  // xterm.js keeps focus on a hidden textarea, but guard the whole terminal too.
+  if (typeof el.closest === "function" && el.closest(".xterm")) return true;
   return false;
 }
 
-const BY_KEY = new Map<string, Action>(BINDINGS.flatMap((b) => b.keys.map((k) => [k, b.action] as const)));
-
-/** Maps an event to an action, or null if the app must not handle it. */
-export function actionFor(e: KeyEventLike): Action | null {
-  if (isTypingTarget(e.target)) return null;
-  const name = keyName(e);
-  return name === null ? null : (BY_KEY.get(name) ?? null);
+/** Bindings active for a set of contexts, in table order. */
+export function bindingsFor(ctxs: readonly KeyCtx[]): Binding[] {
+  return BINDINGS.filter((b) => ctxs.includes(b.ctx));
 }
 
-/** Display form for the help overlay: "C-f" -> "Ctrl-f". */
+/** Maps an event to a binding, or null if the app must not handle it. */
+export function bindingFor(e: KeyEventLike, ctxs: readonly KeyCtx[]): Binding | null {
+  if (isTypingTarget(e.target)) return null;
+  const name = keyName(e);
+  if (name === null) return null;
+  for (const b of BINDINGS) if (ctxs.includes(b.ctx) && b.keys.includes(name)) return b;
+  return null;
+}
+
+/** All contexts except "ended": what M0 tests exercise. */
+export const LIST_CTX: readonly KeyCtx[] = ["global", "nav", "table", "res", "nsKeys"];
+
+/** Compat helper: the action for a resource-list view. */
+export function actionFor(e: KeyEventLike, ctxs: readonly KeyCtx[] = LIST_CTX): Action | null {
+  return bindingFor(e, ctxs)?.action ?? null;
+}
+
+/** k9s display form: "C-f" -> "ctrl-f", "N" -> "shift-n", "Enter" -> "enter". */
 export function displayKey(k: string): string {
-  const arrows: Record<string, string> = { ArrowDown: "↓", ArrowUp: "↑", Escape: "Esc" };
-  if (k.startsWith("C-")) return "Ctrl-" + k.slice(2);
-  return arrows[k] ?? k;
+  const special: Record<string, string> = {
+    ArrowDown: "↓",
+    ArrowUp: "↑",
+    Escape: "esc",
+    Enter: "enter",
+    Home: "home",
+    End: "end",
+    PageDown: "pgdn",
+    PageUp: "pgup",
+  };
+  if (k.startsWith("C-")) return "ctrl-" + k.slice(2);
+  if (special[k]) return special[k];
+  if (/^[A-Z]$/.test(k)) return "shift-" + k.toLowerCase();
+  return k;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFor, BINDINGS, isTypingTarget, keyName, type KeyEventLike } from "./keys";
+import { actionFor, BINDINGS, bindingFor, bindingsFor, displayKey, isTypingTarget, keyName, type KeyCtx, type KeyEventLike } from "./keys";
 
 const div = { tagName: "DIV" } as unknown as EventTarget;
 const ev = (key: string, target: EventTarget | null = div, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
@@ -11,6 +11,17 @@ const ev = (key: string, target: EventTarget | null = div, mods: Partial<KeyEven
   ...mods,
 });
 const el = (o: object) => o as unknown as EventTarget;
+
+/** The context sets the views register (App / views). */
+const VIEWS: Record<string, KeyCtx[]> = {
+  list: ["global", "nav", "table", "res", "nsKeys"],
+  pods: ["global", "nav", "table", "res", "nsKeys", "pod"],
+  drillPods: ["global", "nav", "table", "res", "pod"],
+  containers: ["global", "nav", "table", "pod"],
+  text: ["global", "nav", "text"],
+  logs: ["global", "nav", "logs"],
+  shellEnded: ["global", "ended"],
+};
 
 describe("keyboard dispatcher", () => {
   it.each([
@@ -24,8 +35,37 @@ describe("keyboard dispatcher", () => {
     [":", "command"],
     ["Escape", "escape"],
     ["?", "help"],
-  ])("%s -> %s", (key, action) => {
-    expect(actionFor(ev(key))).toBe(action);
+    ["d", "describe"],
+    ["y", "yaml"],
+    ["N", "sortName"],
+    ["A", "sortAge"],
+    ["S", "sortStatus"],
+    ["0", "nsFav"],
+    ["9", "nsFav"],
+  ])("list: %s -> %s", (key, action) => {
+    expect(actionFor(ev(key), VIEWS.list)).toBe(action);
+  });
+
+  it("pod keys only in pod views", () => {
+    expect(actionFor(ev("l"), VIEWS.list)).toBeNull();
+    expect(actionFor(ev("l"), VIEWS.pods)).toBe("logs");
+    expect(actionFor(ev("p"), VIEWS.containers)).toBe("prevLogs");
+    expect(actionFor(ev("s"), VIEWS.containers)).toBe("shell");
+    expect(actionFor(ev("1"), VIEWS.containers)).toBeNull();
+    expect(actionFor(ev("d"), VIEWS.containers)).toBeNull();
+  });
+
+  it("logs and text keys", () => {
+    expect(actionFor(ev("s"), VIEWS.logs)).toBe("autoscroll");
+    expect(actionFor(ev("t"), VIEWS.logs)).toBe("timestamps");
+    expect(actionFor(ev("w"), VIEWS.logs)).toBe("wrap");
+    expect(actionFor(ev("c"), VIEWS.logs)).toBe("clear");
+    expect(actionFor(ev("3"), VIEWS.logs)).toBe("tail");
+    expect(actionFor(ev("6"), VIEWS.logs)).toBeNull();
+    expect(actionFor(ev("n"), VIEWS.text)).toBe("searchNext");
+    expect(actionFor(ev("N"), VIEWS.text)).toBe("searchPrev");
+    expect(actionFor(ev("Escape"), VIEWS.shellEnded)).toBe("escape");
+    expect(actionFor(ev("Enter"), VIEWS.shellEnded)).toBe("escape");
   });
 
   it("maps Ctrl-f / Ctrl-b to page moves", () => {
@@ -34,24 +74,31 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("F", div, { ctrlKey: true }))).toBe("pageDown");
   });
 
-  it("leaves Meta/Alt combos and unbound keys to the browser", () => {
+  it("leaves Meta/Alt combos, browser-reserved Ctrl keys and unbound keys to the browser", () => {
     expect(actionFor(ev("j", div, { metaKey: true }))).toBeNull();
     expect(actionFor(ev("j", div, { altKey: true }))).toBeNull();
     expect(actionFor(ev("x"))).toBeNull();
     expect(keyName(ev("ArrowLeft", div, { ctrlKey: true }))).toBeNull();
+    const all = BINDINGS.flatMap((b) => b.keys);
+    for (const k of ["C-w", "C-t", "C-n", "C-d", "C-k"]) expect(all).not.toContain(k);
   });
 
   it.each([
     [{ tagName: "INPUT", type: "text" }],
     [{ tagName: "INPUT" }],
     [{ tagName: "input", type: "search" }],
+    [{ tagName: "INPUT", type: "password" }],
     [{ tagName: "TEXTAREA" }],
     [{ tagName: "SELECT" }],
     [{ tagName: "DIV", isContentEditable: true }],
+    [{ tagName: "DIV", closest: (s: string) => (s === ".xterm" ? {} : null) }],
   ])("ignores every key while typing in %j", (target) => {
-    for (const b of BINDINGS) for (const k of b.keys) {
-      const [key, ctrl] = k.startsWith("C-") ? [k.slice(2), true] : [k, false];
-      expect(actionFor(ev(key, el(target), { ctrlKey: ctrl }))).toBeNull();
+    const ctxs = Object.values(VIEWS).flat();
+    for (const b of BINDINGS) {
+      for (const k of b.keys) {
+        const [key, ctrl] = k.startsWith("C-") ? [k.slice(2), true] : [k, false];
+        expect(bindingFor(ev(key, el(target), { ctrlKey: ctrl }), ctxs)).toBeNull();
+      }
     }
   });
 
@@ -62,8 +109,16 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("j", el({ tagName: "INPUT", type: "checkbox" })))).toBe("down");
   });
 
-  it("binds each key at most once", () => {
-    const all = BINDINGS.flatMap((b) => b.keys);
+  it.each(Object.entries(VIEWS))("binds each key at most once in the %s view", (_name, ctxs) => {
+    const all = bindingsFor(ctxs).flatMap((b) => b.keys);
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("displays keys the k9s way", () => {
+    expect(displayKey("C-f")).toBe("ctrl-f");
+    expect(displayKey("N")).toBe("shift-n");
+    expect(displayKey("Enter")).toBe("enter");
+    expect(displayKey("Escape")).toBe("esc");
+    expect(displayKey("d")).toBe("d");
   });
 });

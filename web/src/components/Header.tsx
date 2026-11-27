@@ -1,70 +1,111 @@
-// Top info panel: identity, view, connection, key hints.
+// k9s header: cluster info block, namespace hotkeys, key hints, logo.
 
-import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 import type { Me } from "../api";
-import { BINDINGS, displayKey } from "../keys";
-import type { ConnState } from "../ws/client";
+import { displayKey, type Binding } from "../keys";
+
+export interface Hint {
+  key: string;
+  label: string;
+  /** Numeric namespace hotkeys are drawn in the k9s fuchsia. */
+  num?: boolean;
+  active?: boolean;
+}
 
 export interface HeaderProps {
-  cluster: string;
   me: Me | null;
-  ns: string;
-  resource: string;
-  conn: ConnState;
-  retryAt: number | null;
+  host: string;
+  nsHints: Hint[];
+  hints: Hint[];
+  onLogout?: () => void;
 }
 
 const LOGO = [
-  "__      _____  ___ ",
-  "\\ \\ /\\ / / _ \\/ __|",
-  " \\ V  V /\\_, /\\__ \\",
-  "  \\_/\\_/  /_/ |___/",
+  "__      __ ___       ",
+  "\\ \\    / // _ \\ ___ ",
+  " \\ \\/\\/ / \\_, /(_-< ",
+  "  \\_/\\_/   /_/ /__/ ",
 ];
 
+const ROWS = 6;
+
+export function hintsFrom(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}): Hint[] {
+  return bs.filter((b) => b.hint).map((b) => ({ key: displayKey(b.keys[0]!), label: labels[b.action] ?? b.help }));
+}
+
+function columns(hs: Hint[]): Hint[][] {
+  const out: Hint[][] = [];
+  for (let i = 0; i < hs.length; i += ROWS) out.push(hs.slice(i, i + ROWS));
+  return out;
+}
+
 export function Header(props: HeaderProps): JSX.Element {
-  const [now, setNow] = createSignal(Date.now());
-  const tick = setInterval(() => setNow(Date.now()), 1000);
-  onCleanup(() => clearInterval(tick));
-
-  const connText = () => {
-    if (props.conn === "open") return "live";
-    if (props.conn === "connecting") return "connecting";
-    const s = props.retryAt ? Math.max(0, Math.ceil((props.retryAt - now()) / 1000)) : 0;
-    return `offline, retry in ${s}s`;
-  };
-
+  const me = () => props.me;
   return (
     <header class="header">
-      <dl class="info">
-        <dt>Cluster:</dt>
-        <dd>{props.cluster}</dd>
+      <dl class="info" aria-label="Cluster info">
+        {/* The server reports its kubeconfig context ("in-cluster" inside a pod);
+            the w9s address tells apart tabs of several w9s instances. */}
+        <dt>Context:</dt>
+        <dd>{me()?.cluster || "n/a"}</dd>
+        <dt>W9s URL:</dt>
+        <dd>{props.host}</dd>
         <dt>User:</dt>
-        <dd>{props.me?.username ?? "…"}</dd>
-        <dt>Groups:</dt>
-        <dd>{props.me && props.me.groups.length > 0 ? props.me.groups.join(",") : "-"}</dd>
-        <dt>Namespace:</dt>
-        <dd class="hl">{props.ns}</dd>
-        <dt>Resource:</dt>
-        <dd class="hl">{props.resource}</dd>
-        <dt>Conn:</dt>
-        <dd class={`conn conn-${props.conn}`} role="status" aria-live="polite">
-          <span aria-hidden="true">{props.conn === "open" ? "● " : props.conn === "connecting" ? "◌ " : "✕ "}</span>
-          {connText()}
+        <dd>
+          {me()?.username ?? "…"}
+          <Show when={me()?.mode === "local" && props.onLogout}>
+            {" "}
+            <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
+              [logout]
+            </button>
+          </Show>
         </dd>
-        <Show when={props.me?.features.readOnly}>
-          <dt>Mode:</dt>
-          <dd>read-only</dd>
+        <dt>W9s Rev:</dt>
+        <dd>{me()?.version ?? "n/a"}</dd>
+        <dt>K8s Rev:</dt>
+        <dd>{me()?.k8sVersion ?? "n/a"}</dd>
+        <Show when={me()?.features}>
+          {(f) => (
+            <>
+              <dt>Mode:</dt>
+              <dd>
+                {f().readOnly ? "read-only" : "read-write"}
+                {f().exec ? " + shell" : ""}
+              </dd>
+            </>
+          )}
         </Show>
       </dl>
-      <ul class="hints" aria-label="Key hints">
-        <For each={BINDINGS}>
-          {(b) => (
-            <li>
-              <span class="hint-key">&lt;{displayKey(b.keys[0]!)}&gt;</span> {b.help}
-            </li>
+      <div class="menu" aria-label="Key hints">
+        <For each={columns(props.nsHints)}>
+          {(col) => (
+            <ul class="menu-col">
+              <For each={col}>
+                {(h) => (
+                  <li classList={{ "menu-active": !!h.active }}>
+                    <span class="mk mk-num">&lt;{h.key}&gt;</span>
+                    <span class="ml">{h.label}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
           )}
         </For>
-      </ul>
+        <For each={columns(props.hints)}>
+          {(col) => (
+            <ul class="menu-col">
+              <For each={col}>
+                {(h) => (
+                  <li>
+                    <span class="mk">&lt;{h.key}&gt;</span>
+                    <span class="ml">{h.label}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          )}
+        </For>
+      </div>
       <pre class="logo" aria-hidden="true">
         {LOGO.join("\n")}
       </pre>

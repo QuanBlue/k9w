@@ -1,0 +1,418 @@
+// Logs view. A hand-written virtualized list instead of xterm.js: logs are
+// plain lines, so a ring buffer + a window of DOM rows is lighter (no 90 KB
+// chunk), filterable, and renders once per animation frame however fast
+// lines arrive.
+
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { errorText, getObjectJson, objectPath } from "../api";
+import { Banner, Frame } from "../components/Frame";
+import { Picker, type PickItem } from "../components/Picker";
+import { containerRefs, type PodLike } from "../containers";
+import type { Binding } from "../keys";
+import { LogBuffer } from "../logs/buffer";
+import { formatRoute, type Route } from "../router";
+import { ROW_H } from "../table/model";
+import type { LogsMsg } from "../ws/protocol";
+import type { StreamHandle } from "../ws/client";
+import { useEnv, wireNs } from "./env";
+
+/** k9s keeps 5,000 lines by default; so do we. */
+export const LOG_CAP = 5000;
+const OVERSCAN = 15;
+const LH = ROW_H;
+
+export const PRESETS: { label: string; tailLines?: number; sinceSeconds?: number }[] = [
+  { label: "tail", tailLines: 200 },
+  { label: "1m", sinceSeconds: 60 },
+  { label: "5m", sinceSeconds: 300 },
+  { label: "15m", sinceSeconds: 900 },
+  { label: "30m", sinceSeconds: 1800 },
+  { label: "1h", sinceSeconds: 3600 },
+];
+
+type Phase = "resolving" | "pick" | "streaming" | "ended";
+
+export function LogsView(props: { route: Route }): JSX.Element {
+  const env = useEnv();
+  let el!: HTMLDivElement;
+  let probe!: HTMLSpanElement;
+  const buf = new LogBuffer(LOG_CAP);
+  const [ver, setVer] = createSignal(0);
+  const [phase, setPhase] = createSignal<Phase>("resolving");
+  const [items, setItems] = createSignal<PickItem[]>([]);
+  const [container, setContainer] = createSignal(props.route.container ?? "");
+  const [err, setErr] = createSignal<string | null>(null);
+  const [autoscroll, setAutoscroll] = createSignal(true);
+  const [showTs, setShowTs] = createSignal(false);
+  const [wrap, setWrap] = createSignal(false);
+  const [preset, setPreset] = createSignal(0);
+  const [filter, setFilterSig] = createSignal("");
+  const [cpl, setCpl] = createSignal(200);
+  const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
+
+  const ns = () => wireNs(props.route.ns);
+  const pod = () => props.route.name!;
+  const previous = () => !!props.route.previous;
+  let handle: StreamHandle | undefined;
+  let lastLineAt = 0;
+  let raf = 0;
+  let progTop = -1;
+
+  // ---- layout (heights per line in wrap mode) and the visible window ----
+  const layout = createMemo(() => {
+    ver();
+    const n = buf.length;
+    if (!wrap()) return { n, total: n * LH, prefix: null as Int32Array | null };
+    const ts = showTs();
+    const per = Math.max(20, cpl());
+    const prefix = new Int32Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      const l = buf.at(i)!;
+      const len = (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length;
+      prefix[i + 1] = prefix[i]! + Math.max(1, Math.ceil(len / per));
+    }
+    return { n, total: prefix[n]! * LH, prefix };
+  });
+
+  const win = createMemo(() => {
+    const L = layout();
+    const { top, height } = vp();
+    let first: number;
+    let last: number;
+    if (!L.prefix) {
+      first = Math.max(0, Math.floor(top / LH) - OVERSCAN);
+      last = Math.min(L.n, Math.ceil((top + height) / LH) + OVERSCAN);
+    } else {
+      const p = L.prefix;
+      const find = (px: number) => {
+        let lo = 0;
+        let hi = L.n;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (p[mid + 1]! * LH <= px) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      };
+      first = Math.max(0, find(top) - OVERSCAN);
+      last = Math.min(L.n, find(top + height) + 1 + OVERSCAN);
+    }
+    const seqs: number[] = [];
+    const info = new Map<number, { rows: number; ts: string; text: string; info: boolean }>();
+    for (let i = first; i < last; i++) {
+      const l = buf.at(i);
+      if (!l) break;
+      seqs.push(l.seq);
+      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: l.text, info: !!l.info });
+    }
+    return { top: (L.prefix ? L.prefix[first]! : first) * LH, seqs, info };
+  });
+
+  function topOfIndex(i: number): number {
+    const L = layout();
+    return (L.prefix ? L.prefix[i]! : i) * LH;
+  }
+
+  function setScroll(top: number) {
+    const t = Math.max(0, Math.round(top));
+    progTop = t;
+    el.scrollTop = t;
+    setVp({ top: el.scrollTop, height: el.clientHeight });
+  }
+
+  /** Runs once per animation frame while lines arrive. */
+  function frame() {
+    raf = 0;
+    if (!el) return;
+    let anchor: { seq: number; delta: number } | null = null;
+    if (!autoscroll()) {
+      const w = win();
+      const L = layout();
+      const top = el.scrollTop;
+      for (const s of w.seqs) {
+        const idx = buf.indexOfSeq(s);
+        if (idx < 0) continue;
+        const t = topOfIndex(idx);
+        const h = (L.prefix ? L.prefix[idx + 1]! - L.prefix[idx]! : 1) * LH;
+        if (t + h > top) {
+          anchor = { seq: s, delta: top - t };
+          break;
+        }
+      }
+    }
+    batch(() => {
+      setVer((v) => v + 1);
+      if (autoscroll()) {
+        const total = layout().total;
+        setVp({ top: Math.max(0, total - el.clientHeight), height: el.clientHeight });
+      } else if (anchor) {
+        const idx = buf.indexOfSeq(anchor.seq);
+        if (idx >= 0) setVp({ top: Math.max(0, topOfIndex(idx) + anchor.delta), height: el.clientHeight });
+      }
+    });
+    const want = vp().top;
+    if (Math.abs(el.scrollTop - want) > 1) {
+      progTop = want;
+      el.scrollTop = want;
+    }
+  }
+  function schedule() {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+  onCleanup(() => cancelAnimationFrame(raf));
+
+  function onScroll() {
+    const top = el.scrollTop;
+    if (progTop >= 0 && Math.abs(top - progTop) <= 1) {
+      progTop = -1;
+      return;
+    }
+    progTop = -1;
+    const atBottom = top + el.clientHeight >= el.scrollHeight - LH;
+    if (!atBottom && autoscroll()) setAutoscroll(false);
+    setVp({ top, height: el.clientHeight });
+  }
+
+  function measure() {
+    if (!el) return;
+    const cw = probe.getBoundingClientRect().width / 50 || 7.8;
+    setCpl(Math.max(20, Math.floor((el.clientWidth - 16) / cw)));
+    setVp({ top: el.scrollTop, height: el.clientHeight });
+    schedule();
+  }
+  onMount(() => {
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    onCleanup(() => ro.disconnect());
+  });
+
+  // ---- stream ----
+  function baseMsg(): Omit<LogsMsg, "id"> {
+    const p = PRESETS[preset()]!;
+    const m: Omit<LogsMsg, "id"> = {
+      op: "logs",
+      ns: ns(),
+      pod: pod(),
+      container: container(),
+      follow: !previous(),
+      previous: previous(),
+      timestamps: true,
+    };
+    if (p.tailLines !== undefined) m.tailLines = p.tailLines;
+    if (p.sinceSeconds !== undefined) m.sinceSeconds = p.sinceSeconds;
+    return m;
+  }
+
+  function start() {
+    handle?.close();
+    buf.clear();
+    setErr(null);
+    setPhase("streaming");
+    lastLineAt = Date.now();
+    handle = env.ws.openStream(baseMsg(), {
+      onFrame(f) {
+        if (f.t === "log") {
+          buf.push(f.lines);
+          lastLineAt = Date.now();
+        } else if (f.t === "end") {
+          buf.mark(previous() ? "── end of previous logs ──" : "── stream ended ──");
+          setPhase("ended");
+        } else if (f.t === "err") {
+          const msg = f.reason === "disconnected" ? "connection lost" : `${f.code ? f.code + " " : ""}${f.message}`;
+          buf.mark(`── stream ended: ${msg} ──`);
+          setErr(msg);
+          setPhase("ended");
+          env.flash(`logs: ${msg}`, "err");
+        }
+        schedule();
+      },
+      onReconnect() {
+        if (previous()) return null;
+        buf.mark("── reconnected: lines written while offline may be repeated or missing ──");
+        schedule();
+        const since = Math.max(1, Math.ceil((Date.now() - lastLineAt) / 1000) + 1);
+        const m = baseMsg();
+        delete m.tailLines;
+        m.sinceSeconds = since;
+        return { ...m, id: "" };
+      },
+    });
+    schedule();
+  }
+  onCleanup(() => handle?.close());
+
+  createEffect(
+    on(
+      () => formatRoute(props.route),
+      () => {
+        let alive = true;
+        onCleanup(() => (alive = false));
+        setContainer(props.route.container ?? "");
+        if (props.route.container) {
+          start();
+          return;
+        }
+        setPhase("resolving");
+        getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, ns(), pod()))
+          .then(({ object }) => {
+            if (!alive) return;
+            const refs = containerRefs(object);
+            if (refs.length <= 1) {
+              setContainer(refs[0]?.name ?? "");
+              start();
+              return;
+            }
+            setItems(refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined })));
+            setPhase("pick");
+          })
+          .catch((e) => {
+            if (!alive) return;
+            setErr(errorText(e));
+            setPhase("ended");
+            env.flash(errorText(e), "err");
+          });
+      },
+    ),
+  );
+
+  function scrollBy(d: number) {
+    if (d < 0 && autoscroll()) setAutoscroll(false);
+    setScroll(el.scrollTop + d);
+  }
+
+  function act(b: Binding, e: KeyboardEvent) {
+    const page = Math.max(LH, el.clientHeight - LH);
+    switch (b.action) {
+      case "down":
+        return scrollBy(LH);
+      case "up":
+        return scrollBy(-LH);
+      case "pageDown":
+        return scrollBy(page);
+      case "pageUp":
+        return scrollBy(-page);
+      case "top":
+        setAutoscroll(false);
+        return setScroll(0);
+      case "bottom":
+        setAutoscroll(true);
+        return schedule();
+      case "autoscroll":
+        setAutoscroll(!autoscroll());
+        env.flash(`Autoscroll ${autoscroll() ? "on" : "off"}`);
+        return schedule();
+      case "timestamps":
+        setShowTs(!showTs());
+        return schedule();
+      case "wrap":
+        setWrap(!wrap());
+        return schedule();
+      case "clear":
+        buf.clear();
+        return schedule();
+      case "tail": {
+        const i = Number(e.key);
+        if (i === preset() && phase() === "streaming") return;
+        setPreset(i);
+        env.flash(`logs: ${PRESETS[i]!.label === "tail" ? "last 200 lines" : "since " + PRESETS[i]!.label}`);
+        if (phase() === "streaming" || phase() === "ended") start();
+        return;
+      }
+      case "escape":
+        if (filter()) return setLogFilter("");
+        env.router.back();
+        return;
+    }
+  }
+
+  function setLogFilter(v: string) {
+    setFilterSig(v);
+    buf.setFilter(v);
+    schedule();
+  }
+
+  createEffect(() => {
+    if (phase() === "pick" || phase() === "resolving") {
+      env.setView({ ctxs: ["global"], helpTitle: "Logs", act: () => {} });
+      return;
+    }
+    env.setView({ ctxs: ["global", "nav", "logs"], helpTitle: "Logs", act, filter: { value: filter, set: setLogFilter, label: "Filter" } });
+  });
+  createEffect(() => {
+    if (phase() === "streaming" || phase() === "ended") queueMicrotask(() => el?.focus({ preventScroll: true }));
+  });
+
+  const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
+  const onOff = (b: boolean) => (b ? "On" : "Off");
+
+  return (
+    <Frame
+      title={{
+        name: "Logs",
+        scope: scope(),
+        count: previous() ? "previous" : PRESETS[preset()]!.label,
+        filter: filter() || undefined,
+      }}
+    >
+      <div class="log-indicator" role="status" aria-live="off">
+        <span>
+          Autoscroll:<b classList={{ on: autoscroll() }}>{onOff(autoscroll())}</b>
+        </span>
+        <span>
+          Timestamps:<b classList={{ on: showTs() }}>{onOff(showTs())}</b>
+        </span>
+        <span>
+          Wrap:<b classList={{ on: wrap() }}>{onOff(wrap())}</b>
+        </span>
+        <span>
+          Stream:<b classList={{ on: phase() === "streaming" }}>{phase() === "streaming" ? (previous() ? "previous" : "following") : phase()}</b>
+        </span>
+        <span>
+          Lines:<b>{(ver(), buf.held)}</b>/{LOG_CAP}
+        </span>
+      </div>
+      <Show when={err()}>
+        <Banner level="err">{err()}</Banner>
+      </Show>
+      <Show when={phase() === "pick"}>
+        <Picker
+          title={`Containers(${pod()})`}
+          items={items()}
+          onPick={(c) => env.router.navigate({ ...props.route, container: c }, { replace: true })}
+          onCancel={() => env.router.back()}
+        />
+      </Show>
+      <div
+        ref={el}
+        class="log-view"
+        classList={{ wrap: wrap() }}
+        tabindex="0"
+        role="log"
+        aria-label={`Logs of ${scope()}`}
+        onScroll={onScroll}
+      >
+        <span ref={probe} class="probe" aria-hidden="true">
+          {"M".repeat(50)}
+        </span>
+        <div class="log-body" style={{ height: `${layout().total}px` }}>
+          <div class="log-win" style={{ transform: `translateY(${win().top}px)` }}>
+            <For each={win().seqs}>
+              {(seq) => {
+                const l = () => win().info.get(seq);
+                return (
+                  <div class="ll" classList={{ "ll-info": !!l()?.info }} style={{ height: `${(l()?.rows ?? 1) * LH}px` }}>
+                    <Show when={showTs() && l()?.ts}>
+                      <span class="ll-ts">{l()!.ts} </span>
+                    </Show>
+                    {l()?.text}
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </div>
+      </div>
+    </Frame>
+  );
+}

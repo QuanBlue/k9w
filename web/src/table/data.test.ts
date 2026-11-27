@@ -139,7 +139,7 @@ describe("parseFrame", () => {
   it("parses table frames and rejects others", () => {
     expect(parseFrame('{"id":"1","t":"rows","rows":[],"more":true}')).toMatchObject({ t: "rows", more: true });
     expect(parseFrame('{"id":"","t":"err","code":400,"message":"bad"}')).toEqual({ id: "", t: "err", code: 400, message: "bad" });
-    expect(parseFrame('{"id":"2","t":"log","lines":[]}')).toBeNull();
+    expect(parseFrame('{"id":"2","t":"log","lines":[]}')).toEqual({ id: "2", t: "log", lines: [] });
     expect(parseFrame("not json")).toBeNull();
     expect(parseFrame('{"t":"rows","rows":[]}')).toBeNull();
     expect(parseFrame('{"id":"1","t":"cols"}')).toBeNull();

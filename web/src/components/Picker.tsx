@@ -1,0 +1,66 @@
+// Small keyboard list used to pick a container (k9s shows a similar dialog).
+
+import { createSignal, For, onMount, type JSX } from "solid-js";
+
+export interface PickItem {
+  value: string;
+  label: string;
+  note?: string;
+}
+
+export function Picker(props: { title: string; items: PickItem[]; onPick: (v: string) => void; onCancel: () => void }): JSX.Element {
+  let el!: HTMLDivElement;
+  const [i, setI] = createSignal(0);
+  onMount(() => el.focus());
+  const id = (n: number) => `pick-${n}`;
+  return (
+    <div class="picker-wrap">
+      <div class="dialog picker">
+        <div class="dialog-title" id="picker-title">
+          {props.title}
+        </div>
+        <div
+          ref={el}
+          class="picker-list"
+          role="listbox"
+          tabindex="0"
+          aria-labelledby="picker-title"
+          aria-activedescendant={id(i())}
+          onKeyDown={(e) => {
+            const n = props.items.length;
+            let handled = true;
+            if (e.key === "j" || e.key === "ArrowDown") setI((x) => Math.min(n - 1, x + 1));
+            else if (e.key === "k" || e.key === "ArrowUp") setI((x) => Math.max(0, x - 1));
+            else if (e.key === "g" || e.key === "Home") setI(0);
+            else if (e.key === "G" || e.key === "End") setI(n - 1);
+            else if (e.key === "Enter") props.onPick(props.items[i()]!.value);
+            else if (e.key === "Escape") props.onCancel();
+            else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) props.onPick(props.items[Number(e.key) - 1]!.value);
+            else handled = false;
+            if (handled) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+        >
+          <For each={props.items}>
+            {(it, n) => (
+              <div
+                id={id(n())}
+                role="option"
+                class="picker-item"
+                classList={{ sel: i() === n() }}
+                aria-selected={i() === n()}
+                onClick={() => props.onPick(it.value)}
+              >
+                <span class="mk mk-num">&lt;{n() + 1}&gt;</span> {it.label}
+                {it.note ? <span class="picker-note"> {it.note}</span> : null}
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="dialog-foot">&lt;enter&gt; select · &lt;esc&gt; back</div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,56 @@
+// Bordered k9s frame with the title centred in the top border.
+
+import { Show, type JSX } from "solid-js";
+
+export interface TitleParts {
+  /** "Pods", "Describe", "Logs"... */
+  name: string;
+  /** Text inside the parentheses: namespace, "all", "default/web-0"... */
+  scope?: string;
+  /** Text inside the square brackets: count, "tail"... */
+  count?: string;
+  /** Active filter, shown as </filter>. */
+  filter?: string;
+  /** Extra suffix such as a drill-down selector. */
+  extra?: string;
+}
+
+export function titleText(t: TitleParts): string {
+  let s = t.name;
+  if (t.scope !== undefined) s += `(${t.scope})`;
+  if (t.count !== undefined) s += `[${t.count}]`;
+  if (t.extra) s += ` ${t.extra}`;
+  if (t.filter) s += ` </${t.filter}>`;
+  return s;
+}
+
+export function Frame(props: { title: TitleParts; children: JSX.Element; class?: string; ref?: (el: HTMLElement) => void }): JSX.Element {
+  return (
+    <main class={`frame ${props.class ?? ""}`} ref={(el) => props.ref?.(el)} aria-label={titleText(props.title)}>
+      <div class="frame-title" aria-hidden="true">
+        <span class="t-name">{props.title.name}</span>
+        <Show when={props.title.scope !== undefined}>
+          (<span class="t-ns">{props.title.scope}</span>)
+        </Show>
+        <Show when={props.title.count !== undefined}>
+          [<span class="t-count">{props.title.count}</span>]
+        </Show>
+        <Show when={props.title.extra}>
+          <span class="t-extra"> {props.title.extra}</span>
+        </Show>
+        <Show when={props.title.filter}>
+          <span class="t-filter"> &lt;/{props.title.filter}&gt;</span>
+        </Show>
+      </div>
+      {props.children}
+    </main>
+  );
+}
+
+export function Banner(props: { level: "err" | "info" | "warn"; children: JSX.Element }): JSX.Element {
+  return (
+    <div class={`banner ${props.level}`} role={props.level === "err" ? "alert" : "status"}>
+      {props.children}
+    </div>
+  );
+}

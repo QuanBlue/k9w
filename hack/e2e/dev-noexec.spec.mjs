@@ -1,0 +1,35 @@
+// Dev mode without --feature-exec: the shell key explains itself and sends nothing.
+import { expect, test } from "@playwright/test";
+import { BASE, expectClean, loaded, names, NS, selectRow, title, trackCsp, watch } from "./lib.mjs";
+
+/** @type {import("@playwright/test").Page} */
+let page;
+let w;
+
+test.beforeAll(async ({ browser }) => {
+  page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
+  w = watch(page);
+  await trackCsp(page);
+});
+test.afterAll(async () => page?.close());
+
+test("s shows the disabled message and sends no exec", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText(`Pods(${NS})`);
+  await loaded(page);
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  await selectRow(page, pod);
+  await page.keyboard.press("s");
+  await expect(page.locator(".flash")).toContainText("shell is disabled");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+
+  // A deep link to the shell view says the same and sends nothing either.
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await expect(page.locator(".banner.err")).toContainText("Shell is disabled on this server");
+  await page.waitForTimeout(500);
+  expect(w.sent.filter((s) => s.includes('"op":"exec"'))).toEqual([]);
+});
+
+test("no console errors and no CSP violations", async () => {
+  await expectClean(page, w);
+});

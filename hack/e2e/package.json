@@ -1,0 +1,16 @@
+{
+  "name": "w9s-e2e",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Browser e2e suite: real w9s binary against a kind cluster",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

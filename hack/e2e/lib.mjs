@@ -1,0 +1,170 @@
+// Shared helpers for the browser e2e suite.
+import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { expect } from "@playwright/test";
+
+export const BASE = process.env.E2E_BASE ?? "http://127.0.0.1:8080";
+export const NS = "w9s-e2e";
+export const SECRET_VALUE = "e2e-fake-pw-7Qx9Zr"; // from fixtures.yaml
+export const SHOTS = process.env.E2E_SHOTS ?? "/tmp";
+
+export const kubectl = (...args) =>
+  execFileSync("kubectl", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } });
+
+export const shot = (page, name) => page.screenshot({ path: `${SHOTS}/i-w9s-${name}.png` });
+
+/**
+ * Records what a test must check at the end: console errors, CSP
+ * violations, and every text the server sent (API bodies and socket frames).
+ */
+export function watch(page) {
+  const w = { console: [], received: [], requests: [], sent: [] };
+  page.on("console", (m) => (m.type() === "error" || m.type() === "warning") && w.console.push(`${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => w.console.push(`pageerror: ${e.message}`));
+  page.on("request", (r) => w.requests.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  page.on("response", async (r) => {
+    if (!new URL(r.url()).pathname.startsWith("/api/")) return;
+    try {
+      w.received.push(await r.text());
+    } catch {
+      // body gone (navigation); nothing to check
+    }
+  });
+  page.on("websocket", (ws) => {
+    ws.on("framereceived", (f) => w.received.push(typeof f.payload === "string" ? f.payload : Buffer.from(f.payload).toString("latin1")));
+    ws.on("framesent", (f) => w.sent.push(typeof f.payload === "string" ? f.payload : "<binary>"));
+  });
+  return w;
+}
+
+/** Collects CSP violations reported by the page. Call before the first goto. */
+export async function trackCsp(page) {
+  await page.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+}
+
+export async function expectClean(page, w, allow = []) {
+  const csp = await page.evaluate(() => window.__csp ?? []);
+  expect(csp, "CSP violations").toEqual([]);
+  const bad = w.console.filter((m) => !allow.some((re) => re.test(m)));
+  expect(bad, "console errors/warnings").toEqual([]);
+}
+
+export const title = (page) => page.locator(".frame-title").first();
+export const grid = (page) => page.locator("#main-grid");
+export const rows = (page) => page.locator("#main-grid .tbody [role=row]");
+export const names = (page) => page.locator("#main-grid .tbody [role=row] [role=gridcell]:first-child").allInnerTexts();
+export const headers = (page) => page.locator("#main-grid [role=columnheader]").allInnerTexts();
+export const row = (page, name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-is("${name}")`) });
+
+export async function command(page, text) {
+  await page.keyboard.press(":");
+  await expect(page.locator(".prompt input")).toBeFocused();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+export async function filter(page, text) {
+  await page.keyboard.press("/");
+  await expect(page.locator(".prompt input")).toBeFocused();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+/** Waits until the table finished loading and has at least n rows. */
+export async function loaded(page, n = 1) {
+  await expect(page.locator(".banner.info")).toHaveCount(0, { timeout: 20_000 });
+  await expect.poll(() => rows(page).count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(n);
+}
+
+/** Moves the cursor to the row whose first cell is name (filter, then clear). */
+export async function selectRow(page, name) {
+  await filter(page, name);
+  await expect(row(page, name)).toHaveCount(1);
+  await row(page, name).click();
+  await expect(row(page, name)).toHaveAttribute("aria-selected", "true");
+}
+
+/** Terminal screen, one line per row. */
+export const termText = (page) => page.evaluate(() => document.querySelector(".xterm-rows")?.innerText ?? "");
+export async function waitTerm(page, re, timeout = 20_000) {
+  await page.waitForFunction(([src, flags]) => new RegExp(src, flags).test(document.querySelector(".xterm-rows")?.innerText ?? ""), [re.source, re.flags], { timeout });
+}
+
+/** Natural order (digit runs by value), case-insensitive, as the name sort should be. */
+export function natural(a, b) {
+  const re = /(\d+)|(\D+)/g;
+  const x = a.toLowerCase().match(re) ?? [];
+  const y = b.toLowerCase().match(re) ?? [];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const p = x[i];
+    const q = y[i];
+    if (/^\d/.test(p) && /^\d/.test(q)) {
+      const d = BigInt(p) - BigInt(q);
+      if (d !== 0n) return d < 0n ? -1 : 1;
+    } else if (p !== q) return p < q ? -1 : 1;
+  }
+  return x.length - y.length;
+}
+
+/**
+ * Edits a user record in the file store behind w9s's back (as an operator
+ * editing the backing store would), writing a new version atomically.
+ */
+export function editUserRecord(file, name, fn) {
+  const ff = JSON.parse(readFileSync(file, "utf8"));
+  const user = JSON.parse(Buffer.from(ff.data[name], "base64").toString("utf8"));
+  fn(user);
+  ff.data[name] = Buffer.from(JSON.stringify(user)).toString("base64");
+  ff.version += 1;
+  const tmp = `${file}.e2e-tmp`;
+  writeFileSync(tmp, JSON.stringify(ff), { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+// ---- TOTP (RFC 6238, SHA-1, 6 digits, 30 s) ----
+
+function b32decode(s) {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let val = 0;
+  const out = [];
+  for (const ch of s.replace(/[\s=]/g, "").toUpperCase()) {
+    val = (val << 5) | A.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((val >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function code(secret, step) {
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(step));
+  const h = createHmac("sha1", b32decode(secret)).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, "0");
+}
+
+const lastStep = new Map();
+/**
+ * A code the server has not seen yet. The server rejects any step at or
+ * before the last accepted one and accepts one step of drift, so this uses
+ * the next unused step and waits only when that is more than one step ahead.
+ */
+export async function nextTotp(secret) {
+  for (;;) {
+    const now = Math.floor(Date.now() / 30_000);
+    const step = Math.max(now, (lastStep.get(secret) ?? -1) + 1);
+    if (step <= now + 1) {
+      lastStep.set(secret, step);
+      return code(secret, step);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}

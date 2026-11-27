@@ -1,0 +1,25 @@
+// One project per server mode. run.sh starts the matching server before each
+// project; running a project alone needs that server up (see README.md).
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: ".",
+  timeout: 180_000,
+  expect: { timeout: 15_000 },
+  workers: 1,
+  fullyParallel: false,
+  forbidOnly: true,
+  retries: 0,
+  reporter: [["list"]],
+  outputDir: process.env.E2E_OUT ?? "test-results",
+  use: {
+    viewport: { width: 1400, height: 820 },
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  projects: [
+    { name: "dev-exec", testMatch: "dev-exec.spec.mjs" },
+    { name: "dev-noexec", testMatch: "dev-noexec.spec.mjs" },
+    { name: "local", testMatch: "local.spec.mjs" },
+  ],
+});

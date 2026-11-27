@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Browser e2e: the real w9s binary against a kind cluster, in dev mode (with
+# and without --feature-exec) and in local mode. Usage:
+#   hack/e2e/run.sh [dev-exec|dev-noexec|local ...]   (default: all three)
+# Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
+#      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+export E2E_KUBECONFIG="${E2E_KUBECONFIG:-${KUBECONFIG:-$HOME/.kube/config}}"
+port="${E2E_PORT:-8080}"
+bin="${E2E_BIN:-$root/bin/w9s}"
+export E2E_BASE="http://127.0.0.1:$port"
+export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
+modes=("$@")
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec local)
+
+kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
+
+# The fixtures bind w9s:admin to cluster-admin: refuse anything but kind.
+ctx="$(kc config current-context)"
+if [[ "$ctx" != kind-* && "${E2E_ALLOW_ANY_CLUSTER:-}" != 1 ]]; then
+  echo "error: current context '$ctx' is not a kind cluster; set E2E_ALLOW_ANY_CLUSTER=1 to override" >&2
+  exit 1
+fi
+[ -x "$bin" ] || { echo "error: $bin not found; run make build" >&2; exit 1; }
+if curl -s -o /dev/null "$E2E_BASE/healthz"; then
+  echo "error: something already listens on port $port" >&2
+  exit 1
+fi
+
+echo "== fixtures"
+kc apply -f "$here/fixtures.yaml" >/dev/null
+kc -n w9s-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
+kc -n w9s-e2e rollout status deploy/web --timeout=180s >/dev/null
+# restarted must be on its second run, crashy must have crashed once.
+for i in $(seq 90); do
+  r="$(kc -n w9s-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
+  c="$(kc -n w9s-e2e get pod crashy -o jsonpath='{.status.containerStatuses[0].restartCount}')"
+  [[ "$r" == 1/true || "$r" == [2-9]*/true ]] && [ "${c:-0}" -ge 1 ] && break
+  sleep 2
+done
+
+work="$(mktemp -d)"
+server=""
+stop_server() {
+  if [ -n "$server" ]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+    server=""
+  fi
+}
+cleanup() {
+  stop_server
+  rm -rf "$work" # the users file, keys file and server logs
+}
+trap cleanup EXIT
+
+start_server() { # name, args...
+  local name="$1"
+  shift
+  "$bin" serve --listen "127.0.0.1:$port" --external-url "$E2E_BASE" "$@" >"$work/$name.log" 2>&1 &
+  server=$!
+  for _ in $(seq 100); do
+    curl -sf -o /dev/null "$E2E_BASE/healthz" && return 0
+    kill -0 "$server" 2>/dev/null || break
+    sleep 0.1
+  done
+  echo "error: server ($name) did not start:" >&2
+  cat "$work/$name.log" >&2
+  return 1
+}
+
+rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$server/status" 2>/dev/null || echo "n/a"; }
+
+declare -A result
+pw() { head -c 18 /dev/urandom | base64 | tr -d '/+=' ; }
+
+run_mode() {
+  local mode="$1" rc=0
+  echo "== $mode"
+  case "$mode" in
+    dev-exec)
+      export E2E_EXEC_IDLE=15
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --feature-exec --exec-idle-timeout=15s
+      ;;
+    dev-noexec)
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG"
+      ;;
+    local)
+      local users="$work/users.json"
+      export E2E_USERS_FILE="$users" E2E_BIN="$bin"
+      export E2E_VIEWER=e2e-viewer E2E_ADMIN=e2e-admin
+      E2E_VIEWER_PW="e2e-$(pw)"
+      E2E_ADMIN_PW="e2e-$(pw)"
+      export E2E_VIEWER_PW E2E_ADMIN_PW
+      printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group w9s:viewer --users-file "$users" >/dev/null
+      printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group w9s:admin --users-file "$users" >/dev/null
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$users" --feature-exec
+      ;;
+    *)
+      echo "unknown mode $mode" >&2
+      return 2
+      ;;
+  esac
+  echo "   idle RSS: $(rss)"
+  # Failure screenshots and traces land in hack/e2e/test-results (git-ignored).
+  rm -rf "$here/test-results/$mode"
+  (cd "$here" && E2E_OUT="$here/test-results/$mode" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
+  echo "   RSS after the run: $(rss)"
+  if [ "$rc" -ne 0 ]; then
+    echo "-- server log ($mode), last 40 lines:"
+    tail -40 "$work/$mode.log"
+  fi
+  stop_server
+  result[$mode]=$rc
+  return 0
+}
+
+cd "$here"
+[ -d node_modules/@playwright/test ] || npm ci --no-audit --no-fund
+for m in "${modes[@]}"; do run_mode "$m"; done
+
+failed=0
+echo "== summary"
+for m in "${modes[@]}"; do
+  if [ "${result[$m]}" -eq 0 ]; then echo "   $m: passed"; else echo "   $m: FAILED"; failed=1; fi
+done
+exit "$failed"

@@ -21,7 +21,7 @@ IMAGE_MAX_SIZE ?= 26214400
 DEV_LISTEN       := 127.0.0.1:8080
 DEV_EXTERNAL_URL := http://localhost:5173
 
-.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln image kustomize clean
+.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e image kustomize clean
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -69,6 +69,9 @@ size: ## Fail if the initial JS bundle exceeds 150 KB gzipped
 vuln: ## govulncheck and npm audit (production deps)
 	$(GOVULNCHECK) ./...
 	cd web && npm audit --omit=dev
+
+e2e: build ## Browser e2e against a kind cluster (E2E_KUBECONFIG); see hack/e2e/README.md
+	bash hack/e2e/run.sh
 
 image: ## Build the container image (IMAGE=w9s:dev), check it is under 25 MB
 	docker build \

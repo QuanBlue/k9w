@@ -1,52 +1,253 @@
 # Security
 
-This page is a stub. The full threat model, the e2e-verified impersonation behavior, and the recommendation to enable etcd encryption at rest are M2 work and are not written here yet. A thin threat model written now would be worse than none, so this page only states what is already decided. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+This page describes what w9s protects, who it protects it from, and how each control works, as the code does it today. A list of what is not implemented or not verified is at the end. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-## Dev mode
+w9s can read Secrets and open shells in a cluster. The design rules are: safe defaults, Kubernetes RBAC as the only authorization layer, and no cluster data served without either dev mode or a login.
 
-`w9s serve --dev-kubeconfig` is the only mode that works at M0.
+## Status
 
-- It uses your local kubeconfig. Every request reaches the cluster with the kubeconfig's own identity, which is often a cluster admin.
-- There is no login. Anyone who can reach the port acts as that identity.
-- It binds to `127.0.0.1` only and refuses any other address. It prints a warning at startup.
+| Mode | State |
+|---|---|
+| Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
+| Local mode (`--kubeconfig`, `--users-file`) | Works. Login, TOTP, impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
+| In-cluster mode (ServiceAccount, accounts in Secrets) | Code exists. It has not been run in a real pod. There is no Helm chart yet |
 
-Never expose dev mode: not through a port forward to a shared host, a tunnel, a reverse proxy or a container with a published port. Running it on a shared machine gives every local user your cluster access. Dev mode exists to build and try the UI, nothing else.
+Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`), and a kind-tagged impersonation test. Nothing here has had an independent security review.
 
-## Secure-by-default feature flags
+## Threat model
 
-Every flag defaults to the safe value.
+### Assets
 
-| Flag | Default | Effect when off |
+- Access to the cluster as each user, including Secret contents and shells in containers.
+- Account credentials: password hashes, TOTP secrets, recovery codes.
+- The three application keys: TOTP encryption, session sealing, CSRF.
+- Session cookies.
+- The kubeconfig or ServiceAccount credential that w9s uses to impersonate.
+- The audit log.
+
+### Actors
+
+| Actor | Can |
+|---|---|
+| Unauthenticated network client | Reach the login endpoints and the static files |
+| Authenticated user | Do what the RBAC of `w9s:<name>` and their groups allows, within the features the server enables |
+| Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
+| Operator with `kubectl exec` into the w9s pod | Run `w9s user ...` and read the pod's Secrets, if RBAC allows |
+| Someone who can read the w9s namespace's Secrets | Read the user records and the keys |
+| Someone who gets code execution inside w9s | Use the impersonation permission |
+| A user inside a container they opened a shell in | Do what that container allows |
+
+### Trust boundaries
+
+1. Browser to w9s: plain HTTP from w9s's point of view. TLS is expected to end in front of it, at an ingress or proxy. The `Origin` and `Host` headers and the cookie are the checks.
+2. w9s to the API server: authenticated with the kubeconfig or ServiceAccount credential, then each request impersonates a user. The API server's RBAC decides.
+3. w9s to its user store: a file (local mode) or two Secrets (in-cluster).
+4. w9s to containers: shells go through the API server's exec endpoint, as the impersonated user.
+
+### Threats and mitigations
+
+| Threat | Mitigation | Remaining risk |
 |---|---|---|
-| `readOnly` | `true` | Write actions are refused. |
-| `exec` | `false` | Shell access is refused. |
-| `secretReveal` | `false` | Secret values stay masked. |
-| `portForward` | `false` | Port forwarding is refused. |
+| Password guessing | argon2id (64 MiB, 3 passes, 2 lanes), 12-character minimum, per-address and per-username rate limits, progressive lockout | Lockout is keyed by the typed username, so someone who knows a name can keep that account locked (denial of service) |
+| Username enumeration | Same `401 invalid_credentials` for unknown and wrong; an argon2 verification runs for unknown names too | Response timing under load is not measured |
+| Stolen password | TOTP is required by default; recovery codes are single use | A user who loses authenticator and recovery codes needs an operator |
+| TOTP replay | The accepted time step is stored with the account; the same or an earlier step is refused | None known |
+| Stolen session cookie | `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` prefix; idle and absolute timeouts; logout-all; sessions end when the account is disabled, deleted or regrouped | A copied cookie works from another machine until it ends |
+| CSRF | `SameSite=Strict`, a per-session token in `X-CSRF-Token` on every non-GET request, and an exact `Origin` check before a session exists | None known |
+| Cross-site WebSocket hijacking | The `/ws` upgrade needs the session cookie and an `Origin` that exactly equals the external URL | None known |
+| DNS rebinding | `Host` must be the listen address or the external host; otherwise `421 invalid_host`. Dev mode also demands a loopback external URL | `/healthz` and `/readyz` skip the check, and reveal nothing beyond up or down |
+| Privilege escalation through impersonation | `w9s:` prefix, colon-free names, group allowlist, `system:` groups refused, fail-closed transport guard. See [Impersonation](#impersonation) | RBAC cannot restrict user names; see below |
+| Reading Secrets in the UI | Secret values are masked on the server in YAML, JSON and describe; lists do not request object bodies. RBAC still decides whether a user can read a Secret at all | Only core `v1` Secrets are masked; see [Secret masking](#secret-masking) |
+| Shell abuse | Off by default; needs a TOTP step-up; per-connection limit; idle timeout; audit entries; RBAC for `pods/exec` | A user who may open a shell can run anything the container allows |
+| XSS | `script-src 'self'`, no inline script, no `eval`, no CDN; frame and object embedding denied | `style-src` allows inline styles, which xterm.js needs |
+| Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | None known |
+| Slow or oversized requests | Header, read and write timeouts; 1 MiB body limit (4 KiB for auth); WebSocket frame limit; bounded send queue | No global connection limit |
+| Slow WebSocket client | The send queue is capped; a client that falls behind is disconnected. Log and shell streams pause instead | None known |
+| Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
+| Audit tampering or loss | Lines go to standard output only; w9s cannot rewrite them | A failing sink is ignored by design; ship stdout to a store the w9s operator cannot edit |
+| Theft of user data from the store | Passwords hashed, TOTP secrets encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
 
-A disabled feature returns 403 from the backend. Hiding a button in the UI is not considered enough. Exec, Secret reveal, delete and apply will additionally require a recent TOTP step-up and write an audit entry (planned, M2 and M3).
+### Out of scope
 
-## WebSocket Origin check
+- A compromised browser, or malware on the user's machine.
+- A malicious cluster administrator, or anyone who can already act as `w9s:<name>` through other means.
+- A compromised API server, or etcd read without encryption at rest.
+- Denial of service by a client that holds many connections.
+- Supply-chain attacks on dependencies beyond what CI checks today.
+- Confidentiality of what containers write to their logs and environment. w9s shows it as the cluster returns it.
+- Multi-tenant isolation between w9s users beyond what RBAC gives them.
+- Logging in with something other than a local account (no OIDC, no WebAuthn).
 
-The `/ws` upgrade is rejected unless the `Origin` header exactly matches the configured external URL. This prevents cross-site WebSocket hijacking and is not optional. In dev mode under `make dev`, the server is started with `--external-url http://localhost:5173`, so the socket opened through the Vite proxy passes the same exact check. Nothing is relaxed for development.
+## Authentication
 
-## Planned: impersonation model
+Accounts are local. Each has a username, an argon2id password hash, groups, an optional TOTP secret, recovery code hashes, a session epoch and a disabled flag.
 
-Planned for M2. Users are local accounts. For every request made on a user's behalf, w9s sets `Impersonate-User: w9s:<username>` and one `Impersonate-Group` header per group. The Kubernetes ServiceAccount of w9s has only the `impersonate` verb on users and on the allowlisted groups, plus access to its own two Secrets. It cannot read workloads itself. If impersonation headers are ever missing because of a bug, the request must fail with 403 instead of succeeding as w9s.
+- **Passwords.** At least 12 characters, at most 256 bytes, valid UTF-8, no control characters. argon2id with 64 MiB memory, 3 passes and 2 threads; the salt is random. Parameters are read from the stored hash with upper limits, so a damaged record cannot exhaust memory. If the configured parameters change, a hash is rewritten at the next successful login.
+- **Timing.** An unknown, disabled or malformed account still costs one verification against a dummy hash.
+- **Login.** `POST /api/auth/login` with username and password. The answer says what comes next: `totp`, `enroll_totp` or `done`.
+- **TOTP.** 6 digits, 30-second step, SHA-1, one step of drift in either direction. The time step of an accepted code is stored in the account in the same atomic update that accepts it, so two parallel requests cannot both succeed with one code. The secret is encrypted with AES-256-GCM, with the username as additional data, so a ciphertext copied into another account does not decrypt.
+- **Enrollment.** The server makes a 160-bit secret and returns it with an `otpauth://` URL, which the browser turns into a QR code. The secret travels in the sealed session cookie until confirmed. Confirmation stores it and returns 10 recovery codes of 100 bits each.
+- **Recovery codes.** Shown once. Stored as SHA-256 over the username and the code. A code is removed in an atomic update when used. A recovery-code login is not a step-up.
+- **Require 2FA.** On by default. With `--require-2fa=false`, accounts without TOTP sign in with the password only.
+- **Account store.** Updates are compare-and-swap on a version (the file's counter, or the Secret's `resourceVersion`), so the server and the CLI do not overwrite each other. Group names are checked when an account is created and again at every login and request.
+- **User CLI.** `w9s user add|list|passwd|disable|enable|reset-2fa|delete`. Passwords come from stdin only. `passwd`, `disable` and `reset-2fa` raise the session epoch, which ends the user's sessions.
 
-Groups must come from a configured allowlist (default `w9s:viewer`, `w9s:editor`, `w9s:admin`), checked both at user creation and at request time. Impersonating `system:masters`, any `system:*` group or a ServiceAccount must be impossible, and unit tests will prove each case.
+## Sessions
 
-**Kubernetes cannot restrict impersonated usernames by prefix.** RBAC can limit impersonation to named users with `resourceNames`, but the set of users is open-ended, so the ClusterRole cannot say "only names starting with `w9s:`". The `w9s:` prefix that w9s adds in code, which cannot be configured away, is therefore the real control for users. Groups are different: they can be pinned with `resourceNames`, and are limited that way as well as in code.
+The session is a cookie named `__Host-w9s`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. It holds the session id, username, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
 
-How the API server treats `system:authenticated` when only some groups are impersonated, and whether API discovery works for a `w9s:viewer`, will be verified by an integration test and the result recorded here. It is not assumed.
+- **Stages.** A cookie issued after the password step authenticates only the next step (TOTP or enrollment) and expires after 10 minutes. Only a cookie from a completed login authenticates API requests. A new session id is created at each stage.
+- **Timeouts.** Idle 30 minutes and absolute 12 hours by default, both configurable (absolute at most 30 days, idle at least 1 minute and not above the absolute value). The cookie is re-issued with a fresh last-seen time at most once a minute.
+- **Epoch.** Every request compares the cookie's epoch with the account's. Disabling, deleting or changing the password, `reset-2fa` and logout-all end all sessions of the account. The account record is cached for 5 seconds, so a change made by the CLI takes effect within that window and at once when made through the server.
+- **CSRF token.** An HMAC of the session id under the CSRF key, so nothing is stored per session. `GET /api/me` returns it.
+- **WebSocket.** The upgrade needs the session. The server re-checks the session every 60 seconds and closes the socket with status 1008 ("session ended") after logout, logout-all, a disabled, deleted or regrouped account, or either timeout. A session can therefore keep a socket for up to a minute after it ends.
+- **Activity.** Only HTTP requests that carry the cookie count as activity for the idle timeout. WebSocket traffic does not, so a tab that only streams logs and sends nothing else ends at the idle timeout. While the user is active (keys, pointer, terminal typing), the page sends `GET /api/me` at most once a minute, and nothing while idle.
+- **Single-session logout is in memory.** Logging out one session adds its id to a table in memory until the cookie would have expired. That table does not survive a restart, so a logged-out cookie works again after the process restarts until it expires on its own. Logout-all raises the stored epoch, survives restarts, and has no such gap. If the table fills with revoked ids, logout falls back to raising the epoch.
+- **Key rotation.** A second sealing key, `session-key-previous`, lets old cookies be opened while new ones use the new key.
 
-## Not implemented yet
+## CSRF and the Origin check
 
-- Login, sessions, CSRF tokens, TOTP, recovery codes, step-up (M2).
-- Impersonation and the group allowlist (M2).
-- Audit log (M2 onward).
-- Rate limiting and lockout (M2).
-- Security response headers, request size limits and timeouts as specified (M2).
-- In-cluster mode, Helm chart, NetworkPolicy and container hardening (M2).
-- Secret masking and reveal, exec, edit, delete (M1 to M3).
-- Image signing, SBOM, dependency audit gates beyond what CI runs today (M4).
-- The full threat model (M2).
+- Every non-GET `/api/*` request outside `/api/auth/` needs a valid `X-CSRF-Token`, or the answer is `403 csrf_failed`.
+- `login`, `totp` and `totp/enroll` run before a session exists, so they cannot carry a token. They need an `Origin` header exactly equal to the external URL, or the answer is `403 invalid_origin`. A missing header is refused on these three.
+- `stepup`, `logout` and `logout-all` need the CSRF token. If an `Origin` header is present it must also match.
+- Auth POSTs must be `application/json`, at most 4 KiB, with no unknown fields.
+- The `/ws` upgrade is rejected unless `Origin` exactly matches the external URL. This is not optional. Under `make dev` the server is started with `--external-url http://localhost:5173`, so the socket opened through the Vite proxy passes the same check.
+- The `Host` header must be the listen address or the external URL's host.
+
+## Rate limiting and lockout
+
+All of this state is in memory.
+
+| Control | Default |
+|---|---|
+| Per client address | 20 attempts at once, then one more every 3 seconds. IPv6 addresses share a bucket per /64 |
+| Per username | 10 attempts at once, then one more every 30 seconds |
+| Lockout | After 5 failures a name is locked for 1 minute; each further failure doubles it, up to 15 minutes |
+| Forgetting failures | After 24 hours without a failure |
+| Reset | A complete login (password and second factor) clears the name's failures. A password alone does not, so a stolen password does not give unlimited TOTP guesses |
+| Table size | 10,000 entries per table; when it is full of active lockouts, new names are refused |
+
+Wrong passwords, wrong TOTP codes, wrong recovery codes and wrong step-up codes all count. Throttled requests get `429 rate_limited` with `Retry-After`. The same answer is used when too many logins wait for the hashing slot (one hash at a time, up to four waiting, five seconds).
+
+The client address is the socket peer, unless the peer is inside `--trusted-proxies`, in which case `X-Forwarded-For` is read from the right and the first untrusted address is used. Entries to the left of it are written by the client and ignored. A trusted range of `/0` is refused.
+
+## Step-up
+
+The shell requires a TOTP verification within the last 15 minutes. A code entered at login or at enrollment counts; `POST /api/auth/stepup` renews it; a recovery code does not. Without it the answer is `401 stepup_required`, and the page opens a dialog and retries on the same WebSocket. The check runs on the server for every `exec` request, with the latest state, so a step-up made after the socket opened applies and an expired one does not. Dev mode has no step-up; the feature flag alone decides.
+
+Secret reveal, delete and apply will use the same mechanism when they exist.
+
+## Impersonation
+
+For every request made for a user, w9s impersonates `w9s:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.
+
+Rules, in code:
+
+- The `w9s:` prefix is a constant. Usernames are 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, so they contain no colon and cannot collide with `system:...` or a ServiceAccount name.
+- Groups must be in the allowlist (default `w9s:viewer`, `w9s:editor`, `w9s:admin`, changed with `--groups`). The allowlist is checked when the account is created, at login, on every request in the auth layer, and again when the Kubernetes client is built. A configured allowlist containing a `system:` name is refused at startup, and a stored record with one is refused at request time. The `system:` check ignores case.
+- Impersonating `system:masters`, any `system:*` group or a ServiceAccount is therefore not possible through w9s. Unit tests cover these cases.
+- A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the expected value, the expected `Impersonate-Group` headers, and no `Impersonate-Uid` or `Impersonate-Extra-*`. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with w9s's own credentials. This includes the exec transport.
+- A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
+- Watches and clients are keyed by identity. A watch opened for one user never feeds another.
+- The server's own credentials are used only for `/readyz` and `/version`.
+
+### What Kubernetes does not do
+
+**Kubernetes cannot restrict impersonated usernames by prefix.** RBAC can name allowed users with `resourceNames`, but the set of w9s users is open-ended, so a ClusterRole cannot say "only names starting with `w9s:`". The `w9s:` prefix that w9s adds in code, and which cannot be configured away, is therefore the real control for users. Groups are different: they can be pinned with `resourceNames`, and are limited that way as well as in code.
+
+**The API server adds `system:authenticated` to every impersonated user.** This was checked against a kind cluster:
+
+```
+kubectl auth whoami --as w9s:alice --as-group w9s:viewer
+```
+
+reports the groups `[w9s:viewer system:authenticated]`. Anything bound to `system:authenticated`, by Kubernetes defaults, by add-ons or by you, applies to every w9s user whatever their `w9s:` group. Do not bind permissions to `system:authenticated` that you would not give every w9s user.
+
+Consequence of the first point: if someone gets code execution in w9s, the credential it holds can impersonate any user name, including names that RBAC binds directly as `User` subjects. Groups stay limited to the allowlist. Do not grant significant rights to user subjects whose names someone could impersonate, and keep the w9s credential well protected.
+
+## Secret masking
+
+For `v1` Secrets, the object endpoint and the describe endpoint replace every value in `data` and `stringData` with `********` and remove the `kubectl.kubernetes.io/last-applied-configuration` annotation. This happens on the server, so the values are never sent to the browser. `metadata.managedFields` is removed from every object. Lists use the API server's table columns and ask for object metadata only, so list rows carry no Secret data. w9s keeps no copy of any object.
+
+Not covered:
+
+- Only core `v1` Secrets are masked. ConfigMaps, and literal values in a pod's `env`, are shown as they are.
+- Container logs and shells show whatever the container prints or holds.
+- The mask hides values from the page. Whether a user may read Secrets is decided by RBAC, and a user who can `get` them can read them in other ways, for instance with a shell.
+
+Revealing a Secret is not implemented.
+
+## Feature flags
+
+Defaults are the safe values. A disabled feature is refused by the backend.
+
+| Flag | Default | Behavior today |
+|---|---|---|
+| `readOnly` | `true` | Cannot be turned off: `--read-only=false` stops startup. There are no write endpoints |
+| `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
+| `secretReveal` | `false` | `--feature-secret-reveal` stops startup; not implemented |
+| `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
+
+The exec gate runs before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
+
+## Audit log
+
+One JSON object per line on standard output, with exactly these fields: `time`, `user`, `sourceIP`, `action`, `resource`, `namespace`, `name`, `outcome`. Outcomes are `success`, `failure` and `denied`. Operational logs are separate, on standard error.
+
+The writer has no free-text field. Actions and outcomes are fixed values, the address is a parsed IP, and the text fields accept only characters found in usernames and Kubernetes names; anything else is written as `<invalid>`. A password, code, cookie, token or Secret value has no place to go. For a failed login the user is recorded only if the account exists, so a password typed into the username box is not logged.
+
+Written today:
+
+| Action | When |
+|---|---|
+| `login`, `totp_verify`, `totp_enroll`, `recovery_code`, `stepup` | Each attempt, with outcome |
+| `lockout` | A lockout starts |
+| `logout`, `logout_all` | Successful logout |
+| `exec_start`, `exec_end` | A shell opens and closes, with outcomes such as `started`, `exited`, `idle_timeout`, `disconnected` |
+| `feature_denied` | A shell was requested while disabled |
+| `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
+
+Defined for later and not emitted yet: `secret_reveal`, `apply`, `delete`, `scale`, `restart`, `port_forward`.
+
+Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell. The API server's own audit log, if enabled, records requests under the impersonated identity.
+
+Writes to the audit sink are not retried and their errors are ignored, so a broken sink does not stop w9s. Collect standard output somewhere the w9s operator cannot edit.
+
+## HTTP hardening
+
+- Response headers on every response: `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
+- API and auth responses are `Cache-Control: no-store`.
+- Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
+- Request bodies: 1 MiB, and 4 KiB on auth endpoints.
+- WebSocket: one frame at most 64 KiB; the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; a ping every 30 s.
+- Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
+
+## Deployment constraints
+
+**One replica.** Rate limits, lockouts, the table of logged-out sessions, per-session activity and step-up state are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
+
+**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time. The initial JavaScript is 35.8 KB gzipped and the binary 16.7 MB.
+
+**TLS.** w9s serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
+
+**etcd encryption at rest.** In-cluster, the user store is the Secret `w9s-users` and the keys are in `w9s-keys`. The users Secret holds password hashes, encrypted TOTP secrets and recovery code hashes. The keys Secret holds the TOTP key, session key and CSRF key in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these two Secrets to the w9s ServiceAccount. In local mode the same data is in two files with mode `0600`.
+
+## Not implemented or not verified yet
+
+Not implemented:
+
+- Helm chart, generated Kustomize base and NetworkPolicy. `deploy/` is empty.
+- Container hardening settings for a deployment (non-root, read-only root filesystem and so on) in a chart.
+- Secret reveal.
+- Write actions: edit, delete, scale, restart. The HTTP routes in `docs/api.md` for them do not exist.
+- Port forward.
+- WebAuthn.
+- OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
+- Image signing, SBOM, and publishing (milestone M4).
+
+Not verified:
+
+- In-cluster mode has not run in a real pod. The Secret-backed store is covered by unit tests with fakes and by an opt-in integration test (build tag `integration`) that talks to a real API server with a ServiceAccount token from outside a pod. `w9s user` inside a pod, and writing its audit lines to the container log, are not verified in a real pod.
+- Behavior behind a real ingress and TLS proxy, including `X-Forwarded-For` handling.
+- Resource use of w9s with a large cluster; the figures above are from small runs.
+- No independent review or penetration test.

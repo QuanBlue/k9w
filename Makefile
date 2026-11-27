@@ -1,0 +1,86 @@
+# w9s build, test and dev tasks. Run `make help` for the list.
+SHELL := /usr/bin/env bash
+.SHELLFLAGS := -euo pipefail -c
+.DEFAULT_GOAL := help
+
+# Tools run at pinned versions through `go run`; no global install needed.
+STATICCHECK := go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+# Version metadata. The date comes from the commit (or SOURCE_DATE_EPOCH), never the wall clock.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+EPOCH   ?= $(or $(SOURCE_DATE_EPOCH),$(shell git log -1 --format=%ct 2>/dev/null),0)
+DATE    ?= $(shell date -u -d @$(EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r $(EPOCH) +%Y-%m-%dT%H:%M:%SZ)
+
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
+
+IMAGE          ?= w9s:dev
+IMAGE_MAX_SIZE ?= 26214400
+
+DEV_LISTEN       := 127.0.0.1:8080
+DEV_EXTERNAL_URL := http://localhost:5173
+
+.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln image kustomize clean
+
+help: ## List targets
+	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
+
+web: ## Install frontend deps (npm ci) and build web/dist
+	cd web && npm ci && npm run build
+
+build: web ## Build the static binary with the frontend embedded: bin/w9s
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/w9s ./cmd/w9s
+	@ls -l bin/w9s
+
+dev: ## Run the Go server (dev mode) and Vite together; Ctrl-C stops both
+	@test -d web/node_modules || (cd web && npm ci)
+	@mkdir -p bin
+	go build -o bin/w9s-dev ./cmd/w9s
+	@pids=""; \
+	trap 'kill $$pids 2>/dev/null || true; wait 2>/dev/null || true' INT TERM EXIT; \
+	./bin/w9s-dev serve --dev-kubeconfig --listen $(DEV_LISTEN) --external-url $(DEV_EXTERNAL_URL) & pids="$$!"; \
+	(cd web && exec npm run dev) & pids="$$pids $$!"; \
+	echo "w9s dev: UI $(DEV_EXTERNAL_URL), API $(DEV_LISTEN)"; \
+	wait -n $$pids || true
+
+test: test-go test-web ## Run Go (race) and frontend tests
+
+test-go:
+	go test -race ./...
+
+test-web:
+	cd web && npm test
+
+lint: lint-go lint-web ## gofmt check, go vet, staticcheck, tsc --noEmit
+
+lint-go:
+	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \
+	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	go vet ./...
+	$(STATICCHECK) ./...
+
+lint-web:
+	cd web && npm run typecheck
+
+size: ## Fail if the initial JS bundle exceeds 150 KB gzipped
+	cd web && npm run size
+
+vuln: ## govulncheck and npm audit (production deps)
+	$(GOVULNCHECK) ./...
+	cd web && npm audit --omit=dev
+
+image: ## Build the container image (IMAGE=w9s:dev), check it is under 25 MB
+	docker build \
+		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
+		-t $(IMAGE) .
+	./hack/check-image-size.sh $(IMAGE) $(IMAGE_MAX_SIZE)
+
+kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M2)
+	@test -f deploy/helm/w9s/Chart.yaml || { echo "error: deploy/helm/w9s/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }
+	@command -v helm >/dev/null || { echo "error: helm not found" >&2; exit 1; }
+	helm template w9s deploy/helm/w9s -n w9s > deploy/kustomize/base/install.yaml.tmp
+	mv deploy/kustomize/base/install.yaml.tmp deploy/kustomize/base/install.yaml
+
+clean: ## Remove build output
+	rm -rf bin coverage.out coverage.html

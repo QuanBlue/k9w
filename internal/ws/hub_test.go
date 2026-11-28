@@ -19,6 +19,7 @@ import (
 type fakeSource struct {
 	mu      sync.Mutex
 	pages   [][]kube.Row
+	cols    []kube.Column // Table columns; default Name, Status
 	listErr error
 	lists   int
 	listed  []listCall
@@ -68,6 +69,9 @@ func (f *fakeSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel
 		return nil, f.listErr
 	}
 	t := &kube.Table{Kind: "Table", Columns: []kube.Column{{Name: "Name", Type: "string"}, {Name: "Status"}}}
+	if f.cols != nil {
+		t.Columns = f.cols
+	}
 	if len(f.pages) > 0 {
 		t.Rows = f.pages[i]
 	}
@@ -138,6 +142,8 @@ type frame struct {
 	Reason  string            `json:"reason"`
 	Message string            `json:"message"`
 	Lines   []string          `json:"lines"`
+	CPU     json.RawMessage   `json:"cpu"`
+	Mem     json.RawMessage   `json:"mem"`
 }
 
 type recorder struct {

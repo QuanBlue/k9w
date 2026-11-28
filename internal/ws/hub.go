@@ -96,6 +96,10 @@ type HubOptions struct {
 	MaxRetries  int           // consecutive list failures before giving up (5)
 	ListTimeout time.Duration // per page (60 s)
 	Logger      *slog.Logger
+
+	UsageInterval  time.Duration // metrics poll interval for pods, nodes and stats (15 s)
+	UsageBackoff   time.Duration // poll interval while metrics fail (60 s)
+	MetricsTimeout time.Duration // per metrics poll (10 s)
 }
 
 func (o *HubOptions) defaults() {
@@ -117,6 +121,15 @@ func (o *HubOptions) defaults() {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
+	if o.UsageInterval == 0 {
+		o.UsageInterval = 15 * time.Second
+	}
+	if o.UsageBackoff == 0 {
+		o.UsageBackoff = 60 * time.Second
+	}
+	if o.MetricsTimeout == 0 {
+		o.MetricsTimeout = 10 * time.Second
+	}
 }
 
 // Hub owns the watches. A watch is keyed by (identity, gvr, namespace), so a
@@ -127,6 +140,7 @@ type Hub struct {
 
 	mu      sync.Mutex
 	watches map[watchKey]*watch
+	stats   map[string]*statsPoll // by identity key
 }
 
 type watchKey struct {
@@ -139,7 +153,7 @@ type watchKey struct {
 // NewHub creates a hub.
 func NewHub(src SourceFunc, opt HubOptions) *Hub {
 	opt.defaults()
-	return &Hub{src: src, opt: opt, watches: map[watchKey]*watch{}}
+	return &Hub{src: src, opt: opt, watches: map[watchKey]*watch{}, stats: map[string]*statsPoll{}}
 }
 
 // Sub is one subscriber stream.
@@ -153,7 +167,8 @@ type Sub struct {
 	// released the subscription.
 	Ended func()
 
-	w *watch // guarded by Hub.mu
+	w  *watch     // guarded by Hub.mu
+	st *statsPoll // guarded by Hub.mu
 }
 
 // Subscribe attaches s to the watch for key, starting it if needed. The
@@ -195,6 +210,10 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 func (h *Hub) Unsubscribe(s *Sub) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if s.st != nil {
+		h.unsubscribeStatsLocked(s)
+		return
+	}
 	w := s.w
 	if w == nil {
 		return
@@ -244,6 +263,11 @@ func (h *Hub) Close() {
 		w.cancel()
 		delete(h.watches, k)
 	}
+	for k, st := range h.stats {
+		st.closed = true
+		st.cancel()
+		delete(h.stats, k)
+	}
 }
 
 type pend struct {
@@ -256,7 +280,11 @@ type watch struct {
 	key    watchKey
 	src    Source
 	cancel context.CancelFunc
-	ns     string // effective namespace; owned by the fetch goroutine
+	ns     string        // effective namespace; owned by the fetch goroutine
+	ext    int           // extPods, extNodes or extNone
+	flay   *layout       // owned by the fetch goroutine
+	listed chan struct{} // closed when the first list completes
+	once   sync.Once
 
 	mu        sync.Mutex
 	subs      map[*Sub]struct{}
@@ -267,12 +295,16 @@ type watch struct {
 	linger    *time.Timer
 	lingerGen uint64
 	closed    bool
+	lay       *layout          // extended tables: current layout
+	carried   map[string]entry // during a re-list: the previous rows, for their usage
 }
 
 func newWatch(h *Hub, k watchKey, src Source) *watch {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &watch{
 		hub: h, key: k, src: src, cancel: cancel,
+		ext:     extKind(k.gvr, src),
+		listed:  make(chan struct{}),
 		subs:    map[*Sub]struct{}{},
 		table:   map[string]entry{},
 		pending: map[string]pend{},
@@ -283,7 +315,8 @@ func newWatch(h *Hub, k watchKey, src Source) *watch {
 
 // msg is what the fetch goroutine hands to the run loop.
 type msg struct {
-	cols  []byte // set on the first page of a (re-)list: fresh snapshot
+	cols  []byte  // set on the first page of a (re-)list: fresh snapshot
+	lay   *layout // with cols, for extended tables
 	rows  []entry
 	more  bool
 	event kube.EventType // set for watch events
@@ -293,12 +326,21 @@ type msg struct {
 func (w *watch) run(ctx context.Context) {
 	msgs := make(chan msg, 4)
 	go w.fetch(ctx, msgs)
+	var polls chan pollResult
+	if w.ext != extNone {
+		polls = make(chan pollResult, 1)
+		go w.poll(ctx, w.src.(MetricsSource), polls)
+	}
 	t := time.NewTicker(w.hub.opt.Tick)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case r := <-polls:
+			w.mu.Lock()
+			w.applyUsageLocked(r)
+			w.mu.Unlock()
 		case m := <-msgs:
 			if m.fail != nil {
 				w.terminate(m.fail)
@@ -321,21 +363,41 @@ func (w *watch) apply(m msg) {
 			if e.uid == "" {
 				continue
 			}
+			if w.lay != nil {
+				prior, ok := w.pending[e.uid]
+				if !ok || prior.deleted {
+					prior = pend{e: w.table[e.uid]}
+				}
+				e = w.lay.carry(e, prior.e)
+			}
 			w.pending[e.uid] = pend{e: e, deleted: m.event == kube.Deleted}
 		}
 		return
 	}
 	if m.cols != nil {
-		w.cols = m.cols
+		if m.lay != nil && len(w.table) > 0 {
+			w.carried = w.table
+		}
+		w.cols, w.lay = m.cols, m.lay
 		w.table = make(map[string]entry, len(m.rows))
 		clear(w.pending)
 		w.broadcast(m.cols)
 	}
 	w.listing = m.more
-	for _, e := range m.rows {
+	for i, e := range m.rows {
+		if w.carried != nil {
+			if prior, ok := w.carried[e.uid]; ok {
+				e = w.lay.carry(e, prior)
+				m.rows[i] = e
+			}
+		}
 		w.table[e.uid] = e
 	}
 	w.broadcast(rowsBody(m.rows, m.more))
+	if !m.more {
+		w.carried = nil
+		w.once.Do(func() { close(w.listed) })
+	}
 }
 
 // flushLocked sends the coalesced events of this tick as one diff. The last
@@ -513,15 +575,22 @@ func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
 			return "", err
 		}
 		m := msg{rows: make([]entry, 0, len(t.Rows)), more: t.Metadata.Continue != ""}
+		if first && w.ext != extNone {
+			w.flay = newLayout(w.ext, t.Columns)
+		}
 		for i := range t.Rows {
-			e, err := encodeRow(&t.Rows[i])
+			e, err := w.encode(&t.Rows[i])
 			if err != nil || e.uid == "" {
 				continue
 			}
 			m.rows = append(m.rows, e)
 		}
 		if first {
-			m.cols = colsBody(t.Columns)
+			if w.flay != nil {
+				m.cols, m.lay = w.flay.colsBody(), w.flay
+			} else {
+				m.cols = colsBody(t.Columns)
+			}
 			first = false
 		}
 		if !send(m) {
@@ -550,7 +619,7 @@ func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, l
 			if v := ev.Rows[i].Meta().ResourceVersion; v != "" {
 				*lastRV = v
 			}
-			e, err := encodeRow(&ev.Rows[i])
+			e, err := w.encode(&ev.Rows[i])
 			if err != nil {
 				continue
 			}
@@ -560,6 +629,14 @@ func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, l
 			return ctx.Err()
 		}
 	}
+}
+
+// encode turns a Table row into an entry, through the layout for extended tables.
+func (w *watch) encode(r *kube.Row) (entry, error) {
+	if w.flay != nil {
+		return w.flay.encode(r)
+	}
+	return encodeRow(r)
 }
 
 func isGone(err error) bool {

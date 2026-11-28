@@ -216,3 +216,70 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   password-hash queue is full.
 - **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`. A log stream
   that fails midway: `err` 502 (not `end`). `unsub` and `close` both end any kind of stream.
+
+---
+
+## Appendix C. Resource usage (metrics)
+
+Added at the owner's request: usage figures like k9s, read from the `metrics.k8s.io` API
+(metrics-server) with the user's own identity. No charts, no history, nothing stored.
+See `docs/decisions/0003-metrics.md`.
+
+### C.1 Cluster usage for the header
+
+```jsonc
+// client -> server
+{"op":"stats","id":"s"}
+// server -> client, at once and then every 15 s while subscribed
+{"id":"s","t":"stats","cpu":23,"mem":36}   // percent of allocatable, integers
+{"id":"s","t":"stats","cpu":null,"mem":null,"reason":"metrics_unavailable"}
+```
+
+- `cpu` / `mem`: sum of node usage over sum of node allocatable, rounded, across nodes
+  the user may read. `null` with a `reason` when metrics-server is missing
+  (`metrics_unavailable`) or the user may not read node metrics (`forbidden`).
+- Only nodes that have both metrics and allocatable count. Reading
+  allocatable needs `list nodes`; without it the reason is `forbidden`. Timeouts and
+  other failures give `metrics_unavailable`.
+- While the figures are `null` the frame repeats every 60 s instead of 15 s.
+- `unsub` / `close` stops it. Counts against the subscription limit.
+
+### C.2 Extra table columns
+
+For `sub` on `v1/pods` and `v1/nodes` the server adds columns to the Table API ones and
+may reorder them. Clients render `cols` as sent; no client-side knowledge is needed.
+
+- Pods: `CPU`, `%CPU/R`, `%CPU/L`, `MEM`, `%MEM/R`, `%MEM/L` after `RESTARTS`, and `IP`,
+  `NODE` shown (priority 0). CPU in millicores, MEM in MiB, percentages of the pod's
+  summed container requests (`/R`) and limits (`/L`).
+- Nodes: `ROLE`, `TAINTS`, `PODS`, `CPU`, `CPU/A`, `%CPU`, `MEM`, `MEM/A`, `%MEM`,
+  `GPU/A`, `GPU/C` between `STATUS`/`VERSION` and `AGE`. `/A` is allocatable, `GPU/C`
+  capacity, GPU counts from extended resources such as `nvidia.com/gpu`, `amd.com/gpu`.
+- Added numeric columns have `type: "integer"`. A value that cannot be computed is the
+  string `"n/a"` (no metrics-server, no request or limit set, no GPU).
+- Usage cells refresh every 15 s; changed rows arrive as ordinary `diff` `upd` entries.
+
+Exact order as sent (Table API columns keep their own names and case, e.g. `Name`,
+`Age`; Table columns not listed follow at the end with their own priority):
+
+- Pods: `Name Ready Status Restarts CPU %CPU/R %CPU/L MEM %MEM/R %MEM/L IP Node Age`,
+  then `Nominated Node`, `Readiness Gates` (priority 1).
+- Nodes: `Name Status ROLE TAINTS Version PODS CPU CPU/A %CPU MEM MEM/A %MEM GPU/A GPU/C Age`,
+  then `Internal-IP` and the other priority 1 columns. `ROLE` replaces the Table API
+  `Roles` column; it is computed from `node-role.kubernetes.io/<role>` (and
+  `kubernetes.io/role`) labels, comma-joined, `<none>` when there is none.
+
+Values:
+
+- Percentages are rounded to the nearest integer; MEM is truncated to whole MiB, as
+  `kubectl top` does; CPU is millicores rounded up.
+- Requests and limits are summed over regular containers and sidecars (init containers
+  with `restartPolicy: Always`); other init containers are left out. A limit counts only
+  when every one of those containers sets it, otherwise `%…/L` is `"n/a"`. Pod-level
+  `spec.resources`, when set, wins.
+- `PODS` counts the node's pods not in phase `Succeeded` or `Failed`. It needs `list pods`
+  in all namespaces; without it the cell is `"n/a"`.
+- `GPU/A`, `GPU/C` sum extended resources named `<vendor>/gpu` or in a `gpu.<vendor>`
+  domain (`gpu.intel.com/i915`).
+- Usage cells are `"n/a"` until the first poll answers (a moment after the list) and while
+  metrics are unavailable; polling then backs off to every 60 s.

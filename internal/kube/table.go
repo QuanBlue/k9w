@@ -39,6 +39,9 @@ type Row struct {
 	Object struct {
 		Metadata ObjectMeta `json:"metadata"`
 	} `json:"object"`
+	// Set for pods and nodes (see WithObjects), nil otherwise.
+	Pod  *PodInfo  `json:"-"`
+	Node *NodeInfo `json:"-"`
 }
 
 // Meta returns the row's object metadata.
@@ -57,31 +60,73 @@ type Table struct {
 
 var errNoTable = &StatusError{Code: http.StatusNotAcceptable, Reason: "NotAcceptable", Message: "the API server did not return a Table for this resource"}
 
-func tableQuery() url.Values {
+func tableQuery(gvr GVR) url.Values {
+	if WithObjects(gvr) {
+		return url.Values{"includeObject": {"Object"}}
+	}
 	return url.Values{"includeObject": {"Metadata"}}
+}
+
+func pageSize(gvr GVR) int {
+	switch gvr {
+	case podsGVR:
+		return podPageSize
+	case nodesGVR:
+		return nodePageSize
+	}
+	return PageSize
+}
+
+// decodeTable decodes one Table page, reducing embedded pod and node
+// objects to Row.Pod / Row.Node.
+func decodeTable(dec *json.Decoder, gvr GVR) (*Table, error) {
+	switch gvr {
+	case podsGVR:
+		var t objTable[podObject]
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
+		}
+		return toTable(&t), nil
+	case nodesGVR:
+		var t objTable[nodeObject]
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
+		}
+		return toTable(&t), nil
+	}
+	var t Table
+	if err := dec.Decode(&t); err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 // ListTable fetches one page of gvr in ns ("" = all namespaces) as a Table.
 // cont is the continue token of the previous page, "" for the first.
 func (c *Client) ListTable(ctx context.Context, gvr GVR, ns string, sel Selectors, cont string) (*Table, error) {
-	q := tableQuery()
+	q := tableQuery(gvr)
 	sel.apply(q)
-	q.Set("limit", strconv.Itoa(PageSize))
+	q.Set("limit", strconv.Itoa(pageSize(gvr)))
 	if cont != "" {
 		q.Set("continue", cont)
 	}
-	var t Table
-	// The API server labels Table responses plain application/json, so the
-	// kind is what tells them apart.
-	if err := getJSON(ctx, c, gvr.path(ns), q, acceptTable, &t); err != nil {
+	resp, err := c.get(ctx, gvr.path(ns), q, acceptTable)
+	if err != nil {
 		return nil, err
 	}
+	defer resp.Body.Close()
+	t, err := decodeTable(json.NewDecoder(resp.Body), gvr)
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", gvr, err)
+	}
+	// The API server labels Table responses plain application/json, so the
+	// kind is what tells them apart.
 	// Without Table support the server falls back to plain JSON objects;
 	// refuse rather than work with full objects.
 	if t.Kind != "Table" {
 		return nil, errNoTable
 	}
-	return &t, nil
+	return t, nil
 }
 
 // EventType is a watch event type.
@@ -104,11 +149,12 @@ type Event struct {
 type Watcher struct {
 	body io.ReadCloser
 	dec  *json.Decoder
+	gvr  GVR
 }
 
 // WatchTable starts a Table watch of gvr in ns from resourceVersion rv.
 func (c *Client) WatchTable(ctx context.Context, gvr GVR, ns string, sel Selectors, rv string) (*Watcher, error) {
-	q := tableQuery()
+	q := tableQuery(gvr)
 	sel.apply(q)
 	q.Set("watch", "1")
 	q.Set("resourceVersion", rv)
@@ -118,14 +164,14 @@ func (c *Client) WatchTable(ctx context.Context, gvr GVR, ns string, sel Selecto
 	if err != nil {
 		return nil, err
 	}
-	return &Watcher{body: resp.Body, dec: json.NewDecoder(resp.Body)}, nil
+	return &Watcher{body: resp.Body, dec: json.NewDecoder(resp.Body), gvr: gvr}, nil
 }
 
-type watchEvent struct {
+type watchEvent[R any] struct {
 	Type   string `json:"type"`
 	Object struct {
 		Kind string `json:"kind"`
-		Rows []Row  `json:"rows"`
+		Rows []R    `json:"rows"`
 		// Set when Type is ERROR (a metav1.Status).
 		Code    int    `json:"code"`
 		Reason  string `json:"reason"`
@@ -133,29 +179,55 @@ type watchEvent struct {
 	} `json:"object"`
 }
 
+// rawEvent is a decoded watch event before row reduction.
+type rawEvent struct {
+	typ, kind, reason, message string
+	code                       int
+	rows                       []Row
+}
+
+func decodeEvent[R any](dec *json.Decoder, rows func([]R) []Row) (rawEvent, error) {
+	var ev watchEvent[R]
+	if err := dec.Decode(&ev); err != nil {
+		return rawEvent{}, err
+	}
+	o := ev.Object
+	return rawEvent{typ: ev.Type, kind: o.Kind, code: o.Code, reason: o.Reason, message: o.Message, rows: rows(o.Rows)}, nil
+}
+
+func (w *Watcher) decode() (rawEvent, error) {
+	switch w.gvr {
+	case podsGVR:
+		return decodeEvent(w.dec, reduceRows[podObject])
+	case nodesGVR:
+		return decodeEvent(w.dec, reduceRows[nodeObject])
+	}
+	return decodeEvent(w.dec, func(r []Row) []Row { return r })
+}
+
 // Next returns the next event. It returns io.EOF when the server ends the
 // watch cleanly and a *StatusError for ERROR events (for example 410 Gone).
 func (w *Watcher) Next() (Event, error) {
 	for {
-		var ev watchEvent
-		if err := w.dec.Decode(&ev); err != nil {
+		ev, err := w.decode()
+		if err != nil {
 			if errors.Is(err, io.ErrUnexpectedEOF) {
 				return Event{}, fmt.Errorf("watch stream cut: %w", err)
 			}
 			return Event{}, err
 		}
-		switch EventType(ev.Type) {
+		switch EventType(ev.typ) {
 		case Added, Modified, Deleted:
-			if ev.Object.Kind != "Table" {
+			if ev.kind != "Table" {
 				return Event{}, errNoTable
 			}
-			return Event{Type: EventType(ev.Type), Rows: ev.Object.Rows}, nil
+			return Event{Type: EventType(ev.typ), Rows: ev.rows}, nil
 		case "ERROR":
-			code := ev.Object.Code
+			code := ev.code
 			if code == 0 {
 				code = http.StatusInternalServerError
 			}
-			return Event{}, &StatusError{Code: code, Reason: ev.Object.Reason, Message: ev.Object.Message}
+			return Event{}, &StatusError{Code: code, Reason: ev.reason, Message: ev.message}
 		default:
 			// BOOKMARK and unknown types carry no rows.
 			continue

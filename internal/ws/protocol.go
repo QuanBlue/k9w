@@ -20,6 +20,7 @@ const (
 	OpExec   = "exec"
 	OpResize = "resize"
 	OpClose  = "close"
+	OpStats  = "stats"
 )
 
 // Limits on client input.
@@ -189,6 +190,7 @@ type wireRow struct {
 type entry struct {
 	uid, ns, name string
 	row           []byte
+	u             *usage // extended tables only
 }
 
 func encodeRow(r *kube.Row) (entry, error) {

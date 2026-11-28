@@ -333,6 +333,8 @@ func (c *conn) handle(data []byte) {
 	switch m.Op {
 	case OpSub:
 		c.sub(m)
+	case OpStats:
+		c.stats(m)
 	case OpUnsub, OpClose:
 		c.release(m.ID)
 	case OpLogs:
@@ -393,6 +395,28 @@ func (c *conn) sub(m ClientMsg) {
 	}
 
 	s := &Sub{ID: m.ID, Selectors: kube.Selectors{Label: m.LabelSelector, Field: m.FieldSelector}}
+	if !c.register(s) {
+		return
+	}
+	if err := c.hub.Subscribe(c.id, gvr, m.NS, s); err != nil {
+		c.subscribeFailed(s, err)
+	}
+}
+
+// stats starts a header figures stream. It counts as a subscription.
+func (c *conn) stats(m ClientMsg) {
+	s := &Sub{ID: m.ID}
+	if !c.register(s) {
+		return
+	}
+	if err := c.hub.SubscribeStats(c.id, s); err != nil {
+		c.subscribeFailed(s, err)
+	}
+}
+
+// register makes s the live subscription for its id, replacing any stream
+// with that id. It answers 429 and returns false over the limit.
+func (c *conn) register(s *Sub) bool {
 	// Frames reach the queue only while s is the live sub for its id, so a
 	// replaced or released sub can never write into its successor's stream.
 	s.Send = func(f []byte) {
@@ -411,35 +435,36 @@ func (c *conn) sub(m ClientMsg) {
 	}
 
 	c.mu.Lock()
-	if st := c.streams[m.ID]; st != nil {
-		delete(c.streams, m.ID)
+	if st := c.streams[s.ID]; st != nil {
+		delete(c.streams, s.ID)
 		st.cancel()
 	}
-	old := c.subs[m.ID]
+	old := c.subs[s.ID]
 	if n, _ := c.countsLocked(); old == nil && n >= c.maxSubs {
 		c.mu.Unlock()
-		c.enqueue(errFrame(m.ID, http.StatusTooManyRequests, "too many subscriptions on this connection"))
-		return
+		c.enqueue(errFrame(s.ID, http.StatusTooManyRequests, "too many subscriptions on this connection"))
+		return false
 	}
-	c.subs[m.ID] = s
+	c.subs[s.ID] = s
 	c.mu.Unlock()
 	if old != nil {
 		c.hub.Unsubscribe(old)
 	}
+	return true
+}
 
-	if err := c.hub.Subscribe(c.id, gvr, m.NS, s); err != nil {
-		c.mu.Lock()
-		if c.subs[m.ID] == s {
-			delete(c.subs, m.ID)
-		}
-		c.mu.Unlock()
-		code := http.StatusInternalServerError
-		if kube.IsIdentityError(err) {
-			code = http.StatusForbidden
-		}
-		c.log.Error("subscribe failed", "err", err)
-		c.enqueue(errFrame(m.ID, code, "cannot open the watch"))
+func (c *conn) subscribeFailed(s *Sub, err error) {
+	c.mu.Lock()
+	if c.subs[s.ID] == s {
+		delete(c.subs, s.ID)
 	}
+	c.mu.Unlock()
+	code := http.StatusInternalServerError
+	if kube.IsIdentityError(err) {
+		code = http.StatusForbidden
+	}
+	c.log.Error("subscribe failed", "err", err)
+	c.enqueue(errFrame(s.ID, code, "cannot open the watch"))
 }
 
 func (c *conn) clientIP() string {

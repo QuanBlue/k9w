@@ -47,6 +47,35 @@ flag to shorten it.
   `npx playwright install-deps chromium` (needs sudo, as Playwright documents)
   on hosts missing the system libraries.
 
+## metrics-server
+
+The usage columns and the header figures (`docs/api.md`, appendix C) read
+`metrics.k8s.io`. kind has no metrics-server; install it once with:
+
+```sh
+hack/metrics-server.sh install   # release v0.9.1 manifest + --kubelet-insecure-tls
+```
+
+which runs:
+
+```sh
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
+kubectl -n kube-system patch deployment metrics-server --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+kubectl -n kube-system rollout status deployment/metrics-server
+kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io
+```
+
+`--kubelet-insecure-tls` is needed because kind kubelets serve self-signed
+certificates; never use it on a real cluster. The first figures appear about
+15 to 30 s after the pod starts (`kubectl top nodes` answers then).
+`METRICS_SERVER_VERSION` overrides the version.
+
+To test the path without metrics: `hack/metrics-server.sh down` (scale to 0;
+`metrics.k8s.io` answers 503, usage cells show `n/a`, `stats` sends `null`),
+then `hack/metrics-server.sh up`. The script refuses a context not named
+`kind-*` unless `ALLOW_ANY_CLUSTER=1`.
+
 ## Left on the cluster
 
 Namespace `w9s-e2e` with its objects, the `crontabs.stable.example.com` CRD,

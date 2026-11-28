@@ -122,7 +122,7 @@ func TestListTable(t *testing.T) {
 	var calls int
 	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/api/v1/namespaces/kube-system/pods" {
+		if r.URL.Path != "/api/v1/namespaces/kube-system/configmaps" {
 			t.Errorf("path %q", r.URL.Path)
 		}
 		if got := r.Header.Get("Accept"); got != "application/json;as=Table;v=v1;g=meta.k8s.io,application/json" {
@@ -142,7 +142,7 @@ func TestListTable(t *testing.T) {
 			io.WriteString(w, tablePage("10", "", "c"))
 		}
 	}))
-	gvr := GVR{Version: "v1", Resource: "pods"}
+	gvr := GVR{Version: "v1", Resource: "configmaps"}
 	p1, err := c.ListTable(context.Background(), gvr, "kube-system", Selectors{}, "")
 	if err != nil {
 		t.Fatal(err)

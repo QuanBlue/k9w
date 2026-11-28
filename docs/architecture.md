@@ -64,6 +64,18 @@ Watches are keyed by the impersonated identity. A watch opened for user A never 
 
 **Built.** The first list is fetched with `limit=500` and `continue`. Pages are streamed to the client as they arrive, so the table fills progressively and the server never needs the full result set at once.
 
+### Resource usage
+
+**Built.** Pods and nodes tables get k9s-style usage columns, and the header gets cluster CPU and memory percentages (`stats`), read from `metrics.k8s.io` with the user's own identity. No history is kept.
+
+- Requests, limits and allocatable come from the objects themselves: pod and node lists and watches ask for `includeObject=Object` instead of `Metadata`, and each object is reduced to four integers (plus roles and taint count for nodes) while its page is decoded, then dropped. Those lists use smaller pages (100 pods, 50 nodes), because a page is buffered whole while it is decoded.
+- Each row keeps its encoded JSON plus the byte range of its usage cells and those integers. A poll re-renders only that range, and only rows whose values changed go into the normal coalesced `diff`.
+- A pods or nodes watch polls metrics every 15 s while it has subscribers, starting after its first list. It stops with the watch and pauses during the linger. On failure (metrics-server missing, 403, timeout) the cells become `n/a`, polling backs off to 60 s, and one line is logged per watch when the state changes. The metrics map of a poll is dropped once applied.
+- PODS on the nodes table comes from one cluster-wide pod list per poll, as Table cells only (`includeObject=None`, terminated pods filtered out by field selector), counted by the Node column. Without cluster-wide `list pods` it is `n/a` and retried every 60 s.
+- `stats` is one poll per identity, shared by all its subscribers (ten tabs, one poll), with the same linger as watches.
+
+Measured with kwok, 5,000 pods, one viewer of all namespaces: about 28 MB RSS before and after this change (13.5 MB idle).
+
 ### Full objects on demand only
 
 **Built for describe and YAML.** These fetch the complete object when asked, remove `managedFields`, mask Secret values, answer, and keep nothing. The containers view is built in the browser from the pod object and has no endpoint. **Planned:** edit.
@@ -122,6 +134,7 @@ internal/
 web/                     SolidJS app (src/, index.html, vite.config.ts); embedded into the binary
 hack/
   e2e/                   Playwright tests against kind, in dev, dev without exec, and local mode
+  metrics-server.sh      install metrics-server on kind, or scale it down and up
 docs/                    api.md, architecture.md, keybindings.md, local-mode.md, security.md, decisions/
 deploy/                  planned: Helm chart, generated Kustomize base, overlays (empty today)
 Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE

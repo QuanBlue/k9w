@@ -1,0 +1,113 @@
+{{- $u := include "w9s.url" . | fromJson -}}
+{{- $fullname := include "w9s.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "w9s.labels" . | nindent 4 }}
+spec:
+  # Rate limits, lockouts and step-up state live in memory: exactly one replica,
+  # and never two at once during a rollout.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "w9s.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "w9s.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $fullname }}
+      # The in-cluster client needs the token.
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: w9s
+          image: {{ include "w9s.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          env:
+            - name: W9S_LISTEN
+              value: ":8080"
+            - name: W9S_EXTERNAL_URL
+              value: {{ .Values.externalURL | trim | quote }}
+            # Also read by `w9s user` run with kubectl exec.
+            - name: W9S_GROUPS
+              value: {{ join "," .Values.auth.groups | quote }}
+            - name: W9S_REQUIRE_2FA
+              value: {{ .Values.auth.require2FA | quote }}
+            - name: W9S_SESSION_IDLE_TIMEOUT
+              value: {{ .Values.auth.sessionIdleTimeout | quote }}
+            - name: W9S_SESSION_ABSOLUTE_TIMEOUT
+              value: {{ .Values.auth.sessionAbsoluteTimeout | quote }}
+            - name: W9S_READ_ONLY
+              value: {{ .Values.features.readOnly | quote }}
+            - name: W9S_FEATURE_EXEC
+              value: {{ .Values.features.exec | quote }}
+            - name: W9S_FEATURE_SECRET_REVEAL
+              value: {{ .Values.features.secretReveal | quote }}
+            - name: W9S_FEATURE_PORT_FORWARD
+              value: {{ .Values.features.portForward | quote }}
+            - name: W9S_EXEC_IDLE_TIMEOUT
+              value: {{ .Values.execIdleTimeout | quote }}
+            - name: W9S_TRUSTED_PROXIES
+              value: {{ join "," .Values.trustedProxies | quote }}
+            - name: W9S_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            # GOMEMLIMIT is not set: w9s derives 90% of the cgroup memory limit.
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # Answered at the root under any base path; no session, no data.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

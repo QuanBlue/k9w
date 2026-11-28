@@ -1,0 +1,132 @@
+# Values for the w9s chart. values.schema.json rejects unknown keys and bad input.
+# Reference: docs/deploy.md.
+
+# URL browsers use to reach w9s. Required. https, except for a loopback host.
+# A path serves w9s under that sub path (https://admin.a.com/a/w9s); the proxy must
+# forward the full path unchanged. See docs/deploy.md before sharing a host.
+externalURL: ""
+
+image:
+  repository: ghcr.io/quanblue/w9s
+  # Defaults to the chart appVersion.
+  tag: ""
+  # sha256:... ; when set it wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+auth:
+  # Force TOTP enrollment before any other API works.
+  require2FA: true
+  sessionIdleTimeout: 30m
+  sessionAbsoluteTimeout: 12h
+  # Impersonation group allowlist. Feeds W9S_GROUPS (server and `w9s user`) and the
+  # resourceNames of the impersonate ClusterRole. system:* groups are refused.
+  groups: [w9s:viewer, w9s:editor, w9s:admin]
+
+# All default to the safe value. A disabled feature answers 403.
+features:
+  readOnly: true
+  exec: false
+  secretReveal: false
+  portForward: false
+
+# Close a shell after this long without input.
+execIdleTimeout: 15m
+
+# CIDRs (or IPs) of the reverse proxy whose X-Forwarded-For is trusted, e.g. the
+# ingress controller pod CIDR. Empty: the client address is the TCP peer.
+trustedProxies: []
+
+logLevel: info
+
+rbac:
+  # Bind the allowlisted groups to built-in ClusterRoles (see defaultBindings).
+  createDefaultBindings: true
+  # group -> ClusterRole. Only groups also listed in auth.groups are bound.
+  defaultBindings:
+    w9s:viewer: view
+    w9s:editor: edit
+    w9s:admin: cluster-admin
+
+serviceAccount:
+  annotations: {}
+
+# Render a Namespace object (used for the generated Kustomize base; with Helm
+# prefer --create-namespace).
+createNamespace: false
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # TLS is required when the Ingress is enabled: an existing kubernetes.io/tls Secret
+  # (or one cert-manager creates from annotations).
+  tls:
+    secretName: ""
+
+# Gateway API alternative to the Ingress. TLS ends at the Gateway listener.
+httpRoute:
+  enabled: false
+  annotations: {}
+  # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
+  parentRefs: []
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to reach the HTTP port, e.g. the ingress controller or gateway pods:
+  #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
+  # Empty: any source may reach the HTTP port (all other ports stay closed).
+  ingressFrom: []
+  apiServer:
+    # The API server cannot be selected by name. After DNAT most CNIs see the
+    # endpoint IPs: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes`.
+    # Empty: egress to any address, but only on these ports.
+    cidrs: []
+    ports: [443, 6443]
+  dns:
+    enabled: true
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  # Extra egress rules (NetworkPolicyEgressRule list).
+  extraEgress: []
+
+# Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
+# in the server and a `w9s user add|passwd` hash in a second process at the same time.
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    memory: 192Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

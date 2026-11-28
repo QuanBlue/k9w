@@ -1,0 +1,30 @@
+{{- $u := include "w9s.url" . | fromJson -}}
+w9s {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+URL: {{ .Values.externalURL }}
+
+There is no default account. Create the first one (the password is read from stdin):
+
+  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "w9s.fullname" . }} -- \
+    w9s user add <name> --group {{ first .Values.auth.groups }}
+{{- if $u.path }}
+
+Served under the sub path {{ $u.path }}. Other applications on {{ $u.host }} share the
+browser origin with w9s and can use its sessions if they are compromised. Prefer a
+dedicated host when write actions, Secret reveal or the shell are enabled.
+{{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal }}
+WARNING: write actions, shell or Secret reveal are enabled on a shared host.
+{{- end }}
+{{- end }}
+{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
+
+No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/" }} to Service
+{{ include "w9s.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
+
+NetworkPolicy: networkPolicy.ingressFrom is empty, so any pod may reach port 8080.
+Set it to your ingress controller or gateway pods.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
+NetworkPolicy: networkPolicy.apiServer.cidrs is empty, so egress is limited by port only.
+{{- end }}

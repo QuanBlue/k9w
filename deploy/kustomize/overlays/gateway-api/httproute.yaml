@@ -1,0 +1,24 @@
+# Same shape as the chart renders with httpRoute.enabled=true. The path match follows
+# the external URL ("/" at the root, "/a/w9s" under a sub path); no URLRewrite filter.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: w9s
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+spec:
+  parentRefs:
+    - name: public # CHANGE: your Gateway
+      namespace: gateway-system
+      sectionName: https
+  hostnames: ["w9s.example.com"] # CHANGE
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: w9s
+          port: 80

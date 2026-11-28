@@ -1,0 +1,40 @@
+{{- if .Values.ingress.enabled }}
+{{- $u := include "w9s.url" . | fromJson -}}
+{{- if ne $u.scheme "https" }}
+{{- fail "ingress.enabled: externalURL must be https" }}
+{{- end }}
+{{- if not .Values.ingress.tls.secretName }}
+{{- fail "ingress.enabled: TLS is required; set ingress.tls.secretName to a kubernetes.io/tls Secret (it may be created by cert-manager)" }}
+{{- end }}
+# Host and path come from externalURL. The full path is forwarded unchanged:
+# add no rewrite or prefix-strip annotation.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "w9s.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "w9s.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $u.host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  rules:
+    - host: {{ $u.host | quote }}
+      http:
+        paths:
+          - path: {{ include "w9s.routePath" . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "w9s.fullname" . }}
+                port:
+                  name: http
+{{- end }}

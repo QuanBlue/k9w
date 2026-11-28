@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: w9s
+  namespace: w9s
+spec:
+  template:
+    spec:
+      containers:
+        - name: w9s
+          env:
+            - name: W9S_EXTERNAL_URL
+              value: https://w9s.example.com # CHANGE
+            - name: W9S_GROUPS
+              value: "w9s:viewer"
+            - name: W9S_READ_ONLY
+              value: "true"
+            - name: W9S_FEATURE_EXEC
+              value: "false"
+            - name: W9S_FEATURE_SECRET_REVEAL
+              value: "false"
+            - name: W9S_FEATURE_PORT_FORWARD
+              value: "false"

@@ -85,7 +85,8 @@ image: ## Build the container image (IMAGE=w9s:dev), check it is under 25 MB
 kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M2)
 	@test -f deploy/helm/w9s/Chart.yaml || { echo "error: deploy/helm/w9s/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }
 	@command -v helm >/dev/null || { echo "error: helm not found" >&2; exit 1; }
-	helm template w9s deploy/helm/w9s -n w9s > deploy/kustomize/base/install.yaml.tmp
+	@# Blank lines dropped: Helm 3 and 4 differ only there.
+	helm template w9s deploy/helm/w9s -n w9s -f deploy/kustomize/values.yaml | sed '/^$$/d' > deploy/kustomize/base/install.yaml.tmp
 	mv deploy/kustomize/base/install.yaml.tmp deploy/kustomize/base/install.yaml
 
 clean: ## Remove build output

@@ -1,0 +1,382 @@
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+---
+# Source: w9s/templates/networkpolicy.yaml
+# Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
+# Egress: the API server and DNS only. The API server cannot be selected by name:
+# set networkPolicy.apiServer.cidrs to its endpoint IPs, else only the ports are limited.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: w9s
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: w9s
+      app.kubernetes.io/instance: w9s
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+  egress:
+    - ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: w9s
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+# Mounted only into the w9s pod, which sets it explicitly.
+automountServiceAccountToken: false
+---
+# Source: w9s/templates/secrets.yaml
+# Created empty; w9s fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: w9s-users
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: w9s/templates/secrets.yaml
+# Created empty; w9s fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: w9s-keys
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: w9s/templates/rbac.yaml
+# Impersonation only. Kubernetes cannot restrict user names by prefix; the code adds
+# "w9s:" to every user name. Groups are limited to the allowlist. No serviceaccounts,
+# uids or userextras, and no read access to anything else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: w9s-w9s-impersonate
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+rules:
+  - apiGroups: [""]
+    resources: [users]
+    verbs: [impersonate]
+  - apiGroups: [""]
+    resources: [groups]
+    verbs: [impersonate]
+    resourceNames:
+      - w9s:viewer
+      - w9s:editor
+      - w9s:admin
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: w9s-w9s-impersonate
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: w9s-w9s-impersonate
+subjects:
+  - kind: ServiceAccount
+    name: w9s
+    namespace: w9s
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: w9s-w9s-admin
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "w9s:admin"
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: w9s-w9s-editor
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "w9s:editor"
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: w9s-w9s-viewer
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "w9s:viewer"
+---
+# Source: w9s/templates/rbac.yaml
+# The two Secrets, by name. create cannot be limited by name, so the chart creates them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: w9s-secrets
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [w9s-users, w9s-keys]
+    verbs: [get, update]
+---
+# Source: w9s/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: w9s-secrets
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: w9s-secrets
+subjects:
+  - kind: ServiceAccount
+    name: w9s
+    namespace: w9s
+---
+# Source: w9s/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: w9s
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+# Source: w9s/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: w9s
+  namespace: w9s
+  labels:
+    app.kubernetes.io/name: w9s
+    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: w9s-0.1.0
+spec:
+  # Rate limits, lockouts and step-up state live in memory: exactly one replica,
+  # and never two at once during a rollout.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: w9s
+      app.kubernetes.io/instance: w9s
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: w9s
+        app.kubernetes.io/instance: w9s
+    spec:
+      serviceAccountName: w9s
+      # The in-cluster client needs the token.
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: w9s
+          image: "ghcr.io/quanblue/w9s:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args: [serve]
+          env:
+            - name: W9S_LISTEN
+              value: ":8080"
+            - name: W9S_EXTERNAL_URL
+              value: "https://w9s.example.com"
+            # Also read by `w9s user` run with kubectl exec.
+            - name: W9S_GROUPS
+              value: "w9s:viewer,w9s:editor,w9s:admin"
+            - name: W9S_REQUIRE_2FA
+              value: "true"
+            - name: W9S_SESSION_IDLE_TIMEOUT
+              value: "30m"
+            - name: W9S_SESSION_ABSOLUTE_TIMEOUT
+              value: "12h"
+            - name: W9S_READ_ONLY
+              value: "true"
+            - name: W9S_FEATURE_EXEC
+              value: "false"
+            - name: W9S_FEATURE_SECRET_REVEAL
+              value: "false"
+            - name: W9S_FEATURE_PORT_FORWARD
+              value: "false"
+            - name: W9S_EXEC_IDLE_TIMEOUT
+              value: "15m"
+            - name: W9S_TRUSTED_PROXIES
+              value: ""
+            - name: W9S_LOG_LEVEL
+              value: "info"
+            # GOMEMLIMIT is not set: w9s derives 90% of the cgroup memory limit.
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # Answered at the root under any base path; no session, no data.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 192Mi
+            requests:
+              cpu: 20m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            privileged: false
+            readOnlyRootFilesystem: true

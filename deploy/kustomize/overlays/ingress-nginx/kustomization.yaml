@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# ingress-nginx (community controller). RETIRED: the project stopped releases and
+# security fixes in March 2026 and its repository is archived. Kept for clusters that
+# still run it; prefer ../gateway-api. See docs/deploy.md.
+#
+# Before applying: replace w9s.example.com (here and in ingress.yaml) and create the
+# TLS Secret w9s-tls in namespace w9s.
+resources:
+  - ../../base
+  - ingress.yaml
+patches:
+  - path: deployment.yaml
+  # Only the controller's namespace may reach w9s.
+  - target: {kind: NetworkPolicy, name: w9s}
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from
+        value:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ingress-nginx

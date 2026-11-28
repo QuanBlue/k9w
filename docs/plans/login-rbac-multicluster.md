@@ -1,6 +1,6 @@
 # Plan: Login bắt buộc OTP, phân quyền w9s, quản trị user và multi-cluster
 
-Ngày: 2026-11-28 · Trạng thái: **đề xuất, chưa triển khai**
+Ngày: 2026-11-28 · Trạng thái: **đã chốt QĐ-2 đến QĐ-5, đang làm Pha 0** · ADR: [0006](../decisions/0006-w9s-authz-multicluster.md)
 
 ## 0. Hiện trạng (đã đọc code, không làm lại)
 
@@ -60,12 +60,12 @@ Hôm nay w9s không tự phân quyền mà để Kubernetes RBAC quyết định
 | Role | Phạm vi | Quyền |
 |---|---|---|
 | `admin` | Toàn hệ thống (cờ trên user) | Mọi cluster, mọi hành động; quản lý user, cluster; xem giám sát |
-| `viewer` | Theo cluster (+ có thể giới hạn namespace) | list/watch/get, describe, YAML (Secret bị che), logs |
+| `viewer` | Theo cluster | list/watch/get, describe, YAML (Secret bị che), logs |
 | `editor` | như trên | viewer + apply/edit, scale, restart |
 | `operator` | như trên | editor + delete, kill |
 | Quyền phụ `exec`, `secretReveal` | gắn vào binding | Chỉ khi feature flag của server cũng bật; vẫn cần step-up |
 
-Một user có nhiều binding: `{cluster, role, namespaces: [] = tất cả, exec, secretReveal}`. Không có binding thì không thấy cluster đó.
+Một user có nhiều binding: `{cluster, role, exec, secretReveal}` (đợt này chỉ theo cluster). Không có binding thì không thấy cluster đó.
 
 ### QĐ-3. Namespace được bảo vệ (đóng mục audit #1)
 
@@ -79,9 +79,9 @@ Không thêm DB. Giữ một replica và các Backend CAS sẵn có (file khi lo
 - **Cluster store mới:** mỗi cluster một bản ghi (in-cluster là Secret `w9s-cluster-<id>`, có label `app.kubernetes.io/managed-by=w9s`). Metadata để rõ, kubeconfig mã hóa AES-256-GCM bằng **khóa mới `cluster-key`** trong `w9s-keys`, AAD = cluster ID.
 - Cluster gốc (cluster của `--kubeconfig` hoặc in-cluster) được đăng ký sẵn với id `local`. Không xóa được, chỉ sửa được tên hiển thị.
 
-### QĐ-5. Idle timeout (cần bạn chốt)
+### QĐ-5. Idle timeout (đã chốt 2026-11-28)
 
-"Session chỉ có hiệu lực 12h" là **absolute 12h**. Đề xuất **giữ thêm idle timeout 30 phút**: bỏ máy thì tự thoát, an toàn hơn. Nếu bạn muốn đăng nhập một lần dùng đủ 12h thì đặt idle = 12h.
+**Đăng nhập một lần dùng đủ 12h.** Absolute timeout là 12h và không được đặt cao hơn. Idle timeout mặc định bằng absolute (12h), nên không bị đá ra vì bỏ máy; vẫn có thể đặt thấp hơn bằng flag.
 
 ## 3. Pha triển khai
 
@@ -169,7 +169,7 @@ CLI: `w9s user add --admin`, `w9s user grant <user> <cluster> <role> [--ns a,b] 
 
 ### Pha 6. Admin UI (3 ngày)
 Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters` (chỉ admin thấy).
-- **Users**: bảng (tên, role tóm tắt, 2FA ✓/✗, trạng thái, last login). Phím: `a` thêm, `e` sửa binding, `r` reset mật khẩu, `o` reset OTP, `k` revoke session, `d` disable/enable, `ctrl-d` xóa (gõ lại tên). Form binding: chọn cluster → role → namespace (tùy chọn) → exec/reveal.
+- **Users**: bảng (tên, role tóm tắt, 2FA ✓/✗, trạng thái, last login). Phím: `a` thêm, `e` sửa binding, `r` reset mật khẩu, `o` reset OTP, `k` revoke session, `d` disable/enable, `ctrl-d` xóa (gõ lại tên). Form binding: chọn cluster → role → exec/reveal.
 - **Clusters**: bảng (tên, mode, trạng thái, version, node ready/total, CPU%, MEM%, lỗi gần nhất). `a` thêm theo wizard: paste/upload kubeconfig → chọn context → xem kết quả kiểm tra an toàn và test → chọn mode và namespace bảo vệ → lưu. Mode `impersonate` có nút tải `rbac.yaml`.
 - Mật khẩu tạm hiện một lần trong dialog, có nút copy, đóng là mất.
 - Mọi thao tác thay đổi đều qua dialog step-up hiện có (`web/src/auth/stepup.ts`).
@@ -202,9 +202,9 @@ Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters`
 - [ ] Rate limit giữ nguyên; thêm rate limit cho `/api/admin/clusters/validate` (gọi ra mạng).
 - [ ] Sửa threat model: chiếm được tài khoản admin = mọi cluster đã thêm. Khuyến nghị ít admin, hostname riêng, không chạy dưới sub path dùng chung.
 
-## 5. Cần bạn chốt trước khi code
+## 5. Quyết định (2026-11-28)
 
-1. **QĐ-1**: đồng ý thêm lớp authz của w9s và hai chế độ `impersonate`/`direct`? (Đề xuất: có; mặc định `impersonate`.)
-2. **QĐ-5**: giữ idle timeout 30 phút bên cạnh giới hạn 12h, hay đăng nhập một lần dùng đủ 12h?
-3. Có cần role giới hạn theo namespace ngay đợt này, hay chỉ theo cluster trước?
-4. Merge nhánh `security/audit-run-1` làm Pha 0 trước?
+1. **QĐ-1**: *chưa trả lời*, nên tạm theo đề xuất: thêm lớp authz của w9s, mặc định `impersonate`. ADR 0006 để trạng thái `proposed` cho tới khi bạn xác nhận.
+2. **QĐ-5**: một lần đăng nhập dùng đủ 12h (idle = absolute = 12h).
+3. **Phạm vi binding**: chỉ theo cluster trong đợt này. Bỏ field `namespaces` khỏi `Binding` và khỏi form UI; namespace được bảo vệ (QĐ-3) vẫn giữ vì đó là luật của từng cluster. Giới hạn theo namespace để sau.
+4. **Pha 0**: đã commit `security/audit-run-1` và mở PR #2 (https://github.com/QuanBlue/w9s/pull/2). Còn chờ CI và merge.

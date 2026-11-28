@@ -20,6 +20,9 @@ IMAGE_MAX_SIZE ?= 26214400
 
 DEV_LISTEN       := 127.0.0.1:8080
 DEV_EXTERNAL_URL := http://localhost:5173
+# Extra serve flags for `make dev`. The shell is on for local development;
+# `make dev DEV_FLAGS=` runs with every feature at its safe default.
+DEV_FLAGS        ?= --feature-exec
 
 .PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e image kustomize clean
 
@@ -39,7 +42,7 @@ dev: ## Run the Go server (dev mode) and Vite together; Ctrl-C stops both
 	go build -o bin/w9s-dev ./cmd/w9s
 	@pids=""; \
 	trap 'kill $$pids 2>/dev/null || true; wait 2>/dev/null || true' INT TERM EXIT; \
-	./bin/w9s-dev serve --dev-kubeconfig --listen $(DEV_LISTEN) --external-url $(DEV_EXTERNAL_URL) & pids="$$!"; \
+	./bin/w9s-dev serve --dev-kubeconfig --listen $(DEV_LISTEN) --external-url $(DEV_EXTERNAL_URL) $(DEV_FLAGS) & pids="$$!"; \
 	(cd web && exec npm run dev) & pids="$$pids $$!"; \
 	echo "w9s dev: UI $(DEV_EXTERNAL_URL), API $(DEV_LISTEN)"; \
 	wait -n $$pids || true

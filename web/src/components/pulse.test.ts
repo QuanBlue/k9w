@@ -1,18 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { gauge, levelOf, loadHistory, push, saveHistory, spark, summary, yRange } from "./pulse";
+import { levelOf, loadHistory, plot, push, saveHistory, summary, yRange } from "./pulse";
 
-describe("pulse gauge", () => {
-  it("fills in eighths of a cell", () => {
-    expect(gauge(0, 4)).toEqual({ fill: "", rest: "░░░░" });
-    expect(gauge(50, 4)).toEqual({ fill: "██", rest: "░░" });
-    expect(gauge(100, 4)).toEqual({ fill: "████", rest: "" });
-    expect(gauge(10, 4)).toEqual({ fill: "▍", rest: "░░░" }); // 3.2 eighths -> 3
-    expect(gauge(null, 3)).toEqual({ fill: "", rest: "░░░" });
-    expect(gauge(250, 2)).toEqual({ fill: "██", rest: "" });
-  });
-});
-
-describe("pulse sparkline", () => {
+describe("pulse chart", () => {
   it("scales the y axis to the data, at least 10 points", () => {
     expect(yRange([12, 13])).toEqual({ lo: 7, hi: 18 });
     expect(yRange([0, 1])).toEqual({ lo: 0, hi: 10 });
@@ -21,20 +10,18 @@ describe("pulse sparkline", () => {
     expect(yRange([null])).toEqual({ lo: 0, hi: 100 });
   });
 
-  it("draws one sample per character, newest on the right", () => {
-    // lo..hi is 0..100: the 0 still shows one eighth, the 100 a full cell.
-    const s = spark([0, 100], 3, 1);
-    expect(s.rows).toEqual([" ▁█"]);
-    expect(s.levels).toEqual([null, "ok", "hot"]);
-    expect(spark([1, 2, 3, 4], 2, 1).rows[0]!.length).toBe(2); // keeps the newest
+  it("plots the newest sample on the right edge, 1px inside top and bottom", () => {
+    const p = plot([0, 100], 4, 10);
+    expect(p.line).toBe("M0 9L4 1");
+    expect(p.area).toBe("M0 10L0 9L4 1L4 10Z");
+    expect(p).toMatchObject({ lo: 0, hi: 100 });
   });
 
-  it("stacks rows, top first, in eighths", () => {
-    // 0..100: 50 is half of 16 eighths, a full bottom row and an empty top.
-    expect(spark([0, 50, 100], 3, 2).rows).toEqual(["  █", "▁██"]);
-    // A lone 7.5 sits mid-axis (2..13): 8 of 16 eighths.
-    expect(spark([null, 7.5], 2, 2).rows).toEqual(["  ", " █"]);
-    expect(spark([], 3, 2).rows).toEqual(["   ", "   "]);
+  it("breaks the line at gaps, draws lone samples as ticks, keeps only what fits", () => {
+    // y axis 1..11: 5 -> 5.8, 7 -> 4.2.
+    expect(plot([5, null, 7], 8, 10).line).toBe("M-2 5.8L0 5.8M6 4.2L8 4.2");
+    expect(plot([100, 0, 0], 4, 10).line).toBe("M0 9L4 9"); // two fit, the 100 is gone
+    expect(plot([], 40, 10)).toMatchObject({ line: "", area: "" });
   });
 });
 

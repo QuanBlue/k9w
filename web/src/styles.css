@@ -292,7 +292,7 @@ body {
   user-select: none;
   background: none;
 }
-/* Cluster pulse (Pulse.tsx): CPU and MEM gauges and sparklines between the key hints and the logo. */
+/* Cluster pulse (Pulse.tsx): CPU and MEM, value and area chart, between the key hints and the logo. */
 .pulse {
   flex: 1 1 0;
   min-width: 0;
@@ -304,43 +304,118 @@ body {
   user-select: none;
 }
 .pulse-stack {
+  flex: 1 1 auto;
+  max-width: 110ch;
   min-width: 0;
 }
 .pulse-metric {
   margin: 0;
+  height: calc(var(--row-h) * 3);
+  display: flex;
+  gap: 1.5ch;
 }
-.pulse-name {
-  color: var(--title);
-  font-weight: bold;
+.pl-ok {
+  --pl: var(--on);
 }
-.pulse-now {
-  font-weight: bold;
+.pl-warn {
+  --pl: var(--pending);
 }
-.pulse-edge,
-.pulse-axis,
-.pulse-stat {
-  color: var(--dim);
+.pl-hot {
+  --pl: var(--error);
 }
-.pulse-rest {
-  color: var(--dim);
-  opacity: 0.8;
+.pl-na {
+  --pl: var(--dim);
+}
+.pulse-side {
+  flex: none;
+  width: 17ch;
 }
 .pulse-row {
   height: var(--row-h);
   line-height: var(--row-h);
   white-space: pre;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.pl-ok {
-  color: var(--on);
+.pulse-name {
+  color: var(--title);
+  font-weight: bold;
 }
-.pl-warn {
-  color: var(--pending);
+.pulse-now {
+  color: var(--pl);
+  font-weight: bold;
 }
-.pl-hot {
-  color: var(--error);
+.pulse-stat {
+  color: var(--dim);
 }
-.pl-na,
+.pulse-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--dim) 25%, transparent);
+  overflow: hidden;
+}
+.pulse-bar > div {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--pl);
+  transition: width 0.4s ease;
+}
+/* The chart: 4px of air above and below, so the two charts do not touch. */
+.pulse-plot {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  margin: 4px 0;
+  border-left: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+}
+.pulse-plot svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.pulse-line {
+  fill: none;
+  stroke: var(--pl);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.pulse-area {
+  fill: var(--pl);
+  fill-opacity: 0.18;
+}
+.pulse-grid {
+  stroke: var(--dim);
+  stroke-opacity: 0.25;
+  stroke-dasharray: 2 4;
+}
+.pulse-hi,
+.pulse-lo,
+.pulse-wait {
+  position: absolute;
+  right: 0;
+  font-size: 0.75em;
+  line-height: 1;
+  color: var(--dim);
+  background: var(--bg);
+  padding: 0 0 0 0.5ch;
+}
+.pulse-hi {
+  top: 0;
+}
+.pulse-lo {
+  bottom: 1px;
+}
+.pulse-wait {
+  top: 50%;
+  right: auto;
+  left: 1ch;
+  transform: translateY(-50%);
+}
 .pulse-na {
   color: var(--dim);
 }

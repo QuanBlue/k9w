@@ -1,9 +1,8 @@
-// Cluster pulse for the header: per metric, a gauge of the current value and a
-// sparkline of the history, drawn with block characters on the terminal grid
-// (the bundled font has blocks, not braille).
+// Cluster pulse for the header: per metric, the current value with a bar, and an
+// area chart of the history.
 //
-// The sparkline scales its y axis to the data, so a quiet cluster (10-13%)
-// still shows its movement instead of a flat line on the floor.
+// The chart scales its y axis to the data, so a quiet cluster (10-13%) still
+// shows its movement instead of a flat line on the floor.
 
 export type Level = "ok" | "warn" | "hot";
 
@@ -14,19 +13,6 @@ export function levelOf(v: number): Level {
 
 const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 const clamp = (v: number) => Math.min(100, Math.max(0, v));
-
-/** A horizontal gauge `width` cells wide: filled and empty parts, in eighths of a cell. */
-export function gauge(v: number | null, width: number): { fill: string; rest: string } {
-  const w = Math.max(0, width);
-  if (!known(v)) return { fill: "", rest: "░".repeat(w) };
-  const eighths = Math.round((clamp(v) / 100) * w * 8);
-  const full = Math.floor(eighths / 8);
-  const part = eighths % 8;
-  const PART = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
-  const fill = "█".repeat(full) + (part ? PART[part]! : "");
-  const used = full + (part ? 1 : 0);
-  return { fill, rest: "░".repeat(Math.max(0, w - used)) };
-}
 
 /** y range for a sparkline: the data's range with some room, at least `minSpan` points. */
 export function yRange(samples: readonly (number | null)[], minSpan = 10): { lo: number; hi: number } {
@@ -44,37 +30,46 @@ export function yRange(samples: readonly (number | null)[], minSpan = 10): { lo:
   return { lo, hi };
 }
 
-// Lower eighth blocks: index n is a cell filled n/8 from the bottom.
-const EIGHTHS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-
-export interface Spark {
-  /** Text rows, top first, each `width` characters. */
-  rows: string[];
-  /** Level of each character's sample; null where there is none. */
-  levels: (Level | null)[];
+export interface Plot {
+  /** SVG path of the line; one subpath per run of known samples. */
+  line: string;
+  /** SVG path of the area under the line, closed on the bottom edge. */
+  area: string;
   lo: number;
   hi: number;
 }
 
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
 /**
- * An area sparkline `width` characters by `rows` rows, one sample per character,
- * newest on the right, in eighths of a row on the y axis from yRange. Missing
- * samples leave blanks; a known value shows at least one eighth.
+ * An area chart `w` by `h` pixels: one sample every `step` pixels, the newest on
+ * the right edge, the y axis from yRange. Missing samples break the line.
  */
-export function spark(samples: readonly (number | null)[], width: number, rows: number): Spark {
-  const w = Math.max(0, width);
-  const tail = samples.slice(Math.max(0, samples.length - w));
-  const padded: (number | null)[] = [...Array<null>(w - tail.length).fill(null), ...tail];
+export function plot(samples: readonly (number | null)[], w: number, h: number, step = 4): Plot {
+  const count = Math.max(1, Math.floor(w / step) + 1);
+  const tail = samples.slice(Math.max(0, samples.length - count));
   const { lo, hi } = yRange(tail);
-  const tall = rows * 8;
-  const height = (v: number | null) => (known(v) ? Math.max(1, Math.round(((clamp(v) - lo) / Math.max(1, hi - lo)) * tall)) : 0);
-  const heights = padded.map(height);
-  const out = Array.from({ length: rows }, (_, r) => {
-    const base = (rows - 1 - r) * 8; // eighths below this row
-    return heights.map((h) => EIGHTHS[Math.min(8, Math.max(0, h - base))]!).join("");
+  // 1px inside the edges so the stroke is never cut.
+  const y = (v: number) => r1(h - 1 - ((clamp(v) - lo) / Math.max(1, hi - lo)) * (h - 2));
+  const x = (i: number) => r1(w - (tail.length - 1 - i) * step);
+  let line = "";
+  let area = "";
+  let run: [number, number][] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    // A lone sample is drawn as a short tick so it is visible.
+    if (run.length === 1) run = [[run[0]![0] - step / 2, run[0]![1]], [run[0]![0], run[0]![1]]];
+    const pts = run.map(([px, py]) => `${r1(px)} ${py}`);
+    line += `M${pts.join("L")}`;
+    area += `M${r1(run[0]![0])} ${h}L${pts.join("L")}L${r1(run[run.length - 1]![0])} ${h}Z`;
+    run = [];
+  };
+  tail.forEach((v, i) => {
+    if (known(v)) run.push([x(i), y(v)]);
+    else flush();
   });
-  const levels = padded.map((v) => (known(v) ? levelOf(v) : null));
-  return { rows: out, levels, lo, hi };
+  flush();
+  return { line, area, lo, hi };
 }
 
 export interface Summary {

@@ -492,9 +492,11 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await expect(page.locator(".xterm")).toHaveCount(0);
 });
 
-test("a container without a shell ends with a clear error", async () => {
+test("a container without a shell goes back with the error in the status line", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods/noshell/shell`);
-  await expect(page.locator(".banner.err")).toContainText("no shell in this container: /bin/sh was not found", { timeout: 20_000 });
+  await expect(page.locator(".flash-err")).toContainText("no shell in this container: /bin/sh was not found", { timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page.locator(".xterm")).toHaveCount(0);
 });
 
 test("an idle shell is closed by the server with the idle_timeout reason", async () => {
@@ -503,7 +505,8 @@ test("an idle shell is closed by the server with the idle_timeout reason", async
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
   await waitTerm(page, PROMPT);
-  await expect(page.locator(".banner.err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
+  await expect(page.locator(".flash-err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
 test("live add, update and delete of a pod; its AGE ticks", async () => {

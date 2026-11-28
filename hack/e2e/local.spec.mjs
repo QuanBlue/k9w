@@ -101,9 +101,10 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await selectRow(page, pod);
   await page.keyboard.press("s");
-  await expect(page.locator(".banner.err")).toContainText(/403/);
-  await expect(page.locator(".banner.err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
-  await page.keyboard.press("Escape");
+  // Refused: straight back to the list, the reason in the status line.
+  await expect(page.locator(".flash-err")).toContainText(/403/);
+  await expect(page.locator(".flash-err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
 test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {

@@ -25,7 +25,8 @@ test("s shows the disabled message and sends no exec", async () => {
 
   // A deep link to the shell view says the same and sends nothing either.
   await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
-  await expect(page.locator(".banner.err")).toContainText("Shell is disabled on this server");
+  await expect(page.locator(".flash-err")).toContainText("shell is disabled");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await page.waitForTimeout(500);
   expect(w.sent.filter((s) => s.includes('"op":"exec"'))).toEqual([]);
 });

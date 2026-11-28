@@ -49,9 +49,10 @@ export function ShellView(props: { route: Route }): JSX.Element {
       term.term.blur();
     }
     queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
+    // Whatever ended the session (no shell, idle timeout, lost connection), go back to
+    // the previous view and say why in the status line, like k9s; no ended screen.
     env.flash(text, code === 0 ? "info" : "err");
-    // A clean exit (exit, Ctrl-d) returns to the previous view like k9s.
-    if (code === 0) env.back();
+    env.back();
   }
 
   function onFrame(f: StreamFrame) {
@@ -134,7 +135,10 @@ export function ShellView(props: { route: Route }): JSX.Element {
       () => formatRoute(props.route),
       () => {
         if (!env.me.features.exec) {
+          // A deep link with the shell off: back, with the reason in the status line.
           setPhase("disabled");
+          env.flash("shell is disabled on this server (features.exec is false)", "err");
+          env.back();
           return;
         }
         setContainer(props.route.container ?? "");

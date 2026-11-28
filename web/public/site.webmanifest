@@ -1,6 +1,6 @@
 {
-  "name": "w9s",
-  "short_name": "w9s",
+  "name": "W9s",
+  "short_name": "W9s",
   "description": "k9s for the browser: a keyboard-first Kubernetes web UI",
   "start_url": "./",
   "display": "standalone",

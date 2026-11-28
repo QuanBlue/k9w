@@ -1,0 +1,753 @@
+/* Named themes: each block sets every colour variable of styles.css (theme.test.ts checks
+   that, and the contrast). k9s and w9s Light are the light-dark() pairs in styles.css.
+   Values are the upstream palettes; a value that missed WCAG AA is lifted the least
+   amount in OKLCH lightness, with the original in a comment. */
+
+/* Dracula, draculatheme.com (MIT) */
+[data-theme="dracula"] {
+  color-scheme: dark;
+  --menu-text: #7f90c4; /* #6272a4, lifted for AA */
+  --bg: #282a36;
+  --text: #f8f8f2;
+  --body: #bd93f9;
+  --std: #8be9fd;
+  --add: #bd93f9;
+  --mod: #50fa7b;
+  --pending: #ffb86c;
+  --error: #ff5555;
+  --kill: #ff79c6;
+  --completed: #7f90c4; /* #6272a4, lifted for AA */
+  --logo: #ff79c6;
+  --info-label: #bd93f9;
+  --menu-key: #8be9fd;
+  --menu-num: #ff79c6;
+  --title: #8be9fd;
+  --title-hl: #ff79c6;
+  --counter: #f1fa8c;
+  --filter: #50fa7b;
+  --border: #bd93f9;
+  --border-focus: #8be9fd;
+  --cursor-bg: #bd93f9;
+  --cursor-fg: #282a36;
+  --crumb-bg: #bd93f9;
+  --crumb-fg: #282a36;
+  --crumb-active: #ffb86c;
+  --prompt: #8be9fd;
+  --suggest: #7f90c4; /* #6272a4, lifted for AA */
+  --yaml-key: #ff79c6;
+  --yaml-val: #f1fa8c;
+  --dim: #7f90c4; /* #6272a4, lifted for AA */
+  --focus: #f8f8f2;
+  --hit-bg: #44475a;
+  --hit-fg: #f1fa8c;
+  --match-bg: #ffb86c;
+  --match-fg: #282a36;
+  --sep: #44475a;
+  --on: #50fa7b;
+  --off: #7f90c4; /* #6272a4, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.6);
+  --input-bg: #21222c;
+  --input-border: #6272a4;
+  --btn-fg: #282a36;
+  --term-bg: var(--bg);
+  --term-fg: #f8f8f2;
+  --term-cursor: #f8f8f2;
+  --term-sel: #44475a;
+  --term-black: #21222c;
+  --term-bright-black: #7f90c4; /* #6272a4, lifted for AA */
+  --term-red: #ff5555;
+  --term-bright-red: #ff6e6e;
+  --term-green: #50fa7b;
+  --term-bright-green: #69ff94;
+  --term-yellow: #f1fa8c;
+  --term-bright-yellow: #ffffa5;
+  --term-blue: #bd93f9;
+  --term-bright-blue: #d6acff;
+  --term-magenta: #ff79c6;
+  --term-bright-magenta: #ff92df;
+  --term-cyan: #8be9fd;
+  --term-bright-cyan: #a4ffff;
+  --term-white: #f8f8f2;
+  --term-bright-white: #ffffff;
+}
+
+/* Nord, nordtheme.com (MIT) */
+[data-theme="nord"] {
+  color-scheme: dark;
+  --menu-text: #919cb3; /* #4c566a, lifted for AA */
+  --bg: #2e3440;
+  --text: #d8dee9;
+  --body: #81a1c1;
+  --std: #88c0d0;
+  --add: #81a1c1;
+  --mod: #a3be8c;
+  --pending: #d38a73; /* #d08770, lifted for AA */
+  --error: #e17f87; /* #bf616a, lifted for AA */
+  --kill: #b690af; /* #b48ead, lifted for AA */
+  --completed: #919cb3; /* #4c566a, lifted for AA */
+  --logo: #ebcb8b;
+  --info-label: #81a1c1;
+  --menu-key: #88c0d0;
+  --menu-num: #b690af; /* #b48ead, lifted for AA */
+  --title: #8fbcbb;
+  --title-hl: #b690af; /* #b48ead, lifted for AA */
+  --counter: #ebcb8b;
+  --filter: #a3be8c;
+  --border: #5e81ac;
+  --border-focus: #88c0d0;
+  --cursor-bg: #88c0d0;
+  --cursor-fg: #2e3440;
+  --crumb-bg: #81a1c1;
+  --crumb-fg: #2e3440;
+  --crumb-active: #ebcb8b;
+  --prompt: #8fbcbb;
+  --suggest: #919cb3; /* #4c566a, lifted for AA */
+  --yaml-key: #81a1c1;
+  --yaml-val: #e5e9f0;
+  --dim: #919cb3; /* #4c566a, lifted for AA */
+  --focus: #eceff4;
+  --hit-bg: #434c5e;
+  --hit-fg: #ebcb8b;
+  --match-bg: #ebcb8b;
+  --match-fg: #2e3440;
+  --sep: #3b4252;
+  --on: #a3be8c;
+  --off: #919cb3; /* #4c566a, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #3b4252;
+  --input-border: #4c566a;
+  --btn-fg: #2e3440;
+  --term-bg: var(--bg);
+  --term-fg: #d8dee9;
+  --term-cursor: #d8dee9;
+  --term-sel: #434c5e;
+  --term-black: #3b4252;
+  --term-bright-black: #919cb3; /* #4c566a, lifted for AA */
+  --term-red: #e17f87; /* #bf616a, lifted for AA */
+  --term-bright-red: #e17f87; /* #bf616a, lifted for AA */
+  --term-green: #a3be8c;
+  --term-bright-green: #a3be8c;
+  --term-yellow: #ebcb8b;
+  --term-bright-yellow: #ebcb8b;
+  --term-blue: #81a1c1;
+  --term-bright-blue: #81a1c1;
+  --term-magenta: #b690af; /* #b48ead, lifted for AA */
+  --term-bright-magenta: #b690af; /* #b48ead, lifted for AA */
+  --term-cyan: #88c0d0;
+  --term-bright-cyan: #8fbcbb;
+  --term-white: #e5e9f0;
+  --term-bright-white: #eceff4;
+}
+
+/* Gruvbox, github.com/morhetz/gruvbox (MIT) */
+[data-theme="gruvbox-dark"] {
+  color-scheme: dark;
+  --menu-text: #a89984;
+  --bg: #282828;
+  --text: #ebdbb2;
+  --body: #83a598;
+  --std: #83a598;
+  --add: #8ec07c;
+  --mod: #b8bb26;
+  --pending: #fe8019;
+  --error: #ff4f39; /* #fb4934, lifted for AA */
+  --kill: #d3869b;
+  --completed: #9b8c7d; /* #928374, lifted for AA */
+  --logo: #fabd2f;
+  --info-label: #fe8019;
+  --menu-key: #83a598;
+  --menu-num: #d3869b;
+  --title: #8ec07c;
+  --title-hl: #d3869b;
+  --counter: #fabd2f;
+  --filter: #b8bb26;
+  --border: #7c6f64;
+  --border-focus: #a89984;
+  --cursor-bg: #8ec07c;
+  --cursor-fg: #282828;
+  --crumb-bg: #83a598;
+  --crumb-fg: #282828;
+  --crumb-active: #fe8019;
+  --prompt: #8ec07c;
+  --suggest: #9b8c7d; /* #928374, lifted for AA */
+  --yaml-key: #83a598;
+  --yaml-val: #d5c4a1;
+  --dim: #a89984;
+  --focus: #ebdbb2;
+  --hit-bg: #504945;
+  --hit-fg: #fabd2f;
+  --match-bg: #fabd2f;
+  --match-fg: #282828;
+  --sep: #3c3836;
+  --on: #b8bb26;
+  --off: #a89984;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1d2021;
+  --input-border: #665c54;
+  --btn-fg: #282828;
+  --term-bg: var(--bg);
+  --term-fg: #ebdbb2;
+  --term-cursor: #ebdbb2;
+  --term-sel: #504945;
+  --term-black: #282828;
+  --term-bright-black: #9b8c7d; /* #928374, lifted for AA */
+  --term-red: #f95546; /* #cc241d, lifted for AA */
+  --term-bright-red: #ff4f39; /* #fb4934, lifted for AA */
+  --term-green: #98971a;
+  --term-bright-green: #b8bb26;
+  --term-yellow: #d79921;
+  --term-bright-yellow: #fabd2f;
+  --term-blue: #59999c; /* #458588, lifted for AA */
+  --term-bright-blue: #83a598;
+  --term-magenta: #c6759a; /* #b16286, lifted for AA */
+  --term-bright-magenta: #d3869b;
+  --term-cyan: #689d6a;
+  --term-bright-cyan: #8ec07c;
+  --term-white: #a89984;
+  --term-bright-white: #ebdbb2;
+}
+
+/* Solarized, ethanschoonover.com/solarized (MIT) */
+[data-theme="solarized-dark"] {
+  color-scheme: dark;
+  --menu-text: #7b9299; /* #586e75, lifted for AA */
+  --bg: #002b36;
+  --text: #93a1a1;
+  --body: #3093da; /* #268bd2, lifted for AA */
+  --std: #2aa198;
+  --add: #3093da; /* #268bd2, lifted for AA */
+  --mod: #859900;
+  --pending: #e76535; /* #cb4b16, lifted for AA */
+  --error: #fb524a; /* #dc322f, lifted for AA */
+  --kill: #8086db; /* #6c71c4, lifted for AA */
+  --completed: #7b9299; /* #586e75, lifted for AA */
+  --logo: #b58900;
+  --info-label: #e76535; /* #cb4b16, lifted for AA */
+  --menu-key: #3093da; /* #268bd2, lifted for AA */
+  --menu-num: #f0539a; /* #d33682, lifted for AA */
+  --title: #2aa198;
+  --title-hl: #f0539a; /* #d33682, lifted for AA */
+  --counter: #b58900;
+  --filter: #859900;
+  --border: #268bd2;
+  --border-focus: #93a1a1;
+  --cursor-bg: #2aa198;
+  --cursor-fg: #002b36;
+  --crumb-bg: #3093da; /* #268bd2, lifted for AA */
+  --crumb-fg: #002b36;
+  --crumb-active: #b58900;
+  --prompt: #2aa198;
+  --suggest: #7b9299; /* #586e75, lifted for AA */
+  --yaml-key: #3093da; /* #268bd2, lifted for AA */
+  --yaml-val: #839496;
+  --dim: #7b9299; /* #586e75, lifted for AA */
+  --focus: #93a1a1;
+  --hit-bg: #073642;
+  --hit-fg: #fdf6e3;
+  --match-bg: #b58900;
+  --match-fg: #002b36;
+  --sep: #073642;
+  --on: #859900;
+  --off: #7b9299; /* #586e75, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #073642;
+  --input-border: #586e75;
+  --btn-fg: #002b36;
+  --term-bg: var(--bg);
+  --term-fg: #839496;
+  --term-cursor: #93a1a1;
+  --term-sel: #073642;
+  --term-black: #073642;
+  --term-bright-black: #6c94a1; /* #002b36, lifted for AA */
+  --term-red: #fb524a; /* #dc322f, lifted for AA */
+  --term-bright-red: #e76535; /* #cb4b16, lifted for AA */
+  --term-green: #859900;
+  --term-bright-green: #7b9299; /* #586e75, lifted for AA */
+  --term-yellow: #b58900;
+  --term-bright-yellow: #7b919a; /* #657b83, lifted for AA */
+  --term-blue: #3093da; /* #268bd2, lifted for AA */
+  --term-bright-blue: #839496;
+  --term-magenta: #f0539a; /* #d33682, lifted for AA */
+  --term-bright-magenta: #8086db; /* #6c71c4, lifted for AA */
+  --term-cyan: #2aa198;
+  --term-bright-cyan: #93a1a1;
+  --term-white: #eee8d5;
+  --term-bright-white: #fdf6e3;
+}
+
+/* Solarized, ethanschoonover.com/solarized (MIT) */
+[data-theme="solarized-light"] {
+  color-scheme: light;
+  --menu-text: #657373; /* #93a1a1, lifted for AA */
+  --bg: #fdf6e3;
+  --text: #586e75;
+  --body: #0075bb; /* #268bd2, lifted for AA */
+  --std: #0075bb; /* #268bd2, lifted for AA */
+  --add: #6468ba; /* #6c71c4, lifted for AA */
+  --mod: #677900; /* #859900, lifted for AA */
+  --pending: #c6460e; /* #cb4b16, lifted for AA */
+  --error: #d72c2a; /* #dc322f, lifted for AA */
+  --kill: #cc2e7c; /* #d33682, lifted for AA */
+  --completed: #657373; /* #93a1a1, lifted for AA */
+  --logo: #c6460e; /* #cb4b16, lifted for AA */
+  --info-label: #946900; /* #b58900, lifted for AA */
+  --menu-key: #0075bb; /* #268bd2, lifted for AA */
+  --menu-num: #cc2e7c; /* #d33682, lifted for AA */
+  --title: #007f77; /* #2aa198, lifted for AA */
+  --title-hl: #cc2e7c; /* #d33682, lifted for AA */
+  --counter: #946900; /* #b58900, lifted for AA */
+  --filter: #677900; /* #859900, lifted for AA */
+  --border: #829090; /* #93a1a1, lifted for AA */
+  --border-focus: #268bd2;
+  --cursor-bg: #007f77; /* #2aa198, lifted for AA */
+  --cursor-fg: #fdf6e3;
+  --crumb-bg: #0075bb; /* #268bd2, lifted for AA */
+  --crumb-fg: #fdf6e3;
+  --crumb-active: #c6460e; /* #cb4b16, lifted for AA */
+  --prompt: #007f77; /* #2aa198, lifted for AA */
+  --suggest: #657373; /* #93a1a1, lifted for AA */
+  --yaml-key: #0075bb; /* #268bd2, lifted for AA */
+  --yaml-val: #5e747c; /* #657b83, lifted for AA */
+  --dim: #657373; /* #93a1a1, lifted for AA */
+  --focus: #586e75;
+  --hit-bg: #eee8d5;
+  --hit-fg: #073642;
+  --match-bg: #946900; /* #b58900, lifted for AA */
+  --match-fg: #fdf6e3;
+  --sep: #eee8d5;
+  --on: #677900; /* #859900, lifted for AA */
+  --off: #657373; /* #93a1a1, lifted for AA */
+  --scrim: rgba(0, 43, 54, 0.3);
+  --input-bg: #fdf6e3;
+  --input-border: #93a1a1;
+  --btn-fg: #fdf6e3;
+  --term-bg: var(--bg);
+  --term-fg: #5e747c; /* #657b83, lifted for AA */
+  --term-cursor: #586e75;
+  --term-sel: #eee8d5;
+  --term-black: #073642;
+  --term-bright-black: #002b36;
+  --term-red: #d72c2a; /* #dc322f, lifted for AA */
+  --term-bright-red: #c6460e; /* #cb4b16, lifted for AA */
+  --term-green: #677900; /* #859900, lifted for AA */
+  --term-bright-green: #586e75;
+  --term-yellow: #946900; /* #b58900, lifted for AA */
+  --term-bright-yellow: #5e747c; /* #657b83, lifted for AA */
+  --term-blue: #0075bb; /* #268bd2, lifted for AA */
+  --term-bright-blue: #637375; /* #839496, lifted for AA */
+  --term-magenta: #cc2e7c; /* #d33682, lifted for AA */
+  --term-bright-magenta: #6468ba; /* #6c71c4, lifted for AA */
+  --term-cyan: #007f77; /* #2aa198, lifted for AA */
+  --term-bright-cyan: #657373; /* #93a1a1, lifted for AA */
+  --term-white: #eee8d5;
+  --term-bright-white: #fdf6e3;
+}
+
+/* Catppuccin, catppuccin.com/palette (MIT) */
+[data-theme="catppuccin-mocha"] {
+  color-scheme: dark;
+  --menu-text: #9399b2;
+  --bg: #1e1e2e;
+  --text: #cdd6f4;
+  --body: #89b4fa;
+  --std: #89dceb;
+  --add: #89b4fa;
+  --mod: #a6e3a1;
+  --pending: #fab387;
+  --error: #f38ba8;
+  --kill: #cba6f7;
+  --completed: #80859e; /* #7f849c, lifted for AA */
+  --logo: #cba6f7;
+  --info-label: #fab387;
+  --menu-key: #89b4fa;
+  --menu-num: #f5c2e7;
+  --title: #94e2d5;
+  --title-hl: #f5c2e7;
+  --counter: #f9e2af;
+  --filter: #a6e3a1;
+  --border: #b4befe;
+  --border-focus: #89dceb;
+  --cursor-bg: #94e2d5;
+  --cursor-fg: #1e1e2e;
+  --crumb-bg: #b4befe;
+  --crumb-fg: #1e1e2e;
+  --crumb-active: #fab387;
+  --prompt: #94e2d5;
+  --suggest: #80859e; /* #7f849c, lifted for AA */
+  --yaml-key: #89b4fa;
+  --yaml-val: #f5e0dc;
+  --dim: #9399b2;
+  --focus: #cdd6f4;
+  --hit-bg: #45475a;
+  --hit-fg: #f9e2af;
+  --match-bg: #f9e2af;
+  --match-fg: #1e1e2e;
+  --sep: #313244;
+  --on: #a6e3a1;
+  --off: #80859e; /* #7f849c, lifted for AA */
+  --scrim: rgba(17, 17, 27, 0.6);
+  --input-bg: #181825;
+  --input-border: #585b70;
+  --btn-fg: #1e1e2e;
+  --term-bg: var(--bg);
+  --term-fg: #cdd6f4;
+  --term-cursor: #f5e0dc;
+  --term-sel: #585b70;
+  --term-black: #45475a;
+  --term-bright-black: #82859b; /* #585b70, lifted for AA */
+  --term-red: #f38ba8;
+  --term-bright-red: #f38ba8;
+  --term-green: #a6e3a1;
+  --term-bright-green: #a6e3a1;
+  --term-yellow: #f9e2af;
+  --term-bright-yellow: #f9e2af;
+  --term-blue: #89b4fa;
+  --term-bright-blue: #89b4fa;
+  --term-magenta: #f5c2e7;
+  --term-bright-magenta: #f5c2e7;
+  --term-cyan: #94e2d5;
+  --term-bright-cyan: #94e2d5;
+  --term-white: #bac2de;
+  --term-bright-white: #a6adc8;
+}
+
+/* Catppuccin, catppuccin.com/palette (MIT) */
+[data-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --menu-text: #696c82; /* #6c6f85, lifted for AA */
+  --bg: #eff1f5;
+  --text: #4c4f69;
+  --body: #1b63f1; /* #1e66f5, lifted for AA */
+  --std: #00798e; /* #209fb5, lifted for AA */
+  --add: #1b63f1; /* #1e66f5, lifted for AA */
+  --mod: #187f00; /* #40a02b, lifted for AA */
+  --pending: #cd3400; /* #fe640b, lifted for AA */
+  --error: #d20f39;
+  --kill: #8839ef;
+  --completed: #696c82; /* #6c6f85, lifted for AA */
+  --logo: #8839ef;
+  --info-label: #cd3400; /* #fe640b, lifted for AA */
+  --menu-key: #1b63f1; /* #1e66f5, lifted for AA */
+  --menu-num: #b24297; /* #ea76cb, lifted for AA */
+  --title: #007a81; /* #179299, lifted for AA */
+  --title-hl: #b24297; /* #ea76cb, lifted for AA */
+  --counter: #a75a00; /* #df8e1d, lifted for AA */
+  --filter: #187f00; /* #40a02b, lifted for AA */
+  --border: #6c81f6; /* #7287fd, lifted for AA */
+  --border-focus: #1e66f5;
+  --cursor-bg: #007a81; /* #179299, lifted for AA */
+  --cursor-fg: #eff1f5;
+  --crumb-bg: #5363d5; /* #7287fd, lifted for AA */
+  --crumb-fg: #eff1f5;
+  --crumb-active: #cd3400; /* #fe640b, lifted for AA */
+  --prompt: #007a81; /* #179299, lifted for AA */
+  --suggest: #696c82; /* #6c6f85, lifted for AA */
+  --yaml-key: #1b63f1; /* #1e66f5, lifted for AA */
+  --yaml-val: #a55948; /* #dc8a78, lifted for AA */
+  --dim: #696c82; /* #6c6f85, lifted for AA */
+  --focus: #4c4f69;
+  --hit-bg: #f2d8a7;
+  --hit-fg: #4c4f69;
+  --match-bg: #cd3400; /* #fe640b, lifted for AA */
+  --match-fg: #eff1f5;
+  --sep: #ccd0da;
+  --on: #187f00; /* #40a02b, lifted for AA */
+  --off: #696c82; /* #6c6f85, lifted for AA */
+  --scrim: rgba(76, 79, 105, 0.3);
+  --input-bg: #e6e9ef;
+  --input-border: #9ca0b0;
+  --btn-fg: #eff1f5;
+  --term-bg: var(--bg);
+  --term-fg: #4c4f69;
+  --term-cursor: #dc8a78;
+  --term-sel: #acb0be;
+  --term-black: #5c5f77;
+  --term-bright-black: #696c82; /* #6c6f85, lifted for AA */
+  --term-red: #d20f39;
+  --term-bright-red: #d20f39;
+  --term-green: #187f00; /* #40a02b, lifted for AA */
+  --term-bright-green: #187f00; /* #40a02b, lifted for AA */
+  --term-yellow: #a75a00; /* #df8e1d, lifted for AA */
+  --term-bright-yellow: #a75a00; /* #df8e1d, lifted for AA */
+  --term-blue: #1b63f1; /* #1e66f5, lifted for AA */
+  --term-bright-blue: #1b63f1; /* #1e66f5, lifted for AA */
+  --term-magenta: #b24297; /* #ea76cb, lifted for AA */
+  --term-bright-magenta: #b24297; /* #ea76cb, lifted for AA */
+  --term-cyan: #007a81; /* #179299, lifted for AA */
+  --term-bright-cyan: #007a81; /* #179299, lifted for AA */
+  --term-white: #acb0be;
+  --term-bright-white: #bcc0cc;
+}
+
+/* One Dark, github.com/joshdick/onedark.vim (MIT) */
+[data-theme="one-dark"] {
+  color-scheme: dark;
+  --menu-text: #8c93a1; /* #5c6370, lifted for AA */
+  --bg: #282c34;
+  --text: #abb2bf;
+  --body: #61afef;
+  --std: #56b6c2;
+  --add: #61afef;
+  --mod: #98c379;
+  --pending: #d19a66;
+  --error: #e36f78; /* #e06c75, lifted for AA */
+  --kill: #c678dd;
+  --completed: #8c93a1; /* #5c6370, lifted for AA */
+  --logo: #d19a66;
+  --info-label: #e5c07b;
+  --menu-key: #61afef;
+  --menu-num: #c678dd;
+  --title: #56b6c2;
+  --title-hl: #c678dd;
+  --counter: #e5c07b;
+  --filter: #98c379;
+  --border: #528bff;
+  --border-focus: #61afef;
+  --cursor-bg: #56b6c2;
+  --cursor-fg: #282c34;
+  --crumb-bg: #61afef;
+  --crumb-fg: #282c34;
+  --crumb-active: #d19a66;
+  --prompt: #56b6c2;
+  --suggest: #8c93a1; /* #5c6370, lifted for AA */
+  --yaml-key: #61afef;
+  --yaml-val: #98c379;
+  --dim: #8c93a1; /* #5c6370, lifted for AA */
+  --focus: #abb2bf;
+  --hit-bg: #3e4451;
+  --hit-fg: #e5c07b;
+  --match-bg: #e5c07b;
+  --match-fg: #282c34;
+  --sep: #3e4451;
+  --on: #98c379;
+  --off: #8c93a1; /* #5c6370, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #21252b;
+  --input-border: #4b5263;
+  --btn-fg: #282c34;
+  --term-bg: var(--bg);
+  --term-fg: #abb2bf;
+  --term-cursor: #528bff;
+  --term-sel: #3e4451;
+  --term-black: #282c34;
+  --term-bright-black: #8c93a1; /* #5c6370, lifted for AA */
+  --term-red: #e36f78; /* #e06c75, lifted for AA */
+  --term-bright-red: #e36f78; /* #e06c75, lifted for AA */
+  --term-green: #98c379;
+  --term-bright-green: #98c379;
+  --term-yellow: #e5c07b;
+  --term-bright-yellow: #d19a66;
+  --term-blue: #61afef;
+  --term-bright-blue: #61afef;
+  --term-magenta: #c678dd;
+  --term-bright-magenta: #c678dd;
+  --term-cyan: #56b6c2;
+  --term-bright-cyan: #56b6c2;
+  --term-white: #abb2bf;
+  --term-bright-white: #ffffff;
+}
+
+/* Tokyo Night, github.com/folke/tokyonight.nvim (Apache-2.0) */
+[data-theme="tokyo-night"] {
+  color-scheme: dark;
+  --menu-text: #7a81aa; /* #737aa2, lifted for AA */
+  --bg: #1a1b26;
+  --text: #c0caf5;
+  --body: #7aa2f7;
+  --std: #7dcfff;
+  --add: #7aa2f7;
+  --mod: #9ece6a;
+  --pending: #ff9e64;
+  --error: #f7768e;
+  --kill: #bb9af7;
+  --completed: #7882ae; /* #565f89, lifted for AA */
+  --logo: #ff9e64;
+  --info-label: #e0af68;
+  --menu-key: #7aa2f7;
+  --menu-num: #bb9af7;
+  --title: #7dcfff;
+  --title-hl: #bb9af7;
+  --counter: #e0af68;
+  --filter: #73daca;
+  --border: #4865ae; /* #3d59a1, lifted for AA */
+  --border-focus: #7aa2f7;
+  --cursor-bg: #7dcfff;
+  --cursor-fg: #1a1b26;
+  --crumb-bg: #7aa2f7;
+  --crumb-fg: #1a1b26;
+  --crumb-active: #ff9e64;
+  --prompt: #73daca;
+  --suggest: #7882ae; /* #565f89, lifted for AA */
+  --yaml-key: #7aa2f7;
+  --yaml-val: #a9b1d6;
+  --dim: #7a81aa; /* #737aa2, lifted for AA */
+  --focus: #c0caf5;
+  --hit-bg: #292e42;
+  --hit-fg: #e0af68;
+  --match-bg: #e0af68;
+  --match-fg: #1a1b26;
+  --sep: #292e42;
+  --on: #9ece6a;
+  --off: #7a81aa; /* #737aa2, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #16161e;
+  --input-border: #3b4261;
+  --btn-fg: #1a1b26;
+  --term-bg: var(--bg);
+  --term-fg: #c0caf5;
+  --term-cursor: #c0caf5;
+  --term-sel: #283457;
+  --term-black: #15161e;
+  --term-bright-black: #7a83a6; /* #414868, lifted for AA */
+  --term-red: #f7768e;
+  --term-bright-red: #f7768e;
+  --term-green: #9ece6a;
+  --term-bright-green: #9ece6a;
+  --term-yellow: #e0af68;
+  --term-bright-yellow: #e0af68;
+  --term-blue: #7aa2f7;
+  --term-bright-blue: #7aa2f7;
+  --term-magenta: #bb9af7;
+  --term-bright-magenta: #bb9af7;
+  --term-cyan: #7dcfff;
+  --term-bright-cyan: #7dcfff;
+  --term-white: #a9b1d6;
+  --term-bright-white: #c0caf5;
+}
+
+/* GitHub Light Default, github.com/primer/github-vscode-theme (MIT) */
+[data-theme="github-light"] {
+  color-scheme: light;
+  --menu-text: #59636e;
+  --bg: #ffffff;
+  --text: #1f2328;
+  --body: #0969da;
+  --std: #0969da;
+  --add: #1b7c83;
+  --mod: #1a7f37;
+  --pending: #bc4c00;
+  --error: #cf222e;
+  --kill: #8250df;
+  --completed: #59636e;
+  --logo: #bc4c00;
+  --info-label: #9a6700;
+  --menu-key: #0969da;
+  --menu-num: #bf3989;
+  --title: #1b7c83;
+  --title-hl: #bf3989;
+  --counter: #9a6700;
+  --filter: #1a7f37;
+  --border: #8c959f;
+  --border-focus: #0969da;
+  --cursor-bg: #0969da;
+  --cursor-fg: #ffffff;
+  --crumb-bg: #0969da;
+  --crumb-fg: #ffffff;
+  --crumb-active: #bc4c00;
+  --prompt: #1b7c83;
+  --suggest: #59636e;
+  --yaml-key: #116329;
+  --yaml-val: #0a3069;
+  --dim: #59636e;
+  --focus: #1f2328;
+  --hit-bg: #fff8c5;
+  --hit-fg: #1f2328;
+  --match-bg: #9a6700;
+  --match-fg: #ffffff;
+  --sep: #d0d7de;
+  --on: #1a7f37;
+  --off: #59636e;
+  --scrim: rgba(31, 35, 40, 0.35);
+  --input-bg: #f6f8fa;
+  --input-border: #8c959f;
+  --btn-fg: #ffffff;
+  --term-bg: var(--bg);
+  --term-fg: #1f2328;
+  --term-cursor: #0969da;
+  --term-sel: #0969da33;
+  --term-black: #24292f;
+  --term-bright-black: #57606a;
+  --term-red: #cf222e;
+  --term-bright-red: #a40e26;
+  --term-green: #116329;
+  --term-bright-green: #1a7f37;
+  --term-yellow: #4d2d00;
+  --term-bright-yellow: #633c01;
+  --term-blue: #0969da;
+  --term-bright-blue: #0073e5; /* #218bff, lifted for AA */
+  --term-magenta: #8250df;
+  --term-bright-magenta: #8b5adc; /* #a475f9, lifted for AA */
+  --term-cyan: #1b7c83;
+  --term-bright-cyan: #198199; /* #3192aa, lifted for AA */
+  --term-white: #6e7781;
+  --term-bright-white: #8c959f;
+}
+
+/* Gruvbox, github.com/morhetz/gruvbox (MIT) */
+[data-theme="gruvbox-light"] {
+  /* ANSI black is bg0 upstream; here it is fg0 so black text stays readable. */
+  color-scheme: light;
+  --menu-text: #786b60; /* #7c6f64, lifted for AA */
+  --bg: #fbf1c7;
+  --text: #3c3836;
+  --body: #076678;
+  --std: #076678;
+  --add: #3f7855; /* #427b58, lifted for AA */
+  --mod: #757004; /* #79740e, lifted for AA */
+  --pending: #af3a03;
+  --error: #9d0006;
+  --kill: #8f3f71;
+  --completed: #786b60; /* #7c6f64, lifted for AA */
+  --logo: #af3a03;
+  --info-label: #9d6000; /* #b57614, lifted for AA */
+  --menu-key: #076678;
+  --menu-num: #8f3f71;
+  --title: #3f7855; /* #427b58, lifted for AA */
+  --title-hl: #8f3f71;
+  --counter: #9d6000; /* #b57614, lifted for AA */
+  --filter: #757004; /* #79740e, lifted for AA */
+  --border: #978874; /* #a89984, lifted for AA */
+  --border-focus: #076678;
+  --cursor-bg: #3f7855; /* #427b58, lifted for AA */
+  --cursor-fg: #fbf1c7;
+  --crumb-bg: #076678;
+  --crumb-fg: #fbf1c7;
+  --crumb-active: #af3a03;
+  --prompt: #3f7855; /* #427b58, lifted for AA */
+  --suggest: #796a5c; /* #928374, lifted for AA */
+  --yaml-key: #076678;
+  --yaml-val: #504945;
+  --dim: #786b60; /* #7c6f64, lifted for AA */
+  --focus: #3c3836;
+  --hit-bg: #fabd2f;
+  --hit-fg: #3c3836;
+  --match-bg: #af3a03;
+  --match-fg: #fbf1c7;
+  --sep: #ebdbb2;
+  --on: #757004; /* #79740e, lifted for AA */
+  --off: #786b60; /* #7c6f64, lifted for AA */
+  --scrim: rgba(60, 56, 54, 0.3);
+  --input-bg: #f9f5d7;
+  --input-border: #a89984;
+  --btn-fg: #fbf1c7;
+  --term-bg: var(--bg);
+  --term-fg: #3c3836;
+  --term-cursor: #3c3836;
+  --term-sel: #d5c4a1;
+  --term-black: #282828;
+  --term-bright-black: #796a5c; /* #928374, lifted for AA */
+  --term-red: #cc241d;
+  --term-bright-red: #9d0006;
+  --term-green: #737100; /* #98971a, lifted for AA */
+  --term-bright-green: #757004; /* #79740e, lifted for AA */
+  --term-yellow: #9b6000; /* #d79921, lifted for AA */
+  --term-bright-yellow: #9d6000; /* #b57614, lifted for AA */
+  --term-blue: #367679; /* #458588, lifted for AA */
+  --term-bright-blue: #076678;
+  --term-magenta: #a25579; /* #b16286, lifted for AA */
+  --term-bright-magenta: #8f3f71;
+  --term-cyan: #457948; /* #689d6a, lifted for AA */
+  --term-bright-cyan: #3f7855; /* #427b58, lifted for AA */
+  --term-white: #7c6f64;
+  --term-bright-white: #3c3836;
+}

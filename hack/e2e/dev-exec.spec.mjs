@@ -1,4 +1,5 @@
 // Dev mode with --feature-exec: browsing, views, logs, shell, live updates.
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
   BASE,
@@ -56,15 +57,23 @@ test("default view is pods; header shows the kubeconfig context", async () => {
   await expect(title(page)).toContainText("Pods(");
   const ctxName = kubectl("config", "current-context").trim();
   const info = await page.locator(".info").innerText();
-  expect(info).toMatch(new RegExp(`Context:\\s*${ctxName}`));
-  expect(info).toMatch(/W9s URL:\s*127\.0\.0\.1:\d+/);
+  expect(info).toMatch(new RegExp(`Context:\\s*${ctxName} \\[RO\\+shell\\]`));
+  expect(info).toMatch(new RegExp(`Cluster:\\s*${ctxName}`));
+  expect(info).toMatch(/CPU:\s*(\d+%|n\/a)/);
+  expect(info).toMatch(/MEM:\s*(\d+%|n\/a)/);
+  // Header: columns of at most six rows, key hints sorted by name like k9s, seven rows tall.
+  const hints = await page.locator(".menu-col:not(:first-child) .ml").allInnerTexts();
+  expect(hints).toEqual([...hints].sort((a, b) => a.localeCompare(b, "en")));
+  const heights = await page.locator(".menu-col").evaluateAll((cs) => cs.map((c) => c.querySelectorAll("li").length));
+  expect(Math.max(...heights)).toBeLessThanOrEqual(6);
+  expect(await page.locator(".header").evaluate((h) => h.getBoundingClientRect().height)).toBe(18 * 7);
   expect(info).toMatch(/User:\s*dev/);
   expect(info).toMatch(/K8s Rev:\s*v\d+\.\d+/);
 });
 
 test("pods of the fixture namespace: columns and row states", async () => {
   await openPods();
-  expect(await headers(page)).toEqual(["NAME", "READY", "STATUS", "RESTARTS", "AGE"]);
+  expect(await headers(page)).toEqual(["NAME", "READY", "STATUS", "RESTARTS", "CPU", "%CPU/R", "%CPU/L", "MEM", "%MEM/R", "%MEM/L", "IP", "NODE", "AGE"]);
   const ns = await names(page);
   for (const n of ["crashy", "multi", "noshell", "restarted"]) expect(ns).toContain(n);
   expect(ns.filter((n) => n.startsWith("web-"))).toHaveLength(2);
@@ -82,7 +91,7 @@ test(":no and :nodes show the node", async () => {
   await expect(title(page)).toContainText("Nodes[");
   await loaded(page);
   expect(await names(page)).toContain(node);
-  expect(await headers(page)).toEqual(expect.arrayContaining(["NAME", "STATUS", "ROLES", "AGE", "VERSION"]));
+  expect(await headers(page)).toEqual(expect.arrayContaining(["NAME", "STATUS", "ROLE", "TAINTS", "VERSION", "PODS", "CPU", "%CPU", "MEM", "%MEM", "AGE"]));
   await expect(row(page, node)).toHaveClass(/st-ok/);
   await shot(page, "nodes");
   await command(page, "nodes");
@@ -201,6 +210,7 @@ test("y on the Secret shows masked values and the note; the value never reaches 
   await expect(page.locator(".banner")).toContainText("Secret values are hidden");
   await shot(page, "secret-yaml");
   await page.keyboard.press("Escape");
+  await loaded(page); // the list is back before "d"
   await page.keyboard.press("d");
   await expect(page.locator(".text-view")).toContainText("Name:");
   const b64 = Buffer.from(SECRET_VALUE).toString("base64");
@@ -275,6 +285,54 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
   await page.keyboard.press("t");
   await expect(page.locator(".log-view .ll-ts").first()).toHaveText(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\s*$/);
   await shot(page, "logs");
+  await page.keyboard.press("t");
+
+  // The header shows the range presets where the namespace keys were; the title shows the range.
+  await expect(page.locator(".menu-col").first()).toContainText("<0>tail");
+  await expect(title(page)).toContainText("Logs(w9s-e2e/multi:sidecar)[tail]");
+  const status = page.locator(".log-indicator");
+  await expect(status).toHaveText(/Autoscroll:On\s*ColumnLock:Off\s*FullScreen:Off\s*Timestamps:Off\s*Wrap:Off/);
+
+  // 1: head, from the start of the log (line 1 comes back); 2: since 1m; 0: tail again.
+  await page.keyboard.press("1");
+  await expect(title(page)).toContainText("[head");
+  await expect(page.locator(".flash")).toContainText("logs: from the start");
+  await page.keyboard.press("g");
+  await expect(lines.first()).toHaveText(/^sidecar line [01]$/, { timeout: 20_000 });
+  await page.keyboard.press("2");
+  await expect(title(page)).toContainText("[1m]");
+  await page.keyboard.press("0");
+  await expect(title(page)).toContainText("[tail]");
+
+  // w: wrap; L: column lock; f: full screen hides the header and the crumbs, Esc restores.
+  await page.keyboard.press("w");
+  await expect(page.locator(".log-view")).toHaveClass(/\bwrap\b/);
+  await expect(status).toContainText("Wrap:On");
+  await page.keyboard.press("w");
+  await page.keyboard.press("L");
+  await expect(status).toContainText("ColumnLock:On");
+  await page.keyboard.press("L");
+  await page.keyboard.press("f");
+  await expect(status).toContainText("FullScreen:On");
+  await expect(page.locator(".header")).toBeHidden();
+  await expect(page.locator(".crumbs")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".header")).toBeVisible();
+  await expect(page).toHaveURL(/\/pods\/multi\/logs\?c=sidecar$/);
+
+  // m: a mark line; c: copy; Ctrl-s: a file download instead of the browser's "save page".
+  await page.keyboard.press("G"); // back to following: the mark is the newest line
+  await page.keyboard.press("m");
+  await expect(page.locator(".log-view .ll-info").last()).toHaveText(/─ mark \d\d:\d\d:\d\d ─/);
+  await page.keyboard.press("c");
+  await expect(page.locator(".flash")).toContainText(/copied \d+ lines to the clipboard/);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/sidecar line \d+\n/);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  expect(dl.suggestedFilename()).toMatch(/^multi-sidecar-\d{8}-\d{6}\.log$/);
+  expect(readFileSync(await dl.path(), "utf8")).toMatch(/sidecar line \d+\n/);
+  // shift-c: clear
+  await page.keyboard.press("Shift+C");
+  await expect.poll(() => lines.count()).toBeLessThan(5);
   await page.keyboard.press("Escape");
 
   await openPods();
@@ -384,7 +442,7 @@ test("live add, update and delete of a pod; its AGE ticks", async () => {
   await expect(row(page, name)).toHaveCount(1, { timeout: 20_000 });
   await expect(row(page, name).locator("[role=gridcell]").nth(2)).toHaveText("Running", { timeout: 60_000 });
   // No server update arrives while it just runs; the age still moves.
-  const age = row(page, name).locator("[role=gridcell]").nth(4);
+  const age = row(page, name).locator("[role=gridcell]").nth((await headers(page)).indexOf("AGE"));
   const a1 = await age.innerText();
   await expect.poll(() => age.innerText(), { timeout: 5_000 }).not.toBe(a1);
   kubectl("label", "pod", name, "-n", NS, "e2e=updated");
@@ -553,31 +611,129 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
-test(":theme switches and persists the theme, including an open terminal", async () => {
+test(":theme <name> switches and persists the theme, including an open terminal", async () => {
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await openPods();
-  await command(page, "theme light");
-  await expect(flash()).toContainText("theme: light");
-  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["light", "light"]);
-  expect(await bg()).toBe("rgb(251, 251, 249)");
+  await command(page, "theme w9s-light");
+  await expect(flash()).toContainText("theme: w9s Light");
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["w9s-light", "w9s-light"]);
+  expect(await bg()).toBe("rgb(244, 241, 234)");
   await page.reload();
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("w9s-light");
   await loaded(page);
   await shot(page, "pods-light");
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
   await waitTerm(page, PROMPT);
   const termBg = () => page.evaluate(() => getComputedStyle(document.querySelector(".xterm-viewport")).backgroundColor);
-  expect(await termBg()).toBe("rgb(251, 251, 249)");
+  expect(await termBg()).toBe("rgb(244, 241, 234)");
   await page.locator(".header").click({ position: { x: 2, y: 2 } });
-  await command(page, "theme dark");
+  await command(page, "theme dracula");
+  await expect.poll(termBg).toBe("rgb(40, 42, 54)");
+  await page.locator(".header").click({ position: { x: 2, y: 2 } });
+  await command(page, "theme k9s");
   await expect.poll(termBg).toBe("rgb(0, 0, 0)");
   await page.keyboard.press("Control+Shift+X");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  await command(page, "theme auto");
-  expect(await page.evaluate(() => [document.documentElement.dataset.theme ?? null, localStorage.getItem("w9s.theme")])).toEqual([null, null]);
+  // The old stored values migrate: "light" is w9s Light.
+  await page.evaluate(() => localStorage.setItem("w9s.theme", "light"));
+  await page.reload();
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["w9s-light", "w9s-light"]);
+  await loaded(page);
+  await command(page, "theme auto nord github-light");
+  expect(await page.evaluate(() => [localStorage.getItem("w9s.theme"), JSON.parse(localStorage.getItem("w9s.theme.auto"))])).toEqual([null, { dark: "nord", light: "github-light" }]);
+  const want = await page.evaluate(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "nord" : "github-light"));
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(want);
+  await command(page, "theme auto k9s w9s-light");
+  expect(await page.evaluate(() => [localStorage.getItem("w9s.theme"), localStorage.getItem("w9s.theme.auto")])).toEqual([null, null]);
   await command(page, "theme purple");
-  await expect(flash()).toContainText("usage: :theme [light|dark|auto]");
+  await expect(flash()).toContainText('unknown theme "purple"');
+});
+
+test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it is in the help", async () => {
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await openPods();
+  await command(page, "theme k9s");
+  expect(await bg()).toBe("rgb(0, 0, 0)");
+  await command(page, "theme");
+  const picker = page.locator(".theme-picker");
+  await expect(picker).toBeVisible();
+  await expect(picker.locator(".picker-group")).toHaveText(["Dark", "Light", "Auto (follows the OS)"]);
+  await expect(picker.locator(".swatch").first()).toBeVisible();
+  await expect(picker.locator("[role=option].sel")).toContainText("k9s");
+  await page.keyboard.press("j"); // Dracula, previewed at once
+  await expect(picker.locator("[role=option].sel")).toContainText("Dracula");
+  await expect.poll(bg).toBe("rgb(40, 42, 54)");
+  expect(await page.evaluate(() => localStorage.getItem("w9s.theme"))).toBe("k9s");
+  // Keys stay in the picker: ":" opens no prompt.
+  await page.keyboard.press(":");
+  await expect(page.locator(".prompt")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect.poll(bg).toBe("rgb(0, 0, 0)");
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("k9s");
+
+  await command(page, "theme");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown"); // Nord
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(flash()).toContainText("theme: Nord");
+  await expect.poll(bg).toBe("rgb(46, 52, 64)");
+  await page.reload();
+  await loaded(page);
+  expect(await bg()).toBe("rgb(46, 52, 64)");
+  expect(await page.evaluate(() => localStorage.getItem("w9s.theme"))).toBe("nord");
+  await page.keyboard.press("?");
+  await expect(page.locator(".dialog-help")).toContainText("Theme picker");
+  await page.keyboard.press("Escape");
+  await command(page, "theme auto");
+});
+
+test("table: columns fill the frame, numbers are right-aligned, the header lines up", async () => {
+  await page.goto(`${BASE}/ns/_/namespaces`);
+  await loaded(page);
+  const box = await page.evaluate(() => {
+    const g = document.querySelector("#main-grid").getBoundingClientRect();
+    const h = [...document.querySelectorAll("#main-grid [role=columnheader]")].map((c) => Math.round(c.getBoundingClientRect().left - g.left));
+    const c = [...document.querySelectorAll("#main-grid .tbody [role=row]:first-child [role=gridcell]")].map((c) => Math.round(c.getBoundingClientRect().left - g.left));
+    return { w: g.width, h, c };
+  });
+  expect(box.h).toEqual(box.c);
+  expect(box.h[1] / box.w).toBeGreaterThan(0.25); // STATUS about a third across, as in k9s
+  expect(box.h[2] / box.w).toBeGreaterThan(0.55);
+  await openPods();
+  const align = await page.evaluate(() =>
+    [...document.querySelectorAll("#main-grid [role=columnheader]")].map((c) => [c.textContent.replace(/[↑↓]/, ""), getComputedStyle(c).textAlign]),
+  );
+  expect(Object.fromEntries(align)).toMatchObject({ NAME: "start", READY: "start", STATUS: "start", RESTARTS: "right", AGE: "start" });
+});
+
+test("mouse wheel moves the selection a row per notch and keeps it visible", async () => {
+  await page.goto(`${BASE}/ns/_all/pods`);
+  await loaded(page, 15);
+  await page.keyboard.press("g");
+  const sel = () =>
+    page.evaluate(() => {
+      const r = document.querySelector("#main-grid .tbody [role=row][aria-selected=true]");
+      return r ? Number(r.getAttribute("aria-rowindex")) - 2 : -1;
+    });
+  expect(await sel()).toBe(0);
+  const g = await grid(page).boundingBox();
+  await page.mouse.move(g.x + g.width / 2, g.y + 60);
+  await page.mouse.wheel(0, 18 * 3);
+  await expect.poll(sel).toBe(3);
+  // Further down in a short window: the selected row stays inside the grid.
+  await page.setViewportSize({ width: 1400, height: 400 });
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 18 * 3);
+  await expect.poll(sel).toBeGreaterThanOrEqual(15);
+  const inView = await page.evaluate(() => {
+    const g = document.querySelector("#main-grid").getBoundingClientRect();
+    const r = document.querySelector("#main-grid .tbody [role=row][aria-selected=true]").getBoundingClientRect();
+    return r.top >= g.top && r.bottom <= g.bottom + 1;
+  });
+  expect(inView).toBe(true);
+  await page.setViewportSize({ width: 1400, height: 820 });
 });
 
 test("no console errors and no CSP violations", async () => {

@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "solid-js";
 import type { Me } from "../api";
+import type { Hint } from "../components/Header";
 import type { Binding, KeyCtx } from "../keys";
 import type { Registry } from "../resources";
 import type { Router } from "../router";
@@ -23,6 +24,8 @@ export interface ViewHandle {
   helpTitle: string;
   act(b: Binding, e: KeyboardEvent): void;
   filter?: FilterTarget;
+  /** Replaces the namespace keys in the header (the log range presets). */
+  numHints?: Hint[];
 }
 
 export interface Env {
@@ -36,6 +39,8 @@ export interface Env {
   /** Esc: pop one level of the navigation stack; at the top it says so instead. */
   back(): void;
   setView(v: ViewHandle | null): void;
+  /** Hides the header and the crumbs so the view takes the page (logs full screen). */
+  setFullScreen(on: boolean): void;
   /** Cursor memory: the row to reselect when returning to a list. */
   rememberCursor(path: string, ns: string, name: string): void;
   recallCursor(path: string): { ns: string; name: string } | undefined;

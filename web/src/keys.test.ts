@@ -59,9 +59,15 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("s"), VIEWS.logs)).toBe("autoscroll");
     expect(actionFor(ev("t"), VIEWS.logs)).toBe("timestamps");
     expect(actionFor(ev("w"), VIEWS.logs)).toBe("wrap");
-    expect(actionFor(ev("c"), VIEWS.logs)).toBe("clear");
+    expect(actionFor(ev("C"), VIEWS.logs)).toBe("clear");
+    expect(actionFor(ev("c"), VIEWS.logs)).toBe("copy");
+    expect(actionFor(ev("m"), VIEWS.logs)).toBe("mark");
+    expect(actionFor(ev("s", div, { ctrlKey: true }), VIEWS.logs)).toBe("save");
+    expect(actionFor(ev("L"), VIEWS.logs)).toBe("columnLock");
+    expect(actionFor(ev("f"), VIEWS.logs)).toBe("fullScreen");
     expect(actionFor(ev("3"), VIEWS.logs)).toBe("tail");
-    expect(actionFor(ev("6"), VIEWS.logs)).toBeNull();
+    expect(actionFor(ev("6"), VIEWS.logs)).toBe("tail");
+    expect(actionFor(ev("7"), VIEWS.logs)).toBeNull();
     expect(actionFor(ev("n"), VIEWS.text)).toBe("searchNext");
     expect(actionFor(ev("N"), VIEWS.text)).toBe("searchPrev");
     expect(actionFor(ev("Escape"), VIEWS.shellEnded)).toBe("escape");

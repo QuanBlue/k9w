@@ -31,6 +31,11 @@ export type Action =
   | "timestamps"
   | "wrap"
   | "clear"
+  | "copy"
+  | "mark"
+  | "save"
+  | "columnLock"
+  | "fullScreen"
   | "tail"
   | "leave";
 
@@ -100,14 +105,19 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },
   { keys: ["N"], action: "searchPrev", help: "Previous match", ctx: "text", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "text", group: "general", hint: true },
-  // logs
+  // logs (the k9s log view keys; the range presets 0-6 have their own header column)
+  { keys: ["C"], action: "clear", help: "Clear", ctx: "logs", group: "resource", hint: true },
+  { keys: ["c"], action: "copy", help: "Copy", ctx: "logs", group: "resource", hint: true },
+  { keys: ["m"], action: "mark", help: "Mark", ctx: "logs", group: "resource", hint: true },
+  { keys: ["C-s"], action: "save", help: "Save", ctx: "logs", group: "resource", hint: true },
   { keys: ["s"], action: "autoscroll", help: "Toggle AutoScroll", ctx: "logs", group: "resource", hint: true },
+  { keys: ["L"], action: "columnLock", help: "Toggle ColumnLock", ctx: "logs", group: "resource", hint: true },
+  { keys: ["f"], action: "fullScreen", help: "Toggle FullScreen", ctx: "logs", group: "resource", hint: true },
   { keys: ["t"], action: "timestamps", help: "Toggle Timestamp", ctx: "logs", group: "resource", hint: true },
   { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "logs", group: "resource", hint: true },
-  { keys: ["c"], action: "clear", help: "Clear", ctx: "logs", group: "resource", hint: true },
-  { keys: digits(0, 5), action: "tail", help: "Tail / since 1m 5m 15m 30m 1h", ctx: "logs", group: "resource" },
-  { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Back", ctx: "logs", group: "general", hint: true },
+  { keys: digits(0, 6), action: "tail", help: "Range: tail, head, 1m, 5m, 15m, 30m, 1h", ctx: "logs", group: "resource" },
+  { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general" },
+  { keys: ["Escape"], action: "escape", help: "Back / leave full screen", ctx: "logs", group: "general" },
   // shell: Esc belongs to the program in the terminal, so leaving needs a chord that
   // terminal programs do not use and browsers do not reserve.
   { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },

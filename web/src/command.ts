@@ -2,6 +2,7 @@
 
 import { isNamespace } from "./names";
 import type { Registry, ResourceInfo } from "./resources";
+import { THEMES, themeById, themeId } from "./themes";
 
 /** ns: a namespace name, or "" for all namespaces. */
 export type Command =
@@ -10,13 +11,14 @@ export type Command =
   | { kind: "help" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
-  /** pref undefined: switch to the other theme. */
-  | { kind: "theme"; pref?: "light" | "dark" | "auto" }
+  /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
+  | { kind: "theme"; id?: string; auto?: string[] }
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 const BUILTINS = ["help", "quit", "q", "logout", "logout-all", "theme"];
-const THEMES = ["light", "dark", "auto"] as const;
+const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
+const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
 function tokens(input: string): string[] {
   return input.trim().replace(/^:/, "").trim().split(/\s+/).filter(Boolean);
@@ -47,9 +49,16 @@ export function parseCommand(input: string, reg: Registry): Command | null {
   if (cmd === "logout-all") return { kind: "logout", all: true };
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
-    const t = args[0]!.toLowerCase();
-    if (args.length > 1 || !(THEMES as readonly string[]).includes(t)) return { kind: "error", message: "usage: :theme [light|dark|auto]" };
-    return { kind: "theme", pref: t as (typeof THEMES)[number] };
+    const id = themeId(args[0]);
+    if (!id) return { kind: "error", message: `unknown theme "${args[0]}"; ${THEME_USAGE}` };
+    if (id !== "auto") return args.length > 1 ? { kind: "error", message: THEME_USAGE } : { kind: "theme", id };
+    if (args.length === 1) return { kind: "theme", id };
+    const auto = args.slice(1).map((a) => themeId(a));
+    const schemes = auto.map((a) => (a ? themeById(a)?.scheme : undefined));
+    if (args.length > 3 || schemes.some((s) => !s) || new Set(schemes).size < schemes.length) {
+      return { kind: "error", message: "usage: :theme auto [dark-theme] [light-theme], e.g. :theme auto dracula solarized-light" };
+    }
+    return { kind: "theme", id, auto: auto as string[] };
   }
   if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
     return { kind: "error", message: "context switching is not available: one w9s serves one cluster" };
@@ -89,7 +98,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   if (rest.includes(" ")) return [];
   const prefix = lead + body.slice(0, body.length - rest.length);
   const p = rest.toLowerCase();
-  if (head === "theme") return THEMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
+  if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   const isNs = head === "ns" || head === "namespace" || head === "namespaces";
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];

@@ -63,7 +63,13 @@ export interface CloseMsg {
   id: string;
 }
 
-export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg;
+/** Cluster CPU/MEM for the header (Appendix C.1). */
+export interface StatsMsg {
+  op: "stats";
+  id: string;
+}
+
+export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg | StatsMsg;
 
 export interface ColsFrame {
   id: string;
@@ -111,9 +117,18 @@ export interface ExitFrame {
   code: number;
 }
 
+/** Percent of allocatable; null with a reason when metrics are unavailable or forbidden. */
+export interface StatsFrame {
+  id: string;
+  t: "stats";
+  cpu: number | null;
+  mem: number | null;
+  reason?: string;
+}
+
 export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame;
 export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame;
-export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame;
+export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame;
 
 /** Parses a text frame. Returns null for anything unknown or malformed. */
 export function parseFrame(text: string): ServerFrame | null {
@@ -147,6 +162,12 @@ export function parseFrame(text: string): ServerFrame | null {
       return Array.isArray(f.lines) ? { id: f.id, t: "log", lines: f.lines.map((l) => (typeof l === "string" ? l : String(l))) } : null;
     case "end":
       return { id: f.id, t: "end" };
+    case "stats": {
+      const pct = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.round(x) : null);
+      const st: StatsFrame = { id: f.id, t: "stats", cpu: pct(f.cpu), mem: pct(f.mem) };
+      if (typeof f.reason === "string" && f.reason !== "") st.reason = f.reason;
+      return st;
+    }
     case "exit":
       return { id: f.id, t: "exit", code: typeof f.code === "number" ? f.code : -1 };
     default:

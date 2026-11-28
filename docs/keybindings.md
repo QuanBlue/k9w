@@ -32,6 +32,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `k` `↑` | Move up |
 | `g` `Home` | Top |
 | `G` `End` | Bottom |
+| Mouse wheel | Move the selection one row per notch, like k9s; with `Shift`, `Ctrl` or `Cmd` the browser keeps its own wheel behaviour |
 | `Ctrl-f` `PageDown` | Page down |
 | `Ctrl-b` `PageUp` | Page up |
 | `:` | Open the command bar |
@@ -88,17 +89,23 @@ Opened with `l` (follow) or `p` (previous container instance, not followed). If 
 | `j` `k` `↓` `↑` `Ctrl-f` `Ctrl-b` and the page keys | Scroll. Scrolling up turns autoscroll off |
 | `g` `Home` | Top; autoscroll off |
 | `G` `End` | Bottom; autoscroll on |
+| `0` | Range `tail`: restart the stream with the last 200 lines (the default) |
+| `1` | Range `head`: restart from the start of the log; the stream stops once 5,000 lines are shown and a marker says the rest was cut |
+| `2` `3` `4` `5` `6` | Range `1m` `5m` `15m` `30m` `1h`: restart with the lines of the last minute, 5, 15, 30 minutes, hour |
+| `Shift-c` | Clear the view |
+| `c` | Copy the lines in view (as filtered, with timestamps if shown) to the clipboard |
+| `m` | Insert a mark line with the time |
+| `Ctrl-s` | Save the lines in view as `<pod>-<container>-<time>.log` (a download; the browser's "save page" is not triggered) |
 | `s` | Toggle autoscroll |
+| `Shift-l` | Toggle column lock: keep the sideways scroll position while lines arrive (off: following snaps back to column 0) |
+| `f` | Toggle full screen: hide the header and the breadcrumbs |
 | `t` | Toggle timestamps |
-| `w` | Toggle line wrap |
-| `c` | Clear the view |
-| `0` | Restart the stream with the last 200 lines |
-| `1` `2` `3` `4` `5` | Restart the stream with the last 1 minute, 5 minutes, 15 minutes, 30 minutes, 1 hour |
+| `w` | Toggle line wrap (off by default; long lines scroll sideways) |
 | `/` | Filter lines (substring; `!` inverts) |
-| `Esc` | Clear the filter if set, otherwise go back |
+| `Esc` | Leave full screen, else clear the filter if set, otherwise go back |
 | `:` `?` | Command bar and help |
 
-The view keeps the newest 5,000 lines. If the connection drops, the stream resumes with the lines written since the last one received and prints a marker that some lines may be repeated or missing. A previous-instance view does not resume.
+As in k9s, the header shows the range presets where the namespace shortcuts usually are, the frame title shows the range (`Logs(ns/pod:container)[tail]`), and a status line under it shows the five toggles. The toggles are kept when the range changes. The view keeps the newest 5,000 lines. If the connection drops, the stream resumes with the lines written since the last one received and prints a marker that some lines may be repeated or missing. A previous-instance view does not resume.
 
 ## Container picker
 
@@ -157,14 +164,21 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
 | `:help` `:h` `:?` | Help overlay |
-| `:theme` | Switch between the dark and the light theme |
-| `:theme light` `:theme dark` `:theme auto` | Choose a theme; `auto` follows the operating system's light or dark setting |
+| `:theme` | Theme picker (see below) |
+| `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `w9s-light` and `k9s` |
+| `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 | `:ctx` `:context` `:contexts` | Refused: one w9s serves one cluster |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. In local mode a `[logout]` link in the header does the same as `:logout`.
+
+### Themes
+
+Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `tokyo-night`. Light: `w9s-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`. `auto` is the default: k9s on a dark OS, w9s Light on a light one.
+
+The picker (`:theme`) lists them grouped Dark, Light, Auto, each with a strip of its colours. `j` `k` `↓` `↑` `g` `G` move and preview the theme on the whole page at once, an open shell included; `Enter` keeps it; `a` makes the theme under the cursor the one Auto uses for its scheme (kept with `Enter`); `Esc` or `q` goes back to the previous theme.
 
 ### Resource names
 
@@ -223,10 +237,10 @@ The server has no write endpoints today; only the shell can change anything in a
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; w9s explains why it stays |
-| A light theme (`:theme`) | k9s has skins; w9s has dark (the k9s default skin) and light, and follows the OS until you choose |
+| Themes are picked in the page (`:theme`) | k9s reads skins from files; w9s ships thirteen themes, follows the OS until you choose, and previews before you keep one |
 
 ## Notes
 
-- The theme choice is kept in the browser's local storage as `w9s.theme`; without one, w9s follows the OS setting.
+- The theme choice is kept in the browser's local storage as `w9s.theme` (a theme name; absent means auto) and the Auto pair as `w9s.theme.auto`. Old values `light` and `dark` are read as `w9s-light` and `k9s`.
 - Feature flags decide what the server does, not what the page shows. A disabled feature is refused by the backend.
 - Step-up (a TOTP code entered in the last 15 minutes) is required for the shell when login is on. In dev mode there is no login and no step-up.

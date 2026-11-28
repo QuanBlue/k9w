@@ -7,6 +7,8 @@ export interface TitleParts {
   name: string;
   /** Text inside the parentheses: namespace, "all", "default/web-0"... */
   scope?: string;
+  /** Appended to the scope as ":strong" in bold text colour (the container of a log view). */
+  strong?: string;
   /** Text inside the square brackets: count, "tail"... */
   count?: string;
   /** Active filter, shown as </filter>. */
@@ -19,7 +21,7 @@ export interface TitleParts {
 
 export function titleText(t: TitleParts): string {
   let s = t.name;
-  if (t.scope !== undefined) s += `(${t.scope})`;
+  if (t.scope !== undefined) s += `(${t.scope}${t.strong ? `:${t.strong}` : ""})`;
   if (t.count !== undefined) s += `[${t.count}]`;
   if (t.extra) s += ` ${t.extra}`;
   if (t.filter) s += ` </${t.filter}>`;
@@ -33,7 +35,11 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
       <div class="frame-title" aria-hidden="true">
         <span class="t-name">{props.title.name}</span>
         <Show when={props.title.scope !== undefined}>
-          (<span class="t-ns">{props.title.scope}</span>)
+          (<span class={props.title.strong ? "t-name" : "t-ns"}>{props.title.scope}</span>
+          <Show when={props.title.strong}>
+            :<span class="t-strong">{props.title.strong}</span>
+          </Show>
+          )
         </Show>
         <Show when={props.title.count !== undefined}>
           [<span class="t-count">{props.title.count}</span>]

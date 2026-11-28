@@ -112,6 +112,29 @@ describe("WsClient", () => {
     FakeWS.last!.recv({ id: "", t: "err", code: 400, message: "bad" });
     expect(c.lastError()).toBe("400 bad");
   });
+
+  it("stats: sends op stats, routes the frames, re-sends after a reconnect", () => {
+    const c = make();
+    const got: unknown[] = [];
+    const stop = c.stats((f) => got.push(f));
+    c.start();
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([{ op: "stats", id: "1" }]);
+    FakeWS.last!.recv({ id: "1", t: "stats", cpu: 23.4, mem: 36 });
+    FakeWS.last!.recv({ id: "1", t: "stats", cpu: null, mem: null, reason: "metrics_unavailable" });
+    FakeWS.last!.recv({ id: "1", t: "stats", cpu: "x", mem: 5 });
+    expect(got).toEqual([
+      { id: "1", t: "stats", cpu: 23, mem: 36 },
+      { id: "1", t: "stats", cpu: null, mem: null, reason: "metrics_unavailable" },
+      { id: "1", t: "stats", cpu: null, mem: 5 },
+    ]);
+    FakeWS.last!.close();
+    vi.advanceTimersByTime(30_000);
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([{ op: "stats", id: "1" }]);
+    stop();
+    expect(FakeWS.last!.sent).toEqual([{ op: "stats", id: "1" }, { op: "unsub", id: "1" }]);
+  });
 });
 
 describe("WsClient streams (logs, exec)", () => {

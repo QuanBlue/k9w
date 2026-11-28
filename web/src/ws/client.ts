@@ -8,8 +8,11 @@ import {
   encodeBinary,
   parseFrame,
   type ClientMsg,
+  type ErrFrame,
   type ExecMsg,
   type LogsMsg,
+  type StatsFrame,
+  type StatsMsg,
   type StreamFrame,
   type SubMsg,
   type TableFrame,
@@ -24,8 +27,8 @@ export interface Selectors {
 }
 
 interface Sub {
-  msg: SubMsg;
-  onFrame: (f: TableFrame) => void;
+  msg: SubMsg | StatsMsg;
+  onFrame: (f: TableFrame | StatsFrame) => void;
 }
 
 export interface StreamHandlers {
@@ -164,10 +167,21 @@ export class WsClient {
     const msg: SubMsg = { op: "sub", id, gvr, ns };
     if (sel.labelSelector) msg.labelSelector = sel.labelSelector;
     if (sel.fieldSelector) msg.fieldSelector = sel.fieldSelector;
-    this.subs.set(id, { msg, onFrame });
+    this.subs.set(id, { msg, onFrame: onFrame as Sub["onFrame"] });
     this.send(msg);
     return () => {
       // After an err frame the server has already released the id.
+      if (this.subs.delete(id)) this.send({ op: "unsub", id });
+    };
+  }
+
+  /** Cluster CPU/MEM, now and every 15 s; re-sent after a reconnect like a table subscription. */
+  stats(onFrame: (f: StatsFrame | ErrFrame) => void): () => void {
+    const id = String(this.nextId++);
+    const msg: StatsMsg = { op: "stats", id };
+    this.subs.set(id, { msg, onFrame: onFrame as Sub["onFrame"] });
+    this.send(msg);
+    return () => {
       if (this.subs.delete(id)) this.send({ op: "unsub", id });
     };
   }
@@ -259,7 +273,7 @@ export class WsClient {
       const sub = this.subs.get(f.id);
       if (sub) {
         if (f.t === "err") this.subs.delete(f.id);
-        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err") sub.onFrame(f);
+        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stats") sub.onFrame(f);
         return;
       }
       const st = this.streams.get(f.id);

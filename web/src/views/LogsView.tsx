@@ -9,6 +9,7 @@ import { Banner, Frame } from "../components/Frame";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import type { Binding } from "../keys";
+import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer } from "../logs/buffer";
 import { formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
@@ -21,14 +22,8 @@ export const LOG_CAP = 5000;
 const OVERSCAN = 15;
 const LH = ROW_H;
 
-export const PRESETS: { label: string; tailLines?: number; sinceSeconds?: number }[] = [
-  { label: "tail", tailLines: 200 },
-  { label: "1m", sinceSeconds: 60 },
-  { label: "5m", sinceSeconds: 300 },
-  { label: "15m", sinceSeconds: 900 },
-  { label: "30m", sinceSeconds: 1800 },
-  { label: "1h", sinceSeconds: 3600 },
-];
+/** The range presets in the header, where k9s shows the namespace keys. */
+const RANGE_HINTS = PRESETS.map((p, i) => ({ key: String(i), label: p.label, num: true }));
 
 type Phase = "resolving" | "pick" | "streaming" | "ended";
 
@@ -46,6 +41,9 @@ export function LogsView(props: { route: Route }): JSX.Element {
   const [showTs, setShowTs] = createSignal(false);
   const [wrap, setWrap] = createSignal(false);
   const [preset, setPreset] = createSignal(0);
+  const [colLock, setColLock] = createSignal(false);
+  const [full, setFull] = createSignal(false);
+  const [cut, setCut] = createSignal(false);
   const [filter, setFilterSig] = createSignal("");
   const [cpl, setCpl] = createSignal(200);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
@@ -150,6 +148,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
         if (idx >= 0) setVp({ top: Math.max(0, topOfIndex(idx) + anchor.delta), height: el.clientHeight });
       }
     });
+    if (autoscroll() && !colLock() && el.scrollLeft !== 0) el.scrollLeft = 0;
     const want = vp().top;
     if (Math.abs(el.scrollTop - want) > 1) {
       progTop = want;
@@ -189,7 +188,6 @@ export function LogsView(props: { route: Route }): JSX.Element {
 
   // ---- stream ----
   function baseMsg(): Omit<LogsMsg, "id"> {
-    const p = PRESETS[preset()]!;
     const m: Omit<LogsMsg, "id"> = {
       op: "logs",
       ns: ns(),
@@ -198,9 +196,8 @@ export function LogsView(props: { route: Route }): JSX.Element {
       follow: !previous(),
       previous: previous(),
       timestamps: true,
+      ...rangeOf(PRESETS[preset()]!),
     };
-    if (p.tailLines !== undefined) m.tailLines = p.tailLines;
-    if (p.sinceSeconds !== undefined) m.sinceSeconds = p.sinceSeconds;
     return m;
   }
 
@@ -208,13 +205,28 @@ export function LogsView(props: { route: Route }): JSX.Element {
     handle?.close();
     buf.clear();
     setErr(null);
+    setCut(false);
     setPhase("streaming");
+    const head = !!PRESETS[preset()]!.head;
+    let taken = 0;
     lastLineAt = Date.now();
     handle = env.ws.openStream(baseMsg(), {
       onFrame(f) {
         if (f.t === "log") {
-          buf.push(f.lines);
           lastLineAt = Date.now();
+          if (!head) buf.push(f.lines);
+          else {
+            // head: the first LOG_CAP lines only, then the stream stops and says so.
+            const n = headRoom(taken, LOG_CAP - 1, f.lines.length);
+            buf.push(n < f.lines.length ? f.lines.slice(0, n) : f.lines);
+            taken += n;
+            if (n < f.lines.length) {
+              handle?.close();
+              buf.mark(`── head: first ${taken} lines shown, the rest is cut (press 0 to tail) ──`);
+              setCut(true);
+              setPhase("ended");
+            }
+          }
         } else if (f.t === "end") {
           buf.mark(previous() ? "── end of previous logs ──" : "── stream ended ──");
           setPhase("ended");
@@ -228,7 +240,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
         schedule();
       },
       onReconnect() {
-        if (previous()) return null;
+        if (previous() || head) return null;
         buf.mark("── reconnected: lines written while offline may be repeated or missing ──");
         schedule();
         const since = Math.max(1, Math.ceil((Date.now() - lastLineAt) / 1000) + 1);
@@ -308,23 +320,59 @@ export function LogsView(props: { route: Route }): JSX.Element {
       case "wrap":
         setWrap(!wrap());
         return schedule();
+      case "columnLock":
+        setColLock(!colLock());
+        return;
+      case "fullScreen":
+        return setFullScreen(!full());
       case "clear":
         buf.clear();
         return schedule();
+      case "mark":
+        buf.mark(markLine(new Date()));
+        return schedule();
+      case "copy": {
+        const text = linesText(buf, showTs());
+        const n = buf.length;
+        navigator.clipboard.writeText(text).then(
+          () => env.flash(`copied ${n} line${n === 1 ? "" : "s"} to the clipboard`),
+          (x) => env.flash(`copy failed: ${errorText(x)}`, "err"),
+        );
+        return;
+      }
+      case "save": {
+        const name = saveName(pod(), container(), new Date());
+        const url = URL.createObjectURL(new Blob([linesText(buf, showTs())], { type: "text/plain" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        env.flash(`saved ${buf.length} lines as ${name}`);
+        return;
+      }
       case "tail": {
         const i = Number(e.key);
-        if (i === preset() && phase() === "streaming") return;
+        if (previous() || (i === preset() && phase() === "streaming")) return;
         setPreset(i);
-        env.flash(`logs: ${PRESETS[i]!.label === "tail" ? "last 200 lines" : "since " + PRESETS[i]!.label}`);
+        env.flash(`logs: ${PRESETS[i]!.says}`);
         if (phase() === "streaming" || phase() === "ended") start();
         return;
       }
       case "escape":
+        if (full()) return setFullScreen(false);
         if (filter()) return setLogFilter("");
         env.back();
         return;
     }
   }
+
+  function setFullScreen(on: boolean) {
+    setFull(on);
+    env.setFullScreen(on);
+    queueMicrotask(measure);
+  }
+  onCleanup(() => env.setFullScreen(false));
 
   function setLogFilter(v: string) {
     setFilterSig(v);
@@ -337,21 +385,23 @@ export function LogsView(props: { route: Route }): JSX.Element {
       env.setView({ ctxs: ["global"], helpTitle: "Logs", act: () => {} });
       return;
     }
-    env.setView({ ctxs: ["global", "nav", "logs"], helpTitle: "Logs", act, filter: { value: filter, set: setLogFilter, label: "Filter" } });
+    env.setView({ ctxs: ["global", "nav", "logs"], helpTitle: "Logs", act, numHints: RANGE_HINTS, filter: { value: filter, set: setLogFilter, label: "Filter" } });
   });
   createEffect(() => {
     if (phase() === "streaming" || phase() === "ended") queueMicrotask(() => el?.focus({ preventScroll: true }));
   });
 
   const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
+  const range = () => (previous() ? "previous" : PRESETS[preset()]!.label + (cut() ? ", cut" : ""));
   const onOff = (b: boolean) => (b ? "On" : "Off");
 
   return (
     <Frame
       title={{
         name: "Logs",
-        scope: scope(),
-        count: previous() ? "previous" : PRESETS[preset()]!.label,
+        scope: `${ns() ? ns() + "/" : ""}${pod()}`,
+        strong: container() || undefined,
+        count: range(),
         filter: filter() || undefined,
       }}
     >
@@ -360,16 +410,16 @@ export function LogsView(props: { route: Route }): JSX.Element {
           Autoscroll:<b classList={{ on: autoscroll() }}>{onOff(autoscroll())}</b>
         </span>
         <span>
+          ColumnLock:<b classList={{ on: colLock() }}>{onOff(colLock())}</b>
+        </span>
+        <span>
+          FullScreen:<b classList={{ on: full() }}>{onOff(full())}</b>
+        </span>
+        <span>
           Timestamps:<b classList={{ on: showTs() }}>{onOff(showTs())}</b>
         </span>
         <span>
           Wrap:<b classList={{ on: wrap() }}>{onOff(wrap())}</b>
-        </span>
-        <span>
-          Stream:<b classList={{ on: phase() === "streaming" }}>{phase() === "streaming" ? (previous() ? "previous" : "following") : phase()}</b>
-        </span>
-        <span>
-          Lines:<b>{(ver(), buf.held)}</b>/{LOG_CAP}
         </span>
       </div>
       <Show when={err()}>

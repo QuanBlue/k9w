@@ -150,16 +150,28 @@ describe("completions", () => {
 describe(":theme", () => {
   it("parses with and without an argument", () => {
     expect(parseCommand("theme", reg)).toEqual({ kind: "theme" });
-    expect(parseCommand("theme light", reg)).toEqual({ kind: "theme", pref: "light" });
-    expect(parseCommand("theme DARK", reg)).toEqual({ kind: "theme", pref: "dark" });
-    expect(parseCommand("theme auto", reg)).toEqual({ kind: "theme", pref: "auto" });
-    expect(parseCommand("theme blue", reg)).toEqual({ kind: "error", message: "usage: :theme [light|dark|auto]" });
-    expect(parseCommand("theme light dark", reg)?.kind).toBe("error");
+    expect(parseCommand("theme dracula", reg)).toEqual({ kind: "theme", id: "dracula" });
+    expect(parseCommand("theme Gruvbox-Light", reg)).toEqual({ kind: "theme", id: "gruvbox-light" });
+    expect(parseCommand("theme auto", reg)).toEqual({ kind: "theme", id: "auto" });
+    expect(parseCommand("theme blue", reg)).toMatchObject({ kind: "error", message: expect.stringContaining('unknown theme "blue"') });
+    expect(parseCommand("theme nord dracula", reg)?.kind).toBe("error");
   });
-  it("completes the command and its argument", () => {
+  it("accepts the old light and dark names", () => {
+    expect(parseCommand("theme light", reg)).toEqual({ kind: "theme", id: "w9s-light" });
+    expect(parseCommand("theme DARK", reg)).toEqual({ kind: "theme", id: "k9s" });
+  });
+  it("auto takes at most one dark and one light theme", () => {
+    expect(parseCommand("theme auto nord", reg)).toEqual({ kind: "theme", id: "auto", auto: ["nord"] });
+    expect(parseCommand("theme auto nord github-light", reg)).toEqual({ kind: "theme", id: "auto", auto: ["nord", "github-light"] });
+    expect(parseCommand("theme auto nord dracula", reg)?.kind).toBe("error");
+    expect(parseCommand("theme auto purple", reg)?.kind).toBe("error");
+    expect(parseCommand("theme auto nord github-light k9s", reg)?.kind).toBe("error");
+  });
+  it("completes the command and theme names", () => {
     expect(completions("the", reg, [])).toContain("theme");
-    expect(completions("theme ", reg, [])).toEqual(["theme light", "theme dark", "theme auto"]);
-    expect(completions("theme l", reg, [])).toEqual(["theme light"]);
-    expect(completions("theme light", reg, [])).toEqual([]);
+    expect(completions("theme ", reg, [])).toContain("theme catppuccin-latte");
+    expect(completions("theme ", reg, [])).toContain("theme auto");
+    expect(completions("theme gr", reg, [])).toEqual(["theme gruvbox-dark", "theme gruvbox-light"]);
+    expect(completions("theme dracula", reg, [])).toEqual([]);
   });
 });

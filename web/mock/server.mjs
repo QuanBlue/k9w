@@ -56,6 +56,9 @@ const CHECK_MS = Number(env.W9S_MOCK_CHECK_MS ?? 2000);
 const PAGE = 500;
 const MAX_SUBS = 8;
 const MAX_EXEC = 2;
+// Appendix C: W9S_MOCK_METRICS=0 answers stats and usage cells as unavailable.
+const METRICS = env.W9S_MOCK_METRICS !== "0";
+const STATS_MS = Number(env.W9S_MOCK_STATS_MS ?? 15_000);
 const FEATURES = { readOnly: true, exec: EXEC, secretReveal: false, portForward: false };
 
 // Deterministic PRNG so runs are comparable.
@@ -125,9 +128,15 @@ const POD_COLS = [
   { name: "Ready", type: "string", priority: 0 },
   { name: "Status", type: "string", priority: 0 },
   { name: "Restarts", type: "string", priority: 0 },
+  { name: "CPU", type: "integer", priority: 0 },
+  { name: "%CPU/R", type: "integer", priority: 0 },
+  { name: "%CPU/L", type: "integer", priority: 0 },
+  { name: "MEM", type: "integer", priority: 0 },
+  { name: "%MEM/R", type: "integer", priority: 0 },
+  { name: "%MEM/L", type: "integer", priority: 0 },
+  { name: "IP", type: "string", priority: 0 },
+  { name: "Node", type: "string", priority: 0 },
   { name: "Age", type: "string", priority: 0 },
-  { name: "IP", type: "string", priority: 1 },
-  { name: "Node", type: "string", priority: 1 },
   { name: "Nominated Node", type: "string", priority: 1 },
   { name: "Readiness Gates", type: "string", priority: 1 },
 ];
@@ -151,9 +160,20 @@ function newPod(ns, created = now() - Math.floor(rand() * 30 * 86400_000), app =
     status,
     restarts,
     created,
+    cpu: Math.floor(rand() * 400),
+    mem: 16 + Math.floor(rand() * 900),
+    req: rand() < 0.8,
+    lim: rand() < 0.5,
     ip: `10.${Math.floor(rand() * 255)}.${Math.floor(rand() * 255)}.${Math.floor(rand() * 255)}`,
     node: pick(NODES),
   };
+}
+
+/** CPU (m), %CPU/R, %CPU/L, MEM (MiB), %MEM/R, %MEM/L; "n/a" without metrics or a request/limit. */
+function podUsage(p) {
+  if (!METRICS || p.status !== "Running") return ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"];
+  const na = (ok, v) => (ok ? v : "n/a");
+  return [p.cpu, na(p.req, Math.round((p.cpu / 250) * 100)), na(p.lim, Math.round((p.cpu / 1000) * 100)), p.mem, na(p.req, Math.round((p.mem / 512) * 100)), na(p.lim, Math.round((p.mem / 1024) * 100))];
 }
 
 function podRow(p) {
@@ -163,7 +183,7 @@ function podRow(p) {
     uid: p.uid,
     ns: p.ns,
     name: p.name,
-    cells: [p.name, `${ready}/${p.containers.length}`, p.status, restarts, age(now() - p.created), p.ip, p.node, "<none>", "<none>"],
+    cells: [p.name, `${ready}/${p.containers.length}`, p.status, restarts, ...podUsage(p), p.ip, p.node, age(now() - p.created), "<none>", "<none>"],
   };
 }
 
@@ -367,6 +387,7 @@ put("cert-manager.io/clusterissuers", { apiVersion: "cert-manager.io/v1", kind: 
 // ---------------------------------------------------------------- resource table
 
 const c = (name, priority = 0) => ({ name, type: "string", priority });
+const n = (name, priority = 0) => ({ name, type: "integer", priority });
 const ageOf = (o) => age(now() - Date.parse(o.metadata.creationTimestamp));
 const cond = (o, t) => o.status?.conditions?.find((x) => x.type === t)?.status ?? "Unknown";
 
@@ -379,12 +400,20 @@ const RESOURCES = [
     kind: "Node",
     shortNames: ["no"],
     namespaced: false,
-    cols: [c("Name"), c("Status"), c("Roles"), c("Age"), c("Version"), c("Internal-IP", 1), c("OS-Image", 1), c("Kernel-Version", 1), c("Container-Runtime", 1)],
+    cols: [c("Name"), c("Status"), c("Role"), c("Taints"), c("Version"), n("Pods"), n("CPU"), n("CPU/A"), n("%CPU"), n("MEM"), n("MEM/A"), n("%MEM"), n("GPU/A"), n("GPU/C"), c("Age"), c("Internal-IP", 1), c("OS-Image", 1), c("Kernel-Version", 1), c("Container-Runtime", 1)],
     cells: (o) => {
       const ready = cond(o, "Ready") === "True" ? "Ready" : "NotReady";
       const roles = Object.keys(o.metadata.labels).filter((l) => l.startsWith("node-role.kubernetes.io/")).map((l) => l.split("/")[1]);
       const i = o.status.nodeInfo;
-      return [o.metadata.name, o.spec.unschedulable ? `${ready},SchedulingDisabled` : ready, roles.join(",") || "<none>", ageOf(o), i.kubeletVersion, o.status.addresses[0].address, i.osImage, i.kernelVersion, i.containerRuntimeVersion];
+      const k = Number(o.metadata.name.replace(/\D/g, "")) || 0;
+      const cpuA = 3800 + (k % 3) * 4000;
+      const memA = 15000 + (k % 3) * 16000;
+      const cpu = METRICS ? 200 + ((k * 397 + Math.floor(now() / 15000) * 13) % 2400) : "n/a";
+      const mem = METRICS ? 2000 + ((k * 1931) % 9000) : "n/a";
+      const pct = (u, a) => (typeof u === "number" ? Math.round((u / a) * 100) : "n/a");
+      const gpu = k % 4 === 3 ? 2 : "n/a";
+      const taints = (o.spec.taints ?? []).length;
+      return [o.metadata.name, o.spec.unschedulable ? `${ready},SchedulingDisabled` : ready, roles.join(",") || "<none>", String(taints), i.kubeletVersion, allPods().filter((p) => p.node === o.metadata.name).length, cpu, cpuA, pct(cpu, cpuA), mem, memA, pct(mem, memA), gpu, gpu, ageOf(o), o.status.addresses[0].address, i.osImage, i.kernelVersion, i.containerRuntimeVersion];
     },
   },
   { group: "", resource: "services", kind: "Service", shortNames: ["svc"], namespaced: true, cols: [c("Name"), c("Type"), c("Cluster-IP"), c("External-IP"), c("Port(s)"), c("Age"), c("Selector", 1)],
@@ -980,7 +1009,10 @@ wss.on("connection", (ws, s) => {
           if (!live || USERS.get(live.user).epoch !== live.epoch) ws.close(4401, "session ended");
         }, CHECK_MS)
       : null;
+  /** id -> interval of a stats subscription */
+  const stats = new Map();
   ws.on("close", () => {
+    for (const t of stats.values()) clearInterval(t);
     clearInterval(ping);
     clearInterval(check);
     conns.delete(conn);
@@ -1008,6 +1040,11 @@ wss.on("connection", (ws, s) => {
     const { id } = msg;
     switch (msg.op) {
       case "unsub": {
+        if (stats.has(id)) {
+          clearInterval(stats.get(id));
+          stats.delete(id);
+          return;
+        }
         const x = mine.get(id);
         if (x) {
           subs.delete(x);
@@ -1028,6 +1065,17 @@ wss.on("connection", (ws, s) => {
         return;
       case "sub":
         return onSub(ws, mine, used, msg);
+      case "stats": {
+        clearInterval(stats.get(id));
+        const tell = () => {
+          if (!METRICS) return send(ws, { id, t: "stats", cpu: null, mem: null, reason: "metrics_unavailable" });
+          const t = now() / 60_000;
+          send(ws, { id, t: "stats", cpu: Math.round(30 + 15 * Math.sin(t)), mem: Math.round(55 + 10 * Math.cos(t / 2)) });
+        };
+        tell();
+        stats.set(id, setInterval(tell, STATS_MS));
+        return;
+      }
       case "logs":
         return onLogs(ws, streams, used, msg);
       case "exec":

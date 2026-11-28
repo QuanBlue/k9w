@@ -4,8 +4,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { cellText } from "../ws/protocol";
 import { AGE_COLS, liveAge } from "./age";
+import { columnTemplate, isNumericCol } from "./layout";
 import { ROW_H, type TableModel } from "./model";
 import { rowState } from "./status";
+import { createWheelStepper } from "./wheel";
 
 const OVERSCAN = 10;
 
@@ -31,11 +33,19 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
 
   const rowId = (k: string) => `${props.id}-r-${k.replace(/[^\w-]/g, "_")}`;
 
+  let probe!: HTMLSpanElement;
+  // Room in the frame and the width of one character: columns share the leftover width (k9s).
+  const [room, setRoom] = createSignal({ avail: 0, ch: 0 }, { equals: (a, b) => a.avail === b.avail && a.ch === b.ch });
   const template = createMemo(() => {
     const w = m.widths();
-    const vis = m.visibleCols();
-    return vis.map((ci, n) => (n === vis.length - 1 ? `minmax(${w[ci]! + 3}ch, 1fr)` : `${w[ci]! + 3}ch`)).join(" ");
+    const { avail, ch } = room();
+    return columnTemplate(
+      m.visibleCols().map((ci) => w[ci] ?? 0),
+      avail,
+      ch,
+    );
   });
+  const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
   const sortIdx = createMemo(() => {
     const s = m.sort();
@@ -64,9 +74,23 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     const height = Math.max(0, el.clientHeight - ROW_H); // minus sticky header
     m.setViewport(top, height);
     setVp({ top, height });
+    setRoom({ avail: el.clientWidth, ch: probe.getBoundingClientRect().width / 50 });
+  }
+
+  const wheelStep = createWheelStepper(ROW_H);
+  function onWheel(e: WheelEvent) {
+    // Shift/Ctrl/Meta keep the browser's own behaviour (sideways scroll, zoom).
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+    e.preventDefault();
+    const n = wheelStep(e.deltaY, e.deltaMode, e.timeStamp);
+    if (n !== 0) m.move(n);
   }
 
   onMount(() => {
+    // Not passive, so preventDefault stops the native scroll; moving the
+    // selection scrolls the view to keep it visible.
+    el.addEventListener("wheel", onWheel, { passive: false });
+    onCleanup(() => el.removeEventListener("wheel", onWheel));
     m.onScrollRequest = (top) => {
       el.scrollTop = top;
       measure();
@@ -94,6 +118,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       style={{ "--cols": template() }}
       onScroll={measure}
     >
+      <span ref={probe} class="probe" aria-hidden="true">
+        {"M".repeat(50)}
+      </span>
       <div role="rowgroup" class="thead">
         <div role="row" class="tr th" aria-rowindex={1}>
           <For each={m.visibleCols()}>
@@ -101,6 +128,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
               <div
                 role="columnheader"
                 class="td"
+                classList={{ num: numeric().has(ci) }}
                 aria-sort={sortIdx() === ci ? (m.sort().desc ? "descending" : "ascending") : undefined}
               >
                 {m.cols()[ci]?.name.toUpperCase()}
@@ -142,7 +170,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                         return ageCols().has(ci) ? liveAge(t, m.receivedAt(k), now()) : t;
                       };
                       return (
-                        <div role="gridcell" class="td">
+                        <div role="gridcell" class="td" classList={{ num: numeric().has(ci) }}>
                           {text()}
                         </div>
                       );

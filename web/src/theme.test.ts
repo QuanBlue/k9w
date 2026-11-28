@@ -1,31 +1,56 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { effectiveTheme, parsePref, rgbToHex, togglePref } from "./theme";
+import { parseAuto, parsePref, resolve, rgbToHex } from "./theme";
+import { DEFAULT_AUTO, THEMES, themeId, type Scheme } from "./themes";
 
-// ---- palette from styles.css: --name: light-dark(LIGHT, DARK) or a plain colour ----
-const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-const root = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
-const vars = new Map<string, [string, string]>();
-for (const m of root.matchAll(/--([\w-]+):\s*([^;]+);/g)) {
-  const v = m[2]!.trim();
-  const ld = v.match(/^light-dark\(\s*(.+?)\s*,\s*(.+?)\s*\)$/);
-  vars.set(m[1]!, ld ? [ld[1]!, ld[2]!] : [v, v]);
+// ---- palettes: the light-dark() pairs in styles.css (w9s Light, k9s) and the blocks in themes.css ----
+const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+const themesCss = readFileSync(new URL("./themes.css", import.meta.url), "utf8");
+const DEFAULT_SEL = ':root,\n[data-theme="k9s"],\n[data-theme="w9s-light"] {';
+
+type Vars = Map<string, string>;
+const decls = (body: string) => [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+|color-scheme):\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
+/** Splits a light-dark() argument list at its top-level comma. */
+function lightDark(v: string): [string, string] | null {
+  const m = v.match(/^light-dark\((.*)\)$/);
+  if (!m) return null;
+  let depth = 0;
+  for (let i = 0; i < m[1]!.length; i++) {
+    const c = m[1]![i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === "," && depth === 0) return [m[1]!.slice(0, i).trim(), m[1]!.slice(i + 1).trim()];
+  }
+  return null;
 }
-type Mode = 0 | 1; // 0 light, 1 dark
-const MODES: [Mode, string][] = [
-  [0, "light"],
-  [1, "dark"],
-];
+
+const palettes = new Map<string, { scheme: string; vars: Vars }>();
+const defStart = styles.indexOf(DEFAULT_SEL);
+const defBody = styles.slice(defStart + DEFAULT_SEL.length, styles.indexOf("\n}", defStart));
+const k9s: Vars = new Map();
+const w9sLight: Vars = new Map();
+for (const [k, v] of decls(defBody)) {
+  if (k === "color-scheme") continue;
+  const ld = lightDark(v);
+  w9sLight.set(k, ld ? ld[0] : v);
+  k9s.set(k, ld ? ld[1] : v);
+}
+palettes.set("k9s", { scheme: styles.match(/\[data-theme="k9s"\] \{\s*color-scheme: (\w+);/)![1]!, vars: k9s });
+palettes.set("w9s-light", { scheme: styles.match(/\[data-theme="w9s-light"\] \{\s*color-scheme: (\w+);/)![1]!, vars: w9sLight });
+for (const m of themesCss.matchAll(/\[data-theme="([\w-]+)"\] \{([^}]*)\}/g)) {
+  const d = decls(m[2]!);
+  palettes.set(m[1]!, { scheme: d.find(([k]) => k === "color-scheme")?.[1] ?? "", vars: new Map(d.filter(([k]) => k !== "color-scheme")) });
+}
 
 type RGB = [number, number, number];
-function color(name: string, mode: Mode): RGB {
-  let v = vars.get(name)?.[mode];
+function color(vars: Vars, name: string): RGB {
+  let v = vars.get(`--${name}`);
   if (v === undefined) throw new Error(`--${name} not defined`);
   const ref = v.match(/^var\(--([\w-]+)\)$/);
-  if (ref) return color(ref[1]!, mode);
+  if (ref) return color(vars, ref[1]!);
   v = v.replace(/^#/, "");
-  if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v)) throw new Error(`--${name}: not a hex colour: ${v}`);
+  if (!/^[0-9a-f]{6}$/i.test(v)) throw new Error(`--${name}: not an opaque hex colour: ${v}`);
   return [0, 2, 4].map((i) => parseInt(v!.slice(i, i + 2), 16)) as RGB;
 }
 const lin = (c: number) => {
@@ -40,71 +65,99 @@ function ratio(a: RGB, b: RGB): number {
 
 const ROWS = ["std", "add", "mod", "pending", "error", "kill", "completed"];
 const ON_BG = [
-  "text", "body", ...ROWS, "logo", "info-label", "menu-key", "menu-num", "title", "title-hl", "counter", "filter",
+  "text", "body", ...ROWS, "logo", "info-label", "menu-key", "menu-num", "menu-text", "title", "title-hl", "counter", "filter",
   "prompt", "suggest", "yaml-key", "yaml-val", "dim", "on", "off",
 ];
 const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"].flatMap((c) => [c, `bright-${c}`]);
+/** ANSI slots that are background tones, not text: black in a dark terminal; white and bright
+ *  white in a light one (programs that print white assume a dark background, and Solarized
+ *  Light and Catppuccin Latte define them as background shades). */
+const ANSI_BG: Record<Scheme, string[]> = { dark: ["black"], light: ["white", "bright-white"] };
 
-// [foreground, background, what]
-const PAIRS: [string, string, string][] = [
-  ...ON_BG.map((f): [string, string, string] => [f, "bg", "text on the page"]),
-  ...ROWS.map((r): [string, string, string] => ["cursor-fg", r, "cursor bar"]),
-  ["cursor-fg", "cursor-bg", "picker cursor"],
-  ["crumb-fg", "crumb-bg", "crumb chip"],
-  ["crumb-fg", "crumb-active", "active crumb chip"],
-  ["hit-fg", "hit-bg", "search hit"],
-  ["match-fg", "match-bg", "current search hit"],
-  ["btn-fg", "title", "focused button"],
-  ["text", "input-bg", "input text"],
-  ["qr-fg", "qr-bg", "QR code"],
-  ["term-fg", "term-bg", "terminal text"],
-  ...ANSI.filter((c) => c !== "black").map((c): [string, string, string] => [`term-${c}`, "term-bg", "ANSI colour"]),
-];
+/** [foreground, background, what, minimum ratio] */
+function pairs(scheme: Scheme): [string, string, string, number][] {
+  return [
+    ...ON_BG.map((f): [string, string, string, number] => [f, "bg", "text on the page", 4.5]),
+    ...ROWS.map((r): [string, string, string, number] => ["cursor-fg", r, "cursor bar on a row", 4.5]),
+    ["cursor-fg", "cursor-bg", "picker cursor", 4.5],
+    ["crumb-fg", "crumb-bg", "crumb chip", 4.5],
+    ["crumb-fg", "crumb-active", "active crumb chip", 4.5],
+    ["hit-fg", "hit-bg", "search hit", 4.5],
+    ["match-fg", "match-bg", "current search hit", 4.5],
+    ["btn-fg", "title", "focused button", 4.5],
+    ["title", "bg", "button", 4.5],
+    ["text", "input-bg", "input text", 4.5],
+    ["qr-fg", "qr-bg", "QR code", 4.5],
+    ["term-fg", "term-bg", "terminal text", 4.5],
+    ...ANSI.filter((c) => !ANSI_BG[scheme].includes(c)).map((c): [string, string, string, number] => [`term-${c}`, "term-bg", "ANSI colour", 4.5]),
+    // non-text (WCAG 1.4.11): the frame border and the focus outline
+    ["border", "bg", "frame border", 3],
+    ["focus", "bg", "focus outline", 3],
+  ];
+}
 
-describe("theme contrast (WCAG AA, 4.5:1 for text)", () => {
-  for (const [mode, label] of MODES) {
-    it.each(PAIRS)(`${label}: --%s on --%s (%s)`, (fg, bg) => {
-      expect(ratio(color(fg, mode), color(bg, mode))).toBeGreaterThanOrEqual(4.5);
+const shared = new Map([...decls(styles.slice(styles.indexOf(":root {"))).filter(([k]) => k.startsWith("--qr"))]);
+const withShared = (vars: Vars): Vars => new Map([...shared, ...vars]);
+
+describe("themes", () => {
+  it("every listed theme has a palette, and every palette is listed with its scheme", () => {
+    expect([...palettes.keys()].sort()).toEqual(THEMES.map((t) => t.id).sort());
+    for (const t of THEMES) expect(palettes.get(t.id)?.scheme, t.id).toBe(t.scheme);
+  });
+  it("every theme defines every colour variable", () => {
+    const want = [...k9s.keys()].sort();
+    expect(want.length).toBeGreaterThan(60);
+    for (const [id, p] of palettes) expect([...p.vars.keys()].sort(), id).toEqual(want);
+  });
+  it("Auto defaults to k9s and w9s Light", () => {
+    expect(DEFAULT_AUTO).toEqual({ dark: "k9s", light: "w9s-light" });
+  });
+});
+
+describe("theme contrast (WCAG AA: 4.5:1 for text, 3:1 for borders)", () => {
+  for (const t of THEMES) {
+    const vars = withShared(palettes.get(t.id)?.vars ?? new Map());
+    it.each(pairs(t.scheme))(`${t.id}: --%s on --%s (%s)`, (fg, bg, _what, min) => {
+      expect(ratio(color(vars, fg), color(vars, bg))).toBeGreaterThanOrEqual(min);
     });
   }
-  // ANSI black is the background colour family in a dark terminal; on light it is ordinary text.
-  it("light: --term-black is readable", () => {
-    expect(ratio(color("term-black", 0), color("term-bg", 0))).toBeGreaterThanOrEqual(4.5);
-  });
+});
 
-  it("every colour variable has both a light and a dark value, or is deliberately shared", () => {
-    const shared = new Set(["qr-bg", "qr-fg", "term-bg"]);
-    for (const [name, [l, d]] of vars) {
-      if (!/^#|^rgba|^var/.test(l)) continue; // not a colour (spacing, row height)
-      if (shared.has(name)) continue;
-      expect(l, `--${name}`).not.toBe(d);
-    }
+describe("colours are only defined in theme blocks", () => {
+  const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
+  const hex = /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi;
+  it("styles.css: none outside the default palette and the QR block", () => {
+    const qrStart = styles.indexOf(":root {");
+    const rest = styles.slice(0, defStart) + styles.slice(styles.indexOf("\n}", defStart), qrStart) + styles.slice(styles.indexOf("}", qrStart));
+    expect(strip(rest).match(hex) ?? []).toEqual([]);
   });
-
-  it("no hard-coded colour outside :root", () => {
-    const rest = css.slice(0, css.indexOf(":root {")) + css.slice(css.indexOf("}", css.indexOf(":root {")));
-    const stripped = rest.replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(stripped.match(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi) ?? []).toEqual([]);
+  it("themes.css: nothing but theme blocks", () => {
+    expect(strip(themesCss).replace(/\[data-theme="[\w-]+"\] \{[^}]*\}/g, "").trim()).toBe("");
   });
 });
 
 describe("theme choice", () => {
-  it("parses the stored preference", () => {
-    expect(parsePref("light")).toBe("light");
-    expect(parsePref("dark")).toBe("dark");
+  it("parses the stored preference and migrates the old values", () => {
+    expect(parsePref("dracula")).toBe("dracula");
+    expect(parsePref("light")).toBe("w9s-light");
+    expect(parsePref("dark")).toBe("k9s");
+    expect(parsePref("auto")).toBe("auto");
     expect(parsePref(null)).toBe("auto");
     expect(parsePref("purple")).toBe("auto");
+    expect(themeId("Nord")).toBe("nord");
   });
-  it("auto follows the OS", () => {
-    expect(effectiveTheme("auto", true)).toBe("dark");
-    expect(effectiveTheme("auto", false)).toBe("light");
-    expect(effectiveTheme("light", true)).toBe("light");
+  it("parses the Auto pair, keeping each theme to its own scheme", () => {
+    expect(parseAuto(null)).toEqual(DEFAULT_AUTO);
+    expect(parseAuto('{"dark":"nord","light":"github-light"}')).toEqual({ dark: "nord", light: "github-light" });
+    expect(parseAuto('{"dark":"github-light","light":"nord"}')).toEqual(DEFAULT_AUTO);
+    expect(parseAuto("{oops")).toEqual(DEFAULT_AUTO);
   });
-  it(":theme without argument switches to the other look", () => {
-    expect(togglePref("auto", true)).toBe("light");
-    expect(togglePref("auto", false)).toBe("dark");
-    expect(togglePref("light", true)).toBe("dark");
-    expect(togglePref("dark", false)).toBe("light");
+  it("auto follows the OS with the chosen pair", () => {
+    const pair = { dark: "dracula", light: "solarized-light" };
+    expect(resolve("auto", pair, true).id).toBe("dracula");
+    expect(resolve("auto", pair, false).id).toBe("solarized-light");
+    expect(resolve("nord", pair, false).id).toBe("nord");
+    expect(resolve("gone", pair, false).id).toBe("k9s");
   });
   it("converts computed colours for xterm", () => {
     expect(rgbToHex("rgb(30, 144, 255)")).toBe("#1e90ff");

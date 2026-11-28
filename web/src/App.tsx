@@ -4,7 +4,7 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
 import { errorText, getNamespaces, getResources, logout, logoutAll, type Me } from "./api";
 import { completions, parseCommand } from "./command";
-import { Header, hintsFrom, type Hint } from "./components/Header";
+import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { Help } from "./components/Help";
 import { Banner, Frame } from "./components/Frame";
 import { Prompt } from "./components/Prompt";
@@ -15,7 +15,9 @@ import { finishStepUp } from "./auth/stepup";
 import { bindingFor, bindingsFor, isTypingTarget } from "./keys";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Router } from "./router";
-import { setThemePref, theme, themePref, togglePref } from "./theme";
+import { autoPair, describeTheme, setTheme } from "./theme";
+import { themeById } from "./themes";
+import { ThemePicker } from "./components/ThemePicker";
 import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
@@ -49,6 +51,12 @@ export function App(props: AppProps): JSX.Element {
   const [view, setView] = createSignal<ViewHandle | null>(null);
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
   const [helpOpen, setHelpOpen] = createSignal(false);
+  const [themeOpen, setThemeOpen] = createSignal(false);
+  const [fullScreen, setFullScreen] = createSignal(false);
+  const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
+  // Header CPU/MEM; the client re-sends the request after a reconnect.
+  const stopStats = ws.stats((f) => setUsage(f.t === "stats" ? { cpu: f.cpu, mem: f.mem } : { cpu: null, mem: null }));
+  onCleanup(stopStats);
   const [flash, setFlashSig] = createSignal<Flash | null>(null);
   const [nsNames, setNsNames] = createSignal<string[]>([]);
   const [lastNs, setLastNs] = createSignal(route().ns === CLUSTER_NS ? "default" : route().ns);
@@ -132,6 +140,7 @@ export function App(props: AppProps): JSX.Element {
     flash: setFlash,
     back,
     setView,
+    setFullScreen,
     rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
     recallCursor: (path) => cursors.get(path),
   };
@@ -189,9 +198,11 @@ export function App(props: AppProps): JSX.Element {
         void doLogout(c.all);
         return;
       case "theme": {
-        const osDark = matchMedia("(prefers-color-scheme: dark)").matches;
-        setThemePref(c.pref ?? togglePref(themePref(), osDark));
-        setFlash(`theme: ${themePref() === "auto" ? `auto (${theme()}, from the OS)` : theme()}`);
+        if (!c.id) return void setThemeOpen(true);
+        const pair = { ...autoPair() };
+        for (const a of c.auto ?? []) pair[themeById(a)!.scheme] = a;
+        setTheme(c.id, pair);
+        setFlash(`theme: ${describeTheme()}`);
         return;
       }
       case "error":
@@ -245,6 +256,7 @@ export function App(props: AppProps): JSX.Element {
       }
       return;
     }
+    if (themeOpen()) return; // the picker handles its own keys
     if (prompt()) {
       // Normally the prompt's input has focus and handles keys. If focus is elsewhere, Esc closes it.
       if (e.key === "Escape" && !isTypingTarget(e.target)) {
@@ -292,8 +304,8 @@ export function App(props: AppProps): JSX.Element {
 
   return (
     <EnvCtx.Provider value={env}>
-      <div class="app">
-        <Header me={props.me} host={location.host} nsHints={nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
+      <div class="app" classList={{ full: fullScreen() }}>
+        <Header me={props.me} usage={usage()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -380,6 +392,18 @@ export function App(props: AppProps): JSX.Element {
             </span>
           </div>
         </footer>
+        <Show when={themeOpen()}>
+          <ThemePicker
+            onClose={(kept) => {
+              setThemeOpen(false);
+              if (kept) setFlash(`theme: ${describeTheme()}`);
+              // Back to the terminal when a shell is open, else to the view.
+              const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
+              if (term) queueMicrotask(() => term.focus());
+              else focusView();
+            }}
+          />
+        </Show>
         <Show when={helpOpen()}>
           <Help
             title={view()?.helpTitle ?? ""}

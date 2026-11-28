@@ -9,7 +9,7 @@ import { containerRefs, type PodLike } from "../containers";
 import { displayKey, keyName, SHELL_EXIT, type Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import type { Term } from "../term/xterm";
-import { theme } from "../theme";
+import { activeTheme } from "../theme";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
@@ -155,7 +155,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
   );
 
   // Live theme switch while the terminal is open.
-  createEffect(on(theme, () => term?.retheme(), { defer: true }));
+  createEffect(on(activeTheme, () => term?.retheme(), { defer: true }));
 
   function act(b: Binding) {
     if (b.action === "leave") return env.back();

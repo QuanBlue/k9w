@@ -11,6 +11,7 @@ import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
+import "./themes.css";
 
 const router = createRouter(window.history, window.location.pathname, window.location.search);
 window.addEventListener("popstate", (e) => router.sync(window.location.pathname, window.location.search, e.state));

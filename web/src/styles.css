@@ -1,79 +1,89 @@
-/* k9s default skin (dark) and a light counterpart. Row height must match ROW_H in table/model.ts.
-   Every colour is a light-dark(LIGHT, DARK) pair: color-scheme picks the side, so the page follows
-   prefers-color-scheme without any script; html[data-theme] (theme.ts) pins an explicit choice.
-   Colours are only defined here; theme.test.ts checks the contrast of the text/background pairs. */
+/* Colours: the k9s default skin (dark) and w9s Light as light-dark(LIGHT, DARK) pairs.
+   Without data-theme, color-scheme follows prefers-color-scheme with no script; theme.ts sets
+   html[data-theme] to the chosen theme. The other themes are blocks in themes.css that set
+   the same variables. The selectors also match swatch elements in the theme picker.
+   Row height must match ROW_H in table/model.ts. Colours are only defined in theme blocks;
+   theme.test.ts checks every variable and the contrast of the text/background pairs. */
+
+:root,
+[data-theme="k9s"],
+[data-theme="w9s-light"] {
+  color-scheme: light dark;
+  --menu-text: light-dark(#60666f, #808080); /* grey: k9s draws menu text in dim grey (#636468 is under AA) */
+  --bg: light-dark(#f4f1ea, #000000);
+  --text: light-dark(#262a30, #ffffff);
+  --body: light-dark(#3d6a8f, #1e90ff); /* dodgerblue */
+  --std: light-dark(#1d6996, #87cefa); /* lightskyblue: healthy rows */
+  --add: light-dark(#4a3fc0, #1e90ff); /* dodgerblue: just added */
+  --mod: light-dark(#4b7a0c, #adff2f); /* greenyellow: just modified */
+  --pending: light-dark(#a85400, #ff8c00); /* darkorange */
+  --error: light-dark(#c42b1c, #ff4500); /* orangered */
+  --kill: light-dark(#8a3fb8, #9370db); /* mediumpurple */
+  --completed: light-dark(#676d76, #778899); /* lightslategray */
+  --logo: light-dark(#bb480c, #ffa500); /* orange */
+  --info-label: light-dark(#8f5420, #ffa500);
+  --menu-key: light-dark(#2a62a8, #1e90ff);
+  --menu-num: light-dark(#a8327a, #ff00ff); /* fuchsia */
+  --title: light-dark(#08737a, #00ffff); /* aqua */
+  --title-hl: light-dark(#a8327a, #ff00ff);
+  --counter: light-dark(#86561e, #ffefd5); /* papayawhip */
+  --filter: light-dark(#23774a, #3cb371); /* mediumseagreen: seagreen is too dark for AA on black */
+  --border: light-dark(#728daa, #1e90ff);
+  --border-focus: light-dark(#2e6596, #87cefa);
+  --cursor-bg: light-dark(#08737a, #00ffff);
+  --cursor-fg: light-dark(#ffffff, #000000); /* text on the cursor bar, whatever the row colour */
+  --crumb-bg: light-dark(#08737a, #00ffff);
+  --crumb-fg: light-dark(#ffffff, #000000);
+  --crumb-active: light-dark(#bd4a0f, #ffa500);
+  --prompt: light-dark(#2b6b70, #5f9ea0); /* cadetblue */
+  --suggest: light-dark(#5c6c7d, #1a7ad9);
+  --yaml-key: light-dark(#1f5f99, #4f9fe0); /* steelblue, lifted for contrast */
+  --yaml-val: light-dark(#5e4230, #ffefd5);
+  --dim: light-dark(#60666f, #8c9aa8);
+  --focus: light-dark(#262a30, #ffffff);
+  --hit-bg: light-dark(#fbdf8a, #5a4a00);
+  --hit-fg: light-dark(#262a30, #ffffff);
+  --match-bg: light-dark(#bd4a0f, #ffa500);
+  --match-fg: light-dark(#ffffff, #000000);
+  --sep: light-dark(#dcd6c8, #10243a);
+  --on: light-dark(#2b7a2e, #32cd32);
+  --off: light-dark(#676d76, #9a9a9a);
+  --scrim: light-dark(rgba(60, 50, 35, 0.3), rgba(0, 0, 0, 0.65));
+  --input-bg: light-dark(#fcfbf8, #0b0b0b);
+  --input-border: light-dark(#8b8f96, #3a4a5a);
+  --btn-fg: light-dark(#ffffff, #000000); /* text on a hovered/focused button */
+  --term-bg: var(--bg);
+  --term-fg: light-dark(#262a30, #e8e8e8);
+  --term-cursor: light-dark(#bd4a0f, #ffa500);
+  --term-sel: light-dark(#1d699633, #1e90ff80);
+  --term-black: light-dark(#262a30, #2e3436);
+  --term-bright-black: light-dark(#4f555e, #808080);
+  --term-red: light-dark(#b42a1d, #e5484d);
+  --term-bright-red: light-dark(#9e1c12, #ef2929);
+  --term-green: light-dark(#2a6e1a, #4e9a06);
+  --term-bright-green: light-dark(#1d5c12, #8ae234);
+  --term-yellow: light-dark(#80560a, #c4a000);
+  --term-bright-yellow: light-dark(#6d4600, #fce94f);
+  --term-blue: light-dark(#1f5fb8, #4f86d9);
+  --term-bright-blue: light-dark(#1a4f9c, #729fcf);
+  --term-magenta: light-dark(#8a3fb8, #b06fc0);
+  --term-bright-magenta: light-dark(#6f2f99, #ad7fa8);
+  --term-cyan: light-dark(#0b6c74, #06989a);
+  --term-bright-cyan: light-dark(#095a61, #34e2e2);
+  --term-white: light-dark(#5e646c, #d3d7cf);
+  --term-bright-white: light-dark(#3b4047, #eeeeec);
+}
+[data-theme="k9s"] {
+  color-scheme: dark;
+}
+[data-theme="w9s-light"] {
+  color-scheme: light;
+}
 
 :root {
-  color-scheme: light dark;
-
-  --bg: light-dark(#fbfbf9, #000000);
-  --text: light-dark(#1b1f23, #ffffff);
-  --body: light-dark(#1559b3, #1e90ff); /* dodgerblue */
-  --std: light-dark(#0f5f8c, #87cefa); /* lightskyblue: healthy rows */
-  --add: light-dark(#1d4ed8, #1e90ff); /* dodgerblue: just added */
-  --mod: light-dark(#3b7300, #adff2f); /* greenyellow: just modified */
-  --pending: light-dark(#a85200, #ff8c00); /* darkorange */
-  --error: light-dark(#c0260b, #ff4500); /* orangered */
-  --kill: light-dark(#6a3fb8, #9370db); /* mediumpurple */
-  --completed: light-dark(#5a6672, #778899); /* lightslategray */
-  --logo: light-dark(#a64b00, #ffa500); /* orange */
-  --info-label: light-dark(#a64b00, #ffa500);
-  --menu-key: light-dark(#1559b3, #1e90ff);
-  --menu-num: light-dark(#a0149c, #ff00ff); /* fuchsia */
-  --title: light-dark(#00727e, #00ffff); /* aqua */
-  --title-hl: light-dark(#a0149c, #ff00ff);
-  --counter: light-dark(#7a4511, #ffefd5); /* papayawhip */
-  --filter: light-dark(#1b7340, #3cb371); /* mediumseagreen: seagreen is too dark for AA on black */
-  --border: light-dark(#4f86c6, #1e90ff);
-  --border-focus: light-dark(#0f4f99, #87cefa);
-  --cursor-bg: light-dark(#00727e, #00ffff);
-  --cursor-fg: light-dark(#ffffff, #000000); /* text on the cursor bar, whatever the row colour */
-  --crumb-bg: light-dark(#00727e, #00ffff);
-  --crumb-fg: light-dark(#ffffff, #000000);
-  --crumb-active: light-dark(#a64b00, #ffa500);
-  --prompt: light-dark(#2c6a6e, #5f9ea0); /* cadetblue */
-  --suggest: light-dark(#1559b3, #1a7ad9);
-  --yaml-key: light-dark(#1a5c96, #4f9fe0); /* steelblue, lifted for contrast */
-  --yaml-val: light-dark(#5b3c12, #ffefd5);
-  --dim: light-dark(#5c6773, #8c9aa8);
-  --focus: light-dark(#1b1f23, #ffffff);
-  --hit-bg: light-dark(#ffe08a, #5a4a00);
-  --hit-fg: light-dark(#1b1f23, #ffffff);
-  --match-bg: light-dark(#a64b00, #ffa500);
-  --match-fg: light-dark(#ffffff, #000000);
-  --sep: light-dark(#d6dde5, #10243a);
-  --on: light-dark(#1b7a1b, #32cd32);
-  --off: light-dark(#666f78, #9a9a9a);
-  --scrim: light-dark(rgba(40, 50, 60, 0.35), rgba(0, 0, 0, 0.65));
-  --input-bg: light-dark(#ffffff, #0b0b0b);
-  --input-border: light-dark(#8995a1, #3a4a5a);
-  --btn-fg: light-dark(#ffffff, #000000); /* text on a hovered/focused button */
-  /* The QR code stays dark on light in both themes so cameras can read it. */
+  /* The QR code stays dark on light in every theme so cameras can read it. */
   --qr-bg: #ffffff;
   --qr-fg: #000000;
-
-  /* Terminal (xterm.js reads these through theme.ts). Dark: xterm's Tango defaults, with red,
-     blue, magenta and bright black lifted to 4.5:1 on black (ls draws directories in blue). */
-  --term-bg: var(--bg);
-  --term-fg: light-dark(#1b1f23, #e8e8e8);
-  --term-cursor: light-dark(#a64b00, #ffa500);
-  --term-sel: light-dark(#1559b340, #1e90ff80);
-  --term-black: light-dark(#24292f, #2e3436);
-  --term-red: light-dark(#b4261a, #e5484d);
-  --term-green: light-dark(#116329, #4e9a06);
-  --term-yellow: light-dark(#7a4c00, #c4a000);
-  --term-blue: light-dark(#0550ae, #4f86d9);
-  --term-magenta: light-dark(#8031a7, #b06fc0);
-  --term-cyan: light-dark(#0f6e78, #06989a);
-  --term-white: light-dark(#5c6670, #d3d7cf);
-  --term-bright-black: light-dark(#4b535c, #808080);
-  --term-bright-red: light-dark(#a40e26, #ef2929);
-  --term-bright-green: light-dark(#1a6b2f, #8ae234);
-  --term-bright-yellow: light-dark(#6b4200, #fce94f);
-  --term-bright-blue: light-dark(#0a5bc4, #729fcf);
-  --term-bright-magenta: light-dark(#6f42c1, #ad7fa8);
-  --term-bright-cyan: light-dark(#136573, #34e2e2);
-  --term-bright-white: light-dark(#3b434b, #eeeeec);
 
   --row-h: 18px;
   /* Spacing: outer margin (grows with the window), gap between stacked blocks,
@@ -82,12 +92,6 @@
   --sp-gap: 8px;
   --sp-inset: 10px;
   --sp-blocks: 32px;
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
 }
 
 * {
@@ -138,21 +142,24 @@ body {
 }
 
 /* ---- Header ---- */
+/* Same font and row height as the table, so it reads as one terminal grid: seven rows
+   (the info block), key columns of six,
+   blocks top-aligned left to right; columns that do not fit wrap onto a hidden second line. */
 .header {
   display: flex;
-  gap: var(--sp-blocks);
+  gap: 5ch;
   align-items: flex-start;
   flex: none;
-  height: calc(var(--row-h) * 6);
+  height: calc(var(--row-h) * 7);
   padding: 0 2px;
   overflow: hidden;
 }
 .info {
   display: grid;
   grid-template-columns: max-content max-content;
-  column-gap: 8px;
+  column-gap: 1ch;
   margin: 0;
-  min-width: 250px;
+  flex: none;
 }
 .info dt {
   color: var(--info-label);
@@ -164,6 +171,10 @@ body {
   white-space: nowrap;
   font-weight: bold;
 }
+.info dd.na {
+  color: var(--dim);
+  font-weight: normal;
+}
 .logout {
   color: var(--dim) !important;
   font-weight: normal;
@@ -171,7 +182,10 @@ body {
 .menu {
   flex: 1;
   display: flex;
-  gap: var(--sp-blocks);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 3ch;
+  height: calc(var(--row-h) * 6);
   overflow: hidden;
   min-width: 0;
 }
@@ -182,8 +196,13 @@ body {
   display: grid;
   grid-template-columns: max-content max-content;
   grid-auto-rows: var(--row-h);
-  column-gap: 6px;
+  column-gap: 1ch;
   align-content: start;
+  height: calc(var(--row-h) * 6);
+}
+/* The first column of a block (namespaces, presets, keys): a wider gap before it. */
+.menu-col.menu-block:not(:first-child) {
+  margin-left: 2ch;
 }
 .menu-col li {
   display: contents;
@@ -196,11 +215,12 @@ body {
   color: var(--menu-num);
 }
 .ml {
-  color: var(--text);
+  color: var(--menu-text);
   white-space: nowrap;
 }
 .menu-active .ml {
-  color: var(--title);
+  color: var(--text);
+  font-weight: bold;
 }
 .logo {
   margin: 0;
@@ -208,6 +228,7 @@ body {
   font: inherit;
   font-weight: bold;
   line-height: var(--row-h);
+  white-space: pre;
   flex: none;
 }
 @media (max-width: 1000px) {
@@ -325,6 +346,9 @@ body {
 .t-extra {
   color: var(--filter);
 }
+.t-strong {
+  color: var(--text);
+}
 .t-hint {
   color: var(--dim);
   font-weight: normal;
@@ -387,6 +411,11 @@ body {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* Numbers right-aligned like k9s; the gap moves to the right side. */
+.td.num {
+  text-align: right;
+  padding: 0 2ch 0 0;
 }
 .tr.st-ok {
   --rc: var(--std);
@@ -467,20 +496,28 @@ body {
 }
 
 /* ---- Logs ---- */
+/* k9s status line, centred under the title. */
 .log-indicator {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
-  column-gap: 28px;
+  column-gap: 6ch;
   flex: none;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--sep);
-  color: var(--body);
+  padding-bottom: 2px;
+  color: var(--title);
   font-weight: bold;
 }
 .log-indicator b {
   color: var(--off);
-  margin-left: 2px;
+  font-weight: normal;
+}
+.log-view .ll {
+  padding: 0 2px;
+}
+/* Full screen (logs "f"): the frame takes the page. */
+.app.full > .header,
+.app.full .crumbs {
+  display: none;
 }
 .log-indicator b.on {
   color: var(--on);
@@ -578,6 +615,75 @@ body {
 }
 .picker-note {
   color: var(--completed);
+}
+
+/* Theme picker: no scrim, so the preview shows on the whole app; it sits on the right. */
+.overlay.overlay-clear {
+  background: none;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: calc(var(--row-h) * 7 + var(--sp-page)) calc(var(--sp-page) + 24px) var(--sp-page);
+}
+.theme-picker {
+  min-width: 440px;
+  box-shadow: 0 0 0 1px var(--bg), 0 0 0 4px var(--sep);
+}
+.picker-group {
+  padding: 6px 8px 0;
+  color: var(--info-label);
+  font-weight: bold;
+}
+.picker-group:first-child {
+  padding-top: 0;
+}
+.theme-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  white-space: pre;
+}
+.swatches {
+  display: flex;
+  gap: 6px;
+}
+/* The theme's own colours: data-theme on the swatch applies its block of variables. */
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  margin-top: 2px;
+  padding: 0 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.swatch i {
+  width: 9px;
+  height: 8px;
+}
+.swatch i:nth-child(1) {
+  background: var(--text);
+}
+.swatch i:nth-child(2) {
+  background: var(--std);
+}
+.swatch i:nth-child(3) {
+  background: var(--add);
+}
+.swatch i:nth-child(4) {
+  background: var(--mod);
+}
+.swatch i:nth-child(5) {
+  background: var(--pending);
+}
+.swatch i:nth-child(6) {
+  background: var(--error);
+}
+.swatch i:nth-child(7) {
+  background: var(--title);
+}
+.swatch i:nth-child(8) {
+  background: var(--logo);
 }
 
 .overlay {

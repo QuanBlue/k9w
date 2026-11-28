@@ -104,7 +104,7 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   // Decode: the view role has no Secrets.
   await page.goto(`${BASE}/ns/${NS}/secrets/db/decode`);
   await page.keyboard.press("Enter");
-  await expect(page.locator(".banner.err")).toContainText(/403/);
+  await expect(page.locator(".text-error")).toContainText(/403/);
   expect(writes()).toBe(4);
 
   // Helm: the view role has no Secrets, so the release list says so, and every

@@ -1,33 +1,63 @@
-// The header's middle: CPU and memory of the whole cluster, three rows each.
+// The header's middle: CPU and memory of the whole cluster, three rows each, drawn
+// the way a terminal monitor would (htop meter, btop dot graph):
 //
-//   CPU      12%  │  ╱╲___╱‾‾╲__        (area chart, y axis fitted to the data)
-//   ██████░░░░░░  │
-//   avg 12 max 16 │
+//   CPU         12%  ⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀  18%
+//   [||         ]    ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
+//   avg 12% max 13%  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿   7%
 //
-// The left column has the latest value from the first stats frame; the chart
-// keeps one sample per stats frame (15 s), newest on the right edge.
+// The dots are drawn (the bundled font has no braille), on a grid of two dots per
+// character and four per row. One sample per stats frame (15 s), newest on the right.
 
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { levelOf, plot, summary } from "./pulse";
+import { dots, levelOf, meter, summary, type Level } from "./pulse";
 
 const MIN_WIDTH = 360; // px; narrower than this, the charts say nothing
+const METER = 13; // cells inside the brackets
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
 }
 
+/** One SVG path of square dots per level, so a redraw is three elements, not hundreds. */
+function dotPaths(cols: { n: number; v: number | null }[], px: number, py: number, h: number, size: number) {
+  const out: Record<Level | "off", string> = { ok: "", warn: "", hot: "", off: "" };
+  const d = (x: number, row: number) => `M${x} ${Math.round((h - (row + 1) * py + (py - size) / 2) * 10) / 10}h${size}v${size}h${-size}z`;
+  cols.forEach((c, i) => {
+    const x = Math.round((i * px + (px - size) / 2) * 10) / 10;
+    if (c.n === 0) {
+      out.off += d(x, 0); // a dim floor, so the graph's extent shows before data comes
+      return;
+    }
+    const lv = levelOf(c.v!);
+    for (let r = 0; r < c.n; r++) out[lv] += d(x, r);
+  });
+  return out;
+}
+
 function Metric(props: { name: string; samples: (number | null)[] }): JSX.Element {
   let box!: HTMLDivElement;
-  const [size, setSize] = createSignal({ w: 0, h: 0 });
+  let probe!: HTMLSpanElement;
+  const [size, setSize] = createSignal({ w: 0, h: 0, ch: 0, row: 0 });
   onMount(() => {
-    const ro = new ResizeObserver(() => setSize({ w: box.clientWidth, h: box.clientHeight }));
+    const ro = new ResizeObserver(() =>
+      setSize({ w: box.clientWidth, h: box.clientHeight, ch: probe.getBoundingClientRect().width / 10, row: parseFloat(getComputedStyle(box).lineHeight) || 18 }),
+    );
     ro.observe(box);
     onCleanup(() => ro.disconnect());
   });
   const s = () => summary(props.samples);
   const level = () => (s().now === null ? "na" : levelOf(s().now!));
-  const p = () => plot(props.samples, size().w, size().h);
+  const m = () => meter(s().now, METER);
+  const g = createMemo(() => {
+    const { w, h, ch, row } = size();
+    if (w === 0 || ch === 0) return undefined;
+    const px = ch / 2;
+    const rows = Math.max(2, Math.floor(h / (row / 4)));
+    const py = h / rows;
+    const dd = dots(props.samples, Math.floor(w / px), rows);
+    return { ...dd, paths: dotPaths(dd.cols, px, py, h, Math.max(1.5, Math.min(px, py) * 0.6)), any: dd.cols.some((c) => c.n > 0) };
+  });
   return (
     <figure class={`pulse-metric pl-${level()}`} aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
       <figcaption class="pulse-side">
@@ -35,27 +65,33 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
           <span class="pulse-name">{props.name}</span>
           <span class="pulse-now">{pct(s().now)}</span>
         </div>
-        <div class="pulse-row">
-          <div class="pulse-bar">
-            <div style={{ width: `${Math.min(100, Math.max(0, s().now ?? 0))}%` }} />
-          </div>
+        <div class="pulse-row pulse-meter">
+          [<span class="pulse-lit">{m().lit}</span>
+          {m().rest}]
         </div>
         <div class="pulse-row pulse-stat">
           avg {pct(s().avg)} max {pct(s().max)}
         </div>
       </figcaption>
       <div ref={box} class="pulse-plot" aria-hidden="true">
-        <Show when={size().w > 0 && p().line}>
-          <svg width={size().w} height={size().h} viewBox={`0 0 ${size().w} ${size().h}`}>
-            <line class="pulse-grid" x1="0" x2={size().w} y1={Math.round(size().h / 2) + 0.5} y2={Math.round(size().h / 2) + 0.5} />
-            <path class="pulse-area" d={p().area} />
-            <path class="pulse-line" d={p().line} />
-          </svg>
-          <span class="pulse-hi">{p().hi}%</span>
-          <span class="pulse-lo">{p().lo}%</span>
+        <span ref={probe} class="probe">
+          0000000000
+        </span>
+        <Show when={g()}>
+          {(gg) => (
+            <svg width={size().w} height={size().h} viewBox={`0 0 ${size().w} ${size().h}`}>
+              <For each={["off", "ok", "warn", "hot"] as const}>{(k) => <path class={`pd-${k}`} d={gg().paths[k]} />}</For>
+            </svg>
+          )}
         </Show>
-        <Show when={!p().line}>
+        <Show when={g() && !g()!.any}>
           <span class="pulse-wait">collecting…</span>
+        </Show>
+      </div>
+      <div class="pulse-axis" aria-hidden="true">
+        <Show when={g()?.any}>
+          <span>{g()!.hi}%</span>
+          <span>{g()!.lo}%</span>
         </Show>
       </div>
     </figure>

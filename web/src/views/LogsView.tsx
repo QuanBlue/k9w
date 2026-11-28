@@ -412,6 +412,15 @@ export function LogsView(props: { route: Route }): JSX.Element {
     }
   }
 
+  // The status line doubles as buttons: a click does what the key does.
+  const TOGGLES = [
+    { label: "Autoscroll", key: "s", action: "autoscroll", on: autoscroll },
+    { label: "ColumnLock", key: "L", action: "columnLock", on: colLock },
+    { label: "FullScreen", key: "f", action: "fullScreen", on: full },
+    { label: "Timestamps", key: "t", action: "timestamps", on: showTs },
+    { label: "Wrap", key: "w", action: "wrap", on: wrap },
+  ] as const;
+
   function setFullScreen(on: boolean) {
     setFull(on);
     env.setFullScreen(on);
@@ -451,21 +460,22 @@ export function LogsView(props: { route: Route }): JSX.Element {
       }}
     >
       <div class="log-indicator" role="status" aria-live="off">
-        <span>
-          Autoscroll:<b classList={{ on: autoscroll() }}>{onOff(autoscroll())}</b>
-        </span>
-        <span>
-          ColumnLock:<b classList={{ on: colLock() }}>{onOff(colLock())}</b>
-        </span>
-        <span>
-          FullScreen:<b classList={{ on: full() }}>{onOff(full())}</b>
-        </span>
-        <span>
-          Timestamps:<b classList={{ on: showTs() }}>{onOff(showTs())}</b>
-        </span>
-        <span>
-          Wrap:<b classList={{ on: wrap() }}>{onOff(wrap())}</b>
-        </span>
+        <For each={TOGGLES}>
+          {(t) => (
+            <button
+              type="button"
+              class="log-toggle"
+              tabindex="-1"
+              title={`${t.label} (${t.key})`}
+              aria-pressed={t.on()}
+              // Keep the focus on the log, so the keys go on working after a click.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => act({ action: t.action } as Binding, new KeyboardEvent("keydown"))}
+            >
+              {t.label}:<b classList={{ on: t.on() }}>{onOff(t.on())}</b>
+            </button>
+          )}
+        </For>
       </div>
       <Show when={err()}>
         <Banner level="err">{err()}</Banner>

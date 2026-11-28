@@ -374,71 +374,57 @@ body {
 .pulse-stat {
   color: var(--dim);
 }
-.pulse-bar {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--dim) 25%, transparent);
-  overflow: hidden;
+/* htop meter: [|||      ] */
+.pulse-meter {
+  display: block; /* not flex: the empty cells are spaces and must keep their width */
+  color: var(--dim);
 }
-.pulse-bar > div {
-  height: 100%;
-  border-radius: 3px;
-  background: var(--pl);
-  transition: width 0.4s ease;
+.pulse-lit {
+  color: var(--pl);
+  font-weight: bold;
 }
-/* The chart: 4px of air above and below, so the two charts do not touch. */
+/* btop-style dot graph, coloured per sample by the same thresholds as the values. */
 .pulse-plot {
   flex: 1 1 auto;
   min-width: 0;
   position: relative;
-  margin: 4px 0;
-  border-left: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+  margin: 3px 0; /* the CPU and MEM graphs do not touch */
+  line-height: var(--row-h);
 }
 .pulse-plot svg {
   position: absolute;
   inset: 0;
   display: block;
 }
-.pulse-line {
-  fill: none;
-  stroke: var(--pl);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
+.pd-ok {
+  fill: var(--on);
 }
-.pulse-area {
-  fill: var(--pl);
-  fill-opacity: 0.18;
+.pd-warn {
+  fill: var(--pending);
 }
-.pulse-grid {
-  stroke: var(--dim);
-  stroke-opacity: 0.25;
-  stroke-dasharray: 2 4;
+.pd-hot {
+  fill: var(--error);
 }
-.pulse-hi,
-.pulse-lo,
+.pd-off {
+  fill: var(--dim);
+  fill-opacity: 0.35;
+}
+/* y axis, as text on the right, like a terminal plot. */
+.pulse-axis {
+  flex: none;
+  width: 4ch;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  color: var(--dim);
+}
 .pulse-wait {
   position: absolute;
-  right: 0;
-  font-size: 0.75em;
-  line-height: 1;
-  color: var(--dim);
-  background: var(--bg);
-  padding: 0 0 0 0.5ch;
-}
-.pulse-hi {
-  top: 0;
-}
-.pulse-lo {
-  bottom: 1px;
-}
-.pulse-wait {
   top: 50%;
-  right: auto;
   left: 1ch;
   transform: translateY(-50%);
+  color: var(--dim);
 }
 .pulse-na {
   color: var(--dim);
@@ -681,6 +667,30 @@ body {
 .empty-hint {
   color: var(--dim);
 }
+/* Over a whole view body (no table header above it). */
+.empty.empty-full {
+  inset: 0;
+}
+.empty-text.empty-err {
+  color: var(--error);
+  max-width: 80ch;
+}
+/* Status-line entries that are buttons too (logs toggles, text view keys). */
+.ind-key,
+.log-toggle {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  margin: 0;
+  padding: 0 0.5ch;
+  cursor: pointer;
+}
+.ind-key:hover,
+.log-toggle:hover {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
 
 /* ---- Describe / YAML ---- */
 /* A scroller with the "more to the left/right" markers over its edges. */
@@ -917,12 +927,11 @@ body {
   color: var(--completed);
 }
 
-/* Theme picker: no scrim, so the preview shows on the whole app; it sits on the right. */
+/* Theme picker: no scrim, so the preview shows on the whole app; centred, so it never sits
+   across the frame's border. */
 .overlay.overlay-clear {
   background: none;
-  align-items: flex-start;
-  justify-content: flex-end;
-  padding: calc(var(--row-h) * 7 + var(--sp-page)) calc(var(--sp-page) + 24px) var(--sp-page);
+  padding-top: calc(var(--row-h) * 9 + var(--sp-page)); /* below the header and the frame title */
 }
 .theme-picker {
   min-width: 440px;
@@ -1100,6 +1109,15 @@ button.link:hover {
   border-color: color-mix(in srgb, var(--dim) 30%, transparent);
   cursor: default;
 }
+.tool-logout {
+  flex: none;
+  color: var(--kill);
+  border-color: color-mix(in srgb, var(--kill) 45%, transparent);
+  white-space: nowrap;
+}
+.tool-logout:hover {
+  background: color-mix(in srgb, var(--kill) 18%, transparent);
+}
 .th [role="columnheader"] {
   cursor: pointer;
 }
@@ -1145,6 +1163,34 @@ button.link:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The text plus the bar under it that runs out when the message goes. */
+.flash-body {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+.flash-timer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.5;
+  transform-origin: left;
+  animation: flash-countdown linear forwards;
+}
+@keyframes flash-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 .flash-info {
   color: var(--std);

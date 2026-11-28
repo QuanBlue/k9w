@@ -751,3 +751,71 @@
   --term-white: #7c6f64;
   --term-bright-white: #3c3836;
 }
+
+/* Monokai Pro (Octagon filter), monokai.pro */
+[data-theme="monokai-pro-octagon"] {
+  color-scheme: dark;
+  --menu-text: #a8adb3; /* #888d94, lifted for AA */
+  --bg: #282a3a;
+  --text: #eaf2f1;
+  --body: #9cd1bb;
+  --std: #9cd1bb;
+  --add: #ffd76d;
+  --mod: #bad761;
+  --pending: #ff9b5e;
+  --error: #ff657a;
+  --kill: #c39ac9;
+  --completed: #a8adb3; /* #888d94, lifted for AA */
+  --logo: #ffd76d;
+  --info-label: #ff9b5e;
+  --menu-key: #9cd1bb;
+  --menu-num: #c39ac9;
+  --title: #9cd1bb;
+  --title-hl: #c39ac9;
+  --counter: #ffd76d;
+  --filter: #bad761;
+  --border: #7c818b; /* #696d77, lifted for AA */
+  --border-focus: #ffd76d;
+  --cursor-bg: #9cd1bb;
+  --cursor-fg: #282a3a;
+  --crumb-bg: #9cd1bb;
+  --crumb-fg: #282a3a;
+  --crumb-active: #ff9b5e;
+  --prompt: #bad761;
+  --suggest: #a8adb3; /* #888d94, lifted for AA */
+  --yaml-key: #ff657a;
+  --yaml-val: #eaf2f1;
+  --dim: #a8adb3; /* #888d94, lifted for AA */
+  --focus: #eaf2f1;
+  --hit-bg: #3a3d4b;
+  --hit-fg: #ffd76d;
+  --match-bg: #ffd76d;
+  --match-fg: #282a3a;
+  --sep: #3a3d4b;
+  --on: #bad761;
+  --off: #a8adb3; /* #888d94, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1e1f2b;
+  --input-border: #535763;
+  --btn-fg: #282a3a;
+  --term-bg: var(--bg);
+  --term-fg: #eaf2f1;
+  --term-cursor: #eaf2f1;
+  --term-sel: #535763;
+  --term-black: #1e1f2b;
+  --term-bright-black: #9a9fa6; /* #696d77, lifted for AA */
+  --term-red: #ff657a;
+  --term-bright-red: #ff657a;
+  --term-green: #bad761;
+  --term-bright-green: #bad761;
+  --term-yellow: #ffd76d;
+  --term-bright-yellow: #ffd76d;
+  --term-blue: #ff9b5e;
+  --term-bright-blue: #ff9b5e;
+  --term-magenta: #c39ac9;
+  --term-bright-magenta: #c39ac9;
+  --term-cyan: #9cd1bb;
+  --term-bright-cyan: #9cd1bb;
+  --term-white: #b2b9bd;
+  --term-bright-white: #eaf2f1;
+}

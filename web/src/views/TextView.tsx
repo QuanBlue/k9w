@@ -349,6 +349,32 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
 
   return (
     <Frame title={{ name: title(), scope: scope(), filter: query() || undefined, count: countText(), extra: helm && shownRev() ? "<revision:" + shownRev() + ">" : undefined }}>
+      {/* Hidden on an error: there is nothing to wrap or search. Each entry is a button that presses its key. */}
+      <Show when={!err()}>
+        <div class="text-indicator" role="status" aria-live="off">
+          <Show when={hvalues && !ask()}>
+            <Key k="v">
+              <kbd>&lt;v&gt;</kbd> All values:<b classList={{ on: all() }}>{all() ? "On" : "Off"}</b>
+            </Key>
+          </Show>
+          <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit")}>
+            <Key k="e">
+              <kbd>&lt;e&gt;</kbd> Edit
+            </Key>
+          </Show>
+          <Key k="w">
+            <kbd>&lt;w&gt;</kbd> Wrap:<b classList={{ on: wrap() }}>{wrap() ? "On" : "Off"}</b>
+          </Key>
+          <Show when={wide()}>
+            <span>
+              <kbd>&lt;h&gt;/&lt;l&gt;</kbd> Scroll ◀▶
+            </span>
+          </Show>
+          <Key k="/">
+            <kbd>&lt;/&gt;</kbd> Search
+          </Key>
+        </div>
+      </Show>
       <Show when={masked()}>
         <Banner level="warn">
           {helm ? (
@@ -371,36 +397,16 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       <Show when={sensitive && !ask() && !err() && !loading()}>
         <Banner level="warn">{hvalues ? "Values in clear. They are not stored; leaving this view drops them." : "Secret values in clear. They are not stored; leaving this view drops them."}</Banner>
       </Show>
-      <Show when={err()}>
-        <Banner level="err">{err()}</Banner>
-      </Show>
       <Show when={loading()}>
         <Banner level="info">Loading…</Banner>
       </Show>
-      <div class="text-indicator" role="status" aria-live="off">
-        <Show when={hvalues && !ask()}>
-          <span>
-            <kbd>&lt;v&gt;</kbd> All values:<b classList={{ on: all() }}>{all() ? "On" : "Off"}</b>
-          </span>
-        </Show>
-        <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit")}>
-          <span>
-            <kbd>&lt;e&gt;</kbd> Edit
-          </span>
-        </Show>
-        <span>
-          <kbd>&lt;w&gt;</kbd> Wrap:<b classList={{ on: wrap() }}>{wrap() ? "On" : "Off"}</b>
-        </span>
-        <Show when={wide()}>
-          <span>
-            <kbd>&lt;h&gt;/&lt;l&gt;</kbd> Scroll ◀▶
-          </span>
-        </Show>
-        <span>
-          <kbd>&lt;/&gt;</kbd> Search
-        </span>
-      </div>
       <div class="scroll-wrap">
+        <Show when={err()}>
+          <div class="empty empty-full text-error" role="alert">
+            <span class="empty-text empty-err">{err()}</span>
+            <span class="empty-hint">&lt;esc&gt; or ← Back to go back</span>
+          </div>
+        </Show>
         <div
           ref={el}
           class={`text-view text-${props.kind}`}
@@ -439,5 +445,20 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         <EdgeCues cues={cues()} width={hs().width} />
       </div>
     </Frame>
+  );
+}
+
+/** An indicator entry that presses its key when clicked, through the same keydown path as the keyboard. */
+function Key(props: { k: string; children: JSX.Element }): JSX.Element {
+  return (
+    <button
+      type="button"
+      class="ind-key"
+      tabindex="-1"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: props.k, bubbles: true, cancelable: true }))}
+    >
+      {props.children}
+    </button>
   );
 }

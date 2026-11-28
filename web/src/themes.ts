@@ -18,6 +18,7 @@ export const THEMES: readonly ThemeInfo[] = [
   { id: "catppuccin-mocha", name: "Catppuccin Mocha", scheme: "dark" },
   { id: "one-dark", name: "One Dark", scheme: "dark" },
   { id: "tokyo-night", name: "Tokyo Night", scheme: "dark" },
+  { id: "monokai-pro-octagon", name: "Monokai Pro Octagon", scheme: "dark" },
   { id: "w9s-light", name: "w9s Light", scheme: "light" },
   { id: "solarized-light", name: "Solarized Light", scheme: "light" },
   { id: "gruvbox-light", name: "Gruvbox Light", scheme: "light" },

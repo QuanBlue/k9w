@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelOf, loadHistory, plot, push, saveHistory, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, meter, push, saveHistory, summary, yRange } from "./pulse";
 
 describe("pulse chart", () => {
   it("scales the y axis to the data, at least 10 points", () => {
@@ -10,18 +10,23 @@ describe("pulse chart", () => {
     expect(yRange([null])).toEqual({ lo: 0, hi: 100 });
   });
 
-  it("plots the newest sample on the right edge, 1px inside top and bottom", () => {
-    const p = plot([0, 100], 4, 10);
-    expect(p.line).toBe("M0 9L4 1");
-    expect(p.area).toBe("M0 10L0 9L4 1L4 10Z");
-    expect(p).toMatchObject({ lo: 0, hi: 100 });
+  it("lights dots from the bottom, the newest sample in the right column", () => {
+    // y axis 0..100 for [0, 100]; 4 rows: 0 -> 1 dot, 100 -> 4 dots.
+    expect(dots([0, 100], 3, 4)).toEqual({ cols: [{ n: 0, v: null }, { n: 1, v: 0 }, { n: 4, v: 100 }], lo: 0, hi: 100 });
   });
 
-  it("breaks the line at gaps, draws lone samples as ticks, keeps only what fits", () => {
-    // y axis 1..11: 5 -> 5.8, 7 -> 4.2.
-    expect(plot([5, null, 7], 8, 10).line).toBe("M-2 5.8L0 5.8M6 4.2L8 4.2");
-    expect(plot([100, 0, 0], 4, 10).line).toBe("M0 9L4 9"); // two fit, the 100 is gone
-    expect(plot([], 40, 10)).toMatchObject({ line: "", area: "" });
+  it("leaves gaps dark and keeps only what fits", () => {
+    expect(dots([5, null, 7], 3, 4).cols.map((c) => c.n)).toEqual([2, 0, 3]); // axis 1..11
+    expect(dots([100, 0, 0], 2, 4).cols.map((c) => c.v)).toEqual([0, 0]);
+    expect(dots([], 2, 4).cols).toEqual([{ n: 0, v: null }, { n: 0, v: null }]);
+  });
+
+  it("draws an htop meter, one cell lit for any load", () => {
+    expect(meter(50, 10)).toEqual({ lit: "|||||", rest: "     " });
+    expect(meter(1, 10)).toEqual({ lit: "|", rest: "         " });
+    expect(meter(0, 4)).toEqual({ lit: "", rest: "    " });
+    expect(meter(null, 4)).toEqual({ lit: "", rest: "    " });
+    expect(meter(150, 4)).toEqual({ lit: "||||", rest: "" });
   });
 });
 

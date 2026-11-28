@@ -1,5 +1,5 @@
-// Cluster pulse for the header: per metric, the current value with a bar, and an
-// area chart of the history.
+// Cluster pulse for the header: per metric, the current value with an htop meter, and a
+// btop-style dot graph of the history.
 //
 // The chart scales its y axis to the data, so a quiet cluster (10-13%) still
 // shows its movement instead of a flat line on the floor.
@@ -14,7 +14,7 @@ export function levelOf(v: number): Level {
 const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 const clamp = (v: number) => Math.min(100, Math.max(0, v));
 
-/** y range for a sparkline: the data's range with some room, at least `minSpan` points. */
+/** y range for the graph: the data's range with some room, at least `minSpan` points. */
 export function yRange(samples: readonly (number | null)[], minSpan = 10): { lo: number; hi: number } {
   const ks = samples.filter(known);
   if (ks.length === 0) return { lo: 0, hi: 100 };
@@ -30,46 +30,36 @@ export function yRange(samples: readonly (number | null)[], minSpan = 10): { lo:
   return { lo, hi };
 }
 
-export interface Plot {
-  /** SVG path of the line; one subpath per run of known samples. */
-  line: string;
-  /** SVG path of the area under the line, closed on the bottom edge. */
-  area: string;
+/** A dot column of the chart: how many dots are lit from the bottom (0: no sample) and its value. */
+export interface DotCol {
+  n: number;
+  v: number | null;
+}
+
+export interface Dots {
+  cols: DotCol[];
   lo: number;
   hi: number;
 }
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
-
 /**
- * An area chart `w` by `h` pixels: one sample every `step` pixels, the newest on
- * the right edge, the y axis from yRange. Missing samples break the line.
+ * A btop-style dot graph, `cols` dot columns by `rows` dots: one sample per column, the
+ * newest on the right, the y axis from yRange. A known sample lights at least one dot.
  */
-export function plot(samples: readonly (number | null)[], w: number, h: number, step = 4): Plot {
-  const count = Math.max(1, Math.floor(w / step) + 1);
-  const tail = samples.slice(Math.max(0, samples.length - count));
+export function dots(samples: readonly (number | null)[], cols: number, rows: number): Dots {
+  const tail = samples.slice(Math.max(0, samples.length - cols));
   const { lo, hi } = yRange(tail);
-  // 1px inside the edges so the stroke is never cut.
-  const y = (v: number) => r1(h - 1 - ((clamp(v) - lo) / Math.max(1, hi - lo)) * (h - 2));
-  const x = (i: number) => r1(w - (tail.length - 1 - i) * step);
-  let line = "";
-  let area = "";
-  let run: [number, number][] = [];
-  const flush = () => {
-    if (run.length === 0) return;
-    // A lone sample is drawn as a short tick so it is visible.
-    if (run.length === 1) run = [[run[0]![0] - step / 2, run[0]![1]], [run[0]![0], run[0]![1]]];
-    const pts = run.map(([px, py]) => `${r1(px)} ${py}`);
-    line += `M${pts.join("L")}`;
-    area += `M${r1(run[0]![0])} ${h}L${pts.join("L")}L${r1(run[run.length - 1]![0])} ${h}Z`;
-    run = [];
-  };
-  tail.forEach((v, i) => {
-    if (known(v)) run.push([x(i), y(v)]);
-    else flush();
-  });
-  flush();
-  return { line, area, lo, hi };
+  const out: DotCol[] = Array.from({ length: Math.max(0, cols - tail.length) }, () => ({ n: 0, v: null }));
+  for (const v of tail) {
+    out.push(known(v) ? { n: 1 + Math.round(((clamp(v) - lo) / Math.max(1, hi - lo)) * (rows - 1)), v } : { n: 0, v: null });
+  }
+  return { cols: out, lo, hi };
+}
+
+/** An htop meter `width` characters wide: "|" per lit cell; any load lights at least one. */
+export function meter(v: number | null, width: number): { lit: string; rest: string } {
+  const n = v === null || !Number.isFinite(v) ? 0 : Math.min(width, Math.max(v > 0 ? 1 : 0, Math.round((clamp(v) / 100) * width)));
+  return { lit: "|".repeat(n), rest: " ".repeat(width - n) };
 }
 
 export interface Summary {

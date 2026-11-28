@@ -30,6 +30,8 @@ import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 
 type Flash = { text: string; level: FlashLevel };
+/** How long a flash message stays; a bar under it counts down the same time. */
+const FLASH_MS = 5_000;
 
 type ViewSpec =
   | { kind: "loading" }
@@ -78,7 +80,7 @@ export function App(props: AppProps): JSX.Element {
   function setFlash(text: string, level: FlashLevel = "info") {
     clearTimeout(flashTimer);
     setFlashSig({ text, level });
-    flashTimer = setTimeout(() => setFlashSig(null), level === "err" ? 10_000 : 4_000);
+    flashTimer = setTimeout(() => setFlashSig(null), FLASH_MS);
   }
   onCleanup(() => clearTimeout(flashTimer));
 
@@ -439,12 +441,28 @@ export function App(props: AppProps): JSX.Element {
                 )}
               </For>
             </nav>
+            <Show when={props.me.mode === "local"}>
+              <button
+                type="button"
+                class="tool tool-logout"
+                tabindex="-1"
+                title={`Sign out ${props.me.username} (:logout)`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void doLogout(false)}
+              >
+                Logout {props.me.username}
+              </button>
+            </Show>
           </div>
           <div class="status-line">
-            <Show when={flash()} fallback={<span class="flash" />}>
+            {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
+            <Show when={flash()} keyed fallback={<span class="flash" />}>
               {(f) => (
-                <span class={`flash flash-${f().level}`} role={f().level === "err" ? "alert" : "status"}>
-                  {f().text}
+                <span class={`flash flash-${f.level}`} role={f.level === "err" ? "alert" : "status"}>
+                  <span class="flash-body">
+                    {f.text}
+                    <i class="flash-timer" style={{ "animation-duration": `${FLASH_MS}ms` }} aria-hidden="true" />
+                  </span>
                 </span>
               )}
             </Show>

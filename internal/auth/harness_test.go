@@ -199,7 +199,8 @@ func (b *browser) do(method, path, body string, hdr ...string) *httptest.Respons
 		req.Header.Set("Origin", b.origin)
 	}
 	if b.cookie != "" {
-		req.AddCookie(&http.Cookie{Name: CookieName, Value: b.cookie})
+		name, _ := b.h.svc.Cookie()
+		req.AddCookie(&http.Cookie{Name: name, Value: b.cookie})
 	}
 	if b.csrf != "" {
 		req.Header.Set(CSRFHeader, b.csrf)
@@ -214,7 +215,7 @@ func (b *browser) do(method, path, body string, hdr ...string) *httptest.Respons
 	rr := httptest.NewRecorder()
 	b.h.h.ServeHTTP(rr, req)
 	for _, c := range rr.Result().Cookies() {
-		if c.Name == CookieName {
+		if name, _ := b.h.svc.Cookie(); c.Name == name {
 			if c.MaxAge < 0 {
 				b.cookie = ""
 			} else {

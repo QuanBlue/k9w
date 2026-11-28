@@ -57,7 +57,6 @@ func TestParseExternalURL(t *testing.T) {
 		{"//example.com", ""},
 		{"https://", ""},
 		{"https://user:pw@example.com", ""},
-		{"https://example.com/w9s", ""},
 		{"https://example.com?x=1", ""},
 		{"https://example.com#x", ""},
 		{"https://example.com:0", ""},
@@ -79,6 +78,100 @@ func TestParseExternalURL(t *testing.T) {
 				t.Fatalf("Origin = %q, want %q", got, tt.origin)
 			}
 		})
+	}
+}
+
+func TestParseExternalURLBasePath(t *testing.T) {
+	long := "/" + strings.Repeat("a", MaxBasePath-1)
+	tests := []struct {
+		in   string
+		base string
+		ok   bool
+	}{
+		{"https://w9s.a.com", "", true},
+		{"https://w9s.a.com/", "", true},
+		{"https://admin.a.com/w9s", "/w9s", true},
+		{"https://admin.a.com/w9s/", "/w9s", true},
+		{"https://admin.a.com/a/w9s", "/a/w9s", true},
+		{"https://admin.a.com/m/w9s/", "/m/w9s", true},
+		{"https://admin.a.com/A-z_0.9~x", "/A-z_0.9~x", true},
+		{"https://admin.a.com/..w9s", "/..w9s", true},
+		{"http://127.0.0.1:8084/a/w9s", "/a/w9s", true},
+		{"https://a.com" + long, long, true},
+		{"https://a.com" + long + "b", "", false},
+		{"https://a.com//", "", false},
+		{"https://a.com//w9s", "", false},
+		{"https://a.com/a//w9s", "", false},
+		{"https://a.com/w9s//", "", false},
+		{"https://a.com/.", "", false},
+		{"https://a.com/..", "", false},
+		{"https://a.com/a/../w9s", "", false},
+		{"https://a.com/a/./w9s", "", false},
+		{"https://a.com/w9s/..", "", false},
+		{"https://a.com/w9s%2Fx", "", false},
+		{"https://a.com/w9s%2fx", "", false},
+		{"https://a.com/%2e%2e", "", false},
+		{"https://a.com/%77%39%73", "", false},
+		{"https://a.com/w%209s", "", false},
+		{"https://a.com/w9s?", "", false},
+		{"https://a.com/w9s?x=1", "", false},
+		{"https://a.com/w9s#", "", false},
+		{"https://a.com/w9s#x", "", false},
+		{"https://a.com/w9s;x", "", false},
+		{"https://a.com/w9s:x", "", false},
+		{"https://a.com/w9s@x", "", false},
+		{"https://a.com/w9s+x", "", false},
+		{"https://a.com/w\\9s", "", false},
+		{"https://a.com/w9s x", "", false},
+		{"https://a.com/wé", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			u, err := ParseExternalURL(tt.in)
+			if !tt.ok {
+				if err == nil {
+					t.Fatalf("expected error, got path %q", u.Path)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.Path != tt.base {
+				t.Fatalf("base = %q, want %q", u.Path, tt.base)
+			}
+			if o := Origin(u); strings.Count(o, "/") != 2 {
+				t.Fatalf("origin carries the path: %q", o)
+			}
+		})
+	}
+}
+
+func TestLoadBasePath(t *testing.T) {
+	c, err := Load([]string{"--dev-kubeconfig", "--listen", "127.0.0.1:8084", "--external-url", "http://127.0.0.1:8084/a/w9s/"}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.BasePath != "/a/w9s" || c.Origin() != "http://127.0.0.1:8084" || c.AppURL() != "http://127.0.0.1:8084/a/w9s/" {
+		t.Fatalf("base %q origin %q app %q", c.BasePath, c.Origin(), c.AppURL())
+	}
+	c, err = Load([]string{"--kubeconfig=/k", "--users-file=/tmp/u.json"}, env(map[string]string{"W9S_EXTERNAL_URL": "https://admin.a.com/m/w9s"}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.BasePath != "/m/w9s" || c.Origin() != "https://admin.a.com" {
+		t.Fatalf("env: base %q origin %q", c.BasePath, c.Origin())
+	}
+	c, err = Load([]string{"--dev-kubeconfig"}, env(nil), io.Discard)
+	if err != nil || c.BasePath != "" {
+		t.Fatalf("dev default: %v %q", err, c.BasePath)
+	}
+	// Dev mode keeps the loopback rule with a path.
+	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://evil.example.com/a/w9s"}, env(nil), io.Discard); err == nil {
+		t.Fatal("dev mode accepted a non-loopback external URL")
+	}
+	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://127.0.0.1:8080/a/../w9s"}, env(nil), io.Discard); err == nil {
+		t.Fatal("accepted ..")
 	}
 }
 

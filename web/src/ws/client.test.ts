@@ -49,6 +49,7 @@ describe("WsClient", () => {
   it("builds the socket URL from the page location", () => {
     expect(wsURL({ protocol: "https:", host: "w9s.example" })).toBe("wss://w9s.example/ws");
     expect(wsURL({ protocol: "http:", host: "localhost:5173" })).toBe("ws://localhost:5173/ws");
+    expect(wsURL({ protocol: "https:", host: "admin.example" }, "/a/w9s")).toBe("wss://admin.example/a/w9s/ws");
   });
 
   it("backs off exponentially with a cap", () => {

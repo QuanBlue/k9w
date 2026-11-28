@@ -4,6 +4,7 @@
 // travels in history.state, so back/forward restore it; deep links derive it.
 
 import { createSignal, type Accessor } from "solid-js";
+import { stripBase } from "./base";
 import { isNamespace, isResourceName } from "./names";
 
 export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell"] as const;
@@ -148,12 +149,18 @@ export interface Router {
   sync(pathname: string, search: string, state: unknown): void;
 }
 
-export function createRouter(history: HistoryLike, initialPath: string, initialSearch = ""): Router {
-  const first = resolve(initialPath, initialSearch);
+/**
+ * base is the path the app is served under ("" or "/a/w9s"): history URLs
+ * carry it, routes and history.state stacks do not.
+ */
+export function createRouter(history: HistoryLike, initialPath: string, initialSearch = "", base = ""): Router {
+  const url = (p: string) => base + p;
+  const inner = (pathname: string) => stripBase(pathname, base) ?? "/";
+  const first = resolve(inner(initialPath), initialSearch);
   const prior = readState(history.state);
   const stack0 = prior && !first.redirect ? prior.stack : deriveStack(first.route);
   const firstState: HState = { w9s: 1, stack: stack0, child: prior?.child ?? false };
-  history.replaceState(firstState, "", first.redirect ?? formatRoute(first.route));
+  history.replaceState(firstState, "", url(first.redirect ?? formatRoute(first.route)));
   const [loc, setLoc] = createSignal<Loc>({ route: first.route, stack: stack0 });
   let child = firstState.child;
 
@@ -171,8 +178,8 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       else stack = [];
       const isChild = opts.replace ? child : !!opts.child;
       const st: HState = { w9s: 1, stack, child: isChild };
-      if (opts.replace) history.replaceState(st, "", path);
-      else history.pushState(st, "", path);
+      if (opts.replace) history.replaceState(st, "", url(path));
+      else history.pushState(st, "", url(path));
       child = isChild;
       setLoc({ route: r, stack });
     },
@@ -187,7 +194,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const [p, q] = parentPath.split("?") as [string, string?];
       const parent = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
       const stack = cur.stack.slice(0, -1);
-      history.replaceState({ w9s: 1, stack, child: false } satisfies HState, "", parentPath);
+      history.replaceState({ w9s: 1, stack, child: false } satisfies HState, "", url(parentPath));
       child = false;
       setLoc({ route: parent, stack });
       return true;
@@ -203,16 +210,16 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const [p, q] = path.split("?") as [string, string?];
       const target = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
       const stack = cur.stack.slice(0, i);
-      history.pushState({ w9s: 1, stack, child: false } satisfies HState, "", path);
+      history.pushState({ w9s: 1, stack, child: false } satisfies HState, "", url(path));
       child = false;
       setLoc({ route: target, stack });
     },
     sync(pathname, search, state) {
-      const res = resolve(pathname, search);
+      const res = resolve(inner(pathname), search);
       const s = readState(state);
       const stack = s && !res.redirect ? s.stack : deriveStack(res.route);
       child = s?.child ?? false;
-      if (res.redirect || !s) history.replaceState({ w9s: 1, stack, child } satisfies HState, "", res.redirect ?? formatRoute(res.route));
+      if (res.redirect || !s) history.replaceState({ w9s: 1, stack, child } satisfies HState, "", url(res.redirect ?? formatRoute(res.route)));
       setLoc({ route: res.route, stack });
     },
   };

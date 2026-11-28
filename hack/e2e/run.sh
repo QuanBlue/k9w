@@ -3,7 +3,8 @@
 # and without --feature-exec) and in local mode. Usage:
 #   hack/e2e/run.sh [dev-exec|dev-noexec|local ...]   (default: all three)
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
-#      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp).
+#      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp),
+#      E2E_PATH (base path to serve under, e.g. /a/w9s; default the root).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,7 +12,9 @@ root="$(cd "$here/../.." && pwd)"
 export E2E_KUBECONFIG="${E2E_KUBECONFIG:-${KUBECONFIG:-$HOME/.kube/config}}"
 port="${E2E_PORT:-8080}"
 bin="${E2E_BIN:-$root/bin/w9s}"
-export E2E_BASE="http://127.0.0.1:$port"
+export E2E_PATH="${E2E_PATH:-}"
+export E2E_ORIGIN="http://127.0.0.1:$port"
+export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
 [ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec local)
@@ -25,7 +28,7 @@ if [[ "$ctx" != kind-* && "${E2E_ALLOW_ANY_CLUSTER:-}" != 1 ]]; then
   exit 1
 fi
 [ -x "$bin" ] || { echo "error: $bin not found; run make build" >&2; exit 1; }
-if curl -s -o /dev/null "$E2E_BASE/healthz"; then
+if curl -s -o /dev/null "$E2E_ORIGIN/healthz"; then
   echo "error: something already listens on port $port" >&2
   exit 1
 fi

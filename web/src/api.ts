@@ -1,6 +1,8 @@
 // HTTP API client (docs/api.md section 6, A.1, B.1-B.3).
 // The CSRF token lives in this module's memory only; it is never written to
-// storage and never logged.
+// storage and never logged. Paths are root-relative; request() adds the base.
+
+import { withBase } from "./base";
 
 export interface Features {
   readOnly: boolean;
@@ -19,6 +21,8 @@ export interface Me {
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
+  /** "" or "/a/w9s" (D.1). */
+  basePath?: string;
 }
 
 export interface ApiResource {
@@ -85,7 +89,7 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
   }
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(withBase(path), {
       method,
       headers,
       credentials: "same-origin",

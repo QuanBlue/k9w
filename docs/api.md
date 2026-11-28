@@ -283,3 +283,62 @@ Values:
   domain (`gpu.intel.com/i915`).
 - Usage cells are `"n/a"` until the first poll answers (a moment after the list) and while
   metrics are unavailable; polling then backs off to every 60 s.
+
+---
+
+## Appendix D. Base path and write actions
+
+See `docs/decisions/0004-base-path.md` and `docs/decisions/0005-write-actions.md`.
+
+### D.1 Serving under a sub path
+
+- The external URL may carry a path: `https://w9s.a.com`, `https://admin.a.com/w9s`,
+  `https://admin.a.com/a/w9s`. The **base path** is that path without a trailing slash;
+  `""` when w9s owns the whole host. Allowed: absolute, segments of `[A-Za-z0-9._~-]`,
+  no `.`/`..` segments, no query or fragment, at most 128 characters.
+- Every route lives under the base path: `<base>/api/...`, `<base>/ws`, `<base>/healthz`,
+  `<base>/readyz`, `<base>/assets/...`, and the SPA under `<base>/` (deep links such as
+  `<base>/ns/default/pods`). `GET <base>` redirects to `<base>/`. Anything outside the
+  base path is `404`, except `/healthz` and `/readyz`, which are also answered at the root
+  for kubelet probes and reveal nothing.
+- The reverse proxy forwards the path **unchanged** (no prefix stripping, no rewrite).
+- `index.html` is served with `<base href="<base>/">` set by the server; built assets use
+  relative URLs, so one binary and one image work under any base path chosen at deploy time.
+- Session cookie: `__Host-w9s; Path=/` when the base path is `""`; otherwise
+  `__Secure-w9s; Path=<base>` (a `__Host-` cookie must have `Path=/`). Always `Secure`,
+  `HttpOnly`, `SameSite=Strict`, no `Domain`. Two w9s instances on one host therefore use
+  distinct cookies.
+- The `Origin` check is unchanged: scheme, host and port of the external URL.
+- `/api/me` adds `"basePath": "/a/w9s"` (or `""`).
+
+### D.2 Write actions (milestone M3)
+
+All write requests need the session cookie, `X-CSRF-Token`, the feature flag, and outside
+dev mode a TOTP step-up within 15 minutes (`401 stepup_required`). A disabled feature is
+`403 feature_disabled`. Kubernetes RBAC still decides; its errors pass through. Every
+attempt, allowed or refused, writes one audit line.
+
+| Action | Request | Flag |
+|---|---|---|
+| Edit (apply YAML) | `PUT /api/object/{g}/{v}/{r}/{ns}/{name}` body `{"yaml":"..."}` | `readOnly=false` |
+| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool}` | `readOnly=false` |
+| Kill (force delete) | `DELETE /api/object/...` body `{"gracePeriodSeconds":0,"force":true}` | `readOnly=false` |
+| Scale | `POST /api/scale/{g}/{v}/{r}/{ns}/{name}` body `{"replicas":n}` | `readOnly=false` |
+| Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
+| Reveal a Secret | `GET /api/object/_/v1/secrets/{ns}/{name}?format=yaml&reveal=true` | `secretReveal=true` |
+
+- **Edit** uses server-side apply with field manager `w9s`. The name, namespace, kind and
+  apiVersion in the YAML must match the path (`400 mismatch`). A field-ownership conflict
+  is `409 apply_conflict` with the conflicting fields in `message`; the client may retry
+  with `?force=true` after the user confirms. Success returns the new object as in B.3.
+- **Secrets and masking.** YAML containing a masked value (`********`) is refused with
+  `400 masked_values`, so a masked view can never overwrite real data. To edit a Secret
+  the client first fetches it with `reveal=true` (needs `secretReveal`).
+- **Reveal** answers with `Cache-Control: no-store`, is never cached by the client beyond
+  the open view, and its values are never logged; the audit line names the Secret only.
+- **Scale** applies to resources with a `scale` subresource (deployments, statefulsets,
+  replicasets, and CRDs that declare one); others are `400 not_scalable`.
+- **Restart** applies to deployments, statefulsets and daemonsets (`400 not_restartable`
+  otherwise) by patching `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`.
+- `/api/me` `features` keeps the four flags; the header tag shows `[RW]` when
+  `readOnly` is false.

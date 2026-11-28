@@ -6,8 +6,8 @@ This page explains how w9s is built and why. Parts that exist today are marked *
 
 ```
 Browser (SolidJS)
-   |  HTTP(S): /api/*   (JSON, cookie session, CSRF header)
-   |  WS(S):   /ws      (one multiplexed socket per tab)
+   |  HTTP(S): <base>/api/*   (JSON, cookie session, CSRF header)
+   |  WS(S):   <base>/ws      (one multiplexed socket per tab)
    v
 w9s (single Go binary, 1 replica)
    |  dev mode:      kubeconfig identity, no login
@@ -17,6 +17,8 @@ kube-apiserver  -- Kubernetes RBAC decides everything
 ```
 
 w9s is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
+
+**Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://w9s.example.com`, `/a/w9s` for `https://admin.example.com/a/w9s`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
 Because the backend never decides what a user may do, there is no authorization layer in w9s. Kubernetes RBAC is the only one.
 

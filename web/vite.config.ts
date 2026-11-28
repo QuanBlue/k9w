@@ -20,6 +20,9 @@ const renderBlocking = {
 
 export default defineConfig({
   plugins: [solid(), renderBlocking],
+  // Relative asset URLs: the server sets <base href> in index.html, so one
+  // build serves any base path (docs/api.md D.1). The dev server uses "/".
+  base: "./",
   server: {
     host: "localhost",
     port: 5173,

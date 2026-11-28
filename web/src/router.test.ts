@@ -167,3 +167,61 @@ describe("createRouter", () => {
     expect(r.loc().stack).toEqual(["/ns/a/deployments", "/ns/a/deployments/w/pods"]);
   });
 });
+
+describe.each(["", "/w9s", "/a/w9s"])("createRouter under base %j", (base) => {
+  it("prefixes history URLs and strips incoming paths", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, base + "/", "", base);
+    expect(fh.calls).toEqual([`replace ${base}/ns/default/pods`]);
+    fh.setPop((url, state) => {
+      const [p, q] = url.split("?");
+      r.sync(p!, q ? "?" + q : "", state);
+    });
+
+    r.navigate({ ns: "d", resource: "deployments" });
+    expect(fh.calls.at(-1)).toBe(`push ${base}/ns/d/deployments`);
+    r.navigate({ ns: "d", resource: "pods", name: "p", view: "logs", container: "c" }, { child: true });
+    expect(fh.url()).toBe(`${base}/ns/d/pods/p/logs?c=c`);
+    // Stacks hold paths without the base.
+    expect(r.loc().stack).toEqual(["/ns/d/deployments"]);
+    expect(r.back()).toBe(true);
+    expect(fh.url()).toBe(`${base}/ns/d/deployments`);
+    expect(r.route()).toEqual({ ns: "d", resource: "deployments" });
+  });
+
+  it("opens deep links and canonicalises them under the base", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, `${base}/ns/x/pods/p/describe`, "", base);
+    expect(r.route()).toEqual({ ns: "x", resource: "pods", name: "p", view: "describe" });
+    expect(fh.calls).toEqual([`replace ${base}/ns/x/pods/p/describe`]);
+    expect(r.back()).toBe(true);
+    expect(fh.calls.at(-1)).toBe(`replace ${base}/ns/x/pods`);
+
+    const g = fakeHistory();
+    createRouter(g.h, `${base}/ns/x/pods/`, "", base);
+    expect(g.calls).toEqual([`replace ${base}/ns/x/pods`]);
+  });
+
+  it("popTo and sync keep the base", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, `${base}/ns/d/deployments`, "", base);
+    r.navigate({ ns: "d", resource: "deployments", name: "w", view: "pods" }, { child: true });
+    r.navigate({ ns: "d", resource: "pods", name: "p", view: "containers" }, { child: true });
+    r.popTo(0);
+    expect(fh.calls.at(-1)).toBe(`push ${base}/ns/d/deployments`);
+    r.sync(`${base}/nope`, "", null);
+    expect(fh.calls.at(-1)).toBe(`replace ${base}/ns/default/pods`);
+  });
+});
+
+describe("createRouter outside the base", () => {
+  it("treats a path outside the base as / (no prefix match without a segment boundary)", () => {
+    const fh = fakeHistory();
+    const r = createRouter(fh.h, "/a/w9sX/ns/x/pods", "", "/a/w9s");
+    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
+    expect(fh.calls).toEqual(["replace /a/w9s/ns/default/pods"]);
+    const g = fakeHistory();
+    createRouter(g.h, "/a/w9s", "", "/a/w9s");
+    expect(g.calls).toEqual(["replace /a/w9s/ns/default/pods"]);
+  });
+});

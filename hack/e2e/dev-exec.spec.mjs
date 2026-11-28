@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
   BASE,
+  ORIGIN,
+  PREFIX,
   command,
   expectClean,
   filter,
@@ -34,7 +36,7 @@ let w;
 
 test.beforeAll(async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 820 } });
-  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
   page = await ctx.newPage();
   w = watch(page);
   await trackCsp(page);
@@ -53,6 +55,9 @@ async function openPods(ns = NS) {
 test("default view is pods; header shows the kubeconfig context", async () => {
   const resp = await page.goto(BASE + "/");
   expect(resp.headers()["content-security-policy"]).toContain("default-src 'self'");
+  // Served under E2E_PATH: <base href> and /api/me agree with it.
+  expect(await page.evaluate(() => document.baseURI)).toBe(BASE + "/");
+  expect(await page.evaluate(async () => (await (await fetch("api/me")).json()).basePath)).toBe(PREFIX);
   await expect(page).toHaveURL(/\/ns\/[^/]+\/pods$/);
   await expect(title(page)).toContainText("Pods(");
   const ctxName = kubectl("config", "current-context").trim();

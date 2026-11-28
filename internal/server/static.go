@@ -19,10 +19,38 @@ const notBuiltPage = "w9s: the frontend is not built into this binary.\n" +
 type static struct {
 	fsys  fs.FS
 	built bool
+	// index is index.html with <base href> set; nil if missing.
+	index []byte
 }
 
-func newStatic(fsys fs.FS, built bool) http.Handler {
-	return &static{fsys: fsys, built: built && fsys != nil}
+func newStatic(fsys fs.FS, built bool, base string) http.Handler {
+	s := &static{fsys: fsys, built: built && fsys != nil}
+	if s.built {
+		if b, err := fs.ReadFile(fsys, "index.html"); err == nil {
+			s.index = withBase(b, base)
+		}
+	}
+	return s
+}
+
+// withBase puts <base href="<base>/"> first in <head>, before any relative
+// URL. The base path is limited to URL-safe characters (config.ValidBasePath),
+// so it needs no escaping. Browsers use the first <base>.
+func withBase(html []byte, base string) []byte {
+	tag := []byte(`<base href="` + base + `/" />`)
+	i := bytes.Index(html, []byte("<head>"))
+	switch {
+	case i >= 0:
+		i += len("<head>")
+	case bytes.HasPrefix(bytes.ToLower(html), []byte("<!doctype")) && bytes.IndexByte(html, '>') > 0:
+		i = bytes.IndexByte(html, '>') + 1
+	default:
+		i = 0
+	}
+	out := make([]byte, 0, len(html)+len(tag))
+	out = append(out, html[:i]...)
+	out = append(out, tag...)
+	return append(out, html[i:]...)
 }
 
 func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +79,14 @@ func (s *static) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *static) serveFile(w http.ResponseWriter, r *http.Request, name string) bool {
+	if name == "index.html" {
+		if s.index == nil {
+			return false
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(s.index))
+		return true
+	}
 	f, err := s.fsys.Open(name)
 	if err != nil {
 		return false

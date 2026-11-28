@@ -110,7 +110,7 @@ func TestEndpoints(t *testing.T) {
 		body    string // substring
 	}{
 		{"me", "GET", "/api/me", host, 200, "", `"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false}`},
-		{"me extras", "GET", "/api/me", host, 200, "", `"mode":"dev","cluster":"","version":"v0.1.0","k8sVersion":"v1.34.0"}`},
+		{"me extras", "GET", "/api/me", host, 200, "", `"mode":"dev","cluster":"","version":"v0.1.0","k8sVersion":"v1.34.0","basePath":""}`},
 		{"namespaces", "GET", "/api/namespaces", host, 200, "", `{"namespaces":["default","kube-system"]}`},
 		{"resources", "GET", "/api/resources", host, 200, "", `{"group":"","version":"v1","resource":"pods","kind":"Pod","shortNames":["po"],"namespaced":true,"verbs":["list"]}`},
 		{"post me without csrf", "POST", "/api/me", host, 403, "csrf_failed", ""},
@@ -219,7 +219,7 @@ func TestStatic(t *testing.T) {
 		path, ctype, body, cache string
 		status                   int
 	}{
-		{"/", "text/html", "<title>w9s</title>", "no-cache", 200},
+		{"/", "text/html", `<base href="/" /><title>w9s</title>`, "no-cache", 200},
 		{"/index.html", "text/html", "<title>w9s</title>", "no-cache", 200},
 		{"/ns/default/pods", "text/html", "<title>w9s</title>", "no-cache", 200},
 		{"/ns/default/pods/my.pod.name/logs", "text/html", "<title>w9s</title>", "no-cache", 200},
@@ -355,7 +355,7 @@ func TestLocalModeServer(t *testing.T) {
 	}
 	host := "127.0.0.1:8080"
 	w := do(s, "GET", "/api/me", host)
-	want := `{"username":"alice","groups":["w9s:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false},"csrfToken":"tok","mode":"local","cluster":"kind-w9s-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z"}`
+	want := `{"username":"alice","groups":["w9s:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false},"csrfToken":"tok","mode":"local","cluster":"kind-w9s-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z","basePath":""}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

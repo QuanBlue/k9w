@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { BASE, command, editUserRecord, expectClean, loaded, names, nextTotp, NS, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -110,7 +110,9 @@ test("the session cookie is HttpOnly and nothing sensitive is in web storage", a
   const docCookie = await page.evaluate(() => document.cookie);
   expect(docCookie).not.toContain("w9s");
   const cookies = await page.context().cookies();
-  const c = cookies.find((x) => x.name === "__Host-w9s");
+  const c = cookies.find((x) => x.name === COOKIE);
+  expect(c?.path).toBe(PREFIX || "/");
+  expect(c?.secure).toBe(true);
   expect(c?.httpOnly).toBe(true);
   expect(c?.sameSite).toBe("Strict");
   const storage = await page.evaluate(() => JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage } }));

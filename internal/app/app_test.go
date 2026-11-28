@@ -112,14 +112,18 @@ type env struct {
 	audit  *syncBuffer
 	users  *store.UserStore
 	kube   *fakeKube
+	base   string
 }
 
-func newEnv(t *testing.T, extra ...string) *env {
+func newEnv(t *testing.T, extra ...string) *env { return newEnvBase(t, "", extra...) }
+
+// newEnvBase serves under a base path ("" or "/a/w9s").
+func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
-	args := append([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin, "--listen", addr}, extra...)
+	args := append([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin + base, "--listen", addr}, extra...)
 	cfg, err := config.Load(args, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +147,7 @@ func newEnv(t *testing.T, extra ...string) *env {
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(ub), kube: fk}
+	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(ub), kube: fk, base: base}
 }
 
 func (e *env) addUser(name string, groups ...string) {
@@ -210,7 +214,7 @@ func (r resp) json() map[string]any {
 // an empty value removes the header.
 func (c *client) do(method, path, body string, hdr ...string) resp {
 	c.e.t.Helper()
-	req, err := http.NewRequest(method, c.e.srv.URL+path, strings.NewReader(body))
+	req, err := http.NewRequest(method, c.e.srv.URL+c.e.base+path, strings.NewReader(body))
 	if err != nil {
 		c.e.t.Fatal(err)
 	}
@@ -219,7 +223,7 @@ func (c *client) do(method, path, body string, hdr ...string) resp {
 		req.Header.Set("Origin", c.e.origin)
 	}
 	if c.cookie != "" {
-		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: c.cookie})
+		req.AddCookie(&http.Cookie{Name: c.e.cookieName(), Value: c.cookie})
 	}
 	if c.csrf != "" {
 		req.Header.Set(auth.CSRFHeader, c.csrf)
@@ -238,10 +242,10 @@ func (c *client) do(method, path, body string, hdr ...string) resp {
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	for _, ck := range res.Cookies() {
-		if ck.Name != auth.CookieName {
+		if ck.Name != c.e.cookieName() {
 			continue
 		}
-		if !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.Domain != "" {
+		if !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != c.e.cookiePath() || ck.Domain != "" {
 			c.e.t.Fatalf("cookie attributes %+v", ck)
 		}
 		if ck.MaxAge < 0 {
@@ -310,9 +314,9 @@ func (c *client) dial() (*websocket.Conn, *http.Response, error) {
 	h := http.Header{}
 	h.Set("Origin", c.e.origin)
 	if c.cookie != "" {
-		h.Set("Cookie", auth.CookieName+"="+c.cookie)
+		h.Set("Cookie", c.e.cookieName()+"="+c.cookie)
 	}
-	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.e.srv.URL, "http")+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.e.srv.URL, "http")+c.e.base+"/ws", &websocket.DialOptions{HTTPHeader: h})
 }
 
 func (c *client) mustDial() *websocket.Conn {
@@ -844,4 +848,50 @@ func TestInClusterMissingSecrets(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "in-cluster user store") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func (e *env) cookieName() string { n, _ := e.app.Auth.Cookie(); return n }
+func (e *env) cookiePath() string { _, p := e.app.Auth.Cookie(); return p }
+
+func TestBasePathLogin(t *testing.T) {
+	e := newEnvBase(t, "/a/w9s", "--require-2fa=false")
+	if e.cookieName() != "__Secure-w9s" || e.cookiePath() != "/a/w9s" {
+		t.Fatalf("cookie %s %s", e.cookieName(), e.cookiePath())
+	}
+	e.addUser("alice", "w9s:viewer")
+	c := e.client()
+	if r := c.login("alice", testPassword); r.status != 200 || c.cookie == "" {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	r := c.me()
+	if r.status != 200 || r.json()["basePath"] != "/a/w9s" {
+		t.Fatalf("me: %d %s", r.status, r.body)
+	}
+	ws := c.mustDial()
+	open(t, ws, "s1")
+
+	// The root cookie name is not accepted under a base path.
+	res, err := http.Get(e.srv.URL + "/api/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("outside the base path: %d", res.StatusCode)
+	}
+	req, _ := http.NewRequest("GET", e.srv.URL+"/a/w9s/api/me", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: c.cookie})
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatalf("root cookie name accepted: %d", res.StatusCode)
+	}
+
+	if r := c.post("/api/auth/logout", "{}"); r.status/100 != 2 || c.cookie != "" {
+		t.Fatalf("logout: %d %s cookie %q", r.status, r.body, c.cookie)
+	}
+	expect(t, c.me(), 401, "unauthenticated")
 }

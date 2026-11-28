@@ -74,7 +74,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		Version          string          `json:"version"`
 		K8sVersion       string          `json:"k8sVersion"`
 		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
-	}{id.Username, groups, s.cfg.Features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp})
+		BasePath         string          `json:"basePath"`
+	}{id.Username, groups, s.cfg.Features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp, s.cfg.BasePath})
 }
 
 // objectTarget parses {group}/{version}/{resource}/{ns}/{name} and resolves

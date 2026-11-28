@@ -4,7 +4,13 @@ import { createHmac } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 
-export const BASE = process.env.E2E_BASE ?? "http://127.0.0.1:8080";
+/** Base path the server runs under ("" or "/a/w9s"), and the app URL without a trailing slash. */
+export const PREFIX = process.env.E2E_PATH ?? "";
+export const ORIGIN = process.env.E2E_ORIGIN ?? "http://127.0.0.1:8080";
+export const BASE = process.env.E2E_BASE ?? ORIGIN + PREFIX;
+export const COOKIE = PREFIX ? "__Secure-w9s" : "__Host-w9s";
+/** A request path with the base path removed. */
+const inner = (url) => new URL(url).pathname.slice(PREFIX.length);
 export const NS = "w9s-e2e";
 export const SECRET_VALUE = "e2e-fake-pw-7Qx9Zr"; // from fixtures.yaml
 export const SHOTS = process.env.E2E_SHOTS ?? "/tmp";
@@ -22,9 +28,9 @@ export function watch(page) {
   const w = { console: [], received: [], requests: [], sent: [] };
   page.on("console", (m) => (m.type() === "error" || m.type() === "warning") && w.console.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => w.console.push(`pageerror: ${e.message}`));
-  page.on("request", (r) => w.requests.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  page.on("request", (r) => w.requests.push(`${r.method()} ${inner(r.url())}`));
   page.on("response", async (r) => {
-    if (!new URL(r.url()).pathname.startsWith("/api/")) return;
+    if (!inner(r.url()).startsWith("/api/")) return;
     try {
       w.received.push(await r.text());
     } catch {

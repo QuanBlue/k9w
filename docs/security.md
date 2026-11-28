@@ -32,6 +32,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Unauthenticated network client | Reach the login endpoints and the static files |
 | Authenticated user | Do what the RBAC of `w9s:<name>` and their groups allows, within the features the server enables |
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
+| Another application on the same host, when w9s runs under a sub path | Run script in w9s's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
 | Operator with `kubectl exec` into the w9s pod | Run `w9s user ...` and read the pod's Secrets, if RBAC allows |
 | Someone who can read the w9s namespace's Secrets | Read the user records and the keys |
 | Someone who gets code execution inside w9s | Use the impersonation permission |
@@ -52,7 +53,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Username enumeration | Same `401 invalid_credentials` for unknown and wrong; an argon2 verification runs for unknown names too | Response timing under load is not measured |
 | Stolen password | TOTP is required by default; recovery codes are single use | A user who loses authenticator and recovery codes needs an operator |
 | TOTP replay | The accepted time step is stored with the account; the same or an earlier step is refused | None known |
-| Stolen session cookie | `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` prefix; idle and absolute timeouts; logout-all; sessions end when the account is disabled, deleted or regrouped | A copied cookie works from another machine until it ends |
+| Stolen session cookie | `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` prefix (`__Secure-` with `Path=<base>` under a sub path); idle and absolute timeouts; logout-all; sessions end when the account is disabled, deleted or regrouped | A copied cookie works from another machine until it ends |
 | CSRF | `SameSite=Strict`, a per-session token in `X-CSRF-Token` on every non-GET request, and an exact `Origin` check before a session exists | None known |
 | Cross-site WebSocket hijacking | The `/ws` upgrade needs the session cookie and an `Origin` that exactly equals the external URL | None known |
 | DNS rebinding | `Host` must be the listen address or the external host; otherwise `421 invalid_host`. Dev mode also demands a loopback external URL | `/healthz` and `/readyz` skip the check, and reveal nothing beyond up or down |
@@ -66,6 +67,31 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
 | Audit tampering or loss | Lines go to standard output only; w9s cannot rewrite them | A failing sink is ignored by design; ship stdout to a store the w9s operator cannot edit |
 | Theft of user data from the store | Passwords hashed, TOTP secrets encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
+| Script from another application on a shared host (sub path) | None in w9s: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the w9s API with the user's session; see below |
+| Path confusion under a sub path (`..`, `//`, encoded `/` or `.`, prefix without a segment boundary) | Non-canonical paths under the base path and anything outside it are `404` before routing; the base path itself is validated at start | None known |
+
+### Sub path and a shared origin
+
+w9s can be served under a path of a host that other applications also use
+(`https://admin.example.com/w9s`, [ADR 0004](decisions/0004-base-path.md)). The browser's
+security boundary is the **origin** (scheme, host, port), not the path. Every application on
+`admin.example.com` is the same origin as w9s, so script running in any of them (an XSS bug
+there, a compromised or hostile application) can:
+
+- call the w9s API with the user's session and read every answer, including the CSRF token
+  from `GET <base>/api/me`, and then send writes, step-ups and logouts;
+- open `<base>/ws`, which passes the `Origin` check because the origin is the same, and read
+  streams or drive a shell after a step-up.
+
+`HttpOnly`, the cookie `Path`, `SameSite=Strict`, the CSRF token and the `Origin` check do
+not stop same-origin script. The cookie path keeps two w9s instances on one host from
+sharing a session, and that is all it does. The e2e check for two instances on one host
+confirms both halves: separate sessions, and a page of one instance reading the other's
+`/api/me` with the other's cookie.
+
+Use a dedicated host (`https://w9s.example.com`) when shells, Secret reveal or write actions
+are enabled, or when the other applications on the shared host are not trusted as much as
+w9s itself.
 
 ### Out of scope
 
@@ -94,7 +120,7 @@ Accounts are local. Each has a username, an argon2id password hash, groups, an o
 
 ## Sessions
 
-The session is a cookie named `__Host-w9s`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. It holds the session id, username, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
+The session is a cookie named `__Host-w9s`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Under a base path (`--external-url https://admin.example.com/a/w9s`) it is `__Secure-w9s` with `Path=/a/w9s` and the same flags, because a `__Host-` cookie must have `Path=/`; logout clears the same name and path. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. Under a base path the sealing also binds the cookie name and path, so a cookie of one instance does not open in another that shares the keys. It holds the session id, username, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
 
 - **Stages.** A cookie issued after the password step authenticates only the next step (TOTP or enrollment) and expires after 10 minutes. Only a cookie from a completed login authenticates API requests. A new session id is created at each stage.
 - **Timeouts.** Idle 30 minutes and absolute 12 hours by default, both configurable (absolute at most 30 days, idle at least 1 minute and not above the absolute value). The cookie is re-issued with a fresh last-seen time at most once a minute.
@@ -215,12 +241,13 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 
 ## HTTP hardening
 
-- Response headers on every response: `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
+- Response headers on every response: `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
 - API and auth responses are `Cache-Control: no-store`.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints.
 - WebSocket: one frame at most 64 KiB; the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; a ping every 30 s.
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
+- Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... w9s is served under <base>/` on every request.
 
 ## Deployment constraints
 

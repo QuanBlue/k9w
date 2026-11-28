@@ -23,8 +23,12 @@ import (
 
 // Cookie, header and timing constants.
 const (
+	// CookieName is the session cookie at the root (Path=/).
 	CookieName = "__Host-w9s"
-	CSRFHeader = "X-CSRF-Token"
+	// SubPathCookieName is the session cookie under a base path (a __Host-
+	// cookie must have Path=/).
+	SubPathCookieName = "__Secure-w9s"
+	CSRFHeader        = "X-CSRF-Token"
 
 	DefaultIdleTimeout     = 30 * time.Minute
 	DefaultAbsoluteTimeout = 12 * time.Hour
@@ -49,6 +53,9 @@ type Options struct {
 	// ExternalOrigin is the browser-visible origin, "https://w9s.example.com"
 	// (no path). Pre-session requests must carry exactly this Origin header.
 	ExternalOrigin string
+	// BasePath is "" or "/a/w9s" (no trailing slash). It picks the cookie
+	// name and path (docs/api.md D.1).
+	BasePath string
 
 	IdleTimeout     time.Duration // default 30 m
 	AbsoluteTimeout time.Duration // default 12 h
@@ -84,6 +91,8 @@ type Service struct {
 	keys       *store.Keys
 	codec      *codec
 	origin     string
+	cookieName string
+	cookiePath string
 	idle       time.Duration
 	absolute   time.Duration
 	require2FA bool
@@ -142,6 +151,23 @@ func CheckOrigin(origin string) (string, error) {
 	return scheme + "://" + host, nil
 }
 
+// CookieFor returns the session cookie name and path for a base path:
+// __Host-w9s and / at the root, else __Secure-w9s and the base path.
+func CookieFor(base string) (name, path string, err error) {
+	if base == "" {
+		return CookieName, "/", nil
+	}
+	if !strings.HasPrefix(base, "/") || strings.HasSuffix(base, "/") || strings.ContainsAny(base, ";,\"\\ \t\r\n%?#") ||
+		strings.Contains(base, "//") || strings.Contains(base, "/./") || strings.Contains(base, "/../") ||
+		strings.HasSuffix(base, "/.") || strings.HasSuffix(base, "/..") {
+		return "", "", fmt.Errorf("auth: invalid base path %q", base)
+	}
+	return SubPathCookieName, base, nil
+}
+
+// Cookie returns the session cookie name and path this Service uses.
+func (s *Service) Cookie() (name, path string) { return s.cookieName, s.cookiePath }
+
 // New builds a Service.
 func New(o Options) (*Service, error) {
 	if o.Users == nil || o.Keys == nil {
@@ -154,10 +180,15 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	name, cpath, err := CookieFor(o.BasePath)
+	if err != nil {
+		return nil, err
+	}
 	c, err := newCodec(o.Keys.Session)
 	if err != nil {
 		return nil, err
 	}
+	c.bind(name, cpath)
 	if o.IdleTimeout == 0 {
 		o.IdleTimeout = DefaultIdleTimeout
 	}
@@ -207,7 +238,7 @@ func New(o Options) (*Service, error) {
 	}
 	rl := o.RateLimits.withDefaults()
 	return &Service{
-		users: o.Users, keys: o.Keys, codec: c, origin: origin,
+		users: o.Users, keys: o.Keys, codec: c, origin: origin, cookieName: name, cookiePath: cpath,
 		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: !o.TOTPOptional,
 		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
 		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
@@ -282,7 +313,7 @@ func unixTime(sec int64) time.Time {
 }
 
 func (s *Service) readCookie(r *http.Request) (payload, error) {
-	c, err := r.Cookie(CookieName)
+	c, err := r.Cookie(s.cookieName)
 	if err != nil {
 		return payload{}, ErrUnauthenticated
 	}
@@ -323,7 +354,7 @@ func (s *Service) expiry(p payload) time.Time {
 
 // dropSetCookie removes an earlier Set-Cookie for our cookie from this
 // response, so only the last decision reaches the browser.
-func dropSetCookie(w http.ResponseWriter) {
+func dropSetCookie(w http.ResponseWriter, name string) {
 	h := w.Header()
 	vals := h.Values("Set-Cookie")
 	if len(vals) == 0 {
@@ -331,7 +362,7 @@ func dropSetCookie(w http.ResponseWriter) {
 	}
 	h.Del("Set-Cookie")
 	for _, v := range vals {
-		if !strings.HasPrefix(v, CookieName+"=") {
+		if !strings.HasPrefix(v, name+"=") {
 			h.Add("Set-Cookie", v)
 		}
 	}
@@ -346,18 +377,18 @@ func (s *Service) setCookie(w http.ResponseWriter, p payload, now time.Time) err
 	if p.Stage == stageFull {
 		life = min(life, s.idle)
 	}
-	dropSetCookie(w)
+	dropSetCookie(w, s.cookieName)
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: v, Path: "/", MaxAge: max(int(life/time.Second), 1),
+		Name: s.cookieName, Value: v, Path: s.cookiePath, MaxAge: max(int(life/time.Second), 1),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	return nil
 }
 
 func (s *Service) clearCookie(w http.ResponseWriter) {
-	dropSetCookie(w)
+	dropSetCookie(w, s.cookieName)
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: "", Path: "/", MaxAge: -1,
+		Name: s.cookieName, Value: "", Path: s.cookiePath, MaxAge: -1,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
@@ -455,7 +486,7 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 // call Authenticate, which reuses the result computed here.
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := r.Cookie(CookieName); err != nil {
+		if _, err := r.Cookie(s.cookieName); err != nil {
 			next.ServeHTTP(w, r)
 			return
 		}

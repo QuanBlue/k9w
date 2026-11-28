@@ -31,7 +31,9 @@ hack/e2e/run.sh local                      # one mode, binary already built
 
 Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/w9s`), `E2E_SHOTS` (screenshot directory,
-`/tmp`; files are `i-w9s-<name>.png`). Failure traces go to
+`/tmp`; files are `i-w9s-<name>.png`), `E2E_PATH` (serve under a base path,
+e.g. `E2E_PATH=/a/w9s`: the external URL becomes `http://127.0.0.1:$E2E_PORT/a/w9s`
+and every spec runs under it; default the root). Failure traces go to
 `hack/e2e/test-results/<mode>/` (git-ignored).
 
 The `local` project takes about 3.5 minutes: it waits the real 60 s keep-alive

@@ -97,16 +97,16 @@ func serve(args []string, stdout, stderr io.Writer) int {
 
 	switch cfg.Mode {
 	case config.ModeDev:
-		fmt.Fprintf(stderr, devBanner, cfg.Origin(), a.Factory.Host())
-		log.Warn("dev mode: no login, requests use the local kubeconfig credentials", "listen", ln.Addr().String(), "externalURL", cfg.Origin())
+		fmt.Fprintf(stderr, devBanner, cfg.AppURL(), a.Factory.Host())
+		log.Warn("dev mode: no login, requests use the local kubeconfig credentials", "listen", ln.Addr().String(), "externalURL", cfg.AppURL())
 		if cfg.Features.Exec {
 			log.Warn("shell access is enabled (--feature-exec); in dev mode there is no step-up")
 		}
 	case config.ModeLocal:
 		log.Info("local mode: local accounts, requests impersonate the logged-in user",
-			"usersFile", a.UsersFile, "keysFile", a.KeysFile, "apiServer", a.Factory.Host(), "externalURL", cfg.Origin())
+			"usersFile", a.UsersFile, "keysFile", a.KeysFile, "apiServer", a.Factory.Host(), "externalURL", cfg.AppURL())
 	default:
-		log.Info("in-cluster mode: accounts in Secret w9s-users, requests impersonate the logged-in user", "externalURL", cfg.Origin())
+		log.Info("in-cluster mode: accounts in Secret w9s-users, requests impersonate the logged-in user", "externalURL", cfg.AppURL())
 	}
 	if a.NoUsers {
 		log.Warn("no user accounts exist yet; create one with 'w9s user add <name> --group <group>'")

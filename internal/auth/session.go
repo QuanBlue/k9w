@@ -51,13 +51,14 @@ var errBadCookie = errors.New("auth: invalid session cookie")
 // codec seals and opens cookies. aeads[0] seals; all are tried to open.
 type codec struct {
 	aeads []cipher.AEAD
+	aad   []byte
 }
 
 func newCodec(keys [][]byte) (*codec, error) {
 	if len(keys) == 0 {
 		return nil, errors.New("auth: no session key")
 	}
-	c := &codec{}
+	c := &codec{aad: cookieAAD(CookieName, "/")}
 	for _, k := range keys {
 		a, err := chacha20poly1305.NewX(k)
 		if err != nil {
@@ -68,8 +69,18 @@ func newCodec(keys [][]byte) (*codec, error) {
 	return c, nil
 }
 
-// aad binds the ciphertext to the cookie name and format version.
-var cookieAAD = []byte(CookieName + "\x00v1")
+// cookieAAD binds the ciphertext to the cookie name and format version and,
+// under a base path, to that path, so a cookie of one instance does not open
+// in another that shares the keys. The root value is unchanged from v1.
+func cookieAAD(name, path string) []byte {
+	if path == "/" {
+		return []byte(name + "\x00v1")
+	}
+	return []byte(name + "\x00v1\x00" + path)
+}
+
+// bind sets the cookie the codec seals for.
+func (c *codec) bind(name, path string) { c.aad = cookieAAD(name, path) }
 
 func (c *codec) seal(p payload) (string, error) {
 	pt, err := json.Marshal(p)
@@ -82,7 +93,7 @@ func (c *codec) seal(p payload) (string, error) {
 	if _, err := rand.Read(out[1:]); err != nil {
 		return "", err
 	}
-	out = a.Seal(out, out[1:1+a.NonceSize()], pt, cookieAAD)
+	out = a.Seal(out, out[1:1+a.NonceSize()], pt, c.aad)
 	return base64.RawURLEncoding.EncodeToString(out), nil
 }
 
@@ -99,7 +110,7 @@ func (c *codec) open(s string) (payload, error) {
 		if len(raw) < a.NonceSize()+a.Overhead() {
 			return payload{}, errBadCookie
 		}
-		pt, err := a.Open(nil, raw[:a.NonceSize()], raw[a.NonceSize():], cookieAAD)
+		pt, err := a.Open(nil, raw[:a.NonceSize()], raw[a.NonceSize():], c.aad)
 		if err != nil {
 			continue
 		}

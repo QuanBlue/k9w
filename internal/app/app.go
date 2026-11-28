@@ -190,7 +190,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al
 		return nil, fmt.Errorf("loading keys: %w", err)
 	}
 	return auth.New(auth.Options{
-		Users: users, Keys: keys, ExternalOrigin: cfg.Origin(),
+		Users: users, Keys: keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		TOTPOptional:   !cfg.Require2FA,
 		AllowedGroups:  cfg.Groups,

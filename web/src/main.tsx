@@ -8,15 +8,16 @@ import { DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, S
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
+import { BASE } from "./base";
 import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
 import "./themes.css";
 
-const router = createRouter(window.history, window.location.pathname, window.location.search);
+const router = createRouter(window.history, window.location.pathname, window.location.search, BASE);
 window.addEventListener("popstate", (e) => router.sync(window.location.pathname, window.location.search, e.state));
 
-const ws = new WsClient(wsURL(window.location));
+const ws = new WsClient(wsURL(window.location, BASE));
 window.addEventListener("online", () => ws.retryNow());
 
 function Root(): JSX.Element {

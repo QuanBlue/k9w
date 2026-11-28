@@ -68,6 +68,9 @@ type Config struct {
 	// ExternalURL is the URL browsers use to reach w9s. Its origin is what the
 	// WebSocket Origin check compares against.
 	ExternalURL *url.URL
+	// BasePath is the path of the external URL without a trailing slash:
+	// "" at the root, else "/a/w9s" (docs/api.md D.1).
+	BasePath string
 
 	// Dev is Mode == ModeDev, kept for callers.
 	Dev bool
@@ -103,6 +106,11 @@ type Config struct {
 // would send it in the Origin header.
 func (c *Config) Origin() string {
 	return Origin(c.ExternalURL)
+}
+
+// AppURL is the URL of the app: origin, base path and a trailing slash.
+func (c *Config) AppURL() string {
+	return c.Origin() + c.BasePath + "/"
 }
 
 // Origin returns scheme://host[:port] with the default port removed.
@@ -192,7 +200,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 	var (
 		listen      = fs.String("listen", env("W9S_LISTEN", DefaultListen), "address to listen on (env W9S_LISTEN)")
-		externalURL = fs.String("external-url", env("W9S_EXTERNAL_URL", ""), "URL browsers use to reach w9s; required outside dev mode (env W9S_EXTERNAL_URL)")
+		externalURL = fs.String("external-url", env("W9S_EXTERNAL_URL", ""), "URL browsers use to reach w9s, with an optional base path (https://admin.example.com/w9s); required outside dev mode (env W9S_EXTERNAL_URL)")
 		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
 		logLevel    = fs.String("log-level", env("W9S_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env W9S_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("W9S_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env W9S_KUBECONFIG)")
@@ -298,7 +306,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		if err != nil {
 			return nil, fmt.Errorf("--external-url: %w", err)
 		}
-		c.ExternalURL = u
+		c.ExternalURL, c.BasePath = u, u.Path
 	}
 
 	if err := c.Validate(); err != nil {
@@ -322,9 +330,12 @@ func (c *Config) Validate() error {
 	}
 	if c.ExternalURL == nil {
 		if c.Mode == ModeInCluster {
-			return errors.New("in-cluster mode requires --external-url (needed for the Origin check and the __Host- cookie)")
+			return errors.New("in-cluster mode requires --external-url (needed for the Origin check, the cookie and the base path)")
 		}
 		return errors.New("--external-url is required outside dev mode")
+	}
+	if err := ValidBasePath(c.BasePath); err != nil || c.BasePath != c.ExternalURL.Path {
+		return errors.New("config: base path invalid or different from the external URL path")
 	}
 	if c.Dev {
 		if err := ValidateDevListen(c.Listen); err != nil {
@@ -462,9 +473,16 @@ func ValidateDevListen(listen string) error {
 	return nil
 }
 
-// ParseExternalURL parses and checks an external URL. Only an origin is
-// accepted: scheme http or https, a host, and no path, query or credentials.
+// MaxBasePath is the longest accepted base path.
+const MaxBasePath = 128
+
+// ParseExternalURL parses and checks an external URL: scheme http or https,
+// a host, an optional base path (see ValidBasePath), and no query, fragment
+// or credentials. The returned URL's Path is the base path: "" or "/a/w9s".
 func ParseExternalURL(s string) (*url.URL, error) {
+	if strings.ContainsAny(s, "?#") {
+		return nil, fmt.Errorf("%q: must not have a query or fragment", s)
+	}
 	u, err := url.Parse(s)
 	if err != nil {
 		return nil, err
@@ -478,16 +496,54 @@ func ParseExternalURL(s string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, fmt.Errorf("%q: credentials are not allowed", s)
 	}
-	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return nil, fmt.Errorf("%q: must not have a path, query or fragment", s)
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return nil, fmt.Errorf("%q: must not have a query or fragment", s)
 	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
 			return nil, fmt.Errorf("%q: invalid port", s)
 		}
 	}
-	u.Path = ""
+	// Percent-encoding is refused: allowed characters never need it, and an
+	// encoded "/" or "." would make the path mean two things.
+	if u.EscapedPath() != u.Path {
+		return nil, fmt.Errorf("%q: the path must not be percent-encoded", s)
+	}
+	base := strings.TrimSuffix(u.Path, "/")
+	if err := ValidBasePath(base); err != nil {
+		return nil, fmt.Errorf("%q: %w", s, err)
+	}
+	u.Path, u.RawPath = base, ""
 	return u, nil
+}
+
+// ValidBasePath checks a base path: "" or "/seg[/seg...]" with segments of
+// [A-Za-z0-9._~-], no "." or ".." segment, no trailing slash, at most
+// MaxBasePath characters.
+func ValidBasePath(p string) error {
+	if p == "" {
+		return nil
+	}
+	if len(p) > MaxBasePath {
+		return fmt.Errorf("base path longer than %d characters", MaxBasePath)
+	}
+	if p[0] != '/' {
+		return errors.New("base path must start with /")
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		switch seg {
+		case "":
+			return errors.New("base path has an empty segment (// or a trailing /)")
+		case ".", "..":
+			return errors.New("base path must not contain . or .. segments")
+		}
+		for _, r := range seg {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._~-", r)) {
+				return fmt.Errorf("base path segment %q: only A-Z a-z 0-9 . _ ~ - are allowed", seg)
+			}
+		}
+	}
+	return nil
 }
 
 func isLoopbackHost(h string) bool {

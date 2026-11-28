@@ -31,8 +31,9 @@
 //
 // # Sessions
 //
-// The cookie __Host-w9s (HttpOnly, Secure, SameSite=Strict, Path=/) holds a
-// payload sealed with XChaCha20-Poly1305. It names the stage: a cookie from
+// The cookie __Host-w9s (HttpOnly, Secure, SameSite=Strict, Path=/), or
+// __Secure-w9s with Path=<base> under a base path, holds a payload sealed
+// with XChaCha20-Poly1305. It names the stage: a cookie from
 // the password step authenticates nothing but the TOTP or enrollment step.
 // Each request compares the cookie's epoch with the user record, which is
 // cached for UserCacheTTL (5 s): disabling, deleting, passwd, reset-2fa and

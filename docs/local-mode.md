@@ -69,7 +69,8 @@ w9s serve \
 
 Then open `http://localhost:8080`.
 
-- `--external-url` is required. It must be `https`, or `http` for a loopback host (`localhost`, `127.0.0.1`, `::1`). The session cookie is always `Secure` and `__Host-` prefixed; browsers accept that over plain HTTP only for loopback. w9s itself serves plain HTTP, so any non-loopback use needs a TLS-terminating proxy in front and `--trusted-proxies`. That setup is outside what this mode is for.
+- `--external-url` is required. It must be `https`, or `http` for a loopback host (`localhost`, `127.0.0.1`, `::1`). The session cookie is always `Secure` and `__Host-` prefixed (`__Secure-` under a base path); browsers accept that over plain HTTP only for loopback. w9s itself serves plain HTTP, so any non-loopback use needs a TLS-terminating proxy in front and `--trusted-proxies`. That setup is outside what this mode is for.
+- `--external-url` may carry a base path: `--external-url http://localhost:8080/a/w9s` serves the app at `http://localhost:8080/a/w9s/` and nothing else (outside it every path is `404`, except `/healthz` and `/readyz`). The cookie is then `__Secure-w9s` with `Path=/a/w9s`. Dev mode accepts a base path too, with the same loopback rules. See [api.md](api.md) D.1 and, before sharing a host with other applications, [security.md](security.md#sub-path-and-a-shared-origin).
 - Open w9s with exactly the host in `--external-url`. A request whose `Host` differs (for example `127.0.0.1` when the URL says `localhost`) is answered `421 invalid_host`. The login and WebSocket also require an `Origin` equal to the external URL.
 - `--context` picks a kubeconfig context; without it the current context is used. If the kubeconfig already impersonates someone (`as:`), w9s refuses to start.
 - `--require-2fa` defaults to true. With `--require-2fa=false` a user without TOTP can sign in with the password alone, and cannot pass a step-up, so the shell stays out of reach for that user.

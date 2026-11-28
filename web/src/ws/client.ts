@@ -69,8 +69,8 @@ export function backoffDelay(attempt: number, rand: () => number = Math.random):
   return Math.round(base * (0.8 + 0.4 * rand()));
 }
 
-export function wsURL(loc: { protocol: string; host: string }): string {
-  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws`;
+export function wsURL(loc: { protocol: string; host: string }, base = ""): string {
+  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws`;
 }
 
 type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id">;

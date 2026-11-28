@@ -216,7 +216,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/healthz", getOnly(http.HandlerFunc(s.handleHealthz)))
 	mux.Handle("/readyz", getOnly(http.HandlerFunc(s.handleReadyz)))
 	mux.Handle("/ws", s.rememberIdentity(wsh))
-	mux.Handle("/", getOnly(newStatic(o.Static, o.Built)))
+	mux.Handle("/", getOnly(newStatic(o.Static, o.Built, o.Config.BasePath)))
 
 	var h http.Handler = mux
 	h = s.checkCSRF(h)
@@ -225,6 +225,8 @@ func New(o Options) (*Server, error) {
 	}
 	h = s.limitBody(h)
 	h = s.checkHost(h)
+	// Everything inside sees root-relative paths.
+	h = mountBase(o.Config.BasePath, h)
 	h = s.securityHeaders(h)
 	h = s.logRequests(h)
 	h = s.recoverPanics(h)
@@ -299,7 +301,8 @@ func contentSecurityPolicy(c *config.Config) string {
 		"font-src 'self'",
 		"connect-src 'self' " + wsOrigin,
 		"object-src 'none'",
-		"base-uri 'none'",
+		// index.html carries <base href="<base>/">; nothing else may be set.
+		"base-uri " + origin + c.BasePath + "/",
 		"form-action 'self'",
 		"frame-ancestors 'none'",
 	}, "; ")

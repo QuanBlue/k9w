@@ -11,6 +11,7 @@ import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { ALL_NS, formatRoute, type Route } from "../router";
 import { Banner, Frame } from "../components/Frame";
+import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
 import { armReveal, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
@@ -86,8 +87,18 @@ function focusGrid() {
   queueMicrotask(() => document.getElementById(GRID_ID)?.focus({ preventScroll: true }));
 }
 
-function TableFrame(props: { m: TableModel; title: string; scope?: string; extra?: string; label: string; error?: string | null; onActivate?: () => void }): JSX.Element {
+function TableFrame(props: {
+  m: TableModel;
+  title: string;
+  scope?: string;
+  namespaced?: boolean;
+  extra?: string;
+  label: string;
+  error?: string | null;
+  onActivate?: () => void;
+}): JSX.Element {
   const m = props.m;
+  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
   return (
     <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: props.extra }}>
       <Show when={props.error}>
@@ -104,7 +115,20 @@ function TableFrame(props: { m: TableModel; title: string; scope?: string; extra
       <Show when={m.loading() && !m.error() && !props.error}>
         <Banner level="info">Loading… {m.total() > 0 ? `${m.total()} rows` : ""}</Banner>
       </Show>
-      <VirtualTable model={m} id={GRID_ID} label={props.label} onActivate={() => props.onActivate?.()} />
+      <VirtualTable
+        model={m}
+        id={GRID_ID}
+        label={props.label}
+        onActivate={() => props.onActivate?.()}
+        empty={
+          <>
+            <span class="empty-text">{empty().text}</span>
+            <Show when={empty().hint}>
+              <span class="empty-hint">{empty().hint}</span>
+            </Show>
+          </>
+        }
+      />
     </Frame>
   );
 }
@@ -331,6 +355,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         m={m}
         title={listRes().title}
         scope={scope()}
+        namespaced={drill() || listRes().namespaced}
         extra={extra()}
         label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
         error={qErr()}

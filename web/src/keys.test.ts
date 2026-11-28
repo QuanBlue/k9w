@@ -70,6 +70,13 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("7"), VIEWS.logs)).toBeNull();
     expect(actionFor(ev("n"), VIEWS.text)).toBe("searchNext");
     expect(actionFor(ev("N"), VIEWS.text)).toBe("searchPrev");
+    expect(actionFor(ev("w"), VIEWS.text)).toBe("wrap");
+    for (const v of [VIEWS.text, VIEWS.logs]) {
+      expect(actionFor(ev("h"), v)).toBe("left");
+      expect(actionFor(ev("ArrowLeft"), v)).toBe("left");
+      expect(actionFor(ev("l"), v)).toBe("right");
+      expect(actionFor(ev("ArrowRight"), v)).toBe("right");
+    }
     expect(actionFor(ev("Escape"), VIEWS.shellEnded)).toBe("escape");
     expect(actionFor(ev("Enter"), VIEWS.shellEnded)).toBe("escape");
   });

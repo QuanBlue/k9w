@@ -181,10 +181,13 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
             }}
           </For>
         </div>
-        <Show when={m.keys().length === 0 && !m.loading() && !m.error()}>
-          <div class="empty">{props.empty ?? "No resources"}</div>
-        </Show>
       </div>
+      {/* Under the headers, centred in the free area: the headers stay as in k9s. */}
+      <Show when={m.keys().length === 0 && !m.loading() && !m.error()}>
+        <div class="empty" role="status">
+          {props.empty ?? "No resources"}
+        </div>
+      </Show>
     </div>
   );
 }

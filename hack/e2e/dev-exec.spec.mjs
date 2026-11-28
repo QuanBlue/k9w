@@ -108,9 +108,9 @@ test("resource commands: svc, deploy, cm, sec, ns, CRD short name, svc in anothe
   const cases = [
     ["svc", `/ns/${NS}/services`, "Services", "web"],
     ["deploy", `/ns/${NS}/deployments`, "Deployments", "web"],
-    ["cm", `/ns/${NS}/configmaps`, "Configmaps", "text-check"],
+    ["cm", `/ns/${NS}/configmaps`, "ConfigMaps", "text-check"],
     ["sec", `/ns/${NS}/secrets`, "Secrets", "db"],
-    ["ct", `/ns/${NS}/crontabs`, "Crontabs", "nightly"],
+    ["ct", `/ns/${NS}/crontabs`, "CronTabs", "nightly"],
     ["ns", "/ns/_/namespaces", "Namespaces", NS],
     ["svc kube-system", "/ns/kube-system/services", "Services(kube-system)", "kube-dns"],
   ];
@@ -232,6 +232,71 @@ test("YAML with tabs, wide characters and long lines renders", async () => {
   await expect(text).toContainText("-end");
   await expect(text).toContainText("col1\\tcol2");
   await shot(page, "configmap-yaml");
+});
+
+test("text view: w wraps and is remembered; h/l scroll sideways with « » markers; a drag past the text copies clean lines", async () => {
+  await page.goto(`${BASE}/ns/${NS}/configmaps/text-check/yaml`);
+  const view = page.locator(".text-view");
+  await expect(view).toContainText("-end");
+  await expect(page.locator(".header")).toContainText("Toggle Wrap");
+  // Wrap off: the last-applied annotation is cut on the right and marked.
+  await expect(page.locator(".edge-right").first()).toBeVisible();
+  await expect(page.locator(".edge-left")).toHaveCount(0);
+  await page.keyboard.press("l");
+  await expect.poll(() => view.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+  await expect(page.locator(".edge-left").first()).toBeVisible();
+  await page.keyboard.press("h");
+  await expect.poll(() => view.evaluate((e) => e.scrollLeft)).toBe(0);
+  // Wrap on: nothing is cut, and the choice outlives a reload.
+  await page.keyboard.press("w");
+  await expect(view).toHaveClass(/wrap/);
+  await expect(page.locator(".edge")).toHaveCount(0);
+  expect(await view.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await expect(view).toContainText("-end");
+  expect(await page.evaluate(() => localStorage.getItem("w9s.text.wrap"))).toBe("1");
+  await page.reload();
+  await expect(page.locator(".text-view")).toHaveClass(/wrap/);
+  await shot(page, "yaml-wrap");
+  await page.keyboard.press("w");
+  await expect(page.locator(".text-view")).not.toHaveClass(/wrap/);
+  expect(await page.evaluate(() => localStorage.getItem("w9s.text.wrap"))).toBeNull();
+
+  // Drag from the first line into the blank space right of the short second line.
+  const lines = await page.locator(".tl").allInnerTexts();
+  expect(lines.slice(0, 2)).toEqual(["apiVersion: v1", "data:"]);
+  const l0 = await page.locator(".tl[data-i='0']").boundingBox();
+  const l1 = await page.locator(".tl[data-i='1']").boundingBox();
+  const copyDrag = async (x, y) => {
+    // A press inside an old selection would drag it instead of starting a new one.
+    await page.evaluate(() => (getSelection()?.removeAllRanges(), navigator.clipboard.writeText("")));
+    await page.mouse.move(Math.round(l0.x + 1), Math.round(l0.y + l0.height / 2));
+    await page.mouse.down();
+    await page.mouse.move(Math.round(x), Math.round(y), { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.press("Control+c");
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
+  expect(await copyDrag(l1.x + 600, l1.y + l1.height / 2)).toBe("apiVersion: v1\ndata:");
+  // Below the last line: everything to the end, one newline per line, no blank extras.
+  const box = await view.boundingBox();
+  const all = await copyDrag(box.x + 300, box.y + box.height - 10);
+  expect(all).toBe(lines.join("\n"));
+  await page.mouse.click(box.x + 5, box.y + 5); // drop the selection
+});
+
+test("an empty list keeps its headers and says why; a filter that hides every row says so", async () => {
+  await page.goto(`${BASE}/ns/${NS}/horizontalpodautoscalers`);
+  await expect(title(page)).toContainText(`HorizontalPodAutoscalers(${NS})[0]`);
+  await expect(page.locator("#main-grid .empty")).toHaveText(`No HorizontalPodAutoscalers in namespace ${NS}`);
+  expect(await headers(page)).toContain("NAME");
+  await shot(page, "empty");
+  await openPods();
+  await filter(page, "zzz-nothing");
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator("#main-grid .empty")).toContainText("No match for /zzz-nothing");
+  await expect(page.locator("#main-grid .empty")).toContainText("<esc> clears the filter");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#main-grid .empty")).toHaveCount(0);
 });
 
 test("Enter drills deployment -> pods -> containers; service and node drill down", async () => {

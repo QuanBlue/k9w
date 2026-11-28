@@ -8,6 +8,8 @@ export type Action =
   | "bottom"
   | "pageDown"
   | "pageUp"
+  | "left"
+  | "right"
   | "filter"
   | "command"
   | "select"
@@ -55,7 +57,7 @@ export type Action =
  * - res: describe / YAML (resource lists)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - pod: logs / previous logs / shell (pods and containers)
- * - text: search in describe/YAML
+ * - text: search, wrap and sideways scroll in describe/YAML
  * - logs: log view toggles
  * - ended: a finished shell session
  * - shell: a shell view that is starting or running (keys outside the terminal)
@@ -143,6 +145,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },
   { keys: ["N"], action: "searchPrev", help: "Previous match", ctx: "text", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "text", group: "general", hint: true },
+  { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "text", group: "general", hint: true },
+  { keys: ["h", "ArrowLeft"], action: "left", help: "Scroll left", ctx: "text", group: "navigation" },
+  { keys: ["l", "ArrowRight"], action: "right", help: "Scroll right", ctx: "text", group: "navigation" },
   // logs (the k9s log view keys; the range presets 0-6 have their own header column)
   { keys: ["C"], action: "clear", help: "Clear", ctx: "logs", group: "resource", hint: true },
   { keys: ["c"], action: "copy", help: "Copy", ctx: "logs", group: "resource", hint: true },
@@ -153,6 +158,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["f"], action: "fullScreen", help: "Toggle FullScreen", ctx: "logs", group: "resource", hint: true },
   { keys: ["t"], action: "timestamps", help: "Toggle Timestamp", ctx: "logs", group: "resource", hint: true },
   { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "logs", group: "resource", hint: true },
+  { keys: ["h", "ArrowLeft"], action: "left", help: "Scroll left", ctx: "logs", group: "navigation" },
+  { keys: ["l", "ArrowRight"], action: "right", help: "Scroll right", ctx: "logs", group: "navigation" },
   { keys: digits(0, 6), action: "tail", help: "Range: tail, head, 1m, 5m, 15m, 30m, 1h", ctx: "logs", group: "resource" },
   { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general" },
   { keys: ["Escape"], action: "escape", help: "Back / leave full screen", ctx: "logs", group: "general" },

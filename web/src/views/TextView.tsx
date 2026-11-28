@@ -1,15 +1,20 @@
 // Read-only describe / YAML / decode view: virtualized lines, hand-written
-// YAML colouring, "/" search with highlight and n/N. No editor is loaded.
+// YAML colouring, "/" search with highlight and n/N, soft wrap (w) and sideways
+// scroll (h/l) with edge markers. No editor is loaded.
 // Decode (k9s "x") shows a Secret's values; they live only in this view.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText, getDescribe, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { withStepUp } from "../auth/stepup";
+import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
+import { cuesFor, sameCues } from "../text/edges";
 import { findMatches, nextMatch, segments, tokenizeYaml } from "../text/highlight";
+import { posOf, sliceLines } from "../text/select";
+import { lineAt, prefixRows, readWrap, writeWrap } from "../text/wrap";
 import { ROW_H } from "../table/model";
 import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
@@ -28,6 +33,10 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   const [query, setQuery] = createSignal("");
   const [cur, setCur] = createSignal(-1);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
+  const [wrap, setWrapSig] = createSignal(readWrap());
+  const [cpl, setCpl] = createSignal(200); // characters per row, for wrap
+  const [hs, setHs] = createSignal({ left: 0, width: 0, cw: 7.6 }, { equals: (a, b) => a.left === b.left && a.width === b.width && a.cw === b.cw });
+  let probe!: HTMLSpanElement;
 
   const ns = () => wireNs(props.route.ns);
   const scope = () => (ns() ? `${ns()}/${props.route.name}` : props.route.name!);
@@ -92,16 +101,48 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   });
   const tokens = createMemo(() => lines().map((l) => (props.kind === "yaml" || props.kind === "describe" ? tokenizeYaml(l) : [{ text: l, cls: "" as const }])));
 
+  // Rows above each line when wrapping (null: one row per line).
+  const prefix = createMemo(() => (wrap() ? prefixRows(lines(), cpl()) : null));
+  const topOf = (i: number) => (prefix()?.[i] ?? i) * ROW_H;
+  const lineOfTop = (px: number) => {
+    const p = prefix();
+    const row = Math.floor(px / ROW_H);
+    return p ? lineAt(p, row) : Math.min(row, Math.max(0, lines().length - 1));
+  };
+  const rowsOfLine = (i: number) => {
+    const p = prefix();
+    return p ? p[i + 1]! - p[i]! : 1;
+  };
+
   const win = createMemo(() => {
     const { top, height } = vp();
-    const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
-    const last = Math.min(lines().length, Math.ceil((top + height) / ROW_H) + OVERSCAN);
+    const n = lines().length;
+    const first = Math.max(0, lineOfTop(top) - OVERSCAN);
+    const last = Math.min(n, lineOfTop(top + height) + 1 + OVERSCAN);
     return Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i);
   });
 
+  const charW = () => probe.getBoundingClientRect().width / 50 || 7.6;
   function measure() {
+    const cw = charW();
+    setCpl(Math.max(20, Math.floor(el.clientWidth / cw)));
     setVp({ top: el.scrollTop, height: el.clientHeight });
+    setHs({ left: el.scrollLeft, width: el.clientWidth, cw });
   }
+  // « / » on the lines cut at the left or right edge (wrap off).
+  const cues = createMemo(
+    () => {
+      if (wrap()) return [];
+      const { top, height } = vp();
+      const h = hs();
+      const ls = lines();
+      const out = [];
+      for (let i = lineOfTop(top); i < ls.length && i * ROW_H < top + height; i++) out.push({ top: i * ROW_H, height: ROW_H, chars: ls[i]!.length });
+      return cuesFor(out, { top, height, left: h.left, width: h.width, cw: h.cw });
+    },
+    [],
+    { equals: sameCues },
+  );
   onMount(() => {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -110,13 +151,40 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     onCleanup(() => ro.disconnect());
   });
 
+  function setWrap(on: boolean) {
+    // Keep the top line in place across the switch.
+    const line = lineOfTop(el.scrollTop);
+    setWrapSig(on);
+    writeWrap(on);
+    if (on) el.scrollLeft = 0;
+    scrollTo(topOf(line));
+    env.flash(`Wrap ${on ? "on" : "off"}`);
+  }
+
+  /** Copy gives the selected characters of the source lines: no markup, one newline per line break. */
+  function onCopy(e: ClipboardEvent) {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !e.clipboardData) return;
+    const r = sel.getRangeAt(0);
+    const a = posOf(r.startContainer, r.startOffset, el);
+    const b = posOf(r.endContainer, r.endOffset, el);
+    if (!a || !b) return;
+    e.clipboardData.setData("text/plain", sliceLines(lines(), a, b));
+    e.preventDefault();
+  }
+
   function scrollTo(top: number) {
     el.scrollTop = Math.max(0, top);
     measure();
   }
-  function showLine(i: number) {
-    const top = i * ROW_H;
+  function showLine(i: number, col = 0) {
+    const top = topOf(i);
     if (top < el.scrollTop || top + ROW_H > el.scrollTop + el.clientHeight) scrollTo(top - el.clientHeight / 3);
+    if (!wrap()) {
+      // A hit beyond the right edge: bring it into view too.
+      const x = col * charW();
+      if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 8 * charW()) el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
+    }
   }
   function jump(dir: 1 | -1) {
     const ms = matches();
@@ -126,7 +194,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     }
     const n = nextMatch(ms, cur(), dir);
     setCur(n);
-    showLine(ms[n]!.line);
+    showLine(ms[n]!.line, ms[n]!.start);
   }
 
   function setSearch(q: string) {
@@ -136,11 +204,11 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       setCur(-1);
       return;
     }
-    const topLine = Math.floor(el.scrollTop / ROW_H);
+    const topLine = lineOfTop(el.scrollTop);
     const i = ms.findIndex((m) => m.line >= topLine);
     const n = i < 0 ? 0 : i;
     setCur(n);
-    showLine(ms[n]!.line);
+    showLine(ms[n]!.line, ms[n]!.start);
   }
 
   function act(b: Binding) {
@@ -158,6 +226,12 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         return scrollTo(el.scrollTop + page);
       case "pageUp":
         return scrollTo(el.scrollTop - page);
+      case "left":
+      case "right":
+        el.scrollLeft += (b.action === "left" ? -8 : 8) * charW();
+        return measure();
+      case "wrap":
+        return setWrap(!wrap());
       case "searchNext":
         return jump(1);
       case "searchPrev":
@@ -224,30 +298,42 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       <Show when={loading()}>
         <Banner level="info">Loading…</Banner>
       </Show>
-      <div
-        ref={el}
-        class={`text-view text-${props.kind}`}
-        tabindex="0"
-        role="document"
-        aria-label={`${title} of ${scope()}`}
-        onScroll={measure}
-      >
-        <div class="text-body" style={{ height: `${lines().length * ROW_H}px` }}>
-          <For each={win()}>
-            {(i) => {
-              const segs = () => {
-                const hit = byLine().get(i);
-                const curIdx = hit ? cur() - hit.first : -1;
-                return segments(tokens()[i] ?? [], hit?.ranges ?? [], hit && curIdx >= 0 && curIdx < hit.ranges.length ? curIdx : -1);
-              };
-              return (
-                <div class="tl" style={{ transform: `translateY(${i * ROW_H}px)` }}>
-                  <For each={segs()}>{(s) => (s.cls ? <span class={s.cls}>{s.text}</span> : s.text)}</For>
-                </div>
-              );
-            }}
-          </For>
+      <div class="scroll-wrap">
+        <div
+          ref={el}
+          class={`text-view text-${props.kind}`}
+          classList={{ wrap: wrap() }}
+          tabindex="0"
+          role="document"
+          aria-label={`${title} of ${scope()}`}
+          onScroll={measure}
+          onCopy={onCopy}
+        >
+          <span ref={probe} class="probe" aria-hidden="true">
+            {"M".repeat(50)}
+          </span>
+          {/* Lines are blocks in normal flow inside one moved window, so a drag past the end of
+              a line or below the text extends the selection to the nearest line end. */}
+          <div class="text-body" style={{ height: `${topOf(lines().length)}px` }}>
+            <div class="text-win" style={{ transform: `translateY(${topOf(win()[0] ?? 0)}px)` }}>
+              <For each={win()}>
+                {(i) => {
+                  const segs = () => {
+                    const hit = byLine().get(i);
+                    const curIdx = hit ? cur() - hit.first : -1;
+                    return segments(tokens()[i] ?? [], hit?.ranges ?? [], hit && curIdx >= 0 && curIdx < hit.ranges.length ? curIdx : -1);
+                  };
+                  return (
+                    <div class="tl" data-i={i} style={wrap() ? { height: `${rowsOfLine(i) * ROW_H}px` } : undefined}>
+                      <For each={segs()}>{(s) => (s.cls ? <span class={s.cls}>{s.text}</span> : s.text)}</For>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
         </div>
+        <EdgeCues cues={cues()} width={hs().width} />
       </div>
     </Frame>
   );

@@ -5,6 +5,7 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, enrollConfirm, enrollStart, errorText, login, stepUp, verifyRecovery, verifyTotp } from "../api";
 import type { AuthEvent } from "./machine";
+import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
 
 type Dispatch = (e: AuthEvent) => void;
@@ -26,9 +27,7 @@ function useRateLimit() {
 function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean }): JSX.Element {
   return (
     <div class="auth">
-      <pre class="logo auth-logo" aria-hidden="true">
-        {"__      __ ___       \n\\ \\    / // _ \\ ___ \n \\ \\/\\/ / \\_, /(_-< \n  \\_/\\_/   /_/ /__/ "}
-      </pre>
+      <Logo class="auth-logo" />
       <section class="auth-box" classList={{ wide: !!props.wide }} aria-labelledby="auth-title">
         <h1 class="auth-title" id="auth-title">
           {props.title}

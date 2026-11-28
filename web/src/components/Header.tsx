@@ -4,6 +4,7 @@
 import { For, Show, type JSX } from "solid-js";
 import type { Me } from "../api";
 import { displayKey, type Binding } from "../keys";
+import { Logo } from "./Logo";
 
 export interface Hint {
   key: string;
@@ -26,16 +27,6 @@ export interface HeaderProps {
   hints: Hint[];
   onLogout?: () => void;
 }
-
-// A W9s wordmark in the blocky, slanted style of the k9s logo, six rows like it.
-export const LOGO = [
-  "__    __    __    ______",
-  "\\ \\  /  \\  / /   /  __  \\    _____",
-  " \\ \\/ /\\ \\/ /    \\___   |   /  ___/",
-  "  \\  /  \\  /         /  /   \\___  \\",
-  "   \\/    \\/         /  /   /______/",
-  "                   /__/",
-];
 
 export const ROWS = 6;
 
@@ -120,9 +111,7 @@ export function Header(props: HeaderProps): JSX.Element {
         <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} />}</For>
       </div>
       <span class="sr-only">w9s</span>
-      <pre class="logo" aria-hidden="true">
-        {LOGO.join("\n")}
-      </pre>
+      <Logo />
     </header>
   );
 }

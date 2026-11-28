@@ -33,8 +33,21 @@ export const FALLBACK: ApiResource[] = [
 
 export type Resolution = { ok: ResourceInfo } | { ambiguous: ResourceInfo[] } | null;
 
-function titleOf(r: ApiResource): string {
-  return r.resource.charAt(0).toUpperCase() + r.resource.slice(1);
+/**
+ * The frame title: the Kind in CamelCase, made plural the way the API names the resource
+ * (k9s: "HorizontalPodAutoscalers", "NetworkPolicies", "Ingresses", "Endpoints"). The
+ * plural is the resource name: its letters follow the Kind's case as far as the two agree.
+ * A Kind whose plural does not grow from it (a CRD free to pick any) gives the capitalised
+ * resource name.
+ */
+export function titleOf(r: Pick<ApiResource, "kind" | "resource">): string {
+  const kind = r.kind ?? "";
+  const res = r.resource;
+  let n = 0;
+  while (n < kind.length && n < res.length && kind[n]!.toLowerCase() === res[n]) n++;
+  // Whole Kind, or all but its last letters (Policy -> policies, Leaf -> leaves).
+  if (n > 0 && n >= kind.length - 2) return kind.slice(0, n) + res.slice(n);
+  return res.charAt(0).toUpperCase() + res.slice(1);
 }
 
 export class Registry {

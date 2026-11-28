@@ -5,6 +5,7 @@
 
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
+import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
@@ -13,6 +14,7 @@ import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../lo
 import { LogBuffer } from "../logs/buffer";
 import { formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
+import { cuesFor, sameCues } from "../text/edges";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
@@ -46,6 +48,8 @@ export function LogsView(props: { route: Route }): JSX.Element {
   const [cut, setCut] = createSignal(false);
   const [filter, setFilterSig] = createSignal("");
   const [cpl, setCpl] = createSignal(200);
+  const [hs, setHs] = createSignal({ left: 0, width: 0 }, { equals: (a, b) => a.left === b.left && a.width === b.width });
+  const [cw, setCw] = createSignal(7.8);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
 
   const ns = () => wireNs(props.route.ns);
@@ -106,6 +110,23 @@ export function LogsView(props: { route: Route }): JSX.Element {
     return { top: (L.prefix ? L.prefix[first]! : first) * LH, seqs, info };
   });
 
+  // « / » on the lines cut at the left or right edge (wrap off).
+  const cues = createMemo(
+    () => {
+      if (wrap()) return [];
+      const w = win();
+      const ts = showTs();
+      const boxes = w.seqs.map((seq, k) => {
+        const l = w.info.get(seq)!;
+        return { top: w.top + k * LH, height: LH, chars: (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length };
+      });
+      const h = hs();
+      return cuesFor(boxes, { top: vp().top, height: vp().height, left: h.left, width: h.width, cw: cw() });
+    },
+    [],
+    { equals: sameCues },
+  );
+
   function topOfIndex(i: number): number {
     const L = layout();
     return (L.prefix ? L.prefix[i]! : i) * LH;
@@ -154,6 +175,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
       progTop = want;
       el.scrollTop = want;
     }
+    setHs({ left: el.scrollLeft, width: el.clientWidth });
   }
   function schedule() {
     if (!raf) raf = requestAnimationFrame(frame);
@@ -161,6 +183,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
   onCleanup(() => cancelAnimationFrame(raf));
 
   function onScroll() {
+    setHs({ left: el.scrollLeft, width: el.clientWidth });
     const top = el.scrollTop;
     if (progTop >= 0 && Math.abs(top - progTop) <= 1) {
       progTop = -1;
@@ -175,8 +198,10 @@ export function LogsView(props: { route: Route }): JSX.Element {
   function measure() {
     if (!el) return;
     const cw = probe.getBoundingClientRect().width / 50 || 7.8;
+    setCw(cw);
     setCpl(Math.max(20, Math.floor((el.clientWidth - 16) / cw)));
     setVp({ top: el.scrollTop, height: el.clientHeight });
+    setHs({ left: el.scrollLeft, width: el.clientWidth });
     schedule();
   }
   onMount(() => {
@@ -320,6 +345,12 @@ export function LogsView(props: { route: Route }): JSX.Element {
       case "wrap":
         setWrap(!wrap());
         return schedule();
+      case "left":
+      case "right": {
+        const cw = probe.getBoundingClientRect().width / 50 || 7.6;
+        el.scrollLeft += (b.action === "left" ? -8 : 8) * cw;
+        return setHs({ left: el.scrollLeft, width: el.clientWidth });
+      }
       case "columnLock":
         setColLock(!colLock());
         return;
@@ -433,35 +464,38 @@ export function LogsView(props: { route: Route }): JSX.Element {
           onCancel={() => env.back()}
         />
       </Show>
-      <div
-        ref={el}
-        class="log-view"
-        classList={{ wrap: wrap() }}
-        tabindex="0"
-        role="log"
-        aria-label={`Logs of ${scope()}`}
-        onScroll={onScroll}
-      >
-        <span ref={probe} class="probe" aria-hidden="true">
-          {"M".repeat(50)}
-        </span>
-        <div class="log-body" style={{ height: `${layout().total}px` }}>
-          <div class="log-win" style={{ transform: `translateY(${win().top}px)` }}>
-            <For each={win().seqs}>
-              {(seq) => {
-                const l = () => win().info.get(seq);
-                return (
-                  <div class="ll" classList={{ "ll-info": !!l()?.info }} style={{ height: `${(l()?.rows ?? 1) * LH}px` }}>
-                    <Show when={showTs() && l()?.ts}>
-                      <span class="ll-ts">{l()!.ts} </span>
-                    </Show>
-                    {l()?.text}
-                  </div>
-                );
-              }}
-            </For>
+      <div class="scroll-wrap">
+        <div
+          ref={el}
+          class="log-view"
+          classList={{ wrap: wrap() }}
+          tabindex="0"
+          role="log"
+          aria-label={`Logs of ${scope()}`}
+          onScroll={onScroll}
+        >
+          <span ref={probe} class="probe" aria-hidden="true">
+            {"M".repeat(50)}
+          </span>
+          <div class="log-body" style={{ height: `${layout().total}px` }}>
+            <div class="log-win" style={{ transform: `translateY(${win().top}px)` }}>
+              <For each={win().seqs}>
+                {(seq) => {
+                  const l = () => win().info.get(seq);
+                  return (
+                    <div class="ll" classList={{ "ll-info": !!l()?.info }} style={{ height: `${(l()?.rows ?? 1) * LH}px` }}>
+                      <Show when={showTs() && l()?.ts}>
+                        <span class="ll-ts">{l()!.ts} </span>
+                      </Show>
+                      {l()?.text}
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
           </div>
         </div>
+        <EdgeCues cues={cues()} width={hs().width} />
       </div>
     </Frame>
   );

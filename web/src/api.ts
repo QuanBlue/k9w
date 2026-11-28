@@ -121,6 +121,13 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
       return await send<T>(path, o);
     } catch (e) {
       if (!(e instanceof ApiError) || !((e.status === 401 && e.code === "unauthenticated") || e.code === "csrf_failed")) throw e;
+      if (path === "/api/me") {
+        // Refreshing the session is this same call: repeat it only if it crossed a step-up
+        // in progress here; otherwise the session is gone and one answer says so.
+        if (!rotating) throw e;
+        await rotating;
+        return await send<T>(path, o);
+      }
       if (rotating && !own) await rotating;
       if (!(await refreshSession(o.background))) throw e;
       return await send<T>(path, o);

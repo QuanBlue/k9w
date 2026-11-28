@@ -73,6 +73,18 @@ describe("API client and replaced sessions", () => {
     expect(s.calls.filter((c) => c.path === "/api/object/x")).toHaveLength(1);
   });
 
+  it("asks /api/me once when the session is gone, not again to refresh it", async () => {
+    const s = fakeServer();
+    await getMe();
+    vi.stubGlobal("fetch", async (path: string) => {
+      s.calls.push({ path });
+      return new Response(JSON.stringify({ error: { code: "unauthenticated" } }), { status: 401 });
+    });
+    const before = s.calls.length;
+    await expect(getMe()).rejects.toMatchObject({ code: "unauthenticated" });
+    expect(s.calls.slice(before).map((c) => c.path)).toEqual(["/api/me"]);
+  });
+
   it("sends the enrollment password only when given", async () => {
     const s = fakeServer();
     await enrollConfirm("123456");

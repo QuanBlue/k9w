@@ -25,3 +25,6 @@ kubeconfig
 .vscode/
 *.swp
 .DS_Store
+
+# ./run.sh state: binary copy, logs, local-mode users
+/.run/

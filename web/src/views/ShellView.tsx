@@ -56,7 +56,13 @@ export function ShellView(props: { route: Route }): JSX.Element {
 
   function onFrame(f: StreamFrame) {
     if (!alive) return;
-    if (f.t === "exit") return ended(`session ended (exit ${f.code})`, f.code);
+    // The shell exited (exit, Ctrl-d), whatever its status: go straight back,
+    // like k9s. A non-zero status is usually the last command's (e.g. 130
+    // after Ctrl-c), not a failure of the session.
+    if (f.t === "exit") {
+      handle = undefined;
+      return env.back();
+    }
     if (f.t !== "err") return;
     if (f.reason === "stepup_required") {
       handle = undefined;

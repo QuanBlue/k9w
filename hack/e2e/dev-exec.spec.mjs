@@ -417,7 +417,7 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  await expect(page.locator(".flash")).toContainText("session ended (exit 0)");
+  await expect(page.locator(".xterm")).toHaveCount(0);
 });
 
 test("a container without a shell ends with a clear error", async () => {
@@ -604,10 +604,19 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
 
   await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
   await waitTerm(page, PROMPT);
-  await page.keyboard.type("exit 3");
+  // A non-zero status (here after Ctrl-c, then exit) still goes straight back.
+  await page.keyboard.type("sleep 30");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".banner.err")).toContainText("exit 3");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+c");
+  await page.keyboard.type("exit");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page.locator(".banner.err")).toHaveCount(0);
+
+  // Ctrl-d on an empty prompt also leaves.
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await waitTerm(page, PROMPT);
+  await page.keyboard.press("Control+d");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 

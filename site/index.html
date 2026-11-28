@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>w9s: k9s for the browser</title>
+<meta name="description" content="w9s is a keyboard-first Kubernetes web UI. One static Go binary with an embedded SolidJS frontend. Lightweight, k9s keys, secure by default.">
+<meta name="theme-color" content="#0b0f14">
+<link rel="canonical" href="https://quanblue.github.io/w9s/">
+<link rel="icon" href="assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="w9s: k9s for the browser">
+<meta property="og:description" content="A keyboard-first Kubernetes web UI. Single binary, under 40 MB RAM, secure by default.">
+<meta property="og:url" content="https://quanblue.github.io/w9s/">
+<meta property="og:image" content="https://quanblue.github.io/w9s/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="w9s: k9s for the browser">
+<meta name="twitter:description" content="A keyboard-first Kubernetes web UI. Single binary, under 40 MB RAM, secure by default.">
+<meta name="twitter:image" content="https://quanblue.github.io/w9s/assets/social-preview.png">
+
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="w9s home">
+      <svg class="logo" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M104 184 L172 344 L256 232 L340 344 L408 184" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>w9s</span>
+    </a>
+    <nav aria-label="Primary">
+      <a href="#properties">Why</a>
+      <a href="#features">Features</a>
+      <a href="#keys">Keys</a>
+      <a href="#start">Quick start</a>
+      <a href="#roadmap">Roadmap</a>
+      <a class="gh" href="https://github.com/QuanBlue/w9s">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="badge"><span class="dot" aria-hidden="true"></span>Early development, milestone M0</p>
+      <h1>k9s for the <span class="accent">browser</span>.</h1>
+      <p class="lead">A keyboard-first Kubernetes web UI for people who like the k9s workflow. One static binary, a Go backend with an embedded SolidJS frontend. Small, fast and read-only by default.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/QuanBlue/w9s">View on GitHub</a>
+        <a class="btn" href="#start">Quick start</a>
+        <a class="btn" href="#demo">Demo</a>
+      </div>
+      <p class="fine">Apache-2.0. No CDN, no telemetry.</p>
+    </div>
+
+    <div class="term" role="img" aria-label="Animated terminal-style preview of w9s: a pod table is filtered with the slash key and a command is entered with the colon key.">
+      <div class="term-bar"><i></i><i></i><i></i><span>w9s :: /ns/default/pods</span></div>
+      <div class="term-body" id="fake">
+        <div class="term-head"><span>pods(default)</span><span id="fake-count">[5]</span></div>
+        <table class="pods" aria-hidden="true">
+          <thead><tr><th>NAME</th><th>READY</th><th>STATUS</th><th>RESTARTS</th><th>AGE</th></tr></thead>
+          <tbody id="fake-rows">
+            <tr data-n="api-7d9f8c6b5-4xk2p"><td>api-7d9f8c6b5-4xk2p</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>3d</td></tr>
+            <tr data-n="api-7d9f8c6b5-m8q7z"><td>api-7d9f8c6b5-m8q7z</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>3d</td></tr>
+            <tr data-n="redis-0"><td>redis-0</td><td>1/1</td><td class="ok">Running</td><td>1</td><td>12d</td></tr>
+            <tr data-n="worker-5c7b9d-hq2lt"><td>worker-5c7b9d-hq2lt</td><td>0/1</td><td class="warn">CrashLoopBackOff</td><td>14</td><td>41m</td></tr>
+            <tr data-n="web-6f4d7c8b9-zp5wn"><td>web-6f4d7c8b9-zp5wn</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>9h</td></tr>
+          </tbody>
+        </table>
+        <div class="term-cmd"><span id="fake-prompt"></span><span id="fake-input"></span><span class="caret" aria-hidden="true"></span></div>
+        <div class="term-keys" id="fake-keys" aria-hidden="true"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="strip" aria-label="Numbers">
+  <div class="wrap strip-grid">
+    <div><b>5.5 MiB</b><span>container image<br>target &lt; 25 MiB</span></div>
+    <div><b>~15 MB</b><span>RSS with one viewer<br>target &lt; 40 MB idle</span></div>
+    <div><b>12.9 KB</b><span>gzipped initial JS</span></div>
+    <div><b>10k</b><span>pods in a virtualized table</span></div>
+  </div>
+</section>
+
+<section id="properties">
+  <div class="wrap">
+    <h2>Three properties that outrank features</h2>
+    <p class="sub">When a feature conflicts with one of these, the feature loses or gets redesigned.</p>
+    <div class="cards">
+      <article class="card">
+        <h3><span class="n">1</span> Lightweight</h3>
+        <p>Design targets: idle RSS under 40 MB, image under 25 MB, and it runs with <code>requests: 20m CPU / 32Mi</code> and <code>limits: 128Mi</code>. Lists use the Table API, watches exist only while someone is looking, and events are coalesced into batches.</p>
+      </article>
+      <article class="card">
+        <h3><span class="n">2</span> Keyboard-first</h3>
+        <p>Every action is reachable without a mouse, using k9s conventions: <code>j</code>/<code>k</code>, <code>/</code> to filter, <code>:</code> for the command bar. Keys never fire while you are typing in an input.</p>
+      </article>
+      <article class="card">
+        <h3><span class="n">3</span> Secure by default</h3>
+        <p>w9s can read Secrets and open shells, so defaults are read-only and every risky capability is opt-in. Kubernetes RBAC decides what a user may do. No CDN assets, no telemetry, no update checks.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <h2>What works today</h2>
+    <p class="sub">Milestone M0. Nothing else is implemented yet: no describe, YAML, logs, shell, edit or delete.</p>
+    <ul class="features">
+      <li><b>Live pod list</b> for one namespace, loaded through the Kubernetes Table API with a live watch.</li>
+      <li><b>Virtualized table</b>, so only visible rows are in the DOM.</li>
+      <li><b>Deep-linkable URLs</b> of the form <code>/ns/&lt;namespace&gt;/&lt;resource&gt;</code>.</li>
+      <li><b>Keyboard navigation</b> with k9s-style keys.</li>
+      <li><b>Filter</b> with <code>/</code>: substring match, and a <code>!</code> prefix inverts it.</li>
+      <li><b>Command bar</b> with <code>:</code>, supporting <code>:pods</code> and <code>:ns</code>.</li>
+      <li><b>One static binary</b> with the frontend embedded through <code>go:embed</code>.</li>
+      <li><b>Dev mode</b> using your kubeconfig, bound to <code>127.0.0.1</code> only.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="wrap">
+    <h2>Demo</h2>
+    <p class="sub">Recorded from the current M0 build.</p>
+    <figure class="shot main-shot" data-img>
+      <img src="demo/demo.gif" alt="Animated demo of w9s listing pods, filtering and using the command bar" width="1280" height="720">
+      <figcaption>Pod list, filter and command bar.</figcaption>
+    </figure>
+    <div class="shots">
+      <figure class="shot" data-img><img src="demo/screenshot-pods.png" alt="Screenshot: pod table" width="1280" height="720"><figcaption>Pod table</figcaption></figure>
+      <figure class="shot" data-img><img src="demo/screenshot-filter.png" alt="Screenshot: filtering pods with slash" width="1280" height="720"><figcaption>Filter</figcaption></figure>
+      <figure class="shot" data-img><img src="demo/screenshot-command.png" alt="Screenshot: command bar" width="1280" height="720"><figcaption>Command bar</figcaption></figure>
+      <figure class="shot" data-img><img src="demo/screenshot-help.png" alt="Screenshot: help" width="1280" height="720"><figcaption>Help</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="keys" class="alt">
+  <div class="wrap">
+    <h2>Keyboard cheat-sheet</h2>
+    <p class="sub">The keys that work in M0. Keys do not fire while focus is in a text input; <kbd>Esc</kbd> leaves it.</p>
+    <div class="table-wrap">
+      <table class="keys">
+        <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>j</kbd> <kbd>k</kbd> <kbd>&darr;</kbd> <kbd>&uarr;</kbd></td><td>Move down / up</td></tr>
+          <tr><td><kbd>g</kbd> <kbd>G</kbd></td><td>Jump to top / bottom</td></tr>
+          <tr><td><kbd>Ctrl-f</kbd> <kbd>Ctrl-b</kbd></td><td>Page down / up</td></tr>
+          <tr><td><kbd>/</kbd></td><td>Filter (substring; a <code>!</code> prefix inverts)</td></tr>
+          <tr><td><kbd>:</kbd></td><td>Command bar: <code>:pods</code>, <code>:ns</code></td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Go back; leave the filter or command bar</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine">Planned: <kbd>Enter</kbd> drill down, <kbd>d</kbd> describe, <kbd>y</kbd> YAML, <kbd>l</kbd> logs (M1); <kbd>s</kbd> shell, <kbd>e</kbd> edit, <kbd>Ctrl-d</kbd> delete (M3). See the <a href="https://github.com/QuanBlue/w9s/blob/main/docs/keybindings.md">full reference</a>.</p>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <h2>Quick start</h2>
+    <p class="sub">Dev mode builds from source. Needs Go 1.27.4 or newer, Node 22 or newer, npm and a working kubeconfig.</p>
+    <div class="code">
+      <button class="copy" type="button" data-copy="#cmd" hidden>Copy</button>
+      <pre id="cmd"><code>git clone https://github.com/QuanBlue/w9s
+cd w9s
+make build
+./bin/w9s serve --dev-kubeconfig</code></pre>
+    </div>
+    <p>Open the address the server prints, on <code>127.0.0.1:8080</code>. The server warns that login is skipped: it acts with your kubeconfig identity and refuses to bind any other address. Do not expose dev mode to a network.</p>
+    <p>Container image: <code>ghcr.io/quanblue/w9s</code>, coming with the first release. There is no image, Helm chart or release yet.</p>
+  </div>
+</section>
+
+<section id="roadmap" class="alt">
+  <div class="wrap">
+    <h2>Roadmap</h2>
+    <ol class="timeline">
+      <li class="current"><span class="tag">M0 &middot; current</span><h3>Skeleton</h3><p>Single binary, dev mode, pod list with live watch, core keys.</p></li>
+      <li><span class="tag">M1</span><h3>Read-only browser</h3><p>Any resource including CRDs, describe, YAML with Secrets masked, logs, drill-down, reconnect, a published benchmark.</p></li>
+      <li><span class="tag">M2</span><h3>Accounts and in-cluster</h3><p>Local accounts with TOTP, impersonation, Helm chart and Kustomize base, security documentation.</p></li>
+      <li><span class="tag">M3</span><h3>Write actions</h3><p>Edit, delete, scale, restart, shell, Secret reveal, behind feature flags with step-up and audit.</p></li>
+      <li><span class="tag">M4</span><h3>Release</h3><p>Multi-arch image, OCI chart, signatures, SBOM, install guide.</p></li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>w9s &middot; Apache-2.0</span>
+    <span><a href="https://github.com/QuanBlue/w9s">GitHub</a> &middot; <a href="https://github.com/QuanBlue/w9s/blob/main/docs/architecture.md">Architecture</a> &middot; <a href="https://github.com/QuanBlue/w9s/blob/main/LICENSE">License</a></span>
+  </div>
+</footer>
+
+<script src="main.js" defer></script>
+</body>
+</html>

@@ -739,12 +739,17 @@ test("mouse wheel moves the selection a row per notch and keeps it visible", asy
   expect(await sel()).toBe(0);
   const g = await grid(page).boundingBox();
   await page.mouse.move(g.x + g.width / 2, g.y + 60);
-  await page.mouse.wheel(0, 18 * 3);
-  await expect.poll(sel).toBe(3);
+  // One notch (100 px in Chrome on Windows) is one row, not 100 px worth of rows.
+  await page.mouse.wheel(0, 100);
+  await expect.poll(sel).toBe(1);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(sel).toBe(2);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(sel).toBe(1);
   // Further down in a short window: the selected row stays inside the grid.
   await page.setViewportSize({ width: 1400, height: 400 });
-  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 18 * 3);
-  await expect.poll(sel).toBeGreaterThanOrEqual(15);
+  for (let i = 0; i < 16; i++) await page.mouse.wheel(0, 100);
+  await expect.poll(sel).toBe(17);
   const inView = await page.evaluate(() => {
     const g = document.querySelector("#main-grid").getBoundingClientRect();
     const r = document.querySelector("#main-grid .tbody [role=row][aria-selected=true]").getBoundingClientRect();

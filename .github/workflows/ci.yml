@@ -92,12 +92,4 @@ jobs:
       - name: helm lint, schema checks, kubeconform
         run: hack/helm-lint.sh
 
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build image (no push) and check size limit
-        run: make image
+  # Image build, size gate and GHCR push live in image.yml.

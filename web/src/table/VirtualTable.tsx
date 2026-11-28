@@ -77,7 +77,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     setRoom({ avail: el.clientWidth, ch: probe.getBoundingClientRect().width / 50 });
   }
 
-  const wheelStep = createWheelStepper(ROW_H);
+  const wheelStep = createWheelStepper();
   function onWheel(e: WheelEvent) {
     // Shift/Ctrl/Meta keep the browser's own behaviour (sideways scroll, zoom).
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;

@@ -24,7 +24,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e image kustomize clean
+.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e image icons kustomize clean
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -81,6 +81,9 @@ image: ## Build the container image (IMAGE=w9s:dev), check it is under 25 MB
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t $(IMAGE) .
 	./hack/check-image-size.sh $(IMAGE) $(IMAGE_MAX_SIZE)
+
+icons: ## Regenerate favicons from assets/logo.svg (needs ImageMagick)
+	./hack/gen-icons.sh
 
 kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M2)
 	@test -f deploy/helm/w9s/Chart.yaml || { echo "error: deploy/helm/w9s/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }

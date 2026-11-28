@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,8 +20,15 @@ const FieldManager = "w9s"
 // RestartedAt is the pod template annotation a rollout restart sets.
 const RestartedAt = "kubectl.kubernetes.io/restartedAt"
 
+// ErrOutcomeUnknown marks a write that was sent to the API server and whose
+// result is not known: it may or may not have been applied.
+var ErrOutcomeUnknown = errors.New("kubernetes: the outcome of the write is unknown")
+
+func unknownOutcome(err error) error { return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err) }
+
 // send issues a request with a body and returns the response when the
-// status is 2xx. Other statuses are converted to *StatusError.
+// status is 2xx. Other statuses are converted to *StatusError. An error after
+// the request was sent, or a gateway error status, wraps ErrOutcomeUnknown.
 func (c *Client) send(ctx context.Context, method string, path []string, q url.Values, contentType string, body []byte) (*http.Response, error) {
 	u := c.base.JoinPath(path...)
 	u.RawQuery = q.Encode()
@@ -34,13 +44,24 @@ func (c *Client) send(ctx context.Context, method string, path []string, q url.V
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	var sent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteHeaders: func() { sent.Store(true) },
+	}))
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if sent.Load() {
+			err = unknownOutcome(err)
+		}
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, statusFromBody(resp)
+		err := statusFromBody(resp)
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+			err = unknownOutcome(err)
+		}
+		return nil, err
 	}
 	return resp, nil
 }
@@ -51,7 +72,11 @@ func (c *Client) sendObject(ctx context.Context, method string, path []string, q
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return decodeObject(resp.Body)
+	obj, err := decodeObject(resp.Body)
+	if err != nil {
+		return nil, unknownOutcome(err)
+	}
+	return obj, nil
 }
 
 // Apply server-side applies obj (JSON) to gvr/ns/name with field manager
@@ -79,8 +104,10 @@ func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *in
 	if err != nil {
 		return err
 	}
+	// The 2xx status is the answer; trouble with the rest of the body is not.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxObjectBytes))
-	return resp.Body.Close()
+	_ = resp.Body.Close()
+	return nil
 }
 
 // Scale sets spec.replicas through the scale subresource and returns the
@@ -115,8 +142,10 @@ func (c *Client) Restart(ctx context.Context, gvr GVR, ns, name string, at time.
 	if err != nil {
 		return err
 	}
+	// The 2xx status is the answer; trouble with the rest of the body is not.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxObjectBytes))
-	return resp.Body.Close()
+	_ = resp.Body.Close()
+	return nil
 }
 
 // Restartable reports whether gvr supports rollout restart.

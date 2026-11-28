@@ -53,14 +53,25 @@ export class ApiError extends Error {
 export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required"]);
 
 let csrfToken = "";
+/** Account the token belongs to; a request is repeated only for the same one. */
+let username = "";
+/** Set while a step-up replaces the session; other requests wait for it. */
+let rotating: Promise<unknown> | undefined;
+let onSessionRotated: (() => void) | undefined;
 let onSessionLost: ((code: string) => void) | undefined;
 let lastRequest = 0;
 
-/** Epoch ms of the last answered request; the server counts each one as session activity. */
+/** Epoch ms of the last answered request that the server counts as session activity. */
 export const lastRequestAt = () => lastRequest;
 
 export function setCsrfToken(t: string) {
   csrfToken = t;
+  if (!t) username = "";
+}
+
+/** Installed by the app: runs after a step-up gave the browser a new session cookie. */
+export function setSessionRotatedHandler(fn: (() => void) | undefined) {
+  onSessionRotated = fn;
 }
 
 /** Installed by the app: any 401 with a session code outside the auth calls lands here. */
@@ -73,6 +84,8 @@ interface ReqOpts {
   body?: unknown;
   /** Auth calls handle their own 401s. */
   auth?: boolean;
+  /** Sent by the page on its own, not by the user: it must not slide the idle timeout. */
+  background?: boolean;
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -82,9 +95,46 @@ export function parseRetryAfter(v: string | null, now = Date.now()): number | un
   return Number.isNaN(t) ? undefined : Math.max(0, Math.ceil((t - now) / 1000));
 }
 
+const STEPUP_PATH = "/api/auth/stepup";
+
+/** Fetches the CSRF token of the current cookie; false unless it is still the same account. */
+async function refreshSession(background?: boolean): Promise<boolean> {
+  if (!username) return false;
+  try {
+    const me = await send<Me>("/api/me", { background });
+    if (me.username !== username) return false;
+    setCsrfToken(me.csrfToken ?? "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A step-up, here or in another tab, replaces the session. A request that
+// crossed it is refused before it does anything (401, or 403 for the old CSRF
+// token), so it is repeated once with the new session.
 async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
+  const own = path === STEPUP_PATH;
+  if (rotating && !own) await rotating;
+  try {
+    try {
+      return await send<T>(path, o);
+    } catch (e) {
+      if (!(e instanceof ApiError) || !((e.status === 401 && e.code === "unauthenticated") || e.code === "csrf_failed")) throw e;
+      if (rotating && !own) await rotating;
+      if (!(await refreshSession(o.background))) throw e;
+      return await send<T>(path, o);
+    }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) onSessionLost?.(e.code);
+    throw e;
+  }
+}
+
+async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const method = o.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
+  if (o.background) headers["X-W9s-Background"] = "1";
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -101,7 +151,7 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
   } catch {
     throw new ApiError(0, "network", "server unreachable");
   }
-  lastRequest = Date.now();
+  if (!o.background) lastRequest = Date.now();
   if (!res.ok) {
     let code = String(res.status);
     let message = res.statusText;
@@ -112,18 +162,17 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
     } catch {
       // non-JSON error body; keep the status text
     }
-    const err = new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")));
-    if (res.status === 401 && !o.auth && SESSION_CODES.has(code)) onSessionLost?.(code);
-    throw err;
+    throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")));
   }
   if (res.status === 204) return {} as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : {}) as T;
 }
 
-export async function getMe(): Promise<Me> {
-  const me = await request<Me>("/api/me", { auth: true });
+export async function getMe(o: { background?: boolean } = {}): Promise<Me> {
+  const me = await request<Me>("/api/me", { ...o, auth: true });
   setCsrfToken(me.csrfToken ?? "");
+  username = me.username;
   return me;
 }
 
@@ -144,7 +193,8 @@ export function objectPath(r: { group: string; version: string; resource: string
 }
 
 export const getObjectYaml = (path: string) => request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml`);
-export const getObjectJson = <T = unknown>(path: string) => request<{ object: T; masked?: boolean }>(`/api/object/${path}`);
+export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean } = {}) =>
+  request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
 
 // ---- writes (D.2) ----
@@ -169,10 +219,27 @@ export const login = (username: string, password: string) =>
 export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
 export const verifyRecovery = (recoveryCode: string) =>
   request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
-export const enrollStart = () => request<{ secret: string; otpauthUrl: string }>("/api/auth/totp/enroll", { method: "POST", body: {}, auth: true });
-export const enrollConfirm = (code: string) =>
-  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code }, auth: true });
-export const stepUp = (code: string) => request<object>("/api/auth/stepup", { method: "POST", body: { code }, auth: true });
+export const enrollStart = () =>
+  request<{ secret: string; otpauthUrl: string; passwordRequired?: boolean }>("/api/auth/totp/enroll", { method: "POST", body: {}, auth: true });
+/** password is sent only when the start answer asked for it (enrolling from a full session). */
+export const enrollConfirm = (code: string, password?: string) =>
+  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true });
+
+/** Verifies a TOTP code, then takes over the new session: CSRF token first, then the socket. */
+export async function stepUp(code: string): Promise<void> {
+  const done = (async () => {
+    await request<object>(STEPUP_PATH, { method: "POST", body: { code }, auth: true });
+    // If this fails, the next write is answered csrf_failed and fetches it again.
+    await refreshSession();
+    onSessionRotated?.();
+  })();
+  rotating = done.catch(() => {});
+  try {
+    await done;
+  } finally {
+    rotating = undefined;
+  }
+}
 export const logout = () => request<object>("/api/auth/logout", { method: "POST", body: {}, auth: true });
 export const logoutAll = () => request<object>("/api/auth/logout-all", { method: "POST", body: {}, auth: true });
 

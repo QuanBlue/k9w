@@ -41,7 +41,7 @@ func fakeAPI(t *testing.T) *httptest.Server {
 		case "/api", "/apis":
 			w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
 			if r.URL.Path == "/api" {
-				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["list"]},{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
+				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["list"]},{"resource":"secrets","responseKind":{"kind":"Secret"},"scope":"Namespaced","verbs":["list"]},{"resource":"configmaps","responseKind":{"kind":"ConfigMap"},"scope":"Namespaced","verbs":["list"]},{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
 			} else {
 				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
 			}

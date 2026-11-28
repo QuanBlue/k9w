@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -110,6 +111,28 @@ func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// checkSameOrigin refuses /api requests that a browser marks as coming from
+// another origin, so that responses do not rest on the browser's same-origin
+// policy alone (a proxy in front may add CORS grants). Both headers are
+// optional: browsers omit Origin on same-origin GETs, other clients send
+// neither. Sec-Fetch-Site "none" is a navigation the user started.
+func (s *Server) checkSameOrigin(next http.Handler) http.Handler {
+	origin := s.cfg.Origin()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := r.URL.Path; p == "/api" || strings.HasPrefix(p, "/api/") {
+			foreign := func(h string, allowed ...string) bool {
+				return slices.ContainsFunc(r.Header.Values(h), func(v string) bool { return !slices.Contains(allowed, v) })
+			}
+			if foreign("Origin", origin) || foreign("Sec-Fetch-Site", "same-origin", "none") {
+				w.Header().Set("Cache-Control", "no-store")
+				writeError(w, http.StatusForbidden, "invalid_origin", "cross-origin request refused")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkCSRF requires a valid X-CSRF-Token on every state-changing /api/

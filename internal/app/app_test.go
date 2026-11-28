@@ -579,12 +579,20 @@ func TestExecStepUp(t *testing.T) {
 		t.Fatalf("exec without step-up: %+v", f)
 	}
 
-	// Step up over HTTP; the open socket sees it.
+	// Step up over HTTP. It replaces the session: the socket opened with the
+	// old cookie does not gain it, a new socket does.
 	e.clock.Advance(30 * time.Second)
 	r := c.post("/api/auth/stepup", `{"code":"`+e.code(secret)+`"}`)
 	if r.status != 200 || r.json()["stepUpValidUntil"] == nil {
 		t.Fatalf("stepup: %d %s", r.status, r.body)
 	}
+	if f := exec("e1b"); f.T != "err" || f.Reason != "stepup_required" {
+		t.Fatalf("exec on the old socket: %+v", f)
+	}
+	if r := c.me(); r.status != 200 {
+		t.Fatalf("me after stepup: %d %s", r.status, r.body)
+	}
+	ws = c.mustDial()
 	// Exec now passes the gate and reaches the API server, which refuses it.
 	if f := exec("e2"); f.Reason == "stepup_required" || f.T != "err" {
 		t.Fatalf("exec after step-up: %+v", f)
@@ -931,6 +939,7 @@ func TestWriteStepUp(t *testing.T) {
 	if r := c.post("/api/auth/stepup", `{"code":"`+e.code(secret)+`"}`); r.status != 200 {
 		t.Fatalf("stepup: %d %s", r.status, r.body)
 	}
+	c.me() // the new session has a new CSRF token
 	expect(t, put(), 403, "forbidden")
 
 	// A recovery-code login is no step-up.

@@ -14,8 +14,8 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 |---|---|---|
 | POST | `/api/auth/login` | `{username, password}` → `{next: "totp" \| "enroll_totp" \| "done"}` |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
-| POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl}`; confirm with `{code}` → `{recoveryCodes}` |
-| POST | `/api/auth/stepup` | `{code}` → refreshes the "recently verified" timestamp |
+| POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
+| POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
 | GET | `/api/me` | `{username, groups, features, csrfToken}` |
@@ -69,6 +69,15 @@ Requirements:
   snapshot; the client replaces the table.
 - Server ping every 30 s; close idle exec sessions after the configured timeout.
 - Limit concurrent subscriptions (default 8) and exec sessions (default 2) per connection.
+- Limit open connections: 16 per user and 256 per process. An upgrade over a limit is
+  `429 too_many_connections` (the client retries with backoff); during shutdown it is
+  `503 shutting_down`.
+- Limit open watches, those lingering after their last subscriber included: 64 per user
+  and 512 per process. The longest-idle lingering watch is closed to make room; when all
+  are in use the `sub` gets an `err` frame with code 429 and reason `too_many_watches`. A
+  watch released before its first list completes is closed at once.
+- Limit `sub` messages per connection to a burst of 50, then 10 per second: `err` frame
+  with code 429 and reason `rate_limited`.
 
 ---
 
@@ -141,8 +150,13 @@ Without a full session `/api/me` answers `401` with `error.code` one of
   session exists, so they cannot carry a CSRF token. They require instead an `Origin`
   header equal to the external URL. Every other non-GET request needs `X-CSRF-Token`.
 - `POST /api/auth/totp/enroll` with body `{}` starts enrollment and returns
-  `{secret, otpauthUrl}`; with `{code}` it confirms and returns `{recoveryCodes}`.
-  A session is established on confirmation.
+  `{secret, otpauthUrl, passwordRequired}`; with `{code}` it confirms and returns
+  `{recoveryCodes}`. A session is established on confirmation.
+- `passwordRequired` is true when the caller already has a full session (2FA optional, or
+  made mandatory after the login). Confirming then needs `{code, password}` with the
+  current password: without it the answer is `400 bad_request`, a wrong one is
+  `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
+  every other session of the account; the answer carries the caller's new cookie.
 - Failed login: `401`, code `invalid_credentials`, same body for unknown user and wrong
   password. Rate limit or lockout: `429`, code `rate_limited`, with a `Retry-After` header.
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
@@ -195,7 +209,10 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 ### B.5 Sessions, step-up and remaining error codes
 
 - **Activity.** Only HTTP requests carrying the session cookie count as activity for the
-  idle timeout; WebSocket traffic does not. While the user is active (keyboard or pointer
+  idle timeout; WebSocket traffic and the `/ws` upgrade do not, and neither does a request
+  with the header `X-W9s-Background` (any value). The client sets it on what it sends by
+  itself: `/api/me` before a reconnect, and the containers view's re-reads after a watch
+  change. The header only withholds the extension; it grants nothing. While the user is active (keyboard or pointer
   input, terminal typing included) the client sends `GET /api/me` at most once per minute.
   It sends nothing on a timer while idle.
 - **Session end.** The server re-checks each WebSocket every 60 s and closes it with status
@@ -204,10 +221,20 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   routes by its answer; it reconnects only after `/api/me` returns `200`.
 - A refused `/ws` upgrade answers with the same `{"error":{"code"}}` body as `/api/me`.
 - **Step-up.** `POST /api/auth/stepup {code}` → `{stepUpValidUntil}`. A TOTP code at login
-  or at enrollment counts as a step-up; a recovery code does not. A step-up applies to
-  WebSockets that are already open: the client re-sends `exec` on the same socket.
+  or at enrollment counts as a step-up; a recovery code does not. A successful step-up
+  replaces the session: the answer sets a new cookie and the old one is revoked (the
+  absolute timeout does not move). The client then fetches the new CSRF token with
+  `GET /api/me` and opens a new WebSocket before it re-sends `exec`. A WebSocket opened
+  before the step-up never gains it; the server closes it at its next re-check. Other
+  tabs of the browser fetch the new token after a `403 csrf_failed` and retry once. If
+  the server cannot record the revocation (table full), it ends all other sessions of
+  the account instead.
 - **Other auth responses.** `POST /api/auth/totp` → `{next:"done"}`; `logout` and
   `logout-all` → `{}`. Auth POSTs require `Content-Type: application/json`.
+- **Same origin.** Every `/api` request is refused with `403 invalid_origin` when it has
+  an `Origin` header other than the external origin, or a `Sec-Fetch-Site` header other
+  than `same-origin` or `none`. Requests without these headers (curl, same-origin `GET`)
+  pass this check.
 - **Other error codes.** `403 invalid_origin`, `403 csrf_failed`, `403 forbidden` (the
   account has a group outside the allowlist; `/api/me` answers this too, and the client
   shows a message, not the login form), `403 totp_not_enrolled`, `409 already_enrolled`,
@@ -318,6 +345,12 @@ dev mode a TOTP step-up within 15 minutes (`401 stepup_required`). A disabled fe
 `403 feature_disabled`. Kubernetes RBAC still decides; its errors pass through. Every
 attempt, allowed or refused, writes one audit line.
 
+Once a write is sent to the API server, w9s waits for the answer (up to 30 s) even if the
+client disconnects or the server is shutting down, and audits what the API server said. If
+there is no clear answer (timeout, lost connection, or a 502 or 504) the response is
+`504 outcome_unknown` and the audit outcome is `unknown`: the change may or may not have
+been applied.
+
 | Action | Request | Flag |
 |---|---|---|
 | Edit (apply YAML) | `PUT /api/object/{g}/{v}/{r}/{ns}/{name}` body `{"yaml":"..."}` | `readOnly=false` |
@@ -355,6 +388,10 @@ Implementation notes (M3):
   `managedFields` and the last-applied annotation are removed.
 - `GET /api/resources` entries carry `"scalable":true` for resources with a `scale`
   subresource, so the client knows where `s` applies.
+- Object, describe and write routes act only on resources that discovery lists
+  (`404 not_found` otherwise; a discovery failure is passed on as an error). `watch` and
+  `proxy` are not resource names (`400`, on `/ws` an `err` frame). A read that returns
+  anything but the requested object is `502 unexpected_object`.
 - Audit: `apply`, `delete` (kill included), `scale`, `restart`, `secret_reveal`, with
   `denied` for CSRF, step-up and RBAC refusals. A disabled feature is `feature_denied`
   with resource `<group/version/resource>/<verb>`.

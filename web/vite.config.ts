@@ -18,8 +18,15 @@ const renderBlocking = {
   },
 };
 
+// Under Vitest, .tsx compiles against a renderer without a DOM, so that tests
+// can mount views in node; solid-js must then be its reactive (browser) build.
+const underTest = !!process.env.VITEST;
+const file = (path: string) => decodeURIComponent(new URL(path, import.meta.url).pathname);
+const testSolid = { hot: false, ssr: false, solid: { generate: "universal" as const, moduleName: file("./src/test/renderer.ts") } };
+
 export default defineConfig({
-  plugins: [solid(), renderBlocking],
+  plugins: [solid(underTest ? testSolid : {}), renderBlocking],
+  resolve: underTest ? { alias: [{ find: /^solid-js$/, replacement: file("./node_modules/solid-js/dist/solid.js") }] } : {},
   // Relative asset URLs: the server sets <base href> in index.html, so one
   // build serves any base path (docs/api.md D.1). The dev server uses "/".
   base: "./",
@@ -27,6 +34,9 @@ export default defineConfig({
     host: "localhost",
     port: 5173,
     strictPort: true,
+    // The UI is same-origin with the proxy. Vite's default would let every
+    // localhost origin read the proxied API, which in dev mode needs no login.
+    cors: false,
     proxy: {
       "/api": { target: backend },
       "/healthz": { target: backend },
@@ -44,5 +54,6 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    server: { deps: { inline: [/solid-js/] } },
   },
 });

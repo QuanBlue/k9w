@@ -3,6 +3,7 @@
 import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
 import { requestStepUp } from "../auth/stepup";
+import { ConfirmDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
@@ -12,12 +13,13 @@ import type { Term } from "../term/xterm";
 import { activeTheme } from "../theme";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
+import { armShell, takeShell } from "../writes";
 import { useEnv, wireNs } from "./env";
 
 /** Same as k9s: bash when the image has it, sh otherwise. */
 export const SHELL_COMMAND = ["/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"];
 
-type Phase = "disabled" | "resolving" | "pick" | "loading" | "running" | "stepup" | "ended";
+type Phase = "disabled" | "resolving" | "pick" | "confirm" | "loading" | "running" | "stepup" | "ended";
 
 export function ShellView(props: { route: Route }): JSX.Element {
   const env = useEnv();
@@ -132,14 +134,17 @@ export function ShellView(props: { route: Route }): JSX.Element {
   createEffect(
     on(
       () => formatRoute(props.route),
-      () => {
+      (path) => {
+        // A deep link, reload or history step was not armed and asks first.
+        const asked = takeShell(path);
+        const start = () => (asked ? void begin() : setPhase("confirm"));
         if (!env.me.features.exec) {
           setPhase("disabled");
           return;
         }
         setContainer(props.route.container ?? "");
         if (props.route.container) {
-          void begin();
+          start();
           return;
         }
         setPhase("resolving");
@@ -149,7 +154,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
             const refs = containerRefs(object).filter((r) => !r.init);
             if (refs.length <= 1) {
               setContainer(refs[0]?.name ?? "");
-              void begin();
+              start();
               return;
             }
             setItems(refs.map((r) => ({ value: r.name, label: r.name })));
@@ -200,7 +205,29 @@ export function ShellView(props: { route: Route }): JSX.Element {
         <Picker
           title={`Containers(${pod()})`}
           items={items()}
-          onPick={(c) => env.router.navigate({ ...props.route, container: c }, { replace: true })}
+          onPick={(c) => {
+            const r: Route = { ...props.route, container: c };
+            armShell(formatRoute(r));
+            env.router.navigate(r, { replace: true });
+          }}
+          onCancel={() => env.back()}
+        />
+      </Show>
+      <Show when={phase() === "confirm"}>
+        <ConfirmDialog
+          title="Shell"
+          danger
+          confirmLabel="Open shell"
+          message={
+            <>
+              <p>
+                Open a shell in namespace <span class="confirm-name">{ns()}</span>, pod <span class="confirm-name">{pod()}</span>, container{" "}
+                <span class="confirm-name">{container() || "(default)"}</span>?
+              </p>
+              <p class="confirm-warn">This view was opened by a link, a reload or the browser history. Continue only if you meant to.</p>
+            </>
+          }
+          onConfirm={() => void begin()}
           onCancel={() => env.back()}
         />
       </Show>

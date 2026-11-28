@@ -142,6 +142,24 @@ describe("WsClient streams (logs, exec)", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it("restart: replaces the socket and sends later streams on the new one", () => {
+    const c = make();
+    c.start();
+    const old = FakeWS.last!;
+    old.open();
+    c.subscribe("v1/pods", "d", () => {});
+    c.restart();
+    const next = FakeWS.last!;
+    expect(next).not.toBe(old);
+    expect(old.readyState).toBe(3);
+    const h = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    expect(old.sent).toHaveLength(1);
+    next.open();
+    expect(next.sent).toMatchObject([{ op: "sub" }, { op: "exec", id: h.id }]);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.last).toBe(next); // the old close schedules nothing
+  });
+
   it("sends selectors on sub", () => {
     const c = make();
     c.start();

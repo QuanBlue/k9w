@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"sync"
@@ -97,6 +98,14 @@ type HubOptions struct {
 	ListTimeout time.Duration // per page (60 s)
 	Logger      *slog.Logger
 
+	// MaxWatches and MaxWatchesPerIdentity bound the open watches, lingering
+	// ones included (512 and 64).
+	MaxWatches            int
+	MaxWatchesPerIdentity int
+	// HealthyAfter is how long a watch must run for the next failure to start
+	// the retry delays over (30 s).
+	HealthyAfter time.Duration
+
 	UsageInterval  time.Duration // metrics poll interval for pods, nodes and stats (15 s)
 	UsageBackoff   time.Duration // poll interval while metrics fail (60 s)
 	MetricsTimeout time.Duration // per metrics poll (10 s)
@@ -121,6 +130,15 @@ func (o *HubOptions) defaults() {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
+	if o.MaxWatches == 0 {
+		o.MaxWatches = 512
+	}
+	if o.MaxWatchesPerIdentity == 0 {
+		o.MaxWatchesPerIdentity = 64
+	}
+	if o.HealthyAfter == 0 {
+		o.HealthyAfter = 30 * time.Second
+	}
 	if o.UsageInterval == 0 {
 		o.UsageInterval = 15 * time.Second
 	}
@@ -131,6 +149,9 @@ func (o *HubOptions) defaults() {
 		o.MetricsTimeout = 10 * time.Second
 	}
 }
+
+// ErrTooManyWatches is returned by Subscribe when a watch budget is full.
+var ErrTooManyWatches = errors.New("too many open watches")
 
 // Hub owns the watches. A watch is keyed by (identity, gvr, namespace), so a
 // watch opened for one identity never feeds another.
@@ -189,6 +210,9 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 	defer h.mu.Unlock()
 	w := h.watches[k]
 	if w == nil {
+		if !h.makeRoomLocked(k.identity) {
+			return ErrTooManyWatches
+		}
 		w = newWatch(h, k, src)
 		h.watches[k] = w
 	}
@@ -225,6 +249,14 @@ func (h *Hub) Unsubscribe(s *Sub) {
 	if len(w.subs) > 0 || w.closed {
 		return
 	}
+	select {
+	case <-w.listed:
+	default:
+		// Nothing complete is worth keeping: stop listing at once.
+		h.dropLocked(w)
+		return
+	}
+	w.idleSince = time.Now()
 	w.lingerGen++
 	gen := w.lingerGen
 	w.linger = time.AfterFunc(h.opt.Linger, func() { h.expire(w, gen) })
@@ -238,11 +270,65 @@ func (h *Hub) expire(w *watch, gen uint64) {
 	if w.closed || gen != w.lingerGen || len(w.subs) > 0 {
 		return
 	}
+	h.dropLocked(w)
+}
+
+// dropLocked stops w and forgets it. Both h.mu and w.mu are held.
+func (h *Hub) dropLocked(w *watch) {
 	w.closed = true
+	if w.linger != nil {
+		w.linger.Stop()
+		w.linger = nil
+	}
 	if h.watches[w.key] == w {
 		delete(h.watches, w.key)
 	}
 	w.cancel()
+}
+
+// makeRoomLocked reports whether identity may open one more watch, closing
+// lingering watches (longest idle first) where a budget is full. A watch with
+// subscribers is never closed.
+func (h *Hub) makeRoomLocked(identity string) bool {
+	own := 0
+	for k := range h.watches {
+		if k.identity == identity {
+			own++
+		}
+	}
+	for ; own >= h.opt.MaxWatchesPerIdentity; own-- {
+		if !h.evictLocked(func(k watchKey) bool { return k.identity == identity }) {
+			return false
+		}
+	}
+	for len(h.watches) >= h.opt.MaxWatches {
+		if !h.evictLocked(func(watchKey) bool { return true }) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Hub) evictLocked(match func(watchKey) bool) bool {
+	var oldest *watch
+	var since time.Time
+	for k, w := range h.watches {
+		if !match(k) {
+			continue
+		}
+		w.mu.Lock()
+		if len(w.subs) == 0 && (oldest == nil || w.idleSince.Before(since)) {
+			oldest, since = w, w.idleSince
+		}
+		w.mu.Unlock()
+	}
+	if oldest == nil {
+		return false
+	}
+	oldest.mu.Lock()
+	defer oldest.mu.Unlock()
+	h.dropLocked(oldest)
+	return true
 }
 
 // Watches returns the number of open watches.
@@ -294,6 +380,7 @@ type watch struct {
 	pending   map[string]pend  // events of the current tick by UID
 	linger    *time.Timer
 	lingerGen uint64
+	idleSince time.Time // when the last subscriber left
 	closed    bool
 	lay       *layout          // extended tables: current layout
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
@@ -502,6 +589,10 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 	}
 	w.ns = w.key.ns // Subscribe already dropped it for cluster-scoped resources
 	failures := 0
+	// restarts counts watch failures and instant ends since a watch last ran
+	// for HealthyAfter, so a list that works with a watch that does not cannot
+	// re-list in a tight loop.
+	restarts := 0
 	for {
 		rv, err := w.list(ctx, send)
 		if ctx.Err() != nil {
@@ -515,7 +606,7 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 				return
 			}
 			log.Debug("list failed, retrying", "err", err, "attempt", failures)
-			if !sleep(ctx, backoff(w.hub.opt.RetryBase, failures)) {
+			if !sleep(ctx, retryDelay(w.hub.opt.RetryBase, failures, err)) {
 				return
 			}
 			continue
@@ -527,10 +618,17 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 			if ctx.Err() != nil {
 				return
 			}
+			ran := time.Since(start)
+			if ran >= w.hub.opt.HealthyAfter {
+				restarts = 0
+			}
 			if errors.Is(err, io.EOF) {
 				// Clean end (server timeout): resume from the last version.
-				if time.Since(start) < time.Second && !sleep(ctx, w.hub.opt.RetryBase) {
-					return
+				if ran < time.Second {
+					restarts++
+					if !sleep(ctx, retryDelay(w.hub.opt.RetryBase, restarts, nil)) {
+						return
+					}
 				}
 				continue
 			}
@@ -541,7 +639,12 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 			}
 			// 410 Gone or a network error: re-list and send a fresh snapshot.
 			log.Debug("watch failed, re-listing", "err", err)
-			if !isGone(err) && !sleep(ctx, w.hub.opt.RetryBase) {
+			restarts++
+			n := restarts
+			if isGone(err) {
+				n-- // an expired version is normal: the first re-list is immediate
+			}
+			if n > 0 && !sleep(ctx, retryDelay(w.hub.opt.RetryBase, n, err)) {
 				return
 			}
 			break
@@ -663,6 +766,20 @@ func failBody(err error) []byte {
 func backoff(base time.Duration, n int) time.Duration {
 	d := base << min(n-1, 5)
 	return min(d, 30*time.Second)
+}
+
+// maxRetryAfter bounds the wait an API server can ask for.
+const maxRetryAfter = 2 * time.Minute
+
+// retryDelay is the wait before attempt n+1: the backoff with jitter (between
+// half and all of it), and no less than the server's Retry-After.
+func retryDelay(base time.Duration, n int, err error) time.Duration {
+	d := backoff(base, n)
+	d = d/2 + rand.N(d/2+1)
+	if se, ok := kube.AsStatus(err); ok {
+		d = max(d, min(se.RetryAfter, maxRetryAfter))
+	}
+	return d
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

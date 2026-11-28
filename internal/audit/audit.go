@@ -5,18 +5,25 @@
 // The API is closed on purpose. Actions and outcomes are fixed values of
 // unexported struct types, the source IP is a netip.Addr, and the free-text
 // fields accept only characters that occur in usernames and Kubernetes
-// resource names (anything else is written as "<invalid>"). There is no
-// message, reason or map field, so a password, TOTP code, cookie, token or
-// Secret value has nowhere to go.
+// resource names (anything else is written as "<invalid>"). The object name
+// accepts every name a request can act on, since RBAC names are free in form;
+// its non-printable characters (C1 controls, bidirectional formatting and the
+// like) are written as \u escapes. There is no message, reason or map field, so
+// a password, TOTP code, cookie, token or Secret value has nowhere to go.
 package audit
 
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Action is what happened. Use the predefined values.
@@ -71,11 +78,13 @@ func (o Outcome) String() string {
 }
 
 // Outcomes. Denied means a policy refused the request (rate limit, lockout,
-// RBAC, feature flag); Failure means it was attempted and failed.
+// RBAC, feature flag); Failure means it was attempted and failed; Unknown
+// means a write was sent and may or may not have been applied.
 var (
 	Success = Outcome{"success"}
 	Failure = Outcome{"failure"}
 	Denied  = Outcome{"denied"}
+	Unknown = Outcome{"unknown"}
 )
 
 // Event is one audit record. Time defaults to the time of Record.
@@ -144,12 +153,12 @@ func (l *Logger) Record(e Event) {
 		Action:    e.Action.String(),
 		Resource:  clean(e.Resource, 253, isNameChar),
 		Namespace: clean(e.Namespace, 63, isNameChar),
-		Name:      clean(e.Name, 253, isNameChar),
+		Name:      cleanObjectName(e.Name),
 		Outcome:   e.Outcome.String(),
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = l.w.Write(buf.Bytes())
+	_, _ = l.w.Write(escapeNonPrintable(buf.Bytes()))
 }
 
 const invalid = "<invalid>"
@@ -175,6 +184,38 @@ func clean(s string, max int, ok func(byte) bool) string {
 		}
 	}
 	return s
+}
+
+// cleanObjectName accepts what a request path can name (kube.ValidName): any
+// valid UTF-8 of at most 253 bytes without ASCII controls, space, DEL, '/',
+// '%' or '\'.
+func cleanObjectName(s string) string {
+	if len(s) > 253 || !utf8.ValidString(s) || strings.ContainsAny(s, `/%\`) ||
+		strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return invalid
+	}
+	return s
+}
+
+// escapeNonPrintable rewrites every non-ASCII rune that does not print as a
+// JSON \u escape, so the line cannot steer a terminal or reorder its own text.
+// Such runes occur only inside JSON strings, where the escape means the same.
+func escapeNonPrintable(line []byte) []byte {
+	hidden := func(r rune) bool { return r >= 0x7f && !unicode.IsPrint(r) }
+	if bytes.IndexFunc(line, hidden) < 0 {
+		return line
+	}
+	out := make([]byte, 0, len(line)+16)
+	for _, r := range string(line) {
+		if !hidden(r) {
+			out = utf8.AppendRune(out, r)
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			out = fmt.Appendf(out, `\u%04x`, u)
+		}
+	}
+	return out
 }
 
 // Recorder keeps events in memory, for tests.

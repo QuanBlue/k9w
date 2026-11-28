@@ -14,7 +14,7 @@ import { Banner, Frame } from "../components/Frame";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
-import { armReveal, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
+import { armReveal, armShell, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
 
 const GRID_ID = "main-grid";
@@ -80,6 +80,7 @@ export function openShell(env: Env, r: Route) {
     env.flash("shell is disabled on this server (features.exec is false)", "err");
     return;
   }
+  armShell(formatRoute(r));
   env.router.navigate(r, { child: true });
 }
 
@@ -433,13 +434,14 @@ export function ContainersList(props: { route: Route }): JSX.Element {
       const p = objectPath({ group: "", version: "v1", resource: "pods" }, ns(), pod());
       const cursor = env.recallCursor(path());
       let first = true;
-      const load = () => {
+      // background: a re-read the watch triggered, which is not user activity.
+      const load = (background: boolean) => {
         if (inflight) {
           again = true;
           return;
         }
         inflight = true;
-        getObjectJson<PodLike>(p)
+        getObjectJson<PodLike>(p, { background })
           .then(({ object }) => {
             if (!alive) return;
             const sel = m.selectedRow();
@@ -459,17 +461,17 @@ export function ContainersList(props: { route: Route }): JSX.Element {
             inflight = false;
             if (again && alive) {
               again = false;
-              timer = setTimeout(load, 1000);
+              timer = setTimeout(() => load(true), 1000);
             }
           });
       };
-      load();
+      load(false);
       // Live updates: the pod's table row changes trigger a (throttled) re-read.
       const unsub = env.ws.subscribe(
         "v1/pods",
         ns(),
         (f) => {
-          if (f.t === "diff" && !timer) timer = setTimeout(() => ((timer = undefined), load()), 1000);
+          if (f.t === "diff" && !timer) timer = setTimeout(() => ((timer = undefined), load(true)), 1000);
         },
         { fieldSelector: `metadata.name=${pod()}` },
       );

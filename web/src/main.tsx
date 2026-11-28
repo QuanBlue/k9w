@@ -2,7 +2,7 @@
 import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, lastRequestAt, SESSION_CODES, setCsrfToken, setSessionLostHandler, type Me } from "./api";
+import { ApiError, errorText, getMe, lastRequestAt, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type Me } from "./api";
 import { App } from "./App";
 import { DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
@@ -19,6 +19,7 @@ window.addEventListener("popstate", (e) => router.sync(window.location.pathname,
 
 const ws = new WsClient(wsURL(window.location, BASE));
 window.addEventListener("online", () => ws.retryNow());
+setSessionRotatedHandler(() => ws.restart());
 
 function Root(): JSX.Element {
   const [st, setSt] = createSignal<AuthState>({ s: "loading" });
@@ -40,10 +41,10 @@ function Root(): JSX.Element {
   createEffect(on(() => st().s, (s) => s === "loading" && void loadMe()));
 
   /** Re-checks the session with /api/me and routes by the answer (B.5). */
-  async function checkSession(): Promise<GateVerdict> {
+  async function checkSession(background = false): Promise<GateVerdict> {
     if (st().s !== "app") return "stop";
     try {
-      await getMe();
+      await getMe({ background });
       return "ok";
     } catch (e) {
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) {
@@ -60,11 +61,11 @@ function Root(): JSX.Element {
 
   // Any 401 with a session code, or the socket closing while the session is gone.
   setSessionLostHandler((code) => dispatch({ e: "expired", code }));
-  ws.gate = checkSession;
+  ws.gate = () => checkSession(true); // reconnects happen without the user
   onCleanup(() => setSessionLostHandler(undefined));
 
   // Keep-alive while the user is active, local mode only (dev has no session).
-  const onActivity = createKeepAlive({ ping: checkSession, lastRequest: lastRequestAt });
+  const onActivity = createKeepAlive({ ping: () => checkSession(), lastRequest: lastRequestAt });
   createEffect(
     on(
       () => st().s === "app" && (st() as { me: Me }).me.mode === "local",

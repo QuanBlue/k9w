@@ -33,6 +33,9 @@ spec:
       # The in-cluster client needs the token.
       automountServiceAccountToken: true
       enableServiceLinks: false
+      # Shutdown waits up to 35 s for writes already sent and open shells, so
+      # that their audit lines are written.
+      terminationGracePeriodSeconds: 45
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

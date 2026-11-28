@@ -89,6 +89,8 @@ These are refused at startup because the build cannot provide them: `--read-only
 3. w9s shows 10 recovery codes once, in the form `xxxxx-xxxxx-xxxxx-xxxxx`. Copy them somewhere safe, tick "I saved my recovery codes" and continue. They are stored only as hashes and cannot be shown again.
 4. You are in. Completing enrollment counts as a step-up.
 
+If you were already signed in without TOTP (for example, `--require-2fa` was switched on during your session), the enrollment screen also asks for your password, and confirming it ends your other sessions.
+
 Later logins ask for the password and then a TOTP code. A code that has been used, or any older one, is refused. If the authenticator is lost, a recovery code works once. A recovery-code login does not count as a step-up, so the shell will ask for a TOTP code.
 
 If the authenticator is lost and the recovery codes are gone, an operator runs `w9s user reset-2fa <name>`; the user enrolls again at the next login and gets new recovery codes.
@@ -202,7 +204,7 @@ The step-up rule:
 
 - The shell needs a TOTP verification within the last 15 minutes.
 - A TOTP code entered at login or at enrollment counts. A recovery code does not.
-- If the last verification is older, w9s opens a "Verify it's you" dialog. After a valid code, the shell opens on the same connection.
+- If the last verification is older, w9s opens a "Verify it's you" dialog. After a valid code, w9s renews the session, reconnects and opens the shell. Shells open in other tabs of the same browser session end.
 - An account without TOTP (possible only with `--require-2fa=false`) cannot pass the step-up.
 - The check runs on the server when the shell is requested. The page cannot skip it.
 

@@ -56,7 +56,9 @@ Each rule below exists to keep memory flat as the cluster grows. Measured so far
 
 **Built.** A watch is opened when a connected client subscribes to a (user, resource, namespace, selectors) key. Subscriptions are reference counted. When the last subscriber leaves, the watch stays open for 30 seconds in case the user comes back, then closes. There are no global informers and no shared cache of the whole cluster.
 
-Watches are keyed by the impersonated identity. A watch opened for user A never feeds user B, because the two may be allowed to see different objects. If a watch fails with 410 Gone or a network error, the hub re-lists and sends a fresh `cols` and `rows` snapshot.
+At most 64 watches per user and 512 per process are open, lingering ones included; a lingering watch is closed early to make room. A watch released before its first list completes is closed at once.
+
+Watches are keyed by the impersonated identity. A watch opened for user A never feeds user B, because the two may be allowed to see different objects. If a watch fails with 410 Gone or a network error, the hub re-lists and sends a fresh `cols` and `rows` snapshot. Repeated failures, an immediate 410 loop included, wait with exponential backoff and jitter (1 s up to 30 s, longer if the API server sends Retry-After, at most 2 minutes); the delays start over once a watch has run for 30 seconds. Only the first 410 re-lists immediately.
 
 ### Events are coalesced
 
@@ -116,7 +118,7 @@ One socket per tab, JSON text frames and binary frames for terminal data. Each c
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
 - The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
-- A ping goes out every 30 seconds. At most 8 subscriptions (logs count) and 2 shells per connection.
+- A ping goes out every 30 seconds. At most 8 subscriptions (logs count) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second).
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
 
 ## Repository layout
@@ -153,7 +155,7 @@ The Helm chart under `deploy/helm/w9s` will be the single source of truth. The K
 | Accounts | File or Secret `w9s-users` | Yes |
 | TOTP key, session key, CSRF key | File or Secret `w9s-keys` | Yes |
 | Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
-| Rate limits, lockouts, logged-out session ids, per-session activity and step-up | Process memory | No |
+| Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 
 This split is why w9s runs as one replica. See [security.md](security.md).

@@ -416,6 +416,14 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
   await expect(page.locator(".log-view")).not.toContainText("second run");
 });
 
+// A shell opened by URL asks first, naming the target.
+async function gotoShell(pod) {
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(pod);
+  await dialog.getByRole("button", { name: "<Open shell>" }).click();
+}
+
 test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exit", async () => {
   await openPods();
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
@@ -493,7 +501,7 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
 });
 
 test("a container without a shell ends with a clear error", async () => {
-  await page.goto(`${BASE}/ns/${NS}/pods/noshell/shell`);
+  await gotoShell("noshell");
   await expect(page.locator(".banner.err")).toContainText("no shell in this container: /bin/sh was not found", { timeout: 20_000 });
 });
 
@@ -501,7 +509,7 @@ test("an idle shell is closed by the server with the idle_timeout reason", async
   test.skip(!process.env.E2E_EXEC_IDLE, "server not started with a short --exec-idle-timeout");
   await openPods();
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
-  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await expect(page.locator(".banner.err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
 });
@@ -655,7 +663,7 @@ test("container picker and help overlay: keys work even after a click elsewhere"
 test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended shell goes back on Esc", async () => {
   await openPods();
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
-  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await expect(title(page)).toContainText("<ctrl-shift-x> close");
   await expect(page.locator(".menu")).toContainText("Close shell");
@@ -676,7 +684,7 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await expect(page.locator(".xterm")).toHaveCount(0);
 
-  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await gotoShell(pod);
   await waitTerm(page, PROMPT);
   // A non-zero status (here after Ctrl-c, then exit) still goes straight back.
   await page.keyboard.type("sleep 30");
@@ -688,7 +696,7 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
   await expect(page.locator(".banner.err")).toHaveCount(0);
 
   // Ctrl-d on an empty prompt also leaves.
-  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await page.keyboard.press("Control+d");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
@@ -706,7 +714,7 @@ test(":theme <name> switches and persists the theme, including an open terminal"
   await loaded(page);
   await shot(page, "pods-light");
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
-  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await gotoShell(pod);
   await waitTerm(page, PROMPT);
   const termBg = () => page.evaluate(() => getComputedStyle(document.querySelector(".xterm-viewport")).backgroundColor);
   expect(await termBg()).toBe("rgb(244, 241, 234)");

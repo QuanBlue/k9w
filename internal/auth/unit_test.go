@@ -500,46 +500,122 @@ func TestIPLimiterBounded(t *testing.T) {
 	}
 }
 
-func TestUserLimiterBoundedAndFailsClosed(t *testing.T) {
+// attempt makes one admitted, failing attempt and reports whether it was
+// admitted.
+func attempt(l *userLimiter, name string, exists bool, now time.Time) bool {
+	release, _, ok := l.check(name, now)
+	if ok {
+		l.fail(name, exists, now)
+		release(exists)
+	}
+	return ok
+}
+
+func TestUserLimiterBounded(t *testing.T) {
 	cfg := RateLimits{MaxEntries: 4, UserBurst: 100}.withDefaults()
 	l := newUserLimiter(cfg)
 	now := time.Unix(1000, 0)
+	// An existing account is locked out.
+	for range cfg.LockoutAfter {
+		attempt(l, "alice", true, now)
+	}
 	// An attacker sprays names with one failure each: the map stays bounded.
 	for i := range 100 {
-		n := "spray" + itoa(i)
-		if _, ok := l.check(n, now); !ok {
+		if !attempt(l, "spray"+itoa(i), false, now) {
 			t.Fatalf("spray %d refused", i)
 		}
-		l.fail(n, now)
-		now = now.Add(time.Second)
 		if len(l.m) > cfg.MaxEntries {
 			t.Fatalf("%d entries", len(l.m))
 		}
 	}
-	// Fill the map with locked-out names: nothing can be evicted, so new
-	// names are refused rather than dropping a lockout.
-	l = newUserLimiter(cfg)
-	for i := range cfg.MaxEntries {
-		n := "locked" + itoa(i)
+	// Even a table full of locked-out names refuses no new name, and none of
+	// them displaces the account.
+	for i := range 3 * cfg.MaxEntries {
 		for range cfg.LockoutAfter {
-			l.check(n, now)
-			l.fail(n, now)
+			if !attempt(l, "locked"+itoa(i), false, now) {
+				t.Fatalf("locked%d refused", i)
+			}
+		}
+		if len(l.m) > cfg.MaxEntries {
+			t.Fatalf("%d entries", len(l.m))
 		}
 	}
-	if _, ok := l.check("newcomer", now); ok {
-		t.Fatal("full map of lockouts accepted a new name")
-	}
-	if _, ok := l.check("locked0", now); ok {
+	if _, _, ok := l.check("alice", now); ok {
 		t.Fatal("lockout dropped")
 	}
-	// Once lockouts expire and are forgotten, room is made again.
-	now = now.Add(cfg.ForgetAfter + time.Hour)
-	if _, ok := l.check("newcomer", now); !ok {
-		t.Fatal("expired entries not evicted")
+	if len(l.known) != 1 {
+		t.Fatalf("known entries %d", len(l.known))
 	}
 	// Very long names share one key.
 	if userKey(strings.Repeat("x", 500)) != userKey(strings.Repeat("y", 500)) {
 		t.Fatal("long names not collapsed")
+	}
+}
+
+func TestUserLimiterEvictionOrder(t *testing.T) {
+	cfg := RateLimits{MaxEntries: 3, UserBurst: 100}.withDefaults()
+	l := newUserLimiter(cfg)
+	now := time.Unix(1000, 0)
+	for range cfg.LockoutAfter {
+		attempt(l, "locked", false, now)
+	}
+	for range 3 {
+		attempt(l, "three", false, now)
+	}
+	attempt(l, "one", false, now.Add(time.Second))
+	attempt(l, "new", false, now.Add(2*time.Second))
+	if l.m["one"] != nil || l.m["three"] == nil || l.m["locked"] == nil {
+		t.Fatal("did not evict the unlocked entry with the fewest failures")
+	}
+}
+
+func TestUserLimiterInFlight(t *testing.T) {
+	cfg := RateLimits{MaxEntries: 1, UserBurst: 100}.withDefaults()
+	l := newUserLimiter(cfg)
+	now := time.Unix(1000, 0)
+	var releases []func(bool)
+	for i := range cfg.LockoutAfter {
+		release, _, ok := l.check("a", now)
+		if !ok {
+			t.Fatalf("attempt %d refused", i)
+		}
+		releases = append(releases, release)
+	}
+	if _, _, ok := l.check("a", now); ok {
+		t.Fatal("more attempts in flight than the lockout allows")
+	}
+	// An entry in flight is not evicted.
+	if _, _, ok := l.check("b", now); ok {
+		t.Fatal("entry in flight evicted")
+	}
+	// Attempts that end without a failure free their reservation.
+	for _, release := range releases {
+		release(false)
+		release(false) // a second call changes nothing
+	}
+	if l.m["a"].inflight != 0 {
+		t.Fatalf("in flight %d", l.m["a"].inflight)
+	}
+	// After the lockout, one attempt at a time.
+	for range cfg.LockoutAfter {
+		l.fail("a", false, now)
+	}
+	now = now.Add(cfg.LockoutBase)
+	release, _, ok := l.check("a", now)
+	if !ok {
+		t.Fatal("refused after the lockout")
+	}
+	if _, _, ok := l.check("a", now); ok {
+		t.Fatal("two attempts after the lockout")
+	}
+	// A success while in flight keeps the entry until the release.
+	l.success("a")
+	if l.m["a"] == nil {
+		t.Fatal("entry dropped while in flight")
+	}
+	release(false)
+	if len(l.m) != 0 {
+		t.Fatal("clean entry kept")
 	}
 }
 
@@ -549,17 +625,17 @@ func TestUserBucket(t *testing.T) {
 	now := time.Unix(1000, 0)
 	l.check("a", now)
 	l.check("a", now)
-	if d, ok := l.check("a", now); ok || d != 10*time.Second {
+	if _, d, ok := l.check("a", now); ok || d != 10*time.Second {
 		t.Fatalf("third attempt: %v %v", d, ok)
 	}
-	if _, ok := l.check("a", now.Add(10*time.Second)); !ok {
+	if _, _, ok := l.check("a", now.Add(10*time.Second)); !ok {
 		t.Fatal("not refilled")
 	}
 	// Failures are forgotten after ForgetAfter.
 	for range 4 {
-		l.fail("b", now)
+		l.fail("b", false, now)
 	}
-	if d := l.fail("b", now.Add(cfg.ForgetAfter+time.Second)); d != 0 {
+	if d := l.fail("b", false, now.Add(cfg.ForgetAfter+time.Second)); d != 0 {
 		t.Fatal("old failures counted")
 	}
 }
@@ -569,23 +645,23 @@ func TestSessionTableBounded(t *testing.T) {
 	now := time.Unix(1000, 0)
 	exp := now.Add(time.Hour)
 	for i := range 10 {
-		tb.touch("s"+itoa(i), now.Add(time.Duration(i)*time.Second), time.Time{}, exp)
+		tb.touch("s"+itoa(i), now.Add(time.Duration(i)*time.Second), exp)
 		if len(tb.m) > 3 {
 			t.Fatal("unbounded")
 		}
 	}
 	// The oldest were evicted.
-	if seen, _, _ := tb.get("s0"); !seen.IsZero() {
+	if seen, _ := tb.get("s0"); !seen.IsZero() {
 		t.Fatal("oldest kept")
 	}
-	if seen, _, _ := tb.get("s9"); seen.IsZero() {
+	if seen, _ := tb.get("s9"); seen.IsZero() {
 		t.Fatal("newest evicted")
 	}
 	// Expired entries are pruned first.
 	tb.revoke("r1", now, now.Add(time.Second))
 	later := now.Add(time.Minute)
-	tb.touch("fresh", later, time.Time{}, later.Add(time.Hour))
-	if _, _, rev := tb.get("r1"); rev {
+	tb.touch("fresh", later, later.Add(time.Hour))
+	if _, rev := tb.get("r1"); rev {
 		t.Fatal("expired revocation kept")
 	}
 }

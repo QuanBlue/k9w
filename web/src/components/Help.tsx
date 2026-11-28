@@ -13,6 +13,7 @@ const GROUPS: [HelpGroup, string][] = [
 const COMMANDS: [string, string][] = [
   [":<resource> [ns]", "Open a resource (pods, svc, deploy, crd...)"],
   [":ns [name]", "Namespaces / switch namespace"],
+  [":helm [ns]", "Helm releases (also :chart, :charts)"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],

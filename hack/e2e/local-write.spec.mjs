@@ -1,6 +1,7 @@
 // Local mode with --read-only=false --feature-secret-reveal: the viewer's
 // writes reach Kubernetes and are refused by RBAC (shown clearly); the admin
 // needs a step-up after a recovery-code login and then succeeds.
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { api, BASE, command, enroll, expectClean, kubectl, kubectlApply, loaded, nextTotp, NS, row, selectRow, serverLog, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
@@ -106,7 +107,29 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await expect(page.locator(".banner.err")).toContainText(/403/);
   expect(writes()).toBe(4);
 
+  // Helm: the view role has no Secrets, so the release list says so, and every
+  // endpoint is refused by RBAC. Nothing changes in the cluster.
+  await page.goto(`${BASE}/ns/${NS}/helm`);
+  await expect(page.locator(".banner.err")).toContainText(/secrets/i);
+  await expect(page.locator(".banner.err")).toContainText(/forbidden|cannot list/i);
+  for (const [m, p, b] of [
+    ["GET", `/api/helm/${NS}/w9s-hello/history`],
+    ["GET", `/api/helm/${NS}/w9s-hello/manifest`],
+    ["GET", `/api/helm/${NS}/w9s-hello/values`],
+    ["POST", `/api/helm/${NS}/w9s-hello/rollback`, { revision: 1 }],
+    ["DELETE", `/api/helm/${NS}/w9s-hello`],
+  ]) {
+    const r = await api(page, m, p, b);
+    expect(r.status, `${m} ${p}`).toBe(403);
+    expect(r.body.error.code).toBe("forbidden");
+  }
+  expect(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "w9s-hello", "-o", "json"], { encoding: "utf8" })).toContain('"revision":2');
+  expect(kubectl("-n", NS, "get", "deploy", "w9s-hello", "-o", "name").trim()).toBe("deployment.apps/w9s-hello");
+
   const log = serverLog();
+  for (const a of ["helm_values", "helm_rollback", "helm_uninstall"]) {
+    expect(log, a).toMatch(new RegExp(`"user":"${viewer.name}"[^\\n]*"action":"${a}"[^\\n]*"outcome":"denied"`));
+  }
   for (const a of ["apply", "delete", "scale", "restart", "secret_reveal"]) {
     expect(log, a).toMatch(new RegExp(`"user":"${viewer.name}"[^\\n]*"action":"${a}"[^\\n]*"outcome":"denied"`));
   }
@@ -158,7 +181,27 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   expect(getJson("-n", NS, "get", "deploy", "scaler").spec.replicas).toBe(2);
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
 
+  // Helm: the admin sees the releases; a rollback and an uninstall go through
+  // within the step-up window, and the helm CLI agrees.
+  await goList("helm");
+  await expect(row(page, "w9s-hello")).toHaveCount(1);
+  const hr = await api(page, "POST", `/api/helm/${NS}/w9s-hello/rollback`, { revision: 1 });
+  expect(hr.status).toBe(200);
+  expect(hr.body).toEqual({ revision: 3 });
+  await expect(row(page, "w9s-hello")).toContainText("3");
+  const hist = JSON.parse(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "w9s-hello", "-o", "json"], { encoding: "utf8" }));
+  expect(hist.map((r) => r.revision)).toEqual([1, 2, 3]);
+  await selectRow(page, "w9s-second");
+  await page.keyboard.press("Control+d");
+  await page.keyboard.type("w9s-second");
+  await page.keyboard.press("Enter");
+  await expect(flash()).toContainText(`uninstalled release ${NS}/w9s-second`);
+  await expect(row(page, "w9s-second")).toHaveCount(0);
+
   const log = serverLog();
+  for (const a of ["helm_rollback", "helm_uninstall"]) {
+    expect(log, a).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"${a}"[^\\n]*"outcome":"success"`));
+  }
   expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"delete"[^\\n]*"outcome":"denied"`)); // stepup_required
   expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"delete"[^\\n]*"name":"lw-delete","outcome":"success"`));
   await signOut(page);

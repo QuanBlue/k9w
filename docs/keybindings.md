@@ -244,6 +244,35 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 
 `x` on a Secret shows its data decoded, one key per line, in a read-only view with the same scroll and search keys as describe. Binary values show as `<binary, N bytes>`. A link straight to `/decode` asks for `Enter` before it fetches anything; leaving the view drops the values from the page.
 
+## Helm releases
+
+`:helm` (also `:chart` and `:charts`) lists the releases of the namespace, latest revision of each, with `NAME`, `REVISION`, `STATUS`, `CHART`, `APP VERSION` and `AGE` (and `NAMESPACE` in all namespaces). The list follows changes made with the helm CLI. Design: [ADR 0007](decisions/0007-helm-releases.md); security: [docs/security.md](security.md#helm-releases).
+
+| Key | Where | Action |
+|---|---|---|
+| `r` | Release list | History of the release (k9s: the same key) |
+| `y` | Release list | Manifest, with Secret objects masked (k9s: the same key) |
+| `d` | Release list | Notes (k9s: describe shows the notes) |
+| `v` | Release list | Values: shown at once. Needs `--feature-secret-reveal`; this key press is the confirmation |
+| `Enter` | Release list | Values, but after a prompt: `Enter` again reveals them, `Esc` goes back |
+| `Ctrl-d` | Release list | Uninstall. The dialog asks you to type the release name. Needs `--read-only=false` |
+| `Enter` | History | Values of that revision (with the same prompt) |
+| `r` | History | Roll back to the selected revision, after a confirmation. Needs `--read-only=false` |
+| `N` | History | Sort by revision (the table is newest first) |
+| `v` | Values | Toggle between the values you supplied and all values (chart defaults merged with yours) |
+
+The values and rollback rules are those of [Write actions](#write-actions): the feature flag, a TOTP code within 15 minutes in local mode, and RBAC; a refusal shows its message in the status line. The history is read again every five seconds.
+
+Deviations from k9s, besides the general ones below:
+
+| Difference | Reason |
+|---|---|
+| `Enter` on a release shows the values only after a second `Enter`; `v` does not ask | Values are treated like Secrets, and `Enter` is the key people press without thinking. The deliberate `v` is the confirmation |
+| `r` on the list is History, not Rollback | As in k9s, a rollback is chosen from the history, on a revision; `r` there rolls back |
+| No `VALID` column | w9s does not run the chart linter |
+| Uninstall is `Ctrl-d` with a typed name | The same as every delete in w9s; k9s asks for a plain confirmation |
+| The manifest and notes are plain text views | They use the describe and YAML views of w9s |
+
 ## Deliberate differences from k9s
 
 | Difference | Reason |

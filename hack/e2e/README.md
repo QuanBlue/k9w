@@ -7,7 +7,7 @@ kind cluster, in five server modes:
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
 | `dev-noexec` | `serve --dev-kubeconfig`                                         | `dev-noexec.spec.mjs` |
-| `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs` |
+| `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`      |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
 
@@ -24,7 +24,10 @@ hack/e2e/run.sh local                      # one mode, binary already built
 1. refuses a context not named `kind-*` (the fixtures bind `w9s:admin` to
    `cluster-admin`; `E2E_ALLOW_ANY_CLUSTER=1` overrides) and refuses if the
    port is taken;
-2. applies `fixtures.yaml` (idempotent) and waits for the pods;
+2. applies `fixtures.yaml` (idempotent) and waits for the pods; before each mode it
+   (re)installs two Helm releases from the local chart `charts/hello` (`w9s-hello`
+   with two revisions, `w9s-second`) with the `helm` CLI, which must be on the
+   PATH; the Helm specs roll back and uninstall them and check the result with `helm`;
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
 4. for `local` and `local-write`, creates `e2e-viewer` (`w9s:viewer`) and `e2e-admin`

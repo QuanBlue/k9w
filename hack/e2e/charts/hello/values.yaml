@@ -1,0 +1,4 @@
+greeting: hello
+replicas: 1
+# A fake password. The e2e run fails if a w9s log line contains it.
+password: ""

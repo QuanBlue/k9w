@@ -3,6 +3,7 @@
 // rendering of a Secret.
 
 import { ApiError, errorText, type Features } from "./api";
+import { isHelmRes } from "./helm";
 import type { Action, KeyCtx } from "./keys";
 import type { ResourceInfo } from "./resources";
 
@@ -15,6 +16,8 @@ export const isScalable = (r: Res) => !!r.scalable && !isPodRes(r);
 
 /** Key contexts for the write actions on a list of r. */
 export function writeCtxs(r: Res): KeyCtx[] {
+  // A Helm release is not an object: it can be uninstalled (ctrl-d), not edited.
+  if (isHelmRes(r)) return ["delete"];
   const c: KeyCtx[] = ["edit", "delete"];
   if (isPodRes(r)) c.push("kill");
   if (isScalable(r)) c.push("scale");
@@ -33,7 +36,12 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
       return null;
     case "delete":
     case "kill":
+      if (isHelmRes(r)) return f.readOnly ? "uninstalling is disabled on this server (read-only)" : null;
       return f.readOnly ? "deleting is disabled on this server (read-only)" : null;
+    case "rollback":
+      return f.readOnly ? "rolling back is disabled on this server (read-only)" : null;
+    case "values":
+      return f.secretReveal ? null : "viewing Helm values is disabled on this server (they are treated like Secrets)";
     case "scale":
       return f.readOnly ? "scaling is disabled on this server (read-only)" : null;
     case "restart":

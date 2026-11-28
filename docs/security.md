@@ -181,6 +181,16 @@ Each attempt writes one audit line, refusals included. Request checks:
 
 The page asks before every write: delete and kill need the object name typed, restart needs a confirmation, a force apply needs its own confirmation. These are for the user's benefit; the server does not rely on them.
 
+### Helm releases
+
+A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it follows Secret rules (docs/api.md appendix E, ADR 0007):
+
+- **Values are secrets.** A release's values often hold passwords and tokens. `GET /api/helm/.../values` passes the reveal gates: `--feature-secret-reveal`, step-up outside dev mode, RBAC. It answers with `Cache-Control: no-store`, is audited as `helm_values` with the release name only, and is never logged. The page needs a key press for each view (`v` on the list; `Enter` or a link shows a prompt first) and drops the values when you leave.
+- **Manifests are masked.** Objects of kind Secret in a release manifest have their values replaced by `********` on the server. Everything else in a manifest is shown as stored, and notes are shown as rendered; a chart that prints a password in its notes or puts one in a ConfigMap shows it.
+- **No payload leaves the server unrendered.** The Secret payload is decoded on the server; the list, history, manifest and notes endpoints never return Secret data or values.
+- **Rollback and uninstall** need `--read-only=false`, step-up outside dev mode, and RBAC through impersonation (`update`/`patch` on the release's resources and `create`, `update`, `delete` on Secrets). Each attempt writes one audit line (`helm_rollback`, `helm_uninstall`), refusals included. Uninstall needs the release name typed. Hooks are not run.
+- **Users need access to Secrets.** w9s reads releases with the user's identity. A user who cannot `list` and `get` Secrets in a namespace sees an error naming the Secrets there, not an empty list. The `view` ClusterRole does not include Secrets. The Helm chart's ClusterRole for w9s itself is unchanged.
+
 ## Impersonation
 
 For every request made for a user, w9s impersonates `w9s:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.
@@ -251,6 +261,7 @@ Written today:
 | `logout`, `logout_all` | Successful logout |
 | `exec_start`, `exec_end` | A shell opens and closes, with outcomes such as `started`, `exited`, `idle_timeout`, `disconnected` |
 | `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
+| `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.w9s.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
 

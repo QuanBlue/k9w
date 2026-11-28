@@ -49,10 +49,21 @@ func ClientSource(f *kube.Factory) SourceFunc {
 type clientSource struct{ c *kube.Client }
 
 func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
+	if gvr == kube.HelmGVR {
+		// Helm releases live in Secrets; the virtual resource is served from them.
+		return s.c.HelmTable(ctx, ns)
+	}
 	return s.c.ListTable(ctx, gvr, ns, sel, cont)
 }
 
 func (s clientSource) WatchTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, rv string) (Stream, error) {
+	if gvr == kube.HelmGVR {
+		w, err := s.c.WatchHelm(ctx, ns, rv)
+		if err != nil {
+			return nil, err
+		}
+		return w, nil
+	}
 	return s.c.WatchTable(ctx, gvr, ns, sel, rv)
 }
 

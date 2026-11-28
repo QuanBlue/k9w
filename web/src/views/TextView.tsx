@@ -4,10 +4,11 @@
 // Decode (k9s "x") shows a Secret's values; they live only in this view.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { errorText, getDescribe, getObjectYaml, objectPath, revealSecretJson } from "../api";
+import { errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
+import { helmHidden, isHelmRes, valuesKey, valuesTitle } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
@@ -21,7 +22,8 @@ import { useEnv, wireNs } from "./env";
 
 const OVERSCAN = 20;
 
-export type TextKind = "describe" | "yaml" | "decode";
+/** notes, manifest and values are the Helm release views (docs/api.md appendix E). */
+export type TextKind = "describe" | "yaml" | "decode" | "notes" | "manifest" | "values";
 
 export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKind }): JSX.Element {
   const env = useEnv();
@@ -43,9 +45,21 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   const secret = isSecretRes(props.res);
   const objPath = () => objectPath(props.res, ns(), props.route.name!);
   const decode = props.kind === "decode";
-  const decodeOff = decode ? (secret ? disabledReason("decode", props.res, env.me.features) : "decode applies to Secrets only") : null;
-  // A decode view opened without the key for this Secret (deep link, reload) asks first.
-  const [ask, setAsk] = createSignal(decode && !decodeOff && !takeReveal(objPath()));
+  const helm = isHelmRes(props.res);
+  const hvalues = props.kind === "values";
+  /** Secret values or Helm values in clear: held by this view only. */
+  const sensitive = decode || hvalues;
+  const [all, setAll] = createSignal(false);
+  const [shownRev, setShownRev] = createSignal<number | undefined>(undefined);
+  const off = decode
+    ? secret
+      ? disabledReason("decode", props.res, env.me.features)
+      : "decode applies to Secrets only"
+    : hvalues
+      ? disabledReason("values", props.res, env.me.features)
+      : null;
+  // A view of values opened without the key for this object (deep link, reload, Enter) asks first.
+  const [ask, setAsk] = createSignal(sensitive && !off && !takeReveal(hvalues ? valuesKey(props.route.ns, props.route.name!) : objPath()));
   const [run, setRun] = createSignal(0);
 
   createEffect(
@@ -55,32 +69,49 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         let alive = true;
         onCleanup(() => {
           alive = false;
-          if (decode) setLines([]); // drop the values
+          if (sensitive) setLines([]); // drop the values
         });
         setErr(null);
         setLines([]);
-        if (decodeOff || untrack(ask)) {
+        if (off || untrack(ask)) {
           setLoading(false);
-          if (decodeOff) setErr(decodeOff);
+          if (off) setErr(off);
           return;
         }
         setLoading(true);
-        const p = objPath();
-        const req =
-          props.kind === "yaml"
-            ? getObjectYaml(p).then((r) => ({ text: r.yaml, masked: !!r.masked }))
-            : decode
-              ? withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p)).then((r) => ({ text: decodeSecret(r.object), masked: false }))
-              : getDescribe(p).then((r) => ({ text: r.text, masked: false }));
+        const p = helm ? "" : objPath();
+        const hrev = props.route.revision;
+        type Res = { text: string; masked: boolean; rev?: number };
+        let req: Promise<Res>;
+        switch (props.kind) {
+          case "notes":
+            req = getHelmNotes(ns(), props.route.name!, hrev).then((r) => ({ text: r.text || "This release has no notes.", masked: false, rev: r.revision }));
+            break;
+          case "manifest":
+            req = getHelmManifest(ns(), props.route.name!, hrev).then((r) => ({ text: r.yaml, masked: r.masked, rev: r.revision }));
+            break;
+          case "values":
+            req = withStepUp(() => getHelmValues(ns(), props.route.name!, { rev: hrev, all: all() })).then((r) => ({ text: r.yaml, masked: false, rev: r.revision }));
+            break;
+          case "yaml":
+            req = getObjectYaml(p).then((r) => ({ text: r.yaml, masked: !!r.masked }));
+            break;
+          case "decode":
+            req = withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p)).then((r) => ({ text: decodeSecret(r.object), masked: false }));
+            break;
+          default:
+            req = getDescribe(p).then((r) => ({ text: r.text, masked: false }));
+        }
         req
           .then((r) => {
             if (!alive) return;
             setLines((r.text ?? "").replace(/\n$/, "").split("\n"));
-            setMasked(!decode && (r.masked || secret));
+            setMasked(!sensitive && (r.masked || secret));
+            setShownRev(r.rev);
           })
           .catch((e) => {
             if (!alive) return;
-            const msg = decode ? writeErrorText("reveal", e) : errorText(e);
+            const msg = sensitive ? writeErrorText("reveal", e) : errorText(e);
             setErr(msg);
             env.flash(msg, "err");
           })
@@ -99,7 +130,8 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     });
     return map;
   });
-  const tokens = createMemo(() => lines().map((l) => (props.kind === "yaml" || props.kind === "describe" ? tokenizeYaml(l) : [{ text: l, cls: "" as const }])));
+  const plain = decode || props.kind === "notes";
+  const tokens = createMemo(() => lines().map((l) => (plain ? [{ text: l, cls: "" as const }] : tokenizeYaml(l))));
 
   const maxCols = createMemo(() => lines().reduce((m, l) => Math.max(m, l.length), 0));
   /** Wrap off and the longest line is wider than the view: h/l scroll sideways. */
@@ -259,6 +291,13 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           setRun((n) => n + 1);
         }
         return;
+      case "values":
+        // Toggle between the user-supplied values and all values (k9s: v again).
+        if (!hvalues || ask()) return;
+        setAll(!all());
+        setRun((n) => n + 1);
+        env.flash(all() ? "all values (chart defaults and your values)" : "user-supplied values");
+        return;
       case "edit":
       case "decode": {
         const off = disabledReason(b.action, props.res, env.me.features);
@@ -270,18 +309,35 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     }
   }
 
-  const title = props.kind === "yaml" ? "YAML" : decode ? "Decode" : "Describe";
+  const title = () => {
+    switch (props.kind) {
+      case "yaml":
+        return "YAML";
+      case "decode":
+        return "Decode";
+      case "notes":
+        return "Notes";
+      case "manifest":
+        return "Manifest";
+      case "values":
+        return valuesTitle(all());
+      default:
+        return "Describe";
+    }
+  };
   const ctxs = (): KeyCtx[] => {
+    if (hvalues) return ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text", "hvalues"];
     if (decode) return ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text"];
+    if (helm) return ["global", "nav", "text"];
     return secret ? ["global", "nav", "text", "edit", "secret"] : ["global", "nav", "text", "edit"];
   };
   createEffect(() =>
     env.setView({
       ctxs: ctxs(),
-      helpTitle: title,
+      helpTitle: title(),
       act,
       filter: { value: query, set: setSearch, label: "Search" },
-      hidden: hiddenActions(props.res, env.me.features),
+      hidden: helm ? helmHidden(env.me.features) : hiddenActions(props.res, env.me.features),
     }),
   );
 
@@ -292,18 +348,28 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   };
 
   return (
-    <Frame title={{ name: title, scope: scope(), filter: query() || undefined, count: countText() }}>
+    <Frame title={{ name: title(), scope: scope(), filter: query() || undefined, count: countText(), extra: helm && shownRev() ? "<revision:" + shownRev() + ">" : undefined }}>
       <Show when={masked()}>
         <Banner level="warn">
-          Secret values are hidden (shown as ********).{" "}
-          {env.me.features.secretReveal ? "Press x to decode them or e to edit them (both reveal the values)." : "Revealing them is disabled on this server."}
+          {helm ? (
+            "Secret values in this manifest are hidden (shown as ********)."
+          ) : (
+            <>
+              Secret values are hidden (shown as ********).{" "}
+              {env.me.features.secretReveal ? "Press x to decode them or e to edit them (both reveal the values)." : "Revealing them is disabled on this server."}
+            </>
+          )}
         </Banner>
       </Show>
       <Show when={ask()}>
-        <Banner level="warn">Decoding shows the values of Secret {scope()} in clear. Press &lt;enter&gt; to reveal them, or &lt;esc&gt; to go back.</Banner>
+        <Banner level="warn">
+          {hvalues
+            ? "The values of release " + scope() + " are shown in clear: they are treated like Secrets. Press <enter> to reveal them, or <esc> to go back."
+            : "Decoding shows the values of Secret " + scope() + " in clear. Press <enter> to reveal them, or <esc> to go back."}
+        </Banner>
       </Show>
-      <Show when={decode && !ask() && !err() && !loading()}>
-        <Banner level="warn">Secret values in clear. They are not stored; leaving this view drops them.</Banner>
+      <Show when={sensitive && !ask() && !err() && !loading()}>
+        <Banner level="warn">{hvalues ? "Values in clear. They are not stored; leaving this view drops them." : "Secret values in clear. They are not stored; leaving this view drops them."}</Banner>
       </Show>
       <Show when={err()}>
         <Banner level="err">{err()}</Banner>
@@ -312,7 +378,12 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         <Banner level="info">Loading…</Banner>
       </Show>
       <div class="text-indicator" role="status" aria-live="off">
-        <Show when={!decode && !hiddenActions(props.res, env.me.features).includes("edit")}>
+        <Show when={hvalues && !ask()}>
+          <span>
+            <kbd>&lt;v&gt;</kbd> All values:<b classList={{ on: all() }}>{all() ? "On" : "Off"}</b>
+          </span>
+        </Show>
+        <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit")}>
           <span>
             <kbd>&lt;e&gt;</kbd> Edit
           </span>
@@ -336,7 +407,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           classList={{ wrap: wrap() }}
           tabindex="0"
           role="document"
-          aria-label={`${title} of ${scope()}`}
+          aria-label={title() + " of " + scope()}
           onScroll={measure}
           onCopy={onCopy}
           onWheel={onWheel}

@@ -132,6 +132,7 @@ func (c *Client) fetchResources(ctx context.Context) ([]APIResource, error) {
 			}
 		}
 	}
+	out = append(out, helmResource())
 	sortResources(out)
 	return out, nil
 }
@@ -208,6 +209,7 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 			}
 		}
 	}
+	out = append(out, helmResource())
 	sortResources(out)
 	return out, nil
 }

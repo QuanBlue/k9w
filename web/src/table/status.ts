@@ -4,8 +4,8 @@
 import { cellText, type Col } from "../ws/protocol";
 
 const ERROR = /err|backoff|fail|oomkilled|evicted|unknown|invalid|lost|deadline|notready|unhealthy|^false$/i;
-const OK = /^(running|active|bound|ready|available|true|healthy|established|complete)$/i;
-const DONE = /^(completed|succeeded|released)$/i;
+const OK = /^(running|active|bound|ready|available|true|healthy|established|complete|deployed)$/i;
+const DONE = /^(completed|succeeded|released|superseded|uninstalled)$/i;
 
 export type RowState = "st-ok" | "st-warn" | "st-err" | "st-done" | "st-term";
 

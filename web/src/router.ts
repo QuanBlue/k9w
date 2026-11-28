@@ -7,7 +7,7 @@ import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
 import { isNamespace, isResourceName } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";
@@ -22,6 +22,8 @@ export interface Route {
   container?: string;
   /** Previous container instance, for logs. */
   previous?: boolean;
+  /** Helm revision, for the values view; absent: the latest. */
+  revision?: number;
 }
 
 export const DEFAULT_ROUTE: Route = { ns: "default", resource: "pods" };
@@ -62,6 +64,13 @@ export function parseRoute(pathname: string, search = ""): Route | null {
     }
     if (r.view === "logs" && q.get("prev") === "1") r.previous = true;
   }
+  if (r.view === "values") {
+    const rev = new URLSearchParams(search).get("rev");
+    if (rev !== null) {
+      if (!/^[1-9]\d{0,6}$/.test(rev)) return null;
+      r.revision = Number(rev);
+    }
+  }
   return r;
 }
 
@@ -74,6 +83,7 @@ export function formatRoute(r: Route): string {
   const q: string[] = [];
   if ((r.view === "logs" || r.view === "shell") && r.container) q.push(`c=${encodeURIComponent(r.container)}`);
   if (r.view === "logs" && r.previous) q.push("prev=1");
+  if (r.view === "values" && r.revision) q.push(`rev=${r.revision}`);
   return q.length ? `${p}?${q.join("&")}` : p;
 }
 

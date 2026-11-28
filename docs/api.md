@@ -358,3 +358,59 @@ Implementation notes (M3):
 - Audit: `apply`, `delete` (kill included), `scale`, `restart`, `secret_reveal`, with
   `denied` for CSRF, step-up and RBAC refusals. A disabled feature is `feature_denied`
   with resource `<group/version/resource>/<verb>`.
+
+## Appendix E. Helm releases
+
+Design and limits: [ADR 0007](decisions/0007-helm-releases.md). Releases are read from
+the Helm Secrets (`sh.helm.release.v1.<name>.v<rev>`) with the user's identity, so the
+user needs `list` and `get` (and `watch`) on Secrets in the namespace. Without it the
+answer is `403` with a message that names the Secrets.
+
+### E.1 The release list
+
+A virtual resource, in `GET /api/resources` and in the WebSocket protocol like any other:
+
+| Field | Value |
+|---|---|
+| `group`, `version`, `resource`, `kind` | `helm.w9s.io`, `v1`, `helm`, `Helm` |
+| `shortNames` | `chart`, `charts` (the command bar also takes `helm`) |
+| `namespaced` | `true` (namespace `_all` lists every namespace) |
+| `verbs` | `get list watch delete` |
+| Columns | `NAMESPACE` (all-namespaces only), `NAME`, `REVISION` (integer), `STATUS`, `CHART`, `APP VERSION`, `AGE` |
+
+Rows are the latest revision of each release (uid `<ns>/<name>`); a new revision updates the
+row, deleting the last Secret removes it. `sub` and the table frames are as in section 7.
+The list never carries Secret data or values.
+
+### E.2 Endpoints
+
+`{ns}` is a namespace name; a release name has lowercase letters, digits, `-` and `.`, and at
+most 53 characters (`400 bad_request` otherwise). `revision` is a positive integer; absent means the
+latest (`404 not_found` when it does not exist).
+
+| Request | Answer | Gates |
+|---|---|---|
+| `GET /api/helm/{ns}/{name}/history` | `{"revisions":[{"revision","updated","status","chart","appVersion","description"}]}`, oldest first | session |
+| `GET /api/helm/{ns}/{name}/manifest[?revision=N]` | `{"yaml","masked":bool,"revision"}`; objects of kind Secret have their values replaced by `********` | session |
+| `GET /api/helm/{ns}/{name}/notes[?revision=N]` | `{"text","revision"}` | session |
+| `GET /api/helm/{ns}/{name}/values[?revision=N][&all=true]` | `{"yaml","revision","all"}`; `no-store`. User-supplied values, or with `all=true` the chart defaults merged with them | `secretReveal` + step-up |
+| `POST /api/helm/{ns}/{name}/rollback` body `{"revision":N}` | `{"revision":M}`, the new revision | `readOnly=false` + step-up |
+| `DELETE /api/helm/{ns}/{name}` | `{}` (uninstall) | `readOnly=false` + step-up |
+
+- Write and reveal requests pass the gates of D.2 in the same order (CSRF token, feature
+  flag, step-up outside dev mode, RBAC through impersonation). A disabled feature is
+  `403 feature_disabled`; a Kubernetes refusal passes through as `403 forbidden`.
+- Rollback needs `revision` (`400` when missing, below 1 or with unknown fields). A release
+  with an operation in progress is `409`. Other errors: `404` for an unknown release or
+  revision, `422` for a payload that cannot be decoded.
+- A rollback or uninstall that fails half way marks the revision `failed` (and keeps the
+  whole history), so it can be tried again; the response carries the Kubernetes error.
+- Manifest and notes are not secret by themselves, but values rendered into a manifest
+  can be: Secret objects are masked, everything else is shown as stored.
+
+### E.3 Audit
+
+Actions `helm_values`, `helm_rollback` and `helm_uninstall`; resource `helm.w9s.io/v1/helm`,
+namespace and release name as the name. `success`, `failure` and `denied` as in D.2. A
+disabled feature is `feature_denied` with resource `helm.w9s.io/v1/helm/values`,
+`.../rollback` or `.../uninstall`. Values, manifests and notes are never logged.

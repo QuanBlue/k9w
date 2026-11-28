@@ -47,7 +47,10 @@ export type Action =
   | "restart"
   | "decode"
   | "apply"
-  | "reveal";
+  | "reveal"
+  | "values"
+  | "history"
+  | "rollback";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -65,6 +68,8 @@ export type Action =
  *   bound even when the server disables them, so the key can say so
  * - editor: the YAML editor, with focus outside CodeMirror (inside, CodeMirror maps the same keys)
  * - reveal: a Secret view waiting for the user to ask for the values
+ * - helm: the Helm release list (values, history); helmhist: a release's history;
+ *   hvalues: the values view (toggle all values)
  */
 export type KeyCtx =
   | "global"
@@ -84,7 +89,10 @@ export type KeyCtx =
   | "restart"
   | "secret"
   | "editor"
-  | "reveal";
+  | "reveal"
+  | "helm"
+  | "helmhist"
+  | "hvalues";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -140,6 +148,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "restart", help: "Restart", ctx: "restart", group: "resource", hint: true },
   { keys: ["x"], action: "decode", help: "Decode", ctx: "secret", group: "resource", hint: true },
   { keys: ["Enter", "x"], action: "reveal", help: "Reveal the values", ctx: "reveal", group: "resource", hint: true },
+  // Helm (the k9s keys: v values, r history, Enter values; d notes, y manifest, ctrl-d uninstall)
+  { keys: ["v"], action: "values", help: "Values", ctx: "helm", group: "resource", hint: true },
+  { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },
+  { keys: ["r"], action: "rollback", help: "Rollback to...", ctx: "helmhist", group: "resource", hint: true },
+  { keys: ["v"], action: "values", help: "Toggle All Values", ctx: "hvalues", group: "resource", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

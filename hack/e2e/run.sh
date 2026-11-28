@@ -54,6 +54,18 @@ for i in $(seq 90); do
   sleep 2
 done
 
+# Helm releases for the Helm specs, from the local chart (no network): w9s-hello
+# has two revisions (the first has the fake password), w9s-second has one. The
+# specs roll back and uninstall them, so every mode starts from a fresh install.
+helm_fixtures() {
+  command -v helm >/dev/null || { echo "error: helm not found (needed for the Helm e2e fixtures)" >&2; return 1; }
+  local h=(helm --kubeconfig "$E2E_KUBECONFIG" -n w9s-e2e)
+  "${h[@]}" uninstall w9s-hello w9s-second >/dev/null 2>&1 || true
+  "${h[@]}" install w9s-hello "$here/charts/hello" --set password=e2e-helm-pw-Hx4Kp >/dev/null
+  "${h[@]}" upgrade w9s-hello "$here/charts/hello" --reuse-values --set greeting=hello-again >/dev/null
+  "${h[@]}" install w9s-second "$here/charts/hello" --set replicas=2 >/dev/null
+}
+
 work="$(mktemp -d)"
 server=""
 stop_server() {
@@ -88,7 +100,7 @@ rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$server/status" 2>/dev/null || ech
 
 # Values the specs put in Secrets and YAML. The server output (logs and audit
 # lines) must never contain them.
-LEAKS=(e2e-fake-pw-7Qx9Zr ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker)
+LEAKS=(e2e-fake-pw-7Qx9Zr ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker e2e-helm-pw- ZTJlLWhlbG0tcHct)
 scan_log() { # file
   local hit=0
   for v in "${LEAKS[@]}"; do
@@ -117,6 +129,7 @@ run_mode() {
   local mode="$1" rc=0
   echo "== $mode"
   export E2E_SERVER_LOG="$work/$mode.log"
+  helm_fixtures || { result[$mode]=1; return 0; }
   case "$mode" in
     dev-exec)
       export E2E_EXEC_IDLE=15

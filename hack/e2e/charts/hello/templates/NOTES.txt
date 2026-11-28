@@ -1,0 +1,1 @@
+{{ .Release.Name }} says {{ .Values.greeting }} (e2e-helm-notes).

@@ -293,7 +293,7 @@ func TestResourcesAggregated(t *testing.T) {
 	// Only deployments declare a scale subresource.
 	want := "[{ v1 nodes Node [no] false [list] [] false} { v1 pods Pod [po] true [get list watch] [all] false} " +
 		"{apps v1 deployments Deployment [deploy] true [get list] [] true} {apps v1beta1 olds Old [] true [list] [] false} " +
-		"{stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
+		"{helm.w9s.io v1 helm Helm [chart charts] true [get list watch delete] [] false} {stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -377,7 +377,7 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false}]"
+	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false} {helm.w9s.io v1 helm Helm [chart charts] true [get list watch delete] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

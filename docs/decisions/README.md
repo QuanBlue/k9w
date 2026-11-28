@@ -11,3 +11,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0003](0003-metrics.md) | Resource usage columns and header figures | Accepted |
 | [0004](0004-base-path.md) | Serving w9s under a sub path | Accepted |
 | [0005](0005-write-actions.md) | Write actions (M3) | Accepted |
+| [0007](0007-helm-releases.md) | Helm releases (native, no Helm SDK) | Accepted |

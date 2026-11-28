@@ -1,12 +1,13 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject } from "../api";
+import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
+import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { ALL_NS, formatRoute, type Route } from "../router";
@@ -28,7 +29,7 @@ const SORT_COLS: Partial<Record<string, string[]>> = {
 };
 
 /** Shared table keys. Returns false when the binding is not a table key. */
-function tableKeys(env: Env, m: TableModel, b: Binding): boolean {
+export function tableKeys(env: Env, m: TableModel, b: Binding): boolean {
   switch (b.action) {
     case "down":
       m.move(1);
@@ -83,11 +84,11 @@ export function openShell(env: Env, r: Route) {
   env.router.navigate(r, { child: true });
 }
 
-function focusGrid() {
+export function focusGrid() {
   queueMicrotask(() => document.getElementById(GRID_ID)?.focus({ preventScroll: true }));
 }
 
-function TableFrame(props: {
+export function TableFrame(props: {
   m: TableModel;
   title: string;
   scope?: string;
@@ -196,19 +197,21 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   );
 
   const isPods = () => isPodRes(listRes());
+  const helm = () => isHelmRes(listRes());
   const ctxs = createMemo<KeyCtx[]>(() => {
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
     if (isPods()) c.push("pod");
+    if (helm()) c.push("helm");
     c.push(...writeCtxs(listRes()));
     return c;
   });
 
   type Row = { ns: string; name: string };
-  type Dlg = { kind: "delete" | "kill" | "restart"; row: Row } | { kind: "scale"; row: Row; current: number | null | undefined };
+  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall"; row: Row } | { kind: "scale"; row: Row; current: number | null | undefined };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
   const rowPath = (row: Row) => objectPath(listRes(), row.ns, row.name);
-  const rowText = (row: Row) => `${listRes().kind} ${row.ns ? row.ns + "/" : ""}${row.name}`;
+  const rowText = (row: Row) => `${helm() ? "release" : listRes().kind} ${row.ns ? row.ns + "/" : ""}${row.name}`;
   function closeDlg() {
     setDlg(null);
     focusGrid();
@@ -234,6 +237,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         if (listRes().group === "" && listRes().resource === "secrets") armReveal(rowPath(row));
         return child(row, action);
       case "delete":
+        return setDlg({ kind: helm() ? "uninstall" : "delete", row });
       case "kill":
       case "restart":
         return setDlg({ kind: action, row });
@@ -256,6 +260,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   }
 
   const enterLabel = (): string => {
+    if (helm()) return "Values";
     switch (enterAction(listRes())) {
       case "containers":
         return "Containers";
@@ -278,6 +283,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   function activate() {
     const row = m.selectedRow();
     if (!row) return;
+    // Enter does not arm the reveal of Helm values: the values view asks first.
+    if (helm()) return child(row, "values");
     const a = enterAction(listRes());
     if (a === "switchNs") {
       // A child, as in k9s: Esc returns to the namespaces list.
@@ -314,6 +321,17 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "decode":
         if (row) writeKey(b.action, { ns: row.ns, name: row.name });
         return;
+      case "values": {
+        if (!row) return;
+        const off = disabledReason("values", listRes(), env.me.features);
+        if (off) return env.flash(off, "err");
+        // This key press is the confirmation: the view loads the values at once.
+        armReveal(valuesKey(row.ns, row.name));
+        return child(row, "values");
+      }
+      case "history":
+        if (row) child(row, "history");
+        return;
       case "nsFav": {
         const favs = favourites();
         const i = Number(e.key);
@@ -331,11 +349,11 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   createEffect(() => {
     env.setView({
       ctxs: ctxs(),
-      labels: { select: enterLabel() },
+      labels: helm() ? { select: "Values", describe: "Notes", yaml: "Manifest", delete: "Uninstall" } : { select: enterLabel() },
       helpTitle: listRes().title,
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
-      hidden: hiddenActions(listRes(), env.me.features),
+      hidden: helm() ? helmHidden(env.me.features) : hiddenActions(listRes(), env.me.features),
     });
   });
 
@@ -377,6 +395,24 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
               message={<p>Restart {rowText(d.row)}? Its pods are replaced one by one, as kubectl rollout restart does.</p>}
               onCancel={closeDlg}
               onConfirm={() => void write("restart", () => restartObject(rowPath(d.row)), `restarted ${rowText(d.row)}`)}
+            />
+          ) : d.kind === "uninstall" ? (
+            <ConfirmDialog
+              title="Uninstall"
+              danger
+              confirmLabel="Uninstall"
+              typeName={d.row.name}
+              message={
+                <>
+                  <p>Uninstall {rowText(d.row)}?</p>
+                  <p class="confirm-warn">
+                    This deletes the resources of its latest revision and then every revision of its history, as helm uninstall does. Hooks are not run. Resources
+                    with the annotation helm.sh/resource-policy: keep stay.
+                  </p>
+                </>
+              }
+              onCancel={closeDlg}
+              onConfirm={() => void write("uninstall", () => uninstallHelm(d.row.ns, d.row.name), "uninstalled " + rowText(d.row))}
             />
           ) : d.kind === "kill" ? (
             <ConfirmDialog

@@ -160,6 +160,33 @@ export const scaleObject = (path: string, replicas: number) =>
   request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas } });
 export const restartObject = (path: string) => request<{ restartedAt: string }>(`/api/restart/${path}`, { method: "POST", body: {} });
 
+// ---- Helm (appendix E) ----
+
+export interface HelmRevision {
+  revision: number;
+  /** RFC 3339, or "" when unknown. */
+  updated: string;
+  status: string;
+  chart: string;
+  appVersion: string;
+  description: string;
+}
+
+const helmBase = (ns: string, name: string) => `/api/helm/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`;
+const revQuery = (rev?: number) => (rev ? `revision=${rev}` : "");
+
+export const getHelmHistory = (ns: string, name: string) => request<{ revisions: HelmRevision[] }>(`${helmBase(ns, name)}/history`);
+export const getHelmManifest = (ns: string, name: string, rev?: number) =>
+  request<{ yaml: string; masked: boolean; revision: number }>(`${helmBase(ns, name)}/manifest?${revQuery(rev)}`);
+export const getHelmNotes = (ns: string, name: string, rev?: number) =>
+  request<{ text: string; revision: number }>(`${helmBase(ns, name)}/notes?${revQuery(rev)}`);
+/** Values in clear: needs secretReveal and a step-up. Kept by the caller's view only. */
+export const getHelmValues = (ns: string, name: string, o: { rev?: number; all?: boolean } = {}) =>
+  request<{ yaml: string; revision: number; all: boolean }>(`${helmBase(ns, name)}/values?${[revQuery(o.rev), o.all ? "all=true" : ""].filter(Boolean).join("&")}`);
+export const rollbackHelm = (ns: string, name: string, revision: number) =>
+  request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision } });
+export const uninstallHelm = (ns: string, name: string) => request<object>(helmBase(ns, name), { method: "DELETE", body: {} });
+
 // ---- auth (B.2) ----
 
 export type LoginNext = "totp" | "enroll_totp" | "done";

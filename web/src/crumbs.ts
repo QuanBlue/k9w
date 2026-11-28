@@ -16,7 +16,9 @@ function routeOf(path: string): Route | null {
 function labels(r: Route, prev: Route | null): string[] {
   const res = r.resource.split(".")[0]!;
   if (r.name === undefined) return [res];
-  const view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
+  let view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
+  // Helm release views: describe shows the notes, yaml the manifest.
+  if (res === "helm") view = ({ describe: "notes", yaml: "manifest" } as Record<string, string>)[view] ?? view;
   if ((r.view === "logs" || r.view === "shell") && r.container) {
     if (prev?.view === "containers" && prev.name === r.name) return [r.container, view];
     return [r.name, r.container, view];

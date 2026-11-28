@@ -13,6 +13,7 @@ import { drillsToPods, enterAction } from "./drill";
 import { favourites, useNamespace } from "./favs";
 import { finishStepUp } from "./auth/stepup";
 import { bindingFor, bindingsFor, isTypingTarget } from "./keys";
+import { isHelmRes } from "./helm";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Router } from "./router";
 import { autoPair, describeTheme, setTheme } from "./theme";
@@ -23,6 +24,7 @@ import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
+import { HelmHistory } from "./views/HelmHistory";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 
@@ -36,6 +38,7 @@ type ViewSpec =
   | { kind: "containers" }
   | { kind: "text"; res: ResourceInfo; text: TextKind }
   | { kind: "edit"; res: ResourceInfo }
+  | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -111,6 +114,24 @@ export function App(props: AppProps): JSX.Element {
     if (hit.namespaced && r.ns === ALL_NS) return { kind: "error", message: "an object view needs a namespace, not _all" };
     const isPod = hit.group === "" && hit.resource === "pods";
     const v = r.view;
+    if (isHelmRes(hit)) {
+      // A release: describe is its notes, yaml its manifest (k9s), plus history and values.
+      switch (v) {
+        case undefined:
+          queueMicrotask(() => router.navigate({ ...r, view: "history" }, { replace: true }));
+          return { kind: "loading" };
+        case "describe":
+          return { kind: "text", res: hit, text: "notes" };
+        case "yaml":
+          return { kind: "text", res: hit, text: "manifest" };
+        case "values":
+          return { kind: "text", res: hit, text: "values" };
+        case "history":
+          return { kind: "helmhist", res: hit };
+        default:
+          return { kind: "error", message: `"${v}" is not available for Helm releases` };
+      }
+    }
     if (!v) {
       const a = enterAction(hit);
       queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : "describe" }, { replace: true }));
@@ -130,6 +151,9 @@ export function App(props: AppProps): JSX.Element {
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
       case "edit":
         return { kind: "edit", res: hit };
+      case "history":
+      case "values":
+        return { kind: "error", message: `${v} exists only for Helm releases (:helm)` };
       case "decode":
         return hit.group === "" && hit.resource === "secrets" ? { kind: "text", res: hit, text: "decode" } : { kind: "error", message: "decode exists only for Secrets" };
     }
@@ -359,6 +383,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "edit" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <EditView route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "helmhist"}>
+                <HelmHistory route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />

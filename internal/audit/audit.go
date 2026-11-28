@@ -56,6 +56,9 @@ var (
 	ObjectScale   = Action{"scale"}
 	ObjectRestart = Action{"restart"}
 	PortForward   = Action{"port_forward"}
+	HelmValues    = Action{"helm_values"}
+	HelmRollback  = Action{"helm_rollback"}
+	HelmUninstall = Action{"helm_uninstall"}
 	FeatureDenied = Action{"feature_denied"}
 )
 

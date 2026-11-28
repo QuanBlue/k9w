@@ -119,82 +119,110 @@ func (s *Server) sourceIP(r *http.Request) netip.Addr {
 	return ip.Unmap()
 }
 
+// attempt is one gated action: what is audited, which feature enables it, and
+// what runs once every gate has passed.
+type attempt struct {
+	// ev has the action, resource, namespace and name that are known from the path.
+	ev   audit.Event
+	perr error // the path is invalid
+	// verb names the action on a feature_denied line: "<resource>/<verb>".
+	verb    string
+	enabled func(config.Features) bool
+	// disabledMsg is the 403 text when the feature is off.
+	disabledMsg string
+	// run does the work with the user's client. It may refine ev (the
+	// namespace of a scoped resource) and answers on w; an error is answered
+	// and audited by gate.
+	run func(r *http.Request, c *kube.Client, ev *audit.Event) error
+}
+
 // write runs the gates of op, then op itself, and audits the attempt.
 func (s *Server) write(op writeOp) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		ev := audit.Event{Action: op.action, SourceIP: s.sourceIP(r)}
 		gvr, ns, name, perr := pathTarget(r.PathValue("group"), r.PathValue("version"), r.PathValue("resource"), r.PathValue("ns"), r.PathValue("name"))
+		a := attempt{ev: audit.Event{Action: op.action}, perr: perr, verb: op.verb, enabled: op.enabled, disabledMsg: "editing is disabled on this server (read-only)"}
+		if op.action == audit.SecretReveal {
+			a.disabledMsg = "revealing Secrets is disabled on this server"
+		}
 		if perr == nil {
-			ev.Resource, ev.Namespace, ev.Name = gvr.String(), ns, name
+			a.ev.Resource, a.ev.Namespace, a.ev.Name = gvr.String(), ns, name
 		}
-		deny := func(outcome audit.Outcome) {
-			ev.Outcome = outcome
-			s.record(ev)
-		}
-		id, err := s.auth.Identify(r)
-		if err != nil {
-			deny(audit.Denied)
-			writeAuthError(w, err)
-			return
-		}
-		ev.User = id.Username
-		if perr != nil {
-			deny(audit.Failure)
-			writeError(w, http.StatusBadRequest, "bad_request", perr.Error())
-			return
-		}
-		if !op.enabled(s.cfg.Features) {
-			ev.Action, ev.Resource = audit.FeatureDenied, ev.Resource+"/"+op.verb
-			deny(audit.Denied)
-			msg := "editing is disabled on this server (read-only)"
-			if op.action == audit.SecretReveal {
-				msg = "revealing Secrets is disabled on this server"
+		a.run = func(r *http.Request, c *kube.Client, ev *audit.Event) error {
+			t, err := resolveTarget(r.Context(), c, gvr, ns, name)
+			if err != nil {
+				return err
 			}
-			writeError(w, http.StatusForbidden, "feature_disabled", msg)
-			return
-		}
-		if !s.cfg.Dev {
-			if _, ok := s.auth.StepUp(r); !ok {
-				deny(audit.Denied)
-				writeError(w, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to continue")
-				return
-			}
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
-		defer cancel()
-		r = r.WithContext(ctx)
-		c, err := s.kube.For(id)
-		if err != nil {
-			s.log.Warn("no client for identity", "err", err)
-			deny(audit.Denied)
-			writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
-			return
-		}
-		t, err := resolveTarget(ctx, c, gvr, ns, name)
-		if err == nil {
 			ev.Namespace = t.ns
-			err = op.run(s, w, r, c, t)
+			return op.run(s, w, r, c, t)
 		}
-		if err == nil {
-			ev.Outcome = audit.Success
-			s.record(ev)
+		s.gate(w, r, a)
+	})
+}
+
+// gate runs the gates in order: authentication, path, feature flag, step-up
+// outside dev mode, then the action with the user's client (Kubernetes RBAC
+// decides there). Every attempt writes one audit line. The CSRF check ran
+// before, in the middleware.
+func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
+	w.Header().Set("Cache-Control", "no-store")
+	ev := a.ev
+	ev.SourceIP = s.sourceIP(r)
+	finish := func(outcome audit.Outcome) {
+		ev.Outcome = outcome
+		s.record(ev)
+	}
+	id, err := s.auth.Identify(r)
+	if err != nil {
+		finish(audit.Denied)
+		writeAuthError(w, err)
+		return
+	}
+	ev.User = id.Username
+	if a.perr != nil {
+		finish(audit.Failure)
+		writeError(w, http.StatusBadRequest, "bad_request", a.perr.Error())
+		return
+	}
+	if !a.enabled(s.cfg.Features) {
+		ev.Action, ev.Resource = audit.FeatureDenied, ev.Resource+"/"+a.verb
+		finish(audit.Denied)
+		writeError(w, http.StatusForbidden, "feature_disabled", a.disabledMsg)
+		return
+	}
+	if !s.cfg.Dev {
+		if _, ok := s.auth.StepUp(r); !ok {
+			finish(audit.Denied)
+			writeError(w, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to continue")
 			return
 		}
-		var rf *refusal
-		switch {
-		case errors.As(err, &rf):
-			ev.Outcome = rf.outcome
-			writeError(w, rf.status, rf.code, rf.msg)
-		default:
-			ev.Outcome = audit.Failure
-			if se, ok := kube.AsStatus(err); ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized) {
-				ev.Outcome = audit.Denied
-			}
-			s.kubeError(w, err)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
+	c, err := s.kube.For(id)
+	if err != nil {
+		s.log.Warn("no client for identity", "err", err)
+		finish(audit.Denied)
+		writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
+		return
+	}
+	if err = a.run(r, c, &ev); err == nil {
+		finish(audit.Success)
+		return
+	}
+	var rf *refusal
+	switch {
+	case errors.As(err, &rf):
+		ev.Outcome = rf.outcome
+		writeError(w, rf.status, rf.code, rf.msg)
+	default:
+		ev.Outcome = audit.Failure
+		if se, ok := kube.AsStatus(err); ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized) {
+			ev.Outcome = audit.Denied
 		}
-		s.record(ev)
-	})
+		s.kubeError(w, err)
+	}
+	s.record(ev)
 }
 
 // auditCSRFDenied records a write refused by the CSRF check. The target is
@@ -208,9 +236,15 @@ func (s *Server) auditCSRFDenied(r *http.Request) {
 	if id, err := s.auth.Identify(r); err == nil {
 		ev.User = id.Username
 	}
-	if p := strings.Split(rest, "/"); len(p) == 5 {
+	p := strings.Split(rest, "/")
+	switch {
+	case len(p) == 5:
 		if gvr, ns, name, err := pathTarget(p[0], p[1], p[2], p[3], p[4]); err == nil {
 			ev.Resource, ev.Namespace, ev.Name = gvr.String(), ns, name
+		}
+	case len(p) == 2 && (action == audit.HelmRollback || action == audit.HelmUninstall):
+		if err := helmTargetErr(p[0], p[1]); err == nil {
+			ev.Resource, ev.Namespace, ev.Name = kube.HelmGVR.String(), p[0], p[1]
 		}
 	}
 	s.record(ev)
@@ -231,6 +265,14 @@ func writeAction(method, path string) (audit.Action, string, bool) {
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/restart/"); ok && method == http.MethodPost {
 		return audit.ObjectRestart, rest, true
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/helm/"); ok {
+		switch {
+		case method == http.MethodPost && strings.HasSuffix(rest, "/rollback"):
+			return audit.HelmRollback, strings.TrimSuffix(rest, "/rollback"), true
+		case method == http.MethodDelete:
+			return audit.HelmUninstall, rest, true
+		}
 	}
 	return audit.Action{}, "", false
 }

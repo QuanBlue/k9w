@@ -164,6 +164,14 @@ type writeEnv struct {
 func newWriteEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) *writeEnv {
 	t.Helper()
 	api := newWriteAPI(t)
+	e := newEnvFor(t, api.srv.URL, dev, wa, flags...)
+	e.api = api
+	return e
+}
+
+// newEnvFor is newWriteEnv against any fake API server.
+func newEnvFor(t *testing.T, apiURL string, dev bool, wa *writeAuth, flags ...string) *writeEnv {
+	t.Helper()
 	args := []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}
 	if dev {
 		args = []string{"--dev-kubeconfig", "--listen", "127.0.0.1:8080"}
@@ -176,12 +184,12 @@ func newWriteEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) *writeE
 	var a Authenticator = wa
 	o := Options{Config: cfg}
 	if dev {
-		f = kube.NewDevFactoryForConfig(&rest.Config{Host: api.srv.URL})
+		f = kube.NewDevFactoryForConfig(&rest.Config{Host: apiURL})
 		da, _ := NewDevAuth()
 		da.csrf = "tok"
 		a = da
 	} else {
-		f, err = kube.NewImpersonatingFactory(&rest.Config{Host: api.srv.URL}, "kind-test", cfg.Groups, 0)
+		f, err = kube.NewImpersonatingFactory(&rest.Config{Host: apiURL}, "kind-test", cfg.Groups, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +206,7 @@ func newWriteEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) *writeE
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &writeEnv{s: s, api: api, rec: rec, logs: logs}
+	return &writeEnv{s: s, rec: rec, logs: logs}
 }
 
 func (e *writeEnv) do(method, target, body string, csrf bool) *httptest.ResponseRecorder {

@@ -264,6 +264,30 @@ body {
 .menu-col li {
   display: contents;
 }
+/* A hint is a button over both grid cells: clicking it presses its key. */
+.menu-btn {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: subgrid;
+  column-gap: 1ch;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  height: var(--row-h);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.menu-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
+.menu-btn:disabled {
+  cursor: default;
+}
 .mk {
   color: var(--menu-key);
   font-weight: bold;
@@ -1041,9 +1065,51 @@ button.link:hover {
   gap: 2px;
   padding: 0 2px;
 }
-.crumbs {
+.footer-row {
+  display: flex;
+  gap: 2ch;
+  align-items: center;
+  min-width: 0;
+}
+/* Buttons for the main keys, left of the crumbs. */
+.toolbar {
   display: flex;
   flex: none;
+  gap: 0.5ch;
+  height: var(--row-h);
+  align-items: center;
+  user-select: none;
+}
+.tool {
+  font: inherit;
+  color: var(--menu-key);
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--menu-key) 45%, transparent);
+  border-radius: 3px;
+  margin: 0;
+  padding: 0 1ch;
+  height: calc(var(--row-h) - 2px);
+  line-height: 1;
+  cursor: pointer;
+}
+.tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
+.tool:disabled {
+  color: var(--dim);
+  border-color: color-mix(in srgb, var(--dim) 30%, transparent);
+  cursor: default;
+}
+.th [role="columnheader"] {
+  cursor: pointer;
+}
+.th [role="columnheader"]:hover {
+  text-decoration: underline;
+}
+.crumbs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 1ch;
   height: var(--row-h);
   align-items: center;

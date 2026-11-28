@@ -25,7 +25,7 @@ const OVERSCAN = 15;
 const LH = ROW_H;
 
 /** The range presets in the header, where k9s shows the namespace keys. */
-const RANGE_HINTS = PRESETS.map((p, i) => ({ key: String(i), label: p.label, num: true }));
+const RANGE_HINTS = PRESETS.map((p, i) => ({ key: String(i), label: p.label, num: true, press: String(i) }));
 
 type Phase = "resolving" | "pick" | "streaming" | "ended";
 

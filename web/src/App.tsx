@@ -255,8 +255,11 @@ export function App(props: AppProps): JSX.Element {
     });
   }
 
+  /** Counts opened prompts, so a close scheduled for one never closes the next. */
+  let promptGen = 0;
   function openPrompt(kind: ":" | "/") {
     if (kind === ":") getNamespaces().then(setNsNames, () => {});
+    promptGen++;
     setPrompt(kind);
   }
 
@@ -278,7 +281,10 @@ export function App(props: AppProps): JSX.Element {
     window.removeEventListener("pointerup", onPointer, true);
   });
   function leavePrompt() {
-    const close = () => setTimeout(() => closePrompt(false));
+    // The input also blurs as it is removed on Enter; by the time this runs, ":" may
+    // already have opened the next prompt, which must stay open.
+    const gen = promptGen;
+    const close = () => setTimeout(() => gen === promptGen && closePrompt(false));
     if (pointerHeld) window.addEventListener("pointerup", close, { once: true });
     else close();
   }
@@ -325,11 +331,22 @@ export function App(props: AppProps): JSX.Element {
   document.addEventListener("keydown", onKeyDown);
   onCleanup(() => document.removeEventListener("keydown", onKeyDown));
 
+  /**
+   * A click on a key hint or toolbar button: the same key, sent through the same
+   * path as the keyboard, so mouse and keys can never do different things.
+   */
+  function press(key: string) {
+    const ctrl = key.startsWith("C-");
+    const shift = key.startsWith("C-S-");
+    const k = ctrl ? key.slice(shift ? 4 : 2) : key;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey: ctrl, shiftKey: shift || (k.length === 1 && k !== k.toLowerCase()), bubbles: true, cancelable: true }));
+  }
+
   const ctxs = () => view()?.ctxs ?? [];
   const nsHints = createMemo<Hint[]>(() => {
     if (!ctxs().includes("nsKeys")) return [];
     const cur = route().ns;
-    return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, active: (ns === "" ? ALL_NS : ns) === cur }));
+    return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, press: String(i), active: (ns === "" ? ALL_NS : ns) === cur }));
   });
   const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), view()?.labels, view()?.hidden));
 
@@ -343,7 +360,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
+        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -404,22 +421,25 @@ export function App(props: AppProps): JSX.Element {
           )}
         </Show>
         <footer class="footer">
-          <nav class="crumbs" aria-label="Breadcrumbs">
-            <For each={crumbsFor(router.loc())}>
-              {(c, i) => (
-                <button
-                  type="button"
-                  class="crumb"
-                  classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
-                  aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
-                  tabindex="-1"
-                  onClick={() => c.at >= 0 && router.popTo(c.at)}
-                >
-                  &lt;{c.label}&gt;
-                </button>
-              )}
-            </For>
-          </nav>
+          <div class="footer-row">
+            <Toolbar canFilter={!!view()?.filter} onPress={press} onTheme={() => setThemeOpen(true)} />
+            <nav class="crumbs" aria-label="Breadcrumbs">
+              <For each={crumbsFor(router.loc())}>
+                {(c, i) => (
+                  <button
+                    type="button"
+                    class="crumb"
+                    classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
+                    aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
+                    tabindex="-1"
+                    onClick={() => c.at >= 0 && router.popTo(c.at)}
+                  >
+                    &lt;{c.label}&gt;
+                  </button>
+                )}
+              </For>
+            </nav>
+          </div>
           <div class="status-line">
             <Show when={flash()} fallback={<span class="flash" />}>
               {(f) => (
@@ -462,6 +482,37 @@ export function App(props: AppProps): JSX.Element {
         </Show>
       </div>
     </EnvCtx.Provider>
+  );
+}
+
+/** Buttons for the keys everyone needs, for people who do not know them yet. */
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void }): JSX.Element {
+  const items: { label: string; title: string; run: () => void; on?: () => boolean }[] = [
+    { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
+    { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
+    { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
+    { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
+    { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
+  ];
+  return (
+    <nav class="toolbar" aria-label="Toolbar">
+      <For each={items}>
+        {(it) => (
+          <button
+            type="button"
+            class="tool"
+            tabindex="-1"
+            title={it.title}
+            disabled={it.on ? !it.on() : false}
+            // Keep the focus on the view, so the keyboard goes on working after a click.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => it.run()}
+          >
+            {it.label}
+          </button>
+        )}
+      </For>
+    </nav>
   );
 }
 

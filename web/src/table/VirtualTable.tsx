@@ -130,6 +130,11 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                 class="td"
                 classList={{ num: numeric().has(ci) }}
                 aria-sort={sortIdx() === ci ? (m.sort().desc ? "descending" : "ascending") : undefined}
+                title="Click to sort"
+                onClick={() => {
+                  const c = m.cols()[ci];
+                  if (c) m.toggleSort(c.name.toUpperCase());
+                }}
               >
                 {m.cols()[ci]?.name.toUpperCase()}
                 <Show when={sortIdx() === ci}>

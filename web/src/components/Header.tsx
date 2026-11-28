@@ -10,6 +10,8 @@ import { Pulse } from "./Pulse";
 export interface Hint {
   key: string;
   label: string;
+  /** The binding's key as keyName() spells it ("d", "C-d", "Escape"); a click presses it. */
+  press?: string;
   /** Numeric namespace hotkeys are drawn in the k9s fuchsia. */
   num?: boolean;
   active?: boolean;
@@ -29,6 +31,8 @@ export interface HeaderProps {
   nsHints: Hint[];
   hints: Hint[];
   onLogout?: () => void;
+  /** Presses a hint's key, for mouse users. */
+  onPress?: (key: string) => void;
 }
 
 export const ROWS = 6;
@@ -37,7 +41,7 @@ export const ROWS = 6;
 export function hintsFrom(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}, hidden: readonly string[] = []): Hint[] {
   return bs
     .filter((b) => b.hint && !hidden.includes(b.action))
-    .map((b) => ({ key: displayKey(b.keys[0]!), label: labels[b.action] ?? b.help }))
+    .map((b) => ({ key: displayKey(b.keys[0]!), label: labels[b.action] ?? b.help, press: b.keys[0]! }))
     .sort((a, b) => a.label.localeCompare(b.label, "en"));
 }
 
@@ -48,16 +52,27 @@ export function columns<T>(hs: readonly T[], rows = ROWS): T[][] {
   return out;
 }
 
-function Col(props: { hints: Hint[]; num?: boolean; first?: boolean }): JSX.Element {
+function Col(props: { hints: Hint[]; num?: boolean; first?: boolean; onPress?: (key: string) => void }): JSX.Element {
   return (
     <ul class="menu-col" classList={{ "menu-block": !!props.first }}>
       <For each={props.hints}>
         {(h) => (
           <li classList={{ "menu-active": !!h.active }}>
-            <span class="mk" classList={{ "mk-num": !!props.num }}>
-              &lt;{h.key}&gt;
-            </span>
-            <span class="ml">{h.label}</span>
+            <button
+              type="button"
+              class="menu-btn"
+              tabindex="-1"
+              title={`${h.label} (${h.key})`}
+              disabled={!h.press || !props.onPress}
+              // Keep the focus on the view, so the keyboard goes on working after a click.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => h.press && props.onPress?.(h.press)}
+            >
+              <span class="mk" classList={{ "mk-num": !!props.num }}>
+                &lt;{h.key}&gt;
+              </span>
+              <span class="ml">{h.label}</span>
+            </button>
           </li>
         )}
       </For>
@@ -110,8 +125,8 @@ export function Header(props: HeaderProps): JSX.Element {
         <Pct v={props.usage?.mem ?? null} />
       </dl>
       <div class="menu" aria-label="Key hints">
-        <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} />}</For>
-        <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} />}</For>
+        <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} onPress={props.onPress} />}</For>
+        <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} onPress={props.onPress} />}</For>
       </div>
       <Pulse history={props.usageHistory ?? []} />
       <span class="sr-only">w9s</span>

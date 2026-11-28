@@ -943,6 +943,7 @@ button.link:hover {
 }
 .flash {
   flex: 1;
+  text-align: center; /* centred under the frame so a message is hard to miss */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

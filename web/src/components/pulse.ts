@@ -1,8 +1,9 @@
-// Cluster pulse charts for the header: block-character bar charts of the CPU and
-// memory history, drawn on the terminal grid like the rest of the header.
-
-/** Eighths of a cell, empty to full. */
-const BLOCKS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
+// Cluster pulse for the header: per metric, a gauge of the current value and a
+// sparkline of the history, drawn with block characters on the terminal grid
+// (the bundled font has blocks, not braille).
+//
+// The sparkline scales its y axis to the data, so a quiet cluster (10-13%)
+// still shows its movement instead of a flat line on the floor.
 
 export type Level = "ok" | "warn" | "hot";
 
@@ -11,26 +12,69 @@ export function levelOf(v: number): Level {
   return v >= 90 ? "hot" : v >= 70 ? "warn" : "ok";
 }
 
-/**
- * The cells of one column of a bar chart `rows` tall for a percentage, top row
- * first. Any non-zero value shows at least a sliver, so a quiet cluster is not
- * mistaken for missing data.
- */
-export function barCells(v: number | null, rows: number): string[] {
-  if (v === null || !Number.isFinite(v)) return Array<string>(rows).fill(" ");
-  const pct = Math.min(100, Math.max(0, v));
-  let eighths = Math.round((pct / 100) * rows * 8);
-  if (pct > 0 && eighths === 0) eighths = 1;
-  const out: string[] = [];
-  for (let r = rows - 1; r >= 0; r--) out.push(BLOCKS[Math.min(8, Math.max(0, eighths - r * 8))]!);
-  return out;
+const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
+const clamp = (v: number) => Math.min(100, Math.max(0, v));
+
+/** A horizontal gauge `width` cells wide: filled and empty parts, in eighths of a cell. */
+export function gauge(v: number | null, width: number): { fill: string; rest: string } {
+  const w = Math.max(0, width);
+  if (!known(v)) return { fill: "", rest: "░".repeat(w) };
+  const eighths = Math.round((clamp(v) / 100) * w * 8);
+  const full = Math.floor(eighths / 8);
+  const part = eighths % 8;
+  const PART = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+  const fill = "█".repeat(full) + (part ? PART[part]! : "");
+  const used = full + (part ? 1 : 0);
+  return { fill, rest: "░".repeat(Math.max(0, w - used)) };
 }
 
-/** The last `width` samples, right-aligned: null on the left until the history fills up. */
-export function window<T>(samples: readonly T[], width: number): (T | null)[] {
+/** y range for a sparkline: the data's range with some room, at least `minSpan` points. */
+export function yRange(samples: readonly (number | null)[], minSpan = 10): { lo: number; hi: number } {
+  const ks = samples.filter(known);
+  if (ks.length === 0) return { lo: 0, hi: 100 };
+  let lo = Math.min(...ks);
+  let hi = Math.max(...ks);
+  const pad = Math.max((minSpan - (hi - lo)) / 2, (hi - lo) * 0.1);
+  lo = Math.max(0, Math.floor(lo - pad));
+  hi = Math.min(100, Math.ceil(hi + pad));
+  if (hi - lo < minSpan) {
+    if (lo === 0) hi = Math.min(100, lo + minSpan);
+    else lo = Math.max(0, hi - minSpan);
+  }
+  return { lo, hi };
+}
+
+// Lower eighth blocks: index n is a cell filled n/8 from the bottom.
+const EIGHTHS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+
+export interface Spark {
+  /** Text rows, top first, each `width` characters. */
+  rows: string[];
+  /** Level of each character's sample; null where there is none. */
+  levels: (Level | null)[];
+  lo: number;
+  hi: number;
+}
+
+/**
+ * An area sparkline `width` characters by `rows` rows, one sample per character,
+ * newest on the right, in eighths of a row on the y axis from yRange. Missing
+ * samples leave blanks; a known value shows at least one eighth.
+ */
+export function spark(samples: readonly (number | null)[], width: number, rows: number): Spark {
   const w = Math.max(0, width);
   const tail = samples.slice(Math.max(0, samples.length - w));
-  return [...Array<null>(w - tail.length).fill(null), ...tail];
+  const padded: (number | null)[] = [...Array<null>(w - tail.length).fill(null), ...tail];
+  const { lo, hi } = yRange(tail);
+  const tall = rows * 8;
+  const height = (v: number | null) => (known(v) ? Math.max(1, Math.round(((clamp(v) - lo) / Math.max(1, hi - lo)) * tall)) : 0);
+  const heights = padded.map(height);
+  const out = Array.from({ length: rows }, (_, r) => {
+    const base = (rows - 1 - r) * 8; // eighths below this row
+    return heights.map((h) => EIGHTHS[Math.min(8, Math.max(0, h - base))]!).join("");
+  });
+  const levels = padded.map((v) => (known(v) ? levelOf(v) : null));
+  return { rows: out, levels, lo, hi };
 }
 
 export interface Summary {
@@ -41,10 +85,10 @@ export interface Summary {
 
 /** Latest, average and peak of the known samples. */
 export function summary(samples: readonly (number | null)[]): Summary {
-  const known = samples.filter((v): v is number => v !== null && Number.isFinite(v));
-  if (known.length === 0) return { now: null, avg: null, max: null };
-  const sum = known.reduce((a, b) => a + b, 0);
-  return { now: samples[samples.length - 1] ?? null, avg: Math.round(sum / known.length), max: Math.max(...known) };
+  const ks = samples.filter(known);
+  if (ks.length === 0) return { now: null, avg: null, max: null };
+  const sum = ks.reduce((a, b) => a + b, 0);
+  return { now: samples[samples.length - 1] ?? null, avg: Math.round(sum / ks.length), max: Math.max(...ks) };
 }
 
 /** How many samples the history keeps: one per stats frame (15 s), one hour. */
@@ -52,10 +96,10 @@ export const HISTORY = 240;
 
 const STORE = "w9s.pulse";
 
-/** The history saved for this tab, dropped when older than its own span. */
 type Store = Pick<Storage, "getItem" | "setItem">;
 const tabStore = (): Store | undefined => (typeof sessionStorage === "undefined" ? undefined : sessionStorage);
 
+/** The history saved for this tab, dropped when older than its own span. */
 export function loadHistory<T>(now = Date.now(), store: Store | undefined = tabStore()): T[] {
   try {
     const raw = store?.getItem(STORE);

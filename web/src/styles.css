@@ -292,41 +292,44 @@ body {
   user-select: none;
   background: none;
 }
-/* Cluster pulse (Pulse.tsx): CPU and MEM bar charts between the key hints and the logo. */
+/* Cluster pulse (Pulse.tsx): CPU and MEM gauges and sparklines between the key hints and the logo. */
 .pulse {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
-  gap: 3ch;
   justify-content: center;
   height: calc(var(--row-h) * 6);
   overflow: hidden;
   position: relative;
   user-select: none;
 }
-.pulse-chart {
-  margin: 0;
-  flex: 0 1 auto;
+.pulse-stack {
   min-width: 0;
 }
-.pulse-title {
-  height: var(--row-h);
-  white-space: pre;
-  overflow: hidden;
-  color: var(--dim);
+.pulse-metric {
+  margin: 0;
 }
 .pulse-name {
   color: var(--title);
   font-weight: bold;
 }
-.pulse-axis {
+.pulse-now {
+  font-weight: bold;
+}
+.pulse-edge,
+.pulse-axis,
+.pulse-stat {
   color: var(--dim);
-  margin-right: 1ch;
+}
+.pulse-rest {
+  color: var(--dim);
+  opacity: 0.8;
 }
 .pulse-row {
   height: var(--row-h);
   line-height: var(--row-h);
   white-space: pre;
+  overflow: hidden;
 }
 .pl-ok {
   color: var(--on);

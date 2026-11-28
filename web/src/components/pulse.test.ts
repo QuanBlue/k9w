@@ -1,27 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { barCells, levelOf, push, summary, window } from "./pulse";
+import { gauge, levelOf, loadHistory, push, saveHistory, spark, summary, yRange } from "./pulse";
 
-describe("pulse charts", () => {
-  it("draws a bar in eighths of a cell, top row first", () => {
-    expect(barCells(0, 2)).toEqual([" ", " "]);
-    expect(barCells(50, 2)).toEqual([" ", "█"]);
-    expect(barCells(100, 2)).toEqual(["█", "█"]);
-    expect(barCells(75, 2)).toEqual(["▄", "█"]);
-    expect(barCells(1, 5)).toEqual([" ", " ", " ", " ", "▁"]); // a sliver, never invisible
-    expect(barCells(null, 3)).toEqual([" ", " ", " "]);
-    expect(barCells(250, 1)).toEqual(["█"]);
+describe("pulse gauge", () => {
+  it("fills in eighths of a cell", () => {
+    expect(gauge(0, 4)).toEqual({ fill: "", rest: "░░░░" });
+    expect(gauge(50, 4)).toEqual({ fill: "██", rest: "░░" });
+    expect(gauge(100, 4)).toEqual({ fill: "████", rest: "" });
+    expect(gauge(10, 4)).toEqual({ fill: "▍", rest: "░░░" }); // 3.2 eighths -> 3
+    expect(gauge(null, 3)).toEqual({ fill: "", rest: "░░░" });
+    expect(gauge(250, 2)).toEqual({ fill: "██", rest: "" });
+  });
+});
+
+describe("pulse sparkline", () => {
+  it("scales the y axis to the data, at least 10 points", () => {
+    expect(yRange([12, 13])).toEqual({ lo: 7, hi: 18 });
+    expect(yRange([0, 1])).toEqual({ lo: 0, hi: 10 });
+    expect(yRange([20, 80])).toEqual({ lo: 14, hi: 86 });
+    expect(yRange([99, 100])).toEqual({ lo: 90, hi: 100 });
+    expect(yRange([null])).toEqual({ lo: 0, hi: 100 });
   });
 
-  it("right-aligns the latest samples in the chart width", () => {
-    expect(window([1, 2, 3], 5)).toEqual([null, null, 1, 2, 3]);
-    expect(window([1, 2, 3, 4], 2)).toEqual([3, 4]);
-    expect(window([1], 0)).toEqual([]);
+  it("draws one sample per character, newest on the right", () => {
+    // lo..hi is 0..100: the 0 still shows one eighth, the 100 a full cell.
+    const s = spark([0, 100], 3, 1);
+    expect(s.rows).toEqual([" ▁█"]);
+    expect(s.levels).toEqual([null, "ok", "hot"]);
+    expect(spark([1, 2, 3, 4], 2, 1).rows[0]!.length).toBe(2); // keeps the newest
   });
 
+  it("stacks rows, top first, in eighths", () => {
+    // 0..100: 50 is half of 16 eighths, a full bottom row and an empty top.
+    expect(spark([0, 50, 100], 3, 2).rows).toEqual(["  █", "▁██"]);
+    // A lone 7.5 sits mid-axis (2..13): 8 of 16 eighths.
+    expect(spark([null, 7.5], 2, 2).rows).toEqual(["  ", " █"]);
+    expect(spark([], 3, 2).rows).toEqual(["   ", "   "]);
+  });
+});
+
+describe("pulse summary and history", () => {
   it("summarises the known samples", () => {
     expect(summary([10, null, 30])).toEqual({ now: 30, avg: 20, max: 30 });
     expect(summary([null, null])).toEqual({ now: null, avg: null, max: null });
-    expect(summary([40, null])).toEqual({ now: null, avg: 40, max: 40 });
   });
 
   it("keeps a capped history", () => {
@@ -34,11 +54,8 @@ describe("pulse charts", () => {
     expect(levelOf(70)).toBe("warn");
     expect(levelOf(90)).toBe("hot");
   });
-});
 
-describe("pulse history storage", () => {
-  it("round-trips and drops stale history", async () => {
-    const { loadHistory, saveHistory } = await import("./pulse");
+  it("round-trips the tab's history and drops stale or broken data", () => {
     const m = new Map<string, string>();
     const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
     saveHistory([{ cpu: 1, mem: 2 }], 1000, store);

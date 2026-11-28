@@ -1,47 +1,70 @@
-// The header's middle: CPU and memory of the whole cluster over time, as block bar
-// charts on the terminal grid. One sample per stats frame (15 s), newest on the right.
+// The header's middle: CPU and memory of the whole cluster. Per metric, three rows:
+//
+//   CPU  13% ▕██▍░░░░░░░░░░░░░░░░░░░░░░░░░░▏ avg  12% max  15%
+//    18┤        ▁▂▃▄▅▆▆▇▇███▇▆▅▄▄▃▃▂▂▂▃▃▄
+//     7┤▃▄▅▆▇███████████████████████████
+//
+// The gauge shows the latest value from the first stats frame; the sparkline
+// below it holds one sample (15 s) per character, newest on the right, on a y
+// axis scaled to the data.
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { barCells, levelOf, summary, window } from "./pulse";
+import { gauge, levelOf, spark, summary, type Level } from "./pulse";
 
-const BAR_ROWS = 5; // plus the title row: the header's six rows
-const AXIS = ["100", "", " 50", "", "  0"]; // left labels, top row first
-const AXIS_COLS = 5; // "100┤"+ space
-const MIN_COLS = 12; // narrower than this, a chart says nothing
+const SPARK_ROWS = 2;
+const AXIS = 4; // " 18┤"
+const MIN_COLS = 30; // narrower than this, the rows say nothing
+const MAX_COLS = 110;
+const STATS = 17; // " avg 100% max 100%" without its leading space
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
 }
 
-function Chart(props: { name: string; samples: (number | null)[]; cols: number }): JSX.Element {
+/** Consecutive characters of the same level as one span each. */
+function runs(text: string, levels: (Level | null)[]): { text: string; level: string }[] {
+  const out: { text: string; level: string }[] = [];
+  const chars = [...text];
+  chars.forEach((ch, i) => {
+    const level = levels[i] ?? "na";
+    const last = out[out.length - 1];
+    if (last && last.level === level) last.text += ch;
+    else out.push({ text: ch, level });
+  });
+  return out;
+}
+
+function Metric(props: { name: string; samples: (number | null)[]; cols: number }): JSX.Element {
   const s = () => summary(props.samples);
-  const win = () => window(props.samples, props.cols);
-  const rows = () => {
-    const cols = win().map((v) => ({ cells: barCells(v, BAR_ROWS), level: v === null ? "ok" : levelOf(v) }));
-    return Array.from({ length: BAR_ROWS }, (_, r) =>
-      cols.map((c) => {
-        const ch = c.cells[r]!;
-        // The floor: a dotted line under empty columns, so the plot area reads as a chart.
-        if (ch === " " && r === BAR_ROWS - 1) return { ch: "·", level: "na" };
-        return { ch, level: c.level };
-      }),
-    );
+  const level = () => (s().now === null ? "na" : levelOf(s().now!));
+  const gaugeWidth = () => Math.max(4, props.cols - (3 + 1 + 4 + 1 + 2 + 1 + STATS));
+  const g = () => gauge(s().now, gaugeWidth());
+  const sp = () => spark(props.samples, props.cols - AXIS, SPARK_ROWS);
+  const label = (r: number) => {
+    const v = r === 0 ? sp().hi : r === SPARK_ROWS - 1 ? sp().lo : null;
+    return (v === null ? "" : String(v)).padStart(AXIS - 1) + (v === null ? "│" : "┤");
   };
   return (
-    <figure class="pulse-chart" aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
-      <figcaption class="pulse-title">
-        <span class="pulse-name">{props.name}</span> <span class={`pulse-now pl-${s().now === null ? "na" : levelOf(s().now!)}`}>{pct(s().now)}</span>
+    <figure class="pulse-metric" aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
+      <figcaption class="pulse-row">
+        <span class="pulse-name">{props.name}</span>
+        <span class={`pulse-now pl-${level()}`}>{" " + pct(s().now).padStart(4)}</span>
+        {" "}
+        <span class="pulse-edge">▕</span>
+        <span class={`pl-${level()}`}>{g().fill}</span>
+        <span class="pulse-rest">{g().rest}</span>
+        <span class="pulse-edge">▏</span>
         <span class="pulse-stat">
-          {" "}avg {pct(s().avg)} max {pct(s().max)}
+          {" "}avg {pct(s().avg).padStart(4)} max {pct(s().max).padStart(4)}
         </span>
       </figcaption>
-      <div class="pulse-bars" aria-hidden="true">
-        <For each={rows()}>
+      <div aria-hidden="true">
+        <For each={sp().rows}>
           {(row, r) => (
             <div class="pulse-row">
-              <span class="pulse-axis">{(AXIS[r()] ?? "").padStart(3)}{AXIS[r()] ? "┤" : "│"}</span>
-              <For each={row}>{(c) => <span class={`pl-${c.level}`}>{c.ch}</span>}</For>
+              <span class="pulse-axis">{label(r())}</span>
+              <For each={runs(row, sp().levels)}>{(run) => <span class={`pl-${run.level}`}>{run.text}</span>}</For>
             </div>
           )}
         </For>
@@ -57,8 +80,7 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
   onMount(() => {
     const measure = () => {
       const cw = probe.getBoundingClientRect().width / 10 || 7.6;
-      // Two charts with a 3-character gap between them.
-      setCols(Math.floor((el.clientWidth / cw - 3) / 2) - AXIS_COLS);
+      setCols(Math.min(MAX_COLS, Math.floor(el.clientWidth / cw)));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -73,13 +95,15 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
       <span ref={probe} class="probe" aria-hidden="true">
         MMMMMMMMMM
       </span>
-      <Show when={cols() >= MIN_COLS - AXIS_COLS}>
+      <Show when={cols() >= MIN_COLS}>
         <Show
           when={known() || props.history.length === 0}
           fallback={<p class="pulse-na">cluster usage n/a (needs metrics-server and RBAC to read node metrics)</p>}
         >
-          <Chart name="CPU" samples={cpu()} cols={cols()} />
-          <Chart name="MEM" samples={mem()} cols={cols()} />
+          <div class="pulse-stack">
+            <Metric name="CPU" samples={cpu()} cols={cols()} />
+            <Metric name="MEM" samples={mem()} cols={cols()} />
+          </div>
         </Show>
       </Show>
     </div>

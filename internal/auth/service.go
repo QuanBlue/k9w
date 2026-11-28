@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,9 @@ const (
 	// cookie must have Path=/).
 	SubPathCookieName = "__Secure-w9s"
 	CSRFHeader        = "X-CSRF-Token"
+	// BackgroundHeader marks a request the page sends on its own. It only
+	// withholds the idle-timeout extension; it grants nothing.
+	BackgroundHeader = "X-W9s-Background"
 
 	DefaultIdleTimeout     = 30 * time.Minute
 	DefaultAbsoluteTimeout = 12 * time.Hour
@@ -429,7 +433,14 @@ func (s *Service) authenticate(r *http.Request) (Session, error) {
 	case stageEnroll:
 		return Session{}, ErrEnrollRequired
 	}
-	return s.sessionFor(r.Context(), p, now, true)
+	return s.sessionFor(r.Context(), p, now, userActivity(r))
+}
+
+// userActivity reports whether r may slide the idle timeout. Requests marked
+// as background do not, nor does the WebSocket upgrade: the page reconnects
+// on its own, and a browser cannot add a header to an upgrade.
+func userActivity(r *http.Request) bool {
+	return r.URL.Path != "/ws" && len(r.Header.Values(BackgroundHeader)) == 0
 }
 
 // sessionFor turns a full-stage payload into a Session after checking it
@@ -440,12 +451,11 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrUnauthenticated
 	}
 	if touch {
-		if !s.table.touch(p.SID, now, unixTime(p.StepUp), s.expiry(p)) {
+		if !s.table.touch(p.SID, now, s.expiry(p)) {
 			return Session{}, ErrUnauthenticated
 		}
 	}
-	_, tStep, revoked := s.table.get(p.SID)
-	if revoked {
+	if _, revoked := s.table.get(p.SID); revoked {
 		return Session{}, ErrUnauthenticated
 	}
 	u, err := s.cachedUser(ctx, p.User, now)
@@ -456,7 +466,7 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		s.log.Error("auth: reading user record", "err", err)
 		return Session{}, ErrUnavailable
 	}
-	if u.Disabled || u.SessionEpoch != p.Epoch {
+	if u.Disabled || !p.matches(u) {
 		return Session{}, ErrUnauthenticated
 	}
 	if err := s.groups.Validate(u.Groups); err != nil {
@@ -471,19 +481,17 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		sess.Groups = []string{}
 	}
 	stepUp := unixTime(p.StepUp)
-	if tStep.After(stepUp) {
-		stepUp = tStep
-	}
 	if !stepUp.IsZero() && now.Before(stepUp.Add(StepUpWindow)) {
 		sess.StepUpValidUntil = stepUp.Add(StepUpWindow)
 	}
 	return sess, nil
 }
 
-// Middleware slides the idle timeout: on requests with a valid session it
-// re-issues the cookie when lastSeen is more than a minute old, and it clears
-// a cookie that no longer authenticates. It never rejects a request; handlers
-// call Authenticate, which reuses the result computed here.
+// Middleware slides the idle timeout: on API requests with a valid session
+// that count as user activity it re-issues the cookie when lastSeen is more
+// than a minute old. On API and WebSocket requests it clears a cookie that no
+// longer authenticates. It never rejects a
+// request; handlers call Authenticate, which reuses the result computed here.
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := r.Cookie(s.cookieName); err != nil {
@@ -492,20 +500,73 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		}
 		sess, err := s.authenticate(r)
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ctxResult{sess: sess, err: err}))
+		if !mayCarryCookie(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Handlers set this too; it also covers redirects and error pages.
+		w.Header().Set("Cache-Control", "no-store")
 		now := s.now()
 		switch {
-		case err == nil && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= refreshAfter:
+		case err == nil && userActivity(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= refreshAfter:
 			p := sess.p
 			p.Seen = now.Unix()
 			if err := s.setCookie(w, p, now); err != nil {
 				s.log.Error("auth: refreshing session cookie", "err", err)
 			}
+			rw := &refreshWriter{ResponseWriter: w, s: s, sid: p.SID}
+			defer rw.guard()
+			w = rw
 		case errors.Is(err, ErrUnauthenticated):
-			s.clearCookie(w)
+			// A request still carrying the ID that a step-up replaced must not
+			// clear the new cookie the browser may already have.
+			if p, perr := s.readCookie(r); perr != nil || !s.table.rotated(p.SID) {
+				s.clearCookie(w)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
+
+// mayCarryCookie reports whether the response for a path may set or clear the
+// session cookie. Only the API and the WebSocket upgrade may: static files are
+// publicly cacheable, and a shared cache must never store a session. A path
+// that is not clean is answered with a redirect, which is cacheable too.
+func mayCarryCookie(p string) bool {
+	return p == "/ws" || (strings.HasPrefix(p, "/api/") && path.Clean(p) == p)
+}
+
+// refreshWriter withdraws a refreshed cookie if a step-up replaced the session
+// while the handler ran, so that a slow answer does not overwrite the new one.
+type refreshWriter struct {
+	http.ResponseWriter
+	s       *Service
+	sid     string
+	checked bool
+}
+
+func (w *refreshWriter) guard() {
+	if w.checked {
+		return
+	}
+	w.checked = true
+	if w.s.table.rotated(w.sid) {
+		dropSetCookie(w.ResponseWriter, w.s.cookieName)
+	}
+}
+
+func (w *refreshWriter) WriteHeader(code int) {
+	w.guard()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *refreshWriter) Write(b []byte) (int, error) {
+	w.guard()
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *refreshWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Service) csrfMatches(r *http.Request, sid string) error {
 	got := r.Header.Get(CSRFHeader)
@@ -529,22 +590,18 @@ func (s *Service) CheckCSRF(r *http.Request) error {
 	return s.csrfMatches(r, sess.p.SID)
 }
 
-// CheckStepUp returns nil if sess had a TOTP verification within the last
-// StepUpWindow, including one made after sess was obtained (for example
-// through /api/auth/stepup while a WebSocket was open), else
-// ErrStepUpRequired.
+// CheckStepUp returns nil if the cookie sess came from records a TOTP
+// verification within the last StepUpWindow, else ErrStepUpRequired. A
+// step-up issues a new session and revokes the old one, so a session obtained
+// before it (an open WebSocket) gets ErrUnauthenticated.
 func (s *Service) CheckStepUp(sess Session) error {
 	if sess.p.SID == "" {
 		return ErrUnauthenticated
 	}
-	_, tStep, revoked := s.table.get(sess.p.SID)
-	if revoked {
+	if _, revoked := s.table.get(sess.p.SID); revoked {
 		return ErrUnauthenticated
 	}
 	t := unixTime(sess.p.StepUp)
-	if tStep.After(t) {
-		t = tStep
-	}
 	if t.IsZero() || !s.now().Before(t.Add(StepUpWindow)) {
 		return ErrStepUpRequired
 	}
@@ -563,8 +620,8 @@ func (s *Service) RequireStepUp(r *http.Request) error {
 // Revalidate re-checks a session obtained earlier, for long-lived
 // connections (the WebSocket calls it every 60 s). It applies the idle and
 // absolute timeouts, using activity seen on later HTTP requests of the same
-// session, logout, the stored epoch, disabled and deleted users, and the
-// group allowlist. A change of groups also ends the session, because watches
+// session, logout, a step-up that replaced the session, the stored epoch,
+// disabled and deleted users, and the group allowlist. A change of groups also ends the session, because watches
 // are keyed by identity. It does not count as activity. The returned Session
 // carries the current step-up expiry.
 func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error) {
@@ -573,7 +630,7 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 		return Session{}, ErrUnauthenticated
 	}
 	now := s.now()
-	seen, _, revoked := s.table.get(p.SID)
+	seen, revoked := s.table.get(p.SID)
 	if revoked {
 		return Session{}, ErrUnauthenticated
 	}

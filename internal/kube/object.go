@@ -34,7 +34,19 @@ func (c *Client) GetObject(ctx context.Context, gvr GVR, ns, name string) (Objec
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return decodeObject(resp.Body)
+	obj, err := decodeObject(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	// Callers decide masking from the requested resource, so anything but the
+	// requested object (a watch event, a list, a proxied body) is refused.
+	meta, _ := obj["metadata"].(map[string]any)
+	gotName, _ := meta["name"].(string)
+	gotNS, _ := meta["namespace"].(string)
+	if gotName != name || (gotNS != "" && gotNS != ns) {
+		return nil, &StatusError{Code: http.StatusBadGateway, Reason: "UnexpectedObject", Message: "the API server did not return the requested object"}
+	}
+	return obj, nil
 }
 
 // EachObject lists gvr in ns ("" = all namespaces) with the selectors and

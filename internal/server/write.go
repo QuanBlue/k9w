@@ -32,9 +32,8 @@ import (
 type target struct {
 	gvr      kube.GVR
 	ns, name string
-	// res is the discovery entry; found is false when discovery does not list it.
-	res   kube.APIResource
-	found bool
+	// res is the discovery entry.
+	res kube.APIResource
 }
 
 func (t target) isSecret() bool { return t.gvr.Group == "" && t.gvr.Resource == "secrets" }
@@ -215,6 +214,11 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	case errors.As(err, &rf):
 		ev.Outcome = rf.outcome
 		writeError(w, rf.status, rf.code, rf.msg)
+	case errors.Is(err, kube.ErrOutcomeUnknown):
+		ev.Outcome = audit.Unknown
+		s.log.Warn("write outcome unknown", "err", err)
+		writeError(w, http.StatusGatewayTimeout, "outcome_unknown",
+			"no clear answer from the Kubernetes API server; the change may or may not have been applied, check the object before retrying")
 	default:
 		ev.Outcome = audit.Failure
 		if se, ok := kube.AsStatus(err); ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized) {
@@ -223,6 +227,13 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		s.kubeError(w, err)
 	}
 	s.record(ev)
+}
+
+// mutationContext is the context of a call that changes the cluster. A client
+// that disconnects, or a shutdown, must not abandon a write on its way: the
+// audit line has to carry the API server's answer. apiTimeout still bounds it.
+func mutationContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), apiTimeout)
 }
 
 // auditCSRFDenied records a write refused by the CSRF check. The target is
@@ -301,13 +312,14 @@ func resolveTarget(ctx context.Context, c *kube.Client, gvr kube.GVR, ns, name s
 	if err != nil {
 		return target{}, err
 	}
-	t := target{gvr: gvr, ns: ns, name: name, res: res, found: found}
-	if found {
-		if !res.Namespaced {
-			t.ns = ""
-		} else if ns == "" {
-			return target{}, badRequest("bad_request", "this resource is namespaced; give a namespace")
-		}
+	if !found {
+		return target{}, &refusal{status: http.StatusNotFound, code: "not_found", msg: unknownResource, outcome: audit.Failure}
+	}
+	t := target{gvr: gvr, ns: ns, name: name, res: res}
+	if !res.Namespaced {
+		t.ns = ""
+	} else if ns == "" {
+		return target{}, badRequest("bad_request", "this resource is namespaced; give a namespace")
 	}
 	return t, nil
 }
@@ -431,7 +443,9 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}
-	res, err := c.Apply(r.Context(), t.gvr, t.ns, t.name, payload, force)
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	res, err := c.Apply(ctx, t.gvr, t.ns, t.name, payload, force)
 	if err != nil {
 		if kube.IsFieldConflict(err) {
 			se, _ := kube.AsStatus(err)
@@ -461,7 +475,7 @@ func matchTarget(obj kube.Object, t target) error {
 	if av != wantAV {
 		bad = append(bad, fmt.Sprintf("apiVersion %q (want %q)", av, wantAV))
 	}
-	if t.found && kind != t.res.Kind {
+	if kind != t.res.Kind {
 		bad = append(bad, fmt.Sprintf("kind %q (want %q)", kind, t.res.Kind))
 	}
 	if name != t.name {
@@ -500,7 +514,9 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	case grace != nil && (*grace < 0 || *grace > maxGrace):
 		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
 	}
-	if err := c.Delete(r.Context(), t.gvr, t.ns, t.name, grace); err != nil {
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
@@ -517,10 +533,12 @@ func (s *Server) scaleObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if body.Replicas == nil || *body.Replicas < 0 || *body.Replicas > math.MaxInt32 {
 		return badRequest("bad_request", "replicas must be a number from 0")
 	}
-	if !t.found || !t.res.Scalable {
+	if !t.res.Scalable {
 		return badRequest("not_scalable", t.gvr.Resource+" have no scale subresource")
 	}
-	n, err := c.Scale(r.Context(), t.gvr, t.ns, t.name, int32(*body.Replicas))
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	n, err := c.Scale(ctx, t.gvr, t.ns, t.name, int32(*body.Replicas))
 	if err != nil {
 		return err
 	}
@@ -536,7 +554,9 @@ func (s *Server) restartObject(w http.ResponseWriter, r *http.Request, c *kube.C
 		return badRequest("not_restartable", "only deployments, statefulsets and daemonsets can be restarted")
 	}
 	at := time.Now().UTC().Truncate(time.Second)
-	if err := c.Restart(r.Context(), t.gvr, t.ns, t.name, at); err != nil {
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	if err := c.Restart(ctx, t.gvr, t.ns, t.name, at); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"restartedAt": at.Format(time.RFC3339)})

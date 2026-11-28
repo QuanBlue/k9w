@@ -151,7 +151,8 @@ func TestRecoveryCodeSingleUseUnderConcurrency(t *testing.T) {
 	h := newHarness(t, nil)
 	h.addUser("alice", []string{"w9s:viewer"}, true)
 	code := h.codes["alice"][0]
-	epoch := h.user("alice").SessionEpoch
+	u := h.user("alice")
+	p := payload{User: "alice", UID: u.ID, Epoch: u.SessionEpoch}
 
 	const n = 8
 	var ok atomic.Int32
@@ -162,7 +163,7 @@ func TestRecoveryCodeSingleUseUnderConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, err := h.svc.useRecoveryCode(context.Background(), "alice", epoch, code); err == nil {
+			if _, err := h.svc.useRecoveryCode(context.Background(), p, code); err == nil {
 				ok.Add(1)
 			}
 		}()
@@ -285,7 +286,7 @@ func TestEnrollFromFullSessionWhenOptional(t *testing.T) {
 	if rr.Code != 200 || start.Secret == "" {
 		t.Fatalf("start: %d %s", rr.Code, rr.Body)
 	}
-	rr = b.post("/api/auth/totp/enroll", `{"code":"`+totpCode(t, start.Secret, h.clock.Now())+`"}`)
+	rr = b.post("/api/auth/totp/enroll", `{"code":"`+totpCode(t, start.Secret, h.clock.Now())+`","password":"`+testPassword+`"}`)
 	if rr.Code != 200 {
 		t.Fatalf("confirm: %d %s", rr.Code, rr.Body)
 	}
@@ -808,17 +809,24 @@ func TestStepUp(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "stepUpValidUntil") {
 		t.Fatalf("stepup: %d %s", rr.Code, rr.Body)
 	}
+	b.me() // the new session has a new CSRF token
 	if rr := b.post("/api/exec", "{}"); rr.Code != 200 {
 		t.Fatalf("exec after stepup: %d %s", rr.Code, rr.Body)
 	}
-	// A Session obtained before the step-up (a WebSocket) sees it.
-	if err := h.svc.CheckStepUp(sess); err != nil {
-		t.Fatalf("old session does not see step-up: %v", err)
+	// A Session obtained before the step-up (a WebSocket) gains nothing: the
+	// session was replaced.
+	if err := h.svc.CheckStepUp(sess); err != ErrUnauthenticated {
+		t.Fatalf("old session after step-up: %v", err)
 	}
-	if ns, err := h.svc.Revalidate(ctx, sess); err != nil || ns.StepUpValidUntil.IsZero() {
-		t.Fatalf("Revalidate: %+v %v", ns, err)
+	if _, err := h.svc.Revalidate(ctx, sess); err != ErrUnauthenticated {
+		t.Fatalf("Revalidate of the old session: %v", err)
+	}
+	sess, err = h.svc.Authenticate(req())
+	if err != nil || h.svc.CheckStepUp(sess) != nil {
+		t.Fatalf("new session lacks the step-up: %v", err)
 	}
 	// The same code cannot step up twice.
+	b.me()
 	expect(t, b.post("/api/auth/stepup", `{"code":"`+code+`"}`), 401, "invalid_credentials")
 	if !slices.Contains(h.actions(), "stepup:success") || !slices.Contains(h.actions(), "stepup:failure") {
 		t.Fatalf("audit %v", h.actions())

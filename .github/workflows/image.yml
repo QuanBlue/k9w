@@ -4,6 +4,8 @@ name: image
 #   push to main/master -> ghcr.io/<owner>/w9s:edge, :sha-<short>
 #   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>
 #   pull_request        -> build amd64 only, size check, no push
+#   workflow_dispatch   -> publishes only from main/master or a v* tag
+# Only the publish job holds packages: write; pull requests never run it.
 on:
   push:
     branches: [main, master]
@@ -38,16 +40,15 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write # push to GHCR
+    outputs: # publish builds with the values the size check used
+      version: ${{ steps.ver.outputs.version }}
+      commit: ${{ steps.ver.outputs.commit }}
+      date: ${{ steps.ver.outputs.date }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # git describe for the version string
-
-      - name: Image name (lowercase owner)
-        id: name
-        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Version metadata
         id: ver
@@ -56,23 +57,6 @@ jobs:
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
-        with:
-          images: ${{ steps.name.outputs.image }}
-          tags: |
-            type=edge,branch=main
-            type=edge,branch=master
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
-            type=sha
-          labels: |
-            org.opencontainers.image.title=w9s
-            org.opencontainers.image.description=k9s for the browser: a keyboard-first Kubernetes web UI
-            org.opencontainers.image.licenses=Apache-2.0
-
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Size gate first: build amd64 into the local docker store and check it.
@@ -96,8 +80,45 @@ jobs:
       - name: Smoke test (binary starts and prints its version)
         run: docker run --rm w9s:ci version
 
+  publish:
+    needs: build # only after the size gate and the smoke test
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name (lowercase owner)
+        id: name
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=edge,branch=main
+            type=edge,branch=master
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=sha
+          labels: |
+            org.opencontainers.image.title=w9s
+            org.opencontainers.image.description=k9s for the browser: a keyboard-first Kubernetes web UI
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -105,7 +126,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push multi-arch
-        if: github.event_name != 'pull_request'
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -115,16 +135,15 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.ver.outputs.version }}
-            COMMIT=${{ steps.ver.outputs.commit }}
-            DATE=${{ steps.ver.outputs.date }}
+            VERSION=${{ needs.build.outputs.version }}
+            COMMIT=${{ needs.build.outputs.commit }}
+            DATE=${{ needs.build.outputs.date }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Summary
-        if: github.event_name != 'pull_request'
         run: |
           {
             echo "### Pushed ${{ steps.name.outputs.image }}"

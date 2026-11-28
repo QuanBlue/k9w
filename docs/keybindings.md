@@ -125,6 +125,8 @@ Shown for logs and shell when a pod has more than one container. The shell picke
 
 Needs `--feature-exec` on the server. Without it, pressing `s` shows a message and sends nothing; a direct link to a shell view shows a banner.
 
+`s` and the container picker start the shell at once. A shell view reached any other way (a link, a reload, browser back or forward, a breadcrumb) first asks, naming the namespace, pod and container. `<Cancel>` has the focus: `Tab` or `Shift-Tab` to `<Open shell>` and press `Enter`; `Esc` goes back.
+
 While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`.
 
 | Key | Action |

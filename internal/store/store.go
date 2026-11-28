@@ -14,6 +14,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,11 @@ const MaxUsernameLen = 64
 
 // User is one account, stored as JSON under its username.
 type User struct {
-	Username           string   `json:"username"`
+	Username string `json:"username"`
+	// ID is random and set by Create, so that sessions of a deleted account
+	// never match a later account with the same name. Accounts made before it
+	// existed have none.
+	ID                 string   `json:"id,omitempty"`
 	PasswordHash       string   `json:"passwordHash"`
 	Groups             []string `json:"groups"`
 	TOTP               TOTP     `json:"totp"`
@@ -91,7 +96,7 @@ type Users interface {
 	Get(ctx context.Context, name string) (User, error)
 	// List returns all users sorted by name.
 	List(ctx context.Context) ([]User, error)
-	// Create adds a user or returns ErrExists.
+	// Create adds a user under a new random ID or returns ErrExists.
 	Create(ctx context.Context, u User) error
 	// Update applies fn to the current record and writes it with a
 	// compare-and-swap, re-reading and re-running fn on conflict. fn may run
@@ -209,6 +214,7 @@ func (s *UserStore) Create(ctx context.Context, u User) error {
 	if err := ValidateUsername(u.Username); err != nil {
 		return err
 	}
+	u.ID = rand.Text()
 	raw, err := encodeUser(u)
 	if err != nil {
 		return err

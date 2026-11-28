@@ -66,6 +66,7 @@ export function writeErrorText(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "stepup_required") return `${what} cancelled: it needs a recent two-factor verification`;
     if (e.code === "feature_disabled") return e.message;
+    if (e.code === "outcome_unknown") return `${what}: outcome unknown, ${e.message}`;
     if (e.status === 403) return `${what} refused by Kubernetes (403): ${e.message}`;
   }
   return `${what} failed: ${errorText(e)}`;
@@ -83,6 +84,20 @@ export function armReveal(path: string) {
 export function takeReveal(path: string): boolean {
   const ok = armed === path;
   armed = null;
+  return ok;
+}
+
+// A shell likewise starts at once only after a key press or a pick for that
+// route; the shell view asks first otherwise.
+let armedShell: string | null = null;
+
+export function armShell(path: string) {
+  armedShell = path;
+}
+
+export function takeShell(path: string): boolean {
+  const ok = armedShell === path;
+  armedShell = null;
   return ok;
 }
 

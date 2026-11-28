@@ -35,8 +35,9 @@ type Authenticator interface {
 	// CheckCSRF reports whether r carries a valid X-CSRF-Token header.
 	CheckCSRF(r *http.Request) bool
 	// StepUp reports whether r's session has a recent TOTP step-up and until
-	// when it is valid. It must reflect step-ups made after r was sent:
-	// exec over WebSocket calls it with the (older) upgrade request.
+	// when it is valid. Exec over WebSocket calls it with the (older) upgrade
+	// request, so it must reflect that the step-up has since expired or the
+	// session ended. A step-up made after r was sent does not count.
 	StepUp(r *http.Request) (validUntil time.Time, ok bool)
 }
 
@@ -135,6 +136,7 @@ type Server struct {
 	readyTTL  time.Duration
 	readyFunc func(context.Context) error
 
+	ws      *ws.Handler
 	handler http.Handler
 }
 
@@ -142,6 +144,9 @@ type Server struct {
 const (
 	apiTimeout   = 30 * time.Second
 	maxBodyBytes = 1 << 20
+	// ShutdownTimeout is how long a shutdown waits: long enough for a write
+	// already sent to the API server to be answered and audited.
+	ShutdownTimeout = apiTimeout + 5*time.Second
 )
 
 // New builds the server. It refuses configurations that would serve
@@ -210,6 +215,8 @@ func New(o Options) (*Server, error) {
 		ClientIP:        s.clientIP,
 	}
 
+	s.ws = wsh
+
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.api(s.handleMe))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
@@ -234,6 +241,8 @@ func New(o Options) (*Server, error) {
 	if o.AuthMiddleware != nil {
 		h = o.AuthMiddleware(h)
 	}
+	// Outside the session middleware: a refused request is not user activity.
+	h = s.checkSameOrigin(h)
 	h = s.limitBody(h)
 	h = s.checkHost(h)
 	// Everything inside sees root-relative paths.
@@ -260,6 +269,15 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 
 // Handler returns the root handler.
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// Shutdown stops hs and the WebSocket connections, and waits (until ctx ends)
+// for running requests and shells, so that their audit lines are written.
+func (s *Server) Shutdown(ctx context.Context, hs *http.Server) error {
+	wsErr := make(chan error, 1)
+	go func() { wsErr <- s.ws.Shutdown(ctx) }()
+	err := hs.Shutdown(ctx)
+	return errors.Join(err, <-wsErr)
+}
 
 // HTTPServer returns an http.Server with timeouts on every connection.
 // WebSocket handlers clear the read/write deadlines after the upgrade.

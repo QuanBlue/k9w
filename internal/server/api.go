@@ -78,6 +78,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 	}{id.Username, groups, s.cfg.Features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp, s.cfg.BasePath})
 }
 
+const unknownResource = "the API server does not list this resource"
+
 // objectTarget parses {group}/{version}/{resource}/{ns}/{name} and resolves
 // the scope from discovery: the namespace of a cluster-scoped resource is
 // ignored, a namespaced one needs a namespace.
@@ -99,15 +101,21 @@ func (s *Server) objectTarget(w http.ResponseWriter, r *http.Request, c *kube.Cl
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid name")
 		return kube.GVR{}, "", "", false
 	}
-	if namespaced, found, err := c.Scope(r.Context(), gvr); err == nil && found {
-		if !namespaced {
-			ns = ""
-		} else if ns == "" {
-			writeError(w, http.StatusBadRequest, "bad_request", "this resource is namespaced; give a namespace")
-			return kube.GVR{}, "", "", false
-		}
+	// Only resources discovery lists are read; without discovery nothing is.
+	namespaced, found, err := c.Scope(r.Context(), gvr)
+	switch {
+	case err != nil:
+		s.kubeError(w, err)
+	case !found:
+		writeError(w, http.StatusNotFound, "not_found", unknownResource)
+	case !namespaced:
+		return gvr, "", name, true
+	case ns == "":
+		writeError(w, http.StatusBadRequest, "bad_request", "this resource is namespaced; give a namespace")
+	default:
+		return gvr, ns, name, true
 	}
-	return gvr, ns, name, true
+	return kube.GVR{}, "", "", false
 }
 
 // handleObject is the masked read; ?reveal=true goes to revealSecret.
@@ -224,7 +232,9 @@ func (s *Server) ready(ctx context.Context) bool {
 	if time.Since(s.readyAt) < s.readyTTL {
 		return s.readyOK
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	// The result is shared by every caller, so a caller that goes away must
+	// not cancel the check and leave "not ready" cached.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	err := s.readyFunc(ctx)
 	if err != nil {

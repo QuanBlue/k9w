@@ -41,7 +41,7 @@ func fakeAPI(t *testing.T) *httptest.Server {
 		case "/api", "/apis":
 			w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
 			if r.URL.Path == "/api" {
-				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["list"]},{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
+				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[{"resource":"pods","responseKind":{"kind":"Pod"},"scope":"Namespaced","shortNames":["po"],"verbs":["list"]},{"resource":"secrets","responseKind":{"kind":"Secret"},"scope":"Namespaced","verbs":["list"]},{"resource":"configmaps","responseKind":{"kind":"ConfigMap"},"scope":"Namespaced","verbs":["list"]},{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
 			} else {
 				io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
 			}
@@ -121,11 +121,11 @@ func TestEndpoints(t *testing.T) {
 		{"object bad format", "GET", "/api/object/_/v1/pods/default/web-0?format=xml", host, 400, "bad_request", ""},
 		{"secret json masked", "GET", "/api/object/_/v1/secrets/default/db", host, 200, "", `{"masked":true,"object":{"apiVersion":"v1","data":{"pw":"********"},"kind":"Secret","metadata":{"annotations":{},`},
 		{"secret yaml masked", "GET", "/api/object/_/v1/secrets/default/db?format=yaml", host, 200, "", `pw: '********'`},
-		{"secret describe masked", "GET", "/api/describe/_/v1/secrets/default/db", host, 200, "", `pw: ********`},
+		{"secret describe masked", "GET", "/api/describe/_/v1/secrets/default/db", host, 200, "", `pw:  7 bytes`},
 		{"cluster-scoped ignores ns", "GET", "/api/object/_/v1/nodes/default/n1", host, 200, "", `"name":"n1"`},
-		{"cluster-scoped with _", "GET", "/api/describe/_/v1/nodes/_/n1", host, 200, "", `Name:           n1`},
+		{"cluster-scoped with _", "GET", "/api/describe/_/v1/nodes/_/n1", host, 200, "", `Name:               n1`},
 		{"namespaced needs ns", "GET", "/api/object/_/v1/pods/_/web-0", host, 400, "bad_request", ""},
-		{"describe pod", "GET", "/api/describe/_/v1/pods/default/web-0", host, 200, "", `Node:           n1`},
+		{"describe pod", "GET", "/api/describe/_/v1/pods/default/web-0", host, 200, "", `Node:         n1/`},
 		{"bad group", "GET", "/api/object/Apps/v1/deployments/default/x", host, 400, "bad_request", ""},
 		{"bad ns", "GET", "/api/object/_/v1/pods/A_B/x", host, 400, "bad_request", ""},
 		{"bad name", "GET", "/api/object/_/v1/pods/default/a%2Fb", host, 400, "bad_request", ""},
@@ -156,6 +156,10 @@ func TestEndpoints(t *testing.T) {
 			}
 			if !strings.Contains(w.Body.String(), tt.body) {
 				t.Fatalf("body %q does not contain %q", w.Body, tt.body)
+			}
+			// The Secret fixture's value must never reach a response, base64 or decoded.
+			if b := w.Body.String(); strings.Contains(b, "aHVudGVyMg") || strings.Contains(b, "hunter2") {
+				t.Fatalf("body leaks the Secret value: %s", b)
 			}
 			checkSecurityHeaders(t, w.Result().Header)
 		})

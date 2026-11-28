@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
+
+	"github.com/QuanBlue/w9s/internal/store"
 )
 
 // stage is how far a login has got. Only stageFull authenticates requests.
@@ -27,9 +29,11 @@ const (
 // payload is the cookie content. It is sealed with XChaCha20-Poly1305, so
 // the client can neither read nor change it. Times are Unix seconds.
 type payload struct {
-	V      int    `json:"v"`
-	SID    string `json:"sid"`
-	User   string `json:"u"`
+	V    int    `json:"v"`
+	SID  string `json:"sid"`
+	User string `json:"u"`
+	// UID is the account's random ID (store.User.ID).
+	UID    string `json:"uid,omitempty"`
 	Epoch  uint64 `json:"e"`
 	Stage  stage  `json:"st"`
 	Issued int64  `json:"iat"`
@@ -38,6 +42,12 @@ type payload struct {
 	// Pending is the TOTP secret during enrollment, between "start" and
 	// "confirm". The cookie is encrypted, so it stays confidential.
 	Pending string `json:"pe,omitempty"`
+}
+
+// matches reports whether the cookie belongs to this very account, not an
+// earlier one of the same name, and to its current epoch.
+func (p payload) matches(u store.User) bool {
+	return u.ID == p.UID && u.SessionEpoch == p.Epoch
 }
 
 const (
@@ -140,11 +150,13 @@ func csrfToken(key []byte, sid string) string {
 }
 
 // sessionTable is the small in-memory state that stateless cookies cannot
-// carry: logged-out session IDs, and the latest activity and step-up per
+// carry: logged-out and replaced session IDs, and the latest activity per
 // session so a long-lived WebSocket sees what later HTTP requests did.
+// Step-up is not kept here: only the cookie of a request proves it.
 // Losing it (restart, eviction) only makes sessions end sooner, except that
-// a logged-out cookie becomes usable again after a restart until it expires;
-// logout-all, which bumps the stored epoch, has no such gap.
+// a logged-out or replaced cookie becomes usable again after a restart until
+// it expires (still without a later step-up); logout-all, which bumps the
+// stored epoch, has no such gap.
 type sessionTable struct {
 	mu  sync.Mutex
 	max int
@@ -152,9 +164,11 @@ type sessionTable struct {
 }
 
 type sessionEntry struct {
-	seen, stepUp time.Time
-	expires      time.Time
-	revoked      bool
+	seen    time.Time
+	expires time.Time
+	revoked bool
+	// rotated marks an ID that a step-up replaced with a new one.
+	rotated bool
 }
 
 func newSessionTable(max int) *sessionTable {
@@ -195,7 +209,7 @@ func (t *sessionTable) makeRoomLocked(now time.Time) bool {
 }
 
 // touch records activity. It returns false if sid is revoked.
-func (t *sessionTable) touch(sid string, now, stepUp, expires time.Time) bool {
+func (t *sessionTable) touch(sid string, now, expires time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.m[sid]
@@ -212,20 +226,25 @@ func (t *sessionTable) touch(sid string, now, stepUp, expires time.Time) bool {
 	if now.After(e.seen) {
 		e.seen = now
 	}
-	if stepUp.After(e.stepUp) {
-		e.stepUp = stepUp
-	}
 	return true
 }
 
 // get returns the recorded activity and whether sid is revoked.
-func (t *sessionTable) get(sid string) (seen, stepUp time.Time, revoked bool) {
+func (t *sessionTable) get(sid string) (seen time.Time, revoked bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if e, ok := t.m[sid]; ok {
-		return e.seen, e.stepUp, e.revoked
+		return e.seen, e.revoked
 	}
-	return time.Time{}, time.Time{}, false
+	return time.Time{}, false
+}
+
+// rotated reports whether a step-up replaced sid.
+func (t *sessionTable) rotated(sid string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e, ok := t.m[sid]
+	return ok && e.rotated
 }
 
 // revoke marks sid logged out until it would have expired anyway. It
@@ -234,15 +253,42 @@ func (t *sessionTable) get(sid string) (seen, stepUp time.Time, revoked bool) {
 func (t *sessionTable) revoke(sid string, now, expires time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	e, ok := t.m[sid]
-	if !ok {
-		if !t.makeRoomLocked(now) {
-			return false
-		}
-		e = &sessionEntry{}
-		t.m[sid] = e
+	e := t.entryLocked(sid, now)
+	if e == nil {
+		return false
 	}
 	e.revoked = true
 	e.expires = expires
 	return true
+}
+
+// rotate revokes sid because a new ID replaces it. live is false if sid was
+// revoked already (a concurrent logout or step-up won), and then no new
+// session may be issued. ok is false if the table is full, as for revoke.
+func (t *sessionTable) rotate(sid string, now, expires time.Time) (live, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.entryLocked(sid, now)
+	if e == nil {
+		return true, false
+	}
+	if e.revoked {
+		return false, true
+	}
+	e.revoked, e.rotated = true, true
+	e.expires = expires
+	return true, true
+}
+
+// entryLocked returns the entry of sid, adding one if there is room.
+func (t *sessionTable) entryLocked(sid string, now time.Time) *sessionEntry {
+	if e, ok := t.m[sid]; ok {
+		return e
+	}
+	if !t.makeRoomLocked(now) {
+		return nil
+	}
+	e := &sessionEntry{}
+	t.m[sid] = e
+	return e
 }

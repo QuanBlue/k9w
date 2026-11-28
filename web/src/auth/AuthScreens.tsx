@@ -199,6 +199,8 @@ function groupSecret(s: string): string {
 
 export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
   let input!: HTMLInputElement;
+  let pass: HTMLInputElement | undefined;
+  const [needsPassword, setNeedsPassword] = createSignal(false);
   const [secret, setSecret] = createSignal<string | null>(null);
   const [qr, setQr] = createSignal<{ path: string; size: number } | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
@@ -216,6 +218,7 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
     try {
       const [r, mod] = await Promise.all([enrollStart(), import("./qr")]);
       if (!alive) return;
+      setNeedsPassword(!!r.passwordRequired);
       setSecret(r.secret);
       const code = mod.encodeQr(r.otpauthUrl);
       setQr({ path: mod.qrPath(code), size: code.size + 8 });
@@ -240,17 +243,32 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
       input.focus();
       return;
     }
+    let p = needsPassword() ? pass!.value : undefined;
+    if (pass) pass.value = "";
+    if (p === "") {
+      input.value = v;
+      setErr("enter your password");
+      pass!.focus();
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
-      const r = await enrollConfirm(v);
+      const r = await enrollConfirm(v, p);
+      p = undefined;
       v = "";
       setSecret(null);
       props.dispatch({ e: "enrolled", codes: r.recoveryCodes ?? [] });
     } catch (ex) {
+      p = undefined;
       v = "";
       rl.note(ex);
-      setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid, check the time on your device" : errorText(ex));
+      if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
+        props.dispatch({ e: "me401", code: "unauthenticated" });
+        return;
+      }
+      const wrong = needsPassword() ? "the password or the code is not valid" : "that code is not valid, check the time on your device";
+      setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? wrong : errorText(ex));
       input.focus();
     } finally {
       setBusy(false);
@@ -297,6 +315,10 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
             disabled={!secret()}
             required
           />
+          <Show when={needsPassword()}>
+            <label for="enroll-pass">Your password</label>
+            <input ref={pass} id="enroll-pass" name="password" type="password" autocomplete="current-password" required />
+          </Show>
           <ErrLine text={err()} wait={rl.wait()} />
           <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0}>
             {busy() ? "Confirming…" : "<Confirm>"}

@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deleteObject, enrollConfirm, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
+
+type Call = { path: string; token?: string; body?: unknown };
+
+/** A server with one session; rotate() replaces it, as a step-up does. */
+function fakeServer() {
+  const s = {
+    token: "t1",
+    username: "alice",
+    calls: [] as Call[],
+    rotate() {
+      s.token += "+";
+    },
+  };
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    const token = (init.headers as Record<string, string>)["X-CSRF-Token"];
+    s.calls.push({ path, token, body: init.body ? JSON.parse(init.body as string) : undefined });
+    const json = (status: number, o: unknown) => new Response(JSON.stringify(o), { status });
+    if (path === "/api/me") return json(200, { username: s.username, csrfToken: s.token });
+    if (init.method !== "GET" && token !== s.token && path !== "/api/auth/totp/enroll") return json(403, { error: { code: "csrf_failed" } });
+    if (path === "/api/auth/stepup") s.rotate();
+    return json(200, {});
+  });
+  return s;
+}
+
+describe("API client and replaced sessions", () => {
+  let lost: string[];
+  beforeEach(() => {
+    lost = [];
+    setSessionLostHandler((c) => lost.push(c));
+  });
+  afterEach(() => {
+    setCsrfToken("");
+    setSessionLostHandler(undefined);
+    setSessionRotatedHandler(undefined);
+    vi.unstubAllGlobals();
+  });
+
+  it("step-up refetches the CSRF token before the socket is replaced", async () => {
+    const s = fakeServer();
+    await getMe();
+    const seen: string[] = [];
+    setSessionRotatedHandler(() => seen.push(s.calls.at(-1)!.path));
+    const stepping = stepUp("123456");
+    const write = deleteObject("x"); // waits for the new session
+    await Promise.all([stepping, write]);
+    expect(seen).toEqual(["/api/me"]);
+    expect(s.calls.map((c) => [c.path, c.token])).toEqual([
+      ["/api/me", undefined],
+      ["/api/auth/stepup", "t1"],
+      ["/api/me", undefined],
+      ["/api/object/x", "t1+"],
+    ]);
+  });
+
+  it("repeats a request once when another tab replaced the session", async () => {
+    const s = fakeServer();
+    await getMe();
+    s.rotate();
+    await deleteObject("x");
+    expect(s.calls.at(-1)).toMatchObject({ path: "/api/object/x", token: "t1+" });
+    expect(lost).toEqual([]);
+  });
+
+  it("does not repeat a request as another account", async () => {
+    const s = fakeServer();
+    await getMe();
+    s.rotate();
+    s.username = "bob";
+    await expect(deleteObject("x")).rejects.toMatchObject({ code: "csrf_failed" });
+    expect(s.calls.filter((c) => c.path === "/api/object/x")).toHaveLength(1);
+  });
+
+  it("sends the enrollment password only when given", async () => {
+    const s = fakeServer();
+    await enrollConfirm("123456");
+    await enrollConfirm("123456", "fake-password");
+    expect(s.calls.map((c) => c.body)).toEqual([{ code: "123456" }, { code: "123456", password: "fake-password" }]);
+  });
+});
+
+describe("background requests", () => {
+  afterEach(() => {
+    setCsrfToken("");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("are marked, retries included, and do not count as activity", async () => {
+    const sent: (string | undefined)[] = [];
+    let status = 200;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      sent.push((init.headers as Record<string, string>)["X-W9s-Background"]);
+      let answer = 200;
+      if (path !== "/api/me") [answer, status] = [status, 200];
+      const body = answer === 200 ? { username: "alice", csrfToken: "t" } : { error: { code: "unauthenticated" } };
+      return new Response(JSON.stringify(body), { status: answer });
+    });
+    await getMe();
+    const before = lastRequestAt();
+    vi.spyOn(Date, "now").mockReturnValue(before + 120_000);
+    status = 401; // the read, a new token, the read again
+    await getObjectJson("x", { background: true });
+    await getMe({ background: true });
+    expect(sent).toEqual([undefined, "1", "1", "1", "1"]);
+    expect(lastRequestAt()).toBe(before);
+  });
+});

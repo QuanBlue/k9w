@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // PageSize is the list page size (limit) for Table lists.
@@ -176,6 +177,9 @@ type watchEvent[R any] struct {
 		Code    int    `json:"code"`
 		Reason  string `json:"reason"`
 		Message string `json:"message"`
+		Details struct {
+			RetryAfterSeconds int32 `json:"retryAfterSeconds"`
+		} `json:"details"`
 	} `json:"object"`
 }
 
@@ -183,6 +187,7 @@ type watchEvent[R any] struct {
 type rawEvent struct {
 	typ, kind, reason, message string
 	code                       int
+	retryAfter                 time.Duration
 	rows                       []Row
 }
 
@@ -192,7 +197,8 @@ func decodeEvent[R any](dec *json.Decoder, rows func([]R) []Row) (rawEvent, erro
 		return rawEvent{}, err
 	}
 	o := ev.Object
-	return rawEvent{typ: ev.Type, kind: o.Kind, code: o.Code, reason: o.Reason, message: o.Message, rows: rows(o.Rows)}, nil
+	return rawEvent{typ: ev.Type, kind: o.Kind, code: o.Code, reason: o.Reason, message: o.Message, rows: rows(o.Rows),
+		retryAfter: time.Duration(max(o.Details.RetryAfterSeconds, 0)) * time.Second}, nil
 }
 
 func (w *Watcher) decode() (rawEvent, error) {
@@ -227,7 +233,7 @@ func (w *Watcher) Next() (Event, error) {
 			if code == 0 {
 				code = http.StatusInternalServerError
 			}
-			return Event{}, &StatusError{Code: code, Reason: ev.reason, Message: ev.message}
+			return Event{}, &StatusError{Code: code, Reason: ev.reason, Message: ev.message, RetryAfter: ev.retryAfter}
 		default:
 			// BOOKMARK and unknown types carry no rows.
 			continue

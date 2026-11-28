@@ -19,8 +19,9 @@ import (
 // Every method reads the session that Middleware resolved for the request.
 // For a WebSocket that is the session of the upgrade request: its cookie
 // never changes, so StepUp and Recheck go back to the auth service, which
-// holds the authoritative per-session state (logout, latest activity and
-// latest step-up) and the user record (epoch, disabled, deleted, groups).
+// holds the authoritative per-session state (logout, replacement by a
+// step-up, latest activity) and the user record (epoch, disabled, deleted,
+// groups).
 // Nothing the client sends over the socket is consulted.
 type Auth struct {
 	svc     *auth.Service
@@ -125,10 +126,11 @@ func (a *Auth) CheckCSRF(r *http.Request) bool {
 	return a.svc.CheckCSRF(r) == nil
 }
 
-// StepUp implements server.Authenticator. It re-reads the session state on
-// the server, so a step-up made through /api/auth/stepup after a WebSocket
-// was opened counts for exec on that socket, and a step-up older than the
-// window does not. The session must also still be valid now.
+// StepUp implements server.Authenticator. Only the step-up recorded in the
+// request's own cookie counts, and only within the window. A step-up made
+// through /api/auth/stepup replaces the session, so a WebSocket opened before
+// it never gains it; the client reconnects. The session must also still be
+// valid now.
 func (a *Auth) StepUp(r *http.Request) (time.Time, bool) {
 	s, err := a.session(r)
 	if err != nil {

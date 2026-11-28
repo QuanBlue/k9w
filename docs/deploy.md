@@ -304,7 +304,7 @@ namespace limited to the w9s ServiceAccount and cluster administrators.
 
 ## One replica
 
-Rate limits, lockouts, logged-out sessions, activity and step-up state live in the
+Rate limits, lockouts, logged-out and replaced sessions and activity state live in the
 memory of the process. Two replicas would each see part of it: a lockout on one pod
 would not apply on the other, and a logout seen by one would not be seen by the other.
 The chart therefore has no `replicas` value and uses `Recreate`, so two pods never run

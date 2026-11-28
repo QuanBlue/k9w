@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,8 @@ type StatusError struct {
 	Message string
 	// Causes are the details.causes of the Status, when given.
 	Causes []StatusCause
+	// RetryAfter is how long the server asked to wait, when it did.
+	RetryAfter time.Duration
 }
 
 // StatusCause is one entry of a Status's details.causes.
@@ -131,6 +134,12 @@ func ParseGVR(s string) (GVR, error) {
 		(g.Group != "" && !reGroup.MatchString(g.Group)) ||
 		!reName.MatchString(g.Version) ||
 		!reGroup.MatchString(g.Resource) {
+		return GVR{}, fmt.Errorf("invalid gvr %q", s)
+	}
+	// "watch" and "proxy" are API server path verbs, not resources: as a
+	// resource segment they turn a request into a different one (for example
+	// /api/v1/watch/secrets), past every check keyed on the resource.
+	if g.Resource == "watch" || g.Resource == "proxy" {
 		return GVR{}, fmt.Errorf("invalid gvr %q", s)
 	}
 	return g, nil
@@ -210,12 +219,18 @@ func statusFromBody(resp *http.Response) error {
 		Reason  string `json:"reason"`
 		Message string `json:"message"`
 		Details struct {
-			Causes []StatusCause `json:"causes"`
+			Causes            []StatusCause `json:"causes"`
+			RetryAfterSeconds int32         `json:"retryAfterSeconds"`
 		} `json:"details"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	_ = json.Unmarshal(body, &st)
 	e := &StatusError{Code: resp.StatusCode, Reason: st.Reason, Message: st.Message, Causes: st.Details.Causes}
+	secs := int(st.Details.RetryAfterSeconds)
+	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+		secs = max(secs, n)
+	}
+	e.RetryAfter = time.Duration(max(secs, 0)) * time.Second
 	if e.Reason == "" {
 		e.Reason = strings.ReplaceAll(http.StatusText(resp.StatusCode), " ", "")
 	}

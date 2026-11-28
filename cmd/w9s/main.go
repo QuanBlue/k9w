@@ -14,10 +14,10 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/QuanBlue/w9s/internal/app"
 	"github.com/QuanBlue/w9s/internal/config"
+	"github.com/QuanBlue/w9s/internal/server"
 	"github.com/QuanBlue/w9s/web"
 	"k8s.io/klog/v2"
 )
@@ -140,9 +140,12 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stop() // a second signal ends the process at once
+	sctx, cancel := context.WithTimeout(context.Background(), server.ShutdownTimeout)
 	defer cancel()
-	_ = hs.Shutdown(sctx)
+	if err := a.Server.Shutdown(sctx, hs); err != nil {
+		log.Warn("shutdown did not finish; some audit lines may be missing", "err", err)
+	}
 	return 0
 }
 

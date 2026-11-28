@@ -89,6 +89,11 @@ func parseUserArgs(args []string) (cliArgs, error) {
 		if key == "group" {
 			a.groups = append(a.groups, val)
 		} else {
+			if val == "" {
+				// An empty path would select the in-cluster Secret although the
+				// flag asks for a file.
+				return a, errors.New("flag --users-file needs a non-empty path")
+			}
 			a.usersFile = val
 		}
 	}

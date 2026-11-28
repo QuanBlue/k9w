@@ -134,6 +134,24 @@ export class WsClient {
     void this.reconnect();
   }
 
+  /**
+   * Replaces the socket at once, so that the new upgrade carries the current
+   * session cookie (a step-up replaced it). Streams opened from now on go to
+   * the new socket.
+   */
+  restart() {
+    // A reconnect in progress will open its socket with the new cookie anyway.
+    if (this.stopped || this.gating) return;
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.healthyTimer);
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close(1000);
+    for (const s of this.streams.values()) s.live = false;
+    this.attempt = 0;
+    this.connect();
+  }
+
   private gating = false;
 
   private scheduleReconnect() {

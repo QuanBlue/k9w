@@ -85,6 +85,7 @@ describe("error texts", () => {
       "editing is disabled on this server (read-only)",
     );
     expect(writeErrorText("apply", new ApiError(400, "mismatch", "name"))).toBe("apply failed: 400 name");
+    expect(writeErrorText("delete", new ApiError(504, "outcome_unknown", "check the object"))).toBe("delete: outcome unknown, check the object");
   });
 });
 

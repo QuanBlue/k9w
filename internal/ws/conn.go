@@ -33,6 +33,14 @@ const (
 	defaultRecheck  = 60 * time.Second
 	defaultExecIdle = 15 * time.Minute
 	defaultMaxExec  = 2
+
+	// Open sockets, per user and for the whole process.
+	defaultMaxConnsPerUser = 16
+	defaultMaxConns        = 256
+	// Sub operations of one connection: a burst, then a steady rate. Each new
+	// subscription can cost the API server a full list.
+	subBurst  = 50
+	subPerSec = 10
 )
 
 // Handler serves /ws.
@@ -67,6 +75,83 @@ type Handler struct {
 	Auditor Auditor
 	// ClientIP returns the client address for audit records (default RemoteAddr).
 	ClientIP func(*http.Request) string
+	// MaxConnsPerUser (default 16) and MaxConns (default 256) limit the open
+	// sockets; an upgrade over a limit answers 429.
+	MaxConnsPerUser int
+	MaxConns        int
+
+	mu      sync.Mutex
+	live    map[uint64]liveConn
+	lastID  uint64
+	closing bool
+	done    sync.WaitGroup // one per live connection
+}
+
+type liveConn struct {
+	identity string
+	cancel   context.CancelFunc
+}
+
+// admit registers a connection of identity. It returns the function that ends
+// the registration, or the HTTP status to refuse with.
+func (h *Handler) admit(identity string, cancel context.CancelFunc) (func(), int) {
+	perUser, total := h.MaxConnsPerUser, h.MaxConns
+	if perUser <= 0 {
+		perUser = defaultMaxConnsPerUser
+	}
+	if total <= 0 {
+		total = defaultMaxConns
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closing {
+		return nil, http.StatusServiceUnavailable
+	}
+	own := 0
+	for _, c := range h.live {
+		if c.identity == identity {
+			own++
+		}
+	}
+	if own >= perUser || len(h.live) >= total {
+		return nil, http.StatusTooManyRequests
+	}
+	if h.live == nil {
+		h.live = map[uint64]liveConn{}
+	}
+	h.lastID++
+	n := h.lastID
+	h.live[n] = liveConn{identity, cancel}
+	h.done.Add(1)
+	return func() {
+		h.mu.Lock()
+		delete(h.live, n)
+		h.mu.Unlock()
+		h.done.Done()
+	}, 0
+}
+
+// Shutdown refuses new connections, cancels the live ones and waits until they
+// have ended, so that every exec_end audit line is written. http.Server's
+// Shutdown does not cover hijacked connections.
+func (h *Handler) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	h.closing = true
+	for _, c := range h.live {
+		c.cancel()
+	}
+	h.mu.Unlock()
+	ended := make(chan struct{})
+	go func() {
+		h.done.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // CheckOrigin reports whether the Origin header exactly matches the
@@ -97,6 +182,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return
 	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	release, status := h.admit(id.Key(), cancel)
+	switch status {
+	case http.StatusTooManyRequests:
+		writeErr(w, status, "too_many_connections", "too many open connections; close another tab and try again")
+		return
+	case http.StatusServiceUnavailable:
+		writeErr(w, status, "shutting_down", "the server is shutting down")
+		return
+	}
+	defer release()
 	// The server-wide read/write timeouts must not cut a long-lived socket.
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{})
@@ -116,7 +213,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	ctx, cancel := context.WithCancel(r.Context())
 	cn := &conn{
 		h: h, ws: c, hub: h.Hub, id: id, maxSubs: h.MaxSubs, cancel: cancel, ctx: ctx, req: r,
 		out:     make(chan outFrame, sendQueueLen),
@@ -172,6 +268,25 @@ type conn struct {
 	streams map[string]*ioStream // logs and exec
 
 	wg sync.WaitGroup // stream goroutines
+
+	// Sub rate limit; used by the read loop only.
+	subTokens float64
+	subAt     time.Time
+}
+
+// allowSub takes one token from the connection's sub bucket.
+func (c *conn) allowSub(now time.Time) bool {
+	if c.subAt.IsZero() {
+		c.subTokens = subBurst
+	} else {
+		c.subTokens = min(subBurst, c.subTokens+now.Sub(c.subAt).Seconds()*subPerSec)
+	}
+	c.subAt = now
+	if c.subTokens < 1 {
+		return false
+	}
+	c.subTokens--
+	return true
 }
 
 func (c *conn) run(ctx context.Context) {
@@ -394,6 +509,12 @@ func (c *conn) sub(m ClientMsg) {
 		return
 	}
 
+	if !c.allowSub(time.Now()) {
+		c.release(m.ID)
+		c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "rate_limited", "too many subscription requests; wait a few seconds"))
+		return
+	}
+
 	s := &Sub{ID: m.ID, Selectors: kube.Selectors{Label: m.LabelSelector, Field: m.FieldSelector}}
 	if !c.register(s) {
 		return
@@ -459,6 +580,11 @@ func (c *conn) subscribeFailed(s *Sub, err error) {
 		delete(c.subs, s.ID)
 	}
 	c.mu.Unlock()
+	if errors.Is(err, ErrTooManyWatches) {
+		c.log.Warn("watch budget full", "user", c.id.Username)
+		c.enqueue(errReasonFrame(s.ID, http.StatusTooManyRequests, "too_many_watches", "too many open watches; close some views and try again"))
+		return
+	}
 	code := http.StatusInternalServerError
 	if kube.IsIdentityError(err) {
 		code = http.StatusForbidden

@@ -107,11 +107,14 @@ func (s *Service) allowIP(ip netip.Addr, now time.Time) error {
 	return nil
 }
 
-func (s *Service) allowUser(name string, now time.Time) error {
-	if d, ok := s.userLim.check(name, now); !ok {
-		return rateLimited(d)
+// allowUser admits one attempt on a name. The caller must call release on
+// every exit, after recording a failure, saying whether the account exists.
+func (s *Service) allowUser(name string, now time.Time) (release func(exists bool), err error) {
+	release, d, ok := s.userLim.check(name, now)
+	if !ok {
+		return nil, rateLimited(d)
 	}
-	return nil
+	return release, nil
 }
 
 func (s *Service) record(user string, ip netip.Addr, a audit.Action, o audit.Outcome) {
@@ -127,7 +130,7 @@ func (s *Service) failed(name string, exists bool, ip netip.Addr, a audit.Action
 		user = name
 	}
 	s.record(user, ip, a, audit.Failure)
-	if d := s.userLim.fail(name, now); d > 0 {
+	if d := s.userLim.fail(name, exists, now); d > 0 {
 		s.record(user, ip, audit.Lockout, audit.Denied)
 	}
 }
@@ -137,7 +140,7 @@ func newPayload(u store.User, st stage, now time.Time) (payload, error) {
 	if err != nil {
 		return payload{}, err
 	}
-	return payload{V: payloadVersion, SID: sid, User: u.Username, Epoch: u.SessionEpoch, Stage: st, Issued: now.Unix(), Seen: now.Unix()}, nil
+	return payload{V: payloadVersion, SID: sid, User: u.Username, UID: u.ID, Epoch: u.SessionEpoch, Stage: st, Issued: now.Unix(), Seen: now.Unix()}, nil
 }
 
 // checkPassword verifies a login. Unknown, disabled and malformed accounts
@@ -207,9 +210,12 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	name := strings.ToLower(req.Username)
-	if err := s.allowUser(name, now); err != nil {
+	release, err := s.allowUser(name, now)
+	if err != nil {
 		return err
 	}
+	exists := false
+	defer func() { release(exists) }()
 	u, exists, ok, err := s.checkPassword(r.Context(), name, req.Password)
 	if err != nil {
 		return err
@@ -251,6 +257,7 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 var (
 	errWrongCode = errors.New("auth: wrong code")
 	errStale     = errors.New("auth: account changed during login")
+	errReplaced  = errors.New("auth: session already ended or replaced")
 )
 
 // pending returns the cookie of a login waiting in stage st.
@@ -265,12 +272,12 @@ func (s *Service) pending(r *http.Request, st stage, now time.Time) (payload, er
 	return p, nil
 }
 
-// verifyTOTP accepts a code for user inside the compare-and-swap that
-// records its time step, so the same code cannot be accepted twice even by
-// concurrent requests.
-func (s *Service) verifyTOTP(ctx context.Context, user string, epoch uint64, code string, now time.Time) (store.User, error) {
-	u, err := s.users.Update(ctx, user, func(u *store.User) error {
-		if u.Disabled || u.SessionEpoch != epoch || !u.TOTP.Enabled {
+// verifyTOTP accepts a code for the account of p inside the
+// compare-and-swap that records its time step, so the same code cannot be
+// accepted twice even by concurrent requests.
+func (s *Service) verifyTOTP(ctx context.Context, p payload, code string, now time.Time) (store.User, error) {
+	u, err := s.users.Update(ctx, p.User, func(u *store.User) error {
+		if u.Disabled || !p.matches(*u) || !u.TOTP.Enabled {
 			return errStale
 		}
 		secret, err := openTOTPSecret(s.keys.TOTP, u.Username, u.TOTP.SecretEnc)
@@ -289,7 +296,7 @@ func (s *Service) verifyTOTP(ctx context.Context, user string, epoch uint64, cod
 		err = errStale
 	}
 	if err == nil {
-		s.invalidate(user)
+		s.invalidate(p.User)
 	}
 	return u, err
 }
@@ -297,9 +304,9 @@ func (s *Service) verifyTOTP(ctx context.Context, user string, epoch uint64, cod
 // useRecoveryCode removes the code inside a compare-and-swap: of two
 // concurrent requests with the same code, one wins and the other re-reads a
 // list that no longer has it.
-func (s *Service) useRecoveryCode(ctx context.Context, user string, epoch uint64, code string) (store.User, error) {
-	u, err := s.users.Update(ctx, user, func(u *store.User) error {
-		if u.Disabled || u.SessionEpoch != epoch || !u.TOTP.Enabled {
+func (s *Service) useRecoveryCode(ctx context.Context, p payload, code string) (store.User, error) {
+	u, err := s.users.Update(ctx, p.User, func(u *store.User) error {
+		if u.Disabled || !p.matches(*u) || !u.TOTP.Enabled {
 			return errStale
 		}
 		rest, ok := consumeRecoveryCode(u.RecoveryCodeHashes, u.Username, code)
@@ -313,7 +320,7 @@ func (s *Service) useRecoveryCode(ctx context.Context, user string, epoch uint64
 		err = errStale
 	}
 	if err == nil {
-		s.invalidate(user)
+		s.invalidate(p.User)
 	}
 	return u, err
 }
@@ -360,16 +367,18 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.allowUser(p.User, now); err != nil {
+	release, err := s.allowUser(p.User, now)
+	if err != nil {
 		return err
 	}
+	defer release(true)
 	var u store.User
 	action := audit.TOTPVerify
 	if req.Code != nil {
-		u, err = s.verifyTOTP(r.Context(), p.User, p.Epoch, *req.Code, now)
+		u, err = s.verifyTOTP(r.Context(), p, *req.Code, now)
 	} else {
 		action = audit.RecoveryCode
-		u, err = s.useRecoveryCode(r.Context(), p.User, p.Epoch, *req.RecoveryCode)
+		u, err = s.useRecoveryCode(r.Context(), p, *req.RecoveryCode)
 	}
 	if err != nil {
 		return s.codeError(w, err, p.User, ip, action, now)
@@ -398,13 +407,17 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 
 type enrollRequest struct {
 	Code *string `json:"code"`
+	// Password confirms an enrollment made from a full session.
+	Password *string `json:"password"`
 }
 
 // handleEnroll runs the two-step enrollment (B.2). It accepts a login waiting
 // for enrollment, or a full session of a user without TOTP (when 2FA is
 // optional, or was made mandatory after the session began). In both cases
 // the exact Origin check protects it: such a full session cannot obtain a
-// CSRF token, because /api/me answers enroll_required.
+// CSRF token, because /api/me answers enroll_required. A full session alone
+// does not bind a second factor: confirming also needs the password, and
+// ends the account's other sessions.
 func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	if err := s.checkOrigin(r, true); err != nil {
 		return err
@@ -426,6 +439,15 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch p.Stage {
 	case stageEnroll:
+		u, err := s.users.Get(r.Context(), p.User)
+		switch {
+		case errors.Is(err, store.ErrNotFound), err == nil && (u.Disabled || !p.matches(u)):
+			s.clearCookie(w)
+			return ErrUnauthenticated
+		case err != nil:
+			s.log.Error("auth: reading user record", "err", err)
+			return ErrUnavailable
+		}
 	case stageFull:
 		if _, err := s.sessionFor(r.Context(), p, now, true); err != nil && !errors.Is(err, ErrEnrollRequired) {
 			return err
@@ -440,6 +462,7 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return ErrUnauthenticated
 	}
+	fromSession := p.Stage == stageFull
 
 	if req.Code == nil {
 		secret, url, err := newTOTPKey(s.issuer, p.User)
@@ -450,15 +473,27 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		if err := s.setCookie(w, p, now); err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"secret": secret, "otpauthUrl": url})
+		writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "otpauthUrl": url, "passwordRequired": fromSession})
 		return nil
 	}
 
-	if p.Pending == "" {
+	if p.Pending == "" || (fromSession && req.Password == nil) {
 		return errBadRequest
 	}
-	if err := s.allowUser(p.User, now); err != nil {
+	release, err := s.allowUser(p.User, now)
+	if err != nil {
 		return err
+	}
+	defer release(true)
+	if fromSession {
+		_, _, ok, err := s.checkPassword(r.Context(), p.User, *req.Password)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			s.failed(p.User, true, ip, audit.TOTPEnroll, now)
+			return ErrInvalidCredentials
+		}
 	}
 	step, ok := matchTOTP(p.Pending, *req.Code, now, -1)
 	if !ok {
@@ -474,11 +509,15 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u, err := s.users.Update(r.Context(), p.User, func(u *store.User) error {
-		if u.Disabled || u.SessionEpoch != p.Epoch {
+		if u.Disabled || !p.matches(*u) {
 			return errStale
 		}
 		if u.TOTP.Enabled {
 			return ErrAlreadyEnrolled
+		}
+		if fromSession {
+			// Other password-only sessions end; this browser gets a new one.
+			u.SessionEpoch++
 		}
 		u.TOTP = store.TOTP{Enabled: true, SecretEnc: enc, LastStep: step}
 		u.RecoveryCodeHashes = hashes
@@ -532,9 +571,11 @@ func (s *Service) handleStepUp(w http.ResponseWriter, r *http.Request) error {
 	if err := s.allowIP(ip, now); err != nil {
 		return err
 	}
-	if err := s.allowUser(sess.Username, now); err != nil {
+	release, err := s.allowUser(sess.Username, now)
+	if err != nil {
 		return err
 	}
+	defer release(true)
 	u, err := s.cachedUser(r.Context(), sess.Username, now)
 	if err != nil {
 		return ErrUnavailable
@@ -542,20 +583,68 @@ func (s *Service) handleStepUp(w http.ResponseWriter, r *http.Request) error {
 	if !u.TOTP.Enabled {
 		return ErrTOTPNotEnrolled
 	}
-	if _, err := s.verifyTOTP(r.Context(), sess.Username, sess.p.Epoch, req.Code, now); err != nil {
+	if _, err := s.verifyTOTP(r.Context(), sess.p, req.Code, now); err != nil {
 		return s.codeError(w, err, sess.Username, ip, audit.StepUp, now)
 	}
-	p := sess.p
+	p, err := s.rotate(r.Context(), sess.p, now)
+	if errors.Is(err, errReplaced) {
+		// No cookie is cleared: a concurrent step-up may just have set one.
+		s.record(sess.Username, ip, audit.StepUp, audit.Denied)
+		return ErrUnauthenticated
+	}
+	if err != nil {
+		return s.codeError(w, err, sess.Username, ip, audit.StepUp, now)
+	}
 	p.StepUp, p.Seen = now.Unix(), now.Unix()
 	if err := s.setCookie(w, p, now); err != nil {
 		return err
 	}
-	s.table.touch(p.SID, now, now, s.expiry(p))
 	s.userLim.success(sess.Username)
 	s.record(sess.Username, ip, audit.StepUp, audit.Success)
 	until := now.Add(StepUpWindow).UTC().Format(time.RFC3339)
 	writeJSON(w, http.StatusOK, map[string]string{"stepUpValidUntil": until})
 	return nil
+}
+
+// rotate gives the session a new ID and revokes the old one, so that other
+// copies of the old cookie gain nothing from a step-up. The issue time, and
+// with it the absolute timeout, does not move.
+func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (payload, error) {
+	sid, err := newSessionID()
+	if err != nil {
+		return payload{}, err
+	}
+	p := old
+	p.SID = sid
+	// Every copy of the old cookie was last refreshed by now, so the idle
+	// timeout ends them all before this entry is dropped.
+	until := now.Add(s.idle + clockSkew)
+	if end := s.expiry(old); end.Before(until) {
+		until = end
+	}
+	live, ok := s.table.rotate(old.SID, now, until)
+	if !live {
+		return payload{}, errReplaced
+	}
+	if !ok {
+		// Revocation table full: end all of the user's other sessions instead.
+		u, err := s.users.Update(ctx, old.User, func(u *store.User) error {
+			if u.Disabled || !old.matches(*u) {
+				return errStale
+			}
+			u.SessionEpoch++
+			return nil
+		})
+		if errors.Is(err, store.ErrNotFound) {
+			err = errStale
+		}
+		if err != nil {
+			return payload{}, err
+		}
+		s.invalidate(old.User)
+		p.Epoch = u.SessionEpoch
+	}
+	return p, nil
 }
 
 // handleLogout ends this session. A full session needs its CSRF token; a
@@ -578,10 +667,13 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) error {
 		if !s.table.revoke(p.SID, now, s.expiry(p)) {
 			// Revocation table full: end all of the user's sessions instead.
 			_, err := s.users.Update(r.Context(), p.User, func(u *store.User) error {
+				if !p.matches(*u) {
+					return errStale // this cookie's sessions have ended already
+				}
 				u.SessionEpoch++
 				return nil
 			})
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, errStale) {
 				return ErrUnavailable
 			}
 			s.invalidate(p.User)

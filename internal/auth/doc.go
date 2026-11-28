@@ -38,8 +38,11 @@
 // Each request compares the cookie's epoch with the user record, which is
 // cached for UserCacheTTL (5 s): disabling, deleting, passwd, reset-2fa and
 // logout-all through the CLI take effect within that window, and at once
-// when done through this process. The in-memory part (revoked session IDs,
-// limiters) is why w9s runs as exactly one replica.
+// when done through this process. The cookie also carries the account's
+// random ID, so it never matches a re-created account of the same name. A
+// step-up replaces the session: new cookie and CSRF token, old ID revoked.
+// The in-memory part (revoked session IDs, limiters) is why w9s runs as
+// exactly one replica.
 package auth
 
 import (

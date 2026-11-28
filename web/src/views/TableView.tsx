@@ -49,7 +49,7 @@ function tableKeys(env: Env, m: TableModel, b: Binding): boolean {
       return true;
     case "escape":
       if (m.filter()) m.setFilter("");
-      else env.router.back();
+      else env.back();
       return true;
     case "sortName":
     case "sortAge":
@@ -201,7 +201,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (!row) return;
     const a = enterAction(listRes());
     if (a === "switchNs") {
-      env.router.navigate({ ns: row.name, resource: "pods" });
+      // A child, as in k9s: Esc returns to the namespaces list.
+      env.rememberCursor(path(), row.ns, row.name);
+      env.router.navigate({ ns: row.name, resource: "pods" }, { child: true });
       return;
     }
     child(row, a === "containers" ? "containers" : a === "pods" ? "pods" : "describe");

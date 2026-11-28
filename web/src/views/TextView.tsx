@@ -138,7 +138,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: "descri
         return jump(-1);
       case "escape":
         if (query()) return setSearch("");
-        env.router.back();
+        env.back();
         return;
     }
   }

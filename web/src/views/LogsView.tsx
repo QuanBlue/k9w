@@ -321,7 +321,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
       }
       case "escape":
         if (filter()) return setLogFilter("");
-        env.router.back();
+        env.back();
         return;
     }
   }
@@ -380,7 +380,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
           title={`Containers(${pod()})`}
           items={items()}
           onPick={(c) => env.router.navigate({ ...props.route, container: c }, { replace: true })}
-          onCancel={() => env.router.back()}
+          onCancel={() => env.back()}
         />
       </Show>
       <div

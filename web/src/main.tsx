@@ -1,3 +1,5 @@
+// First: pins an explicit theme choice on <html> before anything renders.
+import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { ApiError, errorText, getMe, lastRequestAt, SESSION_CODES, setCsrfToken, setSessionLostHandler, type Me } from "./api";

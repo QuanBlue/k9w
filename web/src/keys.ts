@@ -31,7 +31,8 @@ export type Action =
   | "timestamps"
   | "wrap"
   | "clear"
-  | "tail";
+  | "tail"
+  | "leave";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -44,8 +45,9 @@ export type Action =
  * - text: search in describe/YAML
  * - logs: log view toggles
  * - ended: a finished shell session
+ * - shell: a shell view that is starting or running (keys outside the terminal)
  */
-export type KeyCtx = "global" | "nav" | "table" | "res" | "nsKeys" | "pod" | "text" | "logs" | "ended";
+export type KeyCtx = "global" | "nav" | "table" | "res" | "nsKeys" | "pod" | "text" | "logs" | "ended" | "shell";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -59,6 +61,9 @@ export interface Binding {
   /** Shown in the header hint columns. */
   hint?: boolean;
 }
+
+/** Closes a running shell. Ctrl-Shift-X: terminal programs cannot tell it from Ctrl-x, browsers do not reserve it. */
+export const SHELL_EXIT = "C-S-x";
 
 const digits = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
 
@@ -103,6 +108,10 @@ export const BINDINGS: readonly Binding[] = [
   { keys: digits(0, 5), action: "tail", help: "Tail / since 1m 5m 15m 30m 1h", ctx: "logs", group: "resource" },
   { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "logs", group: "general", hint: true },
+  // shell: Esc belongs to the program in the terminal, so leaving needs a chord that
+  // terminal programs do not use and browsers do not reserve.
+  { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
 ];
@@ -112,13 +121,14 @@ export interface KeyEventLike {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  shiftKey?: boolean;
   target: EventTarget | null;
 }
 
-/** "j", "G", "C-f", "ArrowDown"... null for combos we leave to the browser. */
+/** "j", "G", "C-f", "C-S-x", "ArrowDown"... null for combos we leave to the browser. */
 export function keyName(e: KeyEventLike): string | null {
   if (e.metaKey || e.altKey) return null;
-  if (e.ctrlKey) return e.key.length === 1 ? "C-" + e.key.toLowerCase() : null;
+  if (e.ctrlKey) return e.key.length === 1 ? (e.shiftKey && /^[a-z]$/i.test(e.key) ? "C-S-" : "C-") + e.key.toLowerCase() : null;
   return e.key;
 }
 
@@ -178,6 +188,7 @@ export function displayKey(k: string): string {
     PageDown: "pgdn",
     PageUp: "pgup",
   };
+  if (k.startsWith("C-S-")) return "ctrl-shift-" + k.slice(4);
   if (k.startsWith("C-")) return "ctrl-" + k.slice(2);
   if (special[k]) return special[k];
   if (/^[A-Z]$/.test(k)) return "shift-" + k.toLowerCase();

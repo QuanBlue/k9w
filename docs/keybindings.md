@@ -8,6 +8,20 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 
 Keys do not fire while focus is in a text input, a `select`, or the terminal. Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by w9s while a view has focus, which hides the browser's own shortcut for that key.
 
+Keys are read on the whole page, so a mouse click (on a row, the header, the breadcrumbs or empty space) never leaves them dead. Clicking away from the command bar closes it; clicking away from the filter box closes it and keeps the filter.
+
+## What `Esc` does
+
+`Esc` closes the topmost thing first, then goes back one level:
+
+1. The help overlay, the step-up dialog, the command bar or the filter box, if one is open (`Esc` in the filter box also clears the filter).
+2. An active filter or search in the current view.
+3. Otherwise one level of the navigation stack shown in the breadcrumbs: containers to pods, pods of a deployment to deployments, logs or describe to the list, a namespace's pods to the namespaces list.
+
+A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s. There `Esc` has nothing to go back to: the view stays and the status line says so. The browser's Back button still returns to the previous view.
+
+Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
+
 ## Lists
 
 Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-down lists such as "pods of a deployment", and to the containers list of a pod. Rows marked "not in containers" are absent from the containers list.
@@ -23,7 +37,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `:` | Open the command bar |
 | `?` | Help overlay |
 | `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match |
-| `Esc` | Clear the filter if one is set, otherwise go back one level |
+| `Esc` | Clear the filter if one is set, otherwise go back one level (see [What `Esc` does](#what-esc-does)) |
 | `Enter` | Drill down (see below) |
 | `w` | Toggle wide columns |
 | `N` `A` `S` `R` `T` | Sort by Name, Age, Status, Ready, Restarts. The same key again reverses the order. If the list has no such column, a message says so |
@@ -40,7 +54,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 |---|---|
 | Pods | The containers of the pod |
 | Containers | Logs of that container |
-| Namespaces | The pod list of that namespace |
+| Namespaces | The pod list of that namespace; `Esc` returns to the namespaces |
 | Services | Pods selected by the service |
 | Nodes | Pods scheduled on the node |
 | Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs | Pods selected by the object's selector |
@@ -102,12 +116,19 @@ Shown for logs and shell when a pod has more than one container. The shell picke
 
 Needs `--feature-exec` on the server. Without it, pressing `s` shows a message and sends nothing; a direct link to a shell view shows a banner.
 
-While the terminal runs, every key goes to the container. w9s binds nothing in that state, including `Esc` and `:`. The shell is `bash` if the image has it, otherwise `sh`.
+While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`.
+
+| Key | Action |
+|---|---|
+| `Ctrl-Shift-X` | Close the shell and go back. Shown in the frame title and the header. Terminal programs see the same code as `Ctrl-x` (with or without Shift), so w9s takes only the Shift form. Browsers do not reserve it (Firefox uses it to flip text direction in text fields; w9s blocks that in the terminal) |
+| `Esc` with focus outside the terminal (after a mouse click elsewhere) | Puts focus back in the terminal; it does not leave |
+| `:` `?` with focus outside the terminal | Command bar and help |
 
 | Event | Result |
 |---|---|
 | The process exits with code 0 (`exit`, `Ctrl-d` inside the shell) | The view closes and you return to the previous one |
 | The session ends any other way (error, non-zero exit, idle timeout, lost connection) | A banner says why. `Esc` or `Enter` goes back |
+| `Ctrl-Shift-X` | The session is closed and you return to the previous view |
 | The server needs a recent TOTP code | A "Verify it's you" dialog opens; see below |
 
 A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server.
@@ -136,6 +157,8 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
 | `:help` `:h` `:?` | Help overlay |
+| `:theme` | Switch between the dark and the light theme |
+| `:theme light` `:theme dark` `:theme auto` | Choose a theme; `auto` follows the operating system's light or dark setting |
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
@@ -198,9 +221,12 @@ The server has no write endpoints today; only the shell can change anything in a
 | Logs and describe are plain scrolling views, not a pager or terminal | They are virtualized lists, which keeps the page light. xterm.js is loaded only for the shell |
 | Describe is generic | w9s does not depend on `kubectl` code; see [ADR 0002](decisions/0002-m1-m3-contract.md) |
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
-| No key reaches w9s while the shell runs | The terminal owns the keyboard; leave with `exit` or `Ctrl-d` inside the shell |
+| `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
+| `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; w9s explains why it stays |
+| A light theme (`:theme`) | k9s has skins; w9s has dark (the k9s default skin) and light, and follows the OS until you choose |
 
 ## Notes
 
+- The theme choice is kept in the browser's local storage as `w9s.theme`; without one, w9s follows the OS setting.
 - Feature flags decide what the server does, not what the page shows. A disabled feature is refused by the backend.
 - Step-up (a TOTP code entered in the last 15 minutes) is required for the shell when login is on. In dev mode there is no login and no step-up.

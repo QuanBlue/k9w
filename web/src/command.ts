@@ -10,10 +10,13 @@ export type Command =
   | { kind: "help" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
+  /** pref undefined: switch to the other theme. */
+  | { kind: "theme"; pref?: "light" | "dark" | "auto" }
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "quit", "q", "logout", "logout-all"];
+const BUILTINS = ["help", "quit", "q", "logout", "logout-all", "theme"];
+const THEMES = ["light", "dark", "auto"] as const;
 
 function tokens(input: string): string[] {
   return input.trim().replace(/^:/, "").trim().split(/\s+/).filter(Boolean);
@@ -42,6 +45,12 @@ export function parseCommand(input: string, reg: Registry): Command | null {
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
   if (cmd === "logout") return { kind: "logout", all: false };
   if (cmd === "logout-all") return { kind: "logout", all: true };
+  if (cmd === "theme") {
+    if (args.length === 0) return { kind: "theme" };
+    const t = args[0]!.toLowerCase();
+    if (args.length > 1 || !(THEMES as readonly string[]).includes(t)) return { kind: "error", message: "usage: :theme [light|dark|auto]" };
+    return { kind: "theme", pref: t as (typeof THEMES)[number] };
+  }
   if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
     return { kind: "error", message: "context switching is not available: one w9s serves one cluster" };
   }
@@ -78,10 +87,11 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   const head = body.slice(0, sp).toLowerCase();
   const rest = body.slice(sp).replace(/^\s+/, "");
   if (rest.includes(" ")) return [];
+  const prefix = lead + body.slice(0, body.length - rest.length);
+  const p = rest.toLowerCase();
+  if (head === "theme") return THEMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   const isNs = head === "ns" || head === "namespace" || head === "namespaces";
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
-  const p = rest.toLowerCase();
-  const prefix = lead + body.slice(0, body.length - rest.length);
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);
 }

@@ -413,6 +413,173 @@ test("back, forward and deep links", async () => {
   expect(await names(page)).toContain("text-check");
 });
 
+// ---- Esc, focus, the shell exit chord, themes ----
+
+const flash = () => page.locator(".flash");
+const selected = () => page.locator("#main-grid .tbody [role=row][aria-selected=true] [role=gridcell]").first();
+
+test("Esc pops one level at a time; at the top it stays and says so", async () => {
+  await page.goto(`${BASE}/ns/${NS}/deployments`);
+  await loaded(page);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/deployments\/web\/pods$/);
+  await loaded(page, 2);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/containers$/);
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/deployments\/web\/pods$/);
+  await loaded(page, 2);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments$`));
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(flash()).toContainText("top level");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments$`));
+  // A ":" command starts a new stack (as in k9s): Esc stays there too.
+  await command(page, "svc");
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/services$`));
+  await expect(flash()).toContainText("top level");
+});
+
+test("Enter on a namespace opens its pods as a child: Esc returns to the namespaces", async () => {
+  await page.goto(`${BASE}/ns/_/namespaces`);
+  await loaded(page);
+  await selectRow(page, NS);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page.locator(".crumb")).toHaveText(["<namespaces>", "<pods>"]);
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/namespaces$/);
+});
+
+test("Esc still goes back after a mouse click anywhere", async () => {
+  for (const sel of ["#main-grid .tbody [role=row]", ".header", ".frame-title", ".status-line", "body"]) {
+    await page.goto(`${BASE}/ns/${NS}/pods`);
+    await loaded(page);
+    await selectRow(page, "multi");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/pods\/multi\/containers$/);
+    await loaded(page);
+    await page.locator(sel).first().click({ position: { x: 2, y: 2 }, force: true });
+    await page.keyboard.press("Escape");
+    await expect(page, `after a click on ${sel}`).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  }
+});
+
+test("prompts: Esc closes; clicking away closes the command bar and keeps a filter; keys keep working", async () => {
+  await openPods();
+  await page.keyboard.press(":");
+  await page.keyboard.type("dep");
+  await expect(page.locator(".ghost-rest")).toHaveText("loyments");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".prompt")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+
+  await page.keyboard.press(":");
+  await expect(page.locator(".prompt input")).toBeFocused();
+  await row(page, "multi").click();
+  await expect(page.locator(".prompt")).toHaveCount(0);
+  await expect(selected()).toHaveText("multi");
+  await page.keyboard.press("j");
+  await expect(selected()).not.toHaveText("multi");
+
+  await page.keyboard.press("/");
+  await page.keyboard.type("web");
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).first().click();
+  await expect(page.locator(".prompt")).toHaveCount(0);
+  await expect(title(page)).toContainText("</web>");
+  await page.keyboard.press("Escape"); // clears the filter
+  await expect(title(page)).not.toContainText("</web>");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+});
+
+test("container picker and help overlay: keys work even after a click elsewhere", async () => {
+  await openPods();
+  await selectRow(page, "multi");
+  await page.keyboard.press("l");
+  await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(2);
+  await page.locator(".header").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("j");
+  await expect(page.locator("[role=option][aria-selected=true]")).toContainText("sidecar");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+
+  await loaded(page);
+  await page.keyboard.press("?");
+  await expect(page.locator(".dialog-help")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".dialog-help")).toHaveCount(0);
+  await page.keyboard.press("?");
+  await expect(page.locator(".dialog-help")).toBeVisible();
+  await page.mouse.click(5, 5); // the backdrop
+  await expect(page.locator(".dialog-help")).toHaveCount(0);
+});
+
+test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended shell goes back on Esc", async () => {
+  await openPods();
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await waitTerm(page, PROMPT);
+  await expect(title(page)).toContainText("<ctrl-shift-x> close");
+  await expect(page.locator(".menu")).toContainText("Close shell");
+  // cat -v prints Esc as ^[ : the key went to the container and the view stayed.
+  await page.keyboard.type("cat -v");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /\^\[/);
+  await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+  await page.keyboard.press("Control+c");
+  // Focus outside the terminal (a click): Esc brings it back instead of leaving.
+  await page.locator(".header").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+  await page.keyboard.press("Control+Shift+X");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page.locator(".xterm")).toHaveCount(0);
+
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await waitTerm(page, PROMPT);
+  await page.keyboard.type("exit 3");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".banner.err")).toContainText("exit 3");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+});
+
+test(":theme switches and persists the theme, including an open terminal", async () => {
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await openPods();
+  await command(page, "theme light");
+  await expect(flash()).toContainText("theme: light");
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["light", "light"]);
+  expect(await bg()).toBe("rgb(251, 251, 249)");
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+  await loaded(page);
+  await shot(page, "pods-light");
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await waitTerm(page, PROMPT);
+  const termBg = () => page.evaluate(() => getComputedStyle(document.querySelector(".xterm-viewport")).backgroundColor);
+  expect(await termBg()).toBe("rgb(251, 251, 249)");
+  await page.locator(".header").click({ position: { x: 2, y: 2 } });
+  await command(page, "theme dark");
+  await expect.poll(termBg).toBe("rgb(0, 0, 0)");
+  await page.keyboard.press("Control+Shift+X");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await command(page, "theme auto");
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme ?? null, localStorage.getItem("w9s.theme")])).toEqual([null, null]);
+  await command(page, "theme purple");
+  await expect(flash()).toContainText("usage: :theme [light|dark|auto]");
+});
+
 test("no console errors and no CSP violations", async () => {
   await expectClean(page, w);
 });

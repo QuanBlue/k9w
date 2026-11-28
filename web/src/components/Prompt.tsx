@@ -12,6 +12,8 @@ export interface PromptProps {
   onInput?: (v: string) => void;
   onSubmit: (v: string) => void;
   onCancel: () => void;
+  /** Focus moved elsewhere in the page (a mouse click); not called when the window loses focus. */
+  onLeave?: (v: string) => void;
 }
 
 export function Prompt(props: PromptProps): JSX.Element {
@@ -57,6 +59,10 @@ export function Prompt(props: PromptProps): JSX.Element {
           spellcheck={false}
           autocomplete="off"
           autocapitalize="off"
+          onBlur={() => {
+            // Window blur keeps the input as activeElement; a click elsewhere does not.
+            if (document.activeElement !== input && input.isConnected) props.onLeave?.(input.value);
+          }}
           onInput={(e) => {
             setValue(e.currentTarget.value);
             setPick(0);

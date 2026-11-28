@@ -1,38 +1,92 @@
-/* k9s default skin, as close as a browser allows. Row height must match ROW_H in table/model.ts. */
+/* k9s default skin (dark) and a light counterpart. Row height must match ROW_H in table/model.ts.
+   Every colour is a light-dark(LIGHT, DARK) pair: color-scheme picks the side, so the page follows
+   prefers-color-scheme without any script; html[data-theme] (theme.ts) pins an explicit choice.
+   Colours are only defined here; theme.test.ts checks the contrast of the text/background pairs. */
 
 :root {
-  --bg: #000000;
-  --text: #ffffff;
-  --body: #1e90ff; /* dodgerblue */
-  --std: #87cefa; /* lightskyblue: healthy rows */
-  --add: #1e90ff; /* dodgerblue: just added */
-  --mod: #adff2f; /* greenyellow: just modified */
-  --pending: #ff8c00; /* darkorange */
-  --error: #ff4500; /* orangered */
-  --kill: #9370db; /* mediumpurple */
-  --completed: #778899; /* lightslategray */
-  --logo: #ffa500; /* orange */
-  --info-label: #ffa500;
-  --menu-key: #1e90ff;
-  --menu-num: #ff00ff; /* fuchsia */
-  --title: #00ffff; /* aqua */
-  --title-hl: #ff00ff;
-  --counter: #ffefd5; /* papayawhip */
-  --filter: #3cb371; /* mediumseagreen: seagreen is too dark for AA on black */
-  --border: #1e90ff;
-  --border-focus: #87cefa;
-  --cursor-bg: #00ffff;
-  --cursor-fg: #000000;
-  --crumb-bg: #00ffff;
-  --crumb-fg: #000000;
-  --crumb-active: #ffa500;
-  --prompt: #5f9ea0; /* cadetblue */
-  --suggest: #1e90ff;
-  --yaml-key: #4f9fe0; /* steelblue, lifted for contrast */
-  --yaml-val: #ffefd5;
-  --dim: #8c9aa8;
-  --focus: #ffffff;
+  color-scheme: light dark;
+
+  --bg: light-dark(#fbfbf9, #000000);
+  --text: light-dark(#1b1f23, #ffffff);
+  --body: light-dark(#1559b3, #1e90ff); /* dodgerblue */
+  --std: light-dark(#0f5f8c, #87cefa); /* lightskyblue: healthy rows */
+  --add: light-dark(#1d4ed8, #1e90ff); /* dodgerblue: just added */
+  --mod: light-dark(#3b7300, #adff2f); /* greenyellow: just modified */
+  --pending: light-dark(#a85200, #ff8c00); /* darkorange */
+  --error: light-dark(#c0260b, #ff4500); /* orangered */
+  --kill: light-dark(#6a3fb8, #9370db); /* mediumpurple */
+  --completed: light-dark(#5a6672, #778899); /* lightslategray */
+  --logo: light-dark(#a64b00, #ffa500); /* orange */
+  --info-label: light-dark(#a64b00, #ffa500);
+  --menu-key: light-dark(#1559b3, #1e90ff);
+  --menu-num: light-dark(#a0149c, #ff00ff); /* fuchsia */
+  --title: light-dark(#00727e, #00ffff); /* aqua */
+  --title-hl: light-dark(#a0149c, #ff00ff);
+  --counter: light-dark(#7a4511, #ffefd5); /* papayawhip */
+  --filter: light-dark(#1b7340, #3cb371); /* mediumseagreen: seagreen is too dark for AA on black */
+  --border: light-dark(#4f86c6, #1e90ff);
+  --border-focus: light-dark(#0f4f99, #87cefa);
+  --cursor-bg: light-dark(#00727e, #00ffff);
+  --cursor-fg: light-dark(#ffffff, #000000); /* text on the cursor bar, whatever the row colour */
+  --crumb-bg: light-dark(#00727e, #00ffff);
+  --crumb-fg: light-dark(#ffffff, #000000);
+  --crumb-active: light-dark(#a64b00, #ffa500);
+  --prompt: light-dark(#2c6a6e, #5f9ea0); /* cadetblue */
+  --suggest: light-dark(#1559b3, #1a7ad9);
+  --yaml-key: light-dark(#1a5c96, #4f9fe0); /* steelblue, lifted for contrast */
+  --yaml-val: light-dark(#5b3c12, #ffefd5);
+  --dim: light-dark(#5c6773, #8c9aa8);
+  --focus: light-dark(#1b1f23, #ffffff);
+  --hit-bg: light-dark(#ffe08a, #5a4a00);
+  --hit-fg: light-dark(#1b1f23, #ffffff);
+  --match-bg: light-dark(#a64b00, #ffa500);
+  --match-fg: light-dark(#ffffff, #000000);
+  --sep: light-dark(#d6dde5, #10243a);
+  --on: light-dark(#1b7a1b, #32cd32);
+  --off: light-dark(#666f78, #9a9a9a);
+  --scrim: light-dark(rgba(40, 50, 60, 0.35), rgba(0, 0, 0, 0.65));
+  --input-bg: light-dark(#ffffff, #0b0b0b);
+  --input-border: light-dark(#8995a1, #3a4a5a);
+  --btn-fg: light-dark(#ffffff, #000000); /* text on a hovered/focused button */
+  /* The QR code stays dark on light in both themes so cameras can read it. */
+  --qr-bg: #ffffff;
+  --qr-fg: #000000;
+
+  /* Terminal (xterm.js reads these through theme.ts). Dark: xterm's Tango defaults, with red,
+     blue, magenta and bright black lifted to 4.5:1 on black (ls draws directories in blue). */
+  --term-bg: var(--bg);
+  --term-fg: light-dark(#1b1f23, #e8e8e8);
+  --term-cursor: light-dark(#a64b00, #ffa500);
+  --term-sel: light-dark(#1559b340, #1e90ff80);
+  --term-black: light-dark(#24292f, #2e3436);
+  --term-red: light-dark(#b4261a, #e5484d);
+  --term-green: light-dark(#116329, #4e9a06);
+  --term-yellow: light-dark(#7a4c00, #c4a000);
+  --term-blue: light-dark(#0550ae, #4f86d9);
+  --term-magenta: light-dark(#8031a7, #b06fc0);
+  --term-cyan: light-dark(#0f6e78, #06989a);
+  --term-white: light-dark(#5c6670, #d3d7cf);
+  --term-bright-black: light-dark(#4b535c, #808080);
+  --term-bright-red: light-dark(#a40e26, #ef2929);
+  --term-bright-green: light-dark(#1a6b2f, #8ae234);
+  --term-bright-yellow: light-dark(#6b4200, #fce94f);
+  --term-bright-blue: light-dark(#0a5bc4, #729fcf);
+  --term-bright-magenta: light-dark(#6f42c1, #ad7fa8);
+  --term-bright-cyan: light-dark(#136573, #34e2e2);
+  --term-bright-white: light-dark(#3b434b, #eeeeec);
+
   --row-h: 18px;
+  /* Spacing: outer margin (grows with the window), gap between stacked blocks,
+     padding inside frames and dialogs, gap between header blocks. */
+  --sp-page: clamp(8px, 0.75vw, 16px);
+  --sp-gap: 8px;
+  --sp-inset: 10px;
+  --sp-blocks: 32px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
   color-scheme: dark;
 }
 
@@ -71,7 +125,7 @@ body {
 }
 
 .boot {
-  padding: 16px;
+  padding: calc(var(--sp-page) * 2);
   color: var(--dim);
 }
 
@@ -79,17 +133,18 @@ body {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 2px 4px;
-  gap: 2px;
+  padding: var(--sp-page);
+  gap: var(--sp-gap);
 }
 
 /* ---- Header ---- */
 .header {
   display: flex;
-  gap: 18px;
+  gap: var(--sp-blocks);
   align-items: flex-start;
   flex: none;
   height: calc(var(--row-h) * 6);
+  padding: 0 2px;
   overflow: hidden;
 }
 .info {
@@ -116,7 +171,7 @@ body {
 .menu {
   flex: 1;
   display: flex;
-  gap: 18px;
+  gap: var(--sp-blocks);
   overflow: hidden;
   min-width: 0;
 }
@@ -167,9 +222,9 @@ body {
   display: flex;
   align-items: center;
   border: 1px solid var(--border);
-  padding: 0 6px;
+  padding: 0 var(--sp-inset);
   flex: none;
-  height: calc(var(--row-h) + 2px);
+  height: calc(var(--row-h) + 8px);
 }
 .prompt-cmd {
   border-color: var(--title);
@@ -207,7 +262,6 @@ body {
 }
 .ghost-rest {
   color: var(--suggest);
-  opacity: 0.85;
 }
 .prompt input {
   width: 100%;
@@ -228,14 +282,17 @@ body {
 }
 
 /* ---- Frame ---- */
+/* The title sits in the top border; the padding keeps content off the border. */
 .frame {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 4px;
   border: 1px solid var(--border);
   position: relative;
   margin-top: calc(var(--row-h) / 2);
+  padding: calc(var(--row-h) / 2 + 4px) var(--sp-inset) 6px;
 }
 .frame:focus-within {
   border-color: var(--border-focus);
@@ -246,7 +303,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
   background: var(--bg);
-  padding: 0 4px;
+  padding: 0 6px;
   color: var(--title);
   font-weight: bold;
   white-space: nowrap;
@@ -268,10 +325,12 @@ body {
 .t-extra {
   color: var(--filter);
 }
+.t-hint {
+  color: var(--dim);
+  font-weight: normal;
+}
 .banner {
-  padding: 0 8px;
   flex: none;
-  margin-top: 6px;
 }
 .banner.err {
   color: var(--error);
@@ -288,8 +347,6 @@ body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin-top: 6px;
-  outline-offset: -2px;
 }
 .grid:focus-visible {
   outline: none; /* frame border + cursor bar show focus */
@@ -357,11 +414,8 @@ body {
   color: var(--cursor-fg);
   font-weight: bold;
 }
-.grid:not(:focus) .tr.sel {
-  opacity: 0.8;
-}
 .empty {
-  padding: 0 8px;
+  padding: 0 2px;
   color: var(--dim);
 }
 
@@ -370,8 +424,6 @@ body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin-top: 6px;
-  padding: 0 4px;
   outline: none;
 }
 .text-body {
@@ -406,38 +458,37 @@ body {
   color: var(--dim);
 }
 .m-hit {
-  background: #5a4a00;
-  color: #ffffff;
+  background: var(--hit-bg);
+  color: var(--hit-fg);
 }
 .m-cur {
-  background: var(--logo);
-  color: #000000;
+  background: var(--match-bg);
+  color: var(--match-fg);
 }
 
 /* ---- Logs ---- */
 .log-indicator {
   display: flex;
   justify-content: center;
-  gap: 28px;
+  flex-wrap: wrap;
+  column-gap: 28px;
   flex: none;
-  margin-top: calc(var(--row-h) / 2 + 1px);
-  padding-bottom: 3px;
-  border-bottom: 1px solid #10243a;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--sep);
   color: var(--body);
   font-weight: bold;
 }
 .log-indicator b {
-  color: #9a9a9a;
+  color: var(--off);
   margin-left: 2px;
 }
 .log-indicator b.on {
-  color: #32cd32;
+  color: var(--on);
 }
 .log-view {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 6px;
   outline: none;
   position: relative;
   overflow-anchor: none;
@@ -480,11 +531,24 @@ body {
 .term-host {
   flex: 1;
   min-height: 0;
-  margin: 6px 4px 4px;
   overflow: hidden;
+  background: var(--term-bg);
 }
 .term-host.ended {
   opacity: 0.55;
+}
+/* xterm keeps its own CSS (lazy chunk); the fit addon subtracts this padding. */
+.term-host .xterm {
+  height: 100%;
+  padding: 2px;
+}
+/* xterm.css hard-codes black here; it shows around the rows in the light theme. */
+.term-host .xterm .xterm-viewport {
+  background-color: var(--term-bg);
+}
+.term-host .xterm .composition-view {
+  background: var(--term-bg);
+  color: var(--term-fg);
 }
 
 /* ---- Pickers / dialogs ---- */
@@ -498,10 +562,10 @@ body {
 }
 .picker-list {
   outline: none;
-  margin: 4px 0;
+  margin: 6px 0;
 }
 .picker-item {
-  padding: 0 6px;
+  padding: 0 8px;
   color: var(--std);
   cursor: default;
 }
@@ -519,10 +583,11 @@ body {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--scrim);
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--sp-page);
   z-index: 10;
 }
 .overlay:focus-visible {
@@ -531,10 +596,10 @@ body {
 .dialog {
   background: var(--bg);
   border: 1px solid var(--body);
-  padding: 6px 14px;
-  min-width: 360px;
-  max-width: 94vw;
-  max-height: 86vh;
+  padding: 10px 20px 12px;
+  min-width: min(360px, 100%);
+  max-width: 100%;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -549,24 +614,25 @@ body {
   text-align: center;
 }
 .dialog-help {
-  min-width: 70vw;
+  width: min(1400px, 92vw);
 }
 .help-cols {
   display: flex;
-  gap: 32px;
+  column-gap: 40px;
+  row-gap: 12px;
   flex-wrap: wrap;
-  padding: 6px 0;
+  padding: 10px 0;
 }
 .help-h {
   font-size: inherit;
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   color: var(--text);
 }
 .help {
   border-collapse: collapse;
 }
 .help td {
-  padding: 0 10px 0 0;
+  padding: 0 12px 0 0;
   white-space: nowrap;
 }
 .help-keys {
@@ -590,10 +656,12 @@ button.link:hover {
   flex: none;
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
 }
 .crumbs {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   min-height: var(--row-h);
   align-items: center;
   overflow: hidden;
@@ -603,7 +671,7 @@ button.link:hover {
   color: var(--crumb-fg);
   border: 0;
   font: inherit;
-  padding: 0 6px;
+  padding: 0 8px;
   height: var(--row-h);
   line-height: var(--row-h);
   cursor: pointer;
@@ -651,20 +719,20 @@ button.link:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 16px;
+  gap: 24px;
+  padding: calc(var(--sp-page) * 2);
 }
 .auth-logo {
   font-size: 15px;
 }
 .auth-box {
   border: 1px solid var(--body);
-  padding: 14px 22px 16px;
-  width: min(440px, 94vw);
+  padding: 20px 26px 20px;
+  width: min(460px, 100%);
   position: relative;
 }
 .auth-box.wide {
-  width: min(720px, 96vw);
+  width: min(740px, 100%);
 }
 .auth-title {
   position: absolute;
@@ -672,7 +740,7 @@ button.link:hover {
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   background: var(--bg);
   color: var(--title);
   font-size: inherit;
@@ -690,12 +758,12 @@ button.link:hover {
   margin-top: 4px;
 }
 .auth-form input:not([type="checkbox"]) {
-  background: #0b0b0b;
-  border: 1px solid #3a4a5a;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
   color: var(--text);
   font: inherit;
-  padding: 3px 6px;
-  height: 26px;
+  padding: 3px 8px;
+  height: 28px;
 }
 .auth-form input:focus-visible {
   outline: none;
@@ -716,19 +784,19 @@ button.link:hover {
   border: 1px solid var(--title);
   font: inherit;
   font-weight: bold;
-  padding: 2px 10px;
+  padding: 3px 12px;
   margin-top: 8px;
   cursor: pointer;
 }
 .btn:hover:not(:disabled),
 .btn:focus-visible {
   background: var(--title);
-  color: #000000;
+  color: var(--btn-fg);
   outline: none;
 }
 .btn:disabled {
   color: var(--dim);
-  border-color: #3a4a5a;
+  border-color: var(--input-border);
   cursor: not-allowed;
 }
 .btn-dim {
@@ -749,11 +817,11 @@ button.link:hover {
 }
 .auth-help {
   color: var(--dim);
-  margin: 4px 0 10px;
+  margin: 4px 0 12px;
 }
 .enroll {
   display: flex;
-  gap: 22px;
+  gap: 24px;
   align-items: flex-start;
   flex-wrap: wrap;
 }
@@ -768,15 +836,22 @@ button.link:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #3a4a5a;
+  border: 1px solid var(--input-border);
+  background: var(--qr-bg);
 }
 .qr {
   width: 216px;
   height: 216px;
   display: block;
 }
+.qr-light {
+  fill: var(--qr-bg);
+}
+.qr-dark {
+  fill: var(--qr-fg);
+}
 .qr-wait {
-  color: var(--dim);
+  color: var(--qr-fg); /* on the always-white QR box */
 }
 .secret {
   color: var(--yaml-val);
@@ -787,7 +862,7 @@ button.link:hover {
 }
 .codes {
   columns: 2;
-  margin: 6px 0 10px;
+  margin: 6px 0 12px;
   padding-left: 28px;
   color: var(--yaml-val);
   font-size: 14px;
@@ -811,12 +886,6 @@ button.link:hover {
   accent-color: var(--title);
 }
 .dialog-auth {
-  width: min(420px, 94vw);
-  padding: 8px 18px 14px;
-}
-
-/* xterm: keep its own CSS (lazy chunk); only the viewport background here. */
-.term-host .xterm {
-  height: 100%;
-  padding: 2px;
+  width: min(440px, 100%);
+  padding: 12px 22px 16px;
 }

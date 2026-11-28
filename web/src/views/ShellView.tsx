@@ -6,9 +6,10 @@ import { requestStepUp } from "../auth/stepup";
 import { Banner, Frame } from "../components/Frame";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
-import type { Binding } from "../keys";
+import { displayKey, keyName, SHELL_EXIT, type Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import type { Term } from "../term/xterm";
+import { theme } from "../theme";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
@@ -50,7 +51,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
     queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
     env.flash(text, code === 0 ? "info" : "err");
     // A clean exit (exit, Ctrl-d) returns to the previous view like k9s.
-    if (code === 0) env.router.back();
+    if (code === 0) env.back();
   }
 
   function onFrame(f: StreamFrame) {
@@ -99,6 +100,13 @@ export function ShellView(props: { route: Route }): JSX.Element {
     if (!alive) return;
     term = mod.createTerm(host);
     const t = term.term;
+    // The exit chord never reaches the container (keydown, keypress and keyup).
+    t.attachCustomKeyEventHandler((e) => {
+      if (keyName(e) !== SHELL_EXIT) return true;
+      e.preventDefault();
+      if (e.type === "keydown") env.back();
+      return false;
+    });
     t.onData((d) => handle?.sendData(d));
     t.onBinary((d) => handle?.sendData(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));
     t.onResize(({ cols, rows }) => handle?.resize(cols, rows));
@@ -146,13 +154,20 @@ export function ShellView(props: { route: Route }): JSX.Element {
     ),
   );
 
+  // Live theme switch while the terminal is open.
+  createEffect(on(theme, () => term?.retheme(), { defer: true }));
+
   function act(b: Binding) {
-    if (b.action === "escape") env.router.back();
+    if (b.action === "leave") return env.back();
+    if (b.action !== "escape") return;
+    // Focus is outside the terminal (a mouse click): Esc brings it back rather than leaving.
+    if (phase() === "running" && term) return term.term.focus();
+    env.back();
   }
   createEffect(() => {
     const p = phase();
     env.setView({
-      ctxs: p === "ended" || p === "disabled" ? ["global", "ended"] : ["global"],
+      ctxs: p === "ended" || p === "disabled" ? ["global", "ended"] : ["global", "shell"],
       helpTitle: "Shell",
       act,
     });
@@ -162,7 +177,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
   const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
 
   return (
-    <Frame title={{ name: "Shell", scope: scope(), count: phase() === "running" ? "live" : phase() }}>
+    <Frame title={{ name: "Shell", scope: scope(), count: phase() === "running" ? "live" : phase(), hint: phase() === "ended" || phase() === "disabled" ? undefined : `<${displayKey(SHELL_EXIT)}> close` }}>
       <Show when={phase() === "disabled"}>
         <Banner level="err">Shell is disabled on this server (features.exec is false). No request was sent. Esc to go back.</Banner>
       </Show>
@@ -180,7 +195,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
           title={`Containers(${pod()})`}
           items={items()}
           onPick={(c) => env.router.navigate({ ...props.route, container: c }, { replace: true })}
-          onCancel={() => env.router.back()}
+          onCancel={() => env.back()}
         />
       </Show>
       <div ref={host} class="term-host" classList={{ ended: phase() === "ended" }} aria-label={`Shell in ${scope()}`} />

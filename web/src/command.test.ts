@@ -146,3 +146,20 @@ describe("completions", () => {
     expect(completions("", reg, ns)).toEqual([]);
   });
 });
+
+describe(":theme", () => {
+  it("parses with and without an argument", () => {
+    expect(parseCommand("theme", reg)).toEqual({ kind: "theme" });
+    expect(parseCommand("theme light", reg)).toEqual({ kind: "theme", pref: "light" });
+    expect(parseCommand("theme DARK", reg)).toEqual({ kind: "theme", pref: "dark" });
+    expect(parseCommand("theme auto", reg)).toEqual({ kind: "theme", pref: "auto" });
+    expect(parseCommand("theme blue", reg)).toEqual({ kind: "error", message: "usage: :theme [light|dark|auto]" });
+    expect(parseCommand("theme light dark", reg)?.kind).toBe("error");
+  });
+  it("completes the command and its argument", () => {
+    expect(completions("the", reg, [])).toContain("theme");
+    expect(completions("theme ", reg, [])).toEqual(["theme light", "theme dark", "theme auto"]);
+    expect(completions("theme l", reg, [])).toEqual(["theme light"]);
+    expect(completions("theme light", reg, [])).toEqual([]);
+  });
+});

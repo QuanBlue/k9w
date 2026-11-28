@@ -274,8 +274,8 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
                 aria-label="QR code with the TOTP secret for your authenticator app"
                 shape-rendering="crispEdges"
               >
-                <rect width={q().size} height={q().size} fill="#ffffff" />
-                <path d={q().path} fill="#000000" />
+                <rect class="qr-light" width={q().size} height={q().size} />
+                <path class="qr-dark" d={q().path} />
               </svg>
             )}
           </Show>

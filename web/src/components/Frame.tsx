@@ -13,6 +13,8 @@ export interface TitleParts {
   filter?: string;
   /** Extra suffix such as a drill-down selector. */
   extra?: string;
+  /** Key hint drawn dim after the title, e.g. how to leave a shell. */
+  hint?: string;
 }
 
 export function titleText(t: TitleParts): string {
@@ -21,6 +23,7 @@ export function titleText(t: TitleParts): string {
   if (t.count !== undefined) s += `[${t.count}]`;
   if (t.extra) s += ` ${t.extra}`;
   if (t.filter) s += ` </${t.filter}>`;
+  if (t.hint) s += ` ${t.hint}`;
   return s;
 }
 
@@ -40,6 +43,9 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
         </Show>
         <Show when={props.title.filter}>
           <span class="t-filter"> &lt;/{props.title.filter}&gt;</span>
+        </Show>
+        <Show when={props.title.hint}>
+          <span class="t-hint"> {props.title.hint}</span>
         </Show>
       </div>
       {props.children}

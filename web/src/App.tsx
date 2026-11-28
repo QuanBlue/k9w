@@ -11,9 +11,11 @@ import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { drillsToPods, enterAction } from "./drill";
 import { favourites, useNamespace } from "./favs";
-import { bindingFor, bindingsFor } from "./keys";
+import { finishStepUp } from "./auth/stepup";
+import { bindingFor, bindingsFor, isTypingTarget } from "./keys";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Router } from "./router";
+import { setThemePref, theme, themePref, togglePref } from "./theme";
 import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
@@ -128,10 +130,17 @@ export function App(props: AppProps): JSX.Element {
     me: props.me,
     currentNs: lastNs,
     flash: setFlash,
+    back,
     setView,
     rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
     recallCursor: (path) => cursors.get(path),
   };
+
+  /** Esc at the top of the stack (a view opened with :, 0-9 or a link) has nowhere to go. */
+  function back() {
+    if (router.back()) return;
+    setFlash("top level: Esc has nothing to go back to. Open a view with :<resource>, or use the browser Back button", "warn");
+  }
 
   async function doLogout(all: boolean) {
     if (props.me.mode !== "local") {
@@ -179,6 +188,12 @@ export function App(props: AppProps): JSX.Element {
       case "logout":
         void doLogout(c.all);
         return;
+      case "theme": {
+        const osDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        setThemePref(c.pref ?? togglePref(themePref(), osDark));
+        setFlash(`theme: ${themePref() === "auto" ? `auto (${theme()}, from the OS)` : theme()}`);
+        return;
+      }
       case "error":
         setFlash(c.message, "err");
         return;
@@ -197,9 +212,48 @@ export function App(props: AppProps): JSX.Element {
     setPrompt(kind);
   }
 
+  function closePrompt(cancel: boolean) {
+    const kind = prompt();
+    if (!kind) return;
+    if (cancel && kind === "/") view()?.filter?.set("");
+    setPrompt(null);
+  }
+
+  // Closing the prompt moves the frame up; on a mouse click, wait for the button to be
+  // released so the click lands on what was under the pointer when it was pressed.
+  let pointerHeld = false;
+  const onPointer = (e: PointerEvent) => (pointerHeld = e.type === "pointerdown");
+  window.addEventListener("pointerdown", onPointer, true);
+  window.addEventListener("pointerup", onPointer, true);
+  onCleanup(() => {
+    window.removeEventListener("pointerdown", onPointer, true);
+    window.removeEventListener("pointerup", onPointer, true);
+  });
+  function leavePrompt() {
+    const close = () => setTimeout(() => closePrompt(false));
+    if (pointerHeld) window.addEventListener("pointerup", close, { once: true });
+    else close();
+  }
+
   function onKeyDown(e: KeyboardEvent) {
-    if (e.defaultPrevented || prompt()) return;
-    if (document.querySelector("[data-stepup]")) return;
+    if (e.defaultPrevented) return;
+    // The step-up form handles its own keys; Esc from anywhere else in the page cancels it.
+    if (document.querySelector("[data-stepup]")) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finishStepUp(false);
+      }
+      return;
+    }
+    if (prompt()) {
+      // Normally the prompt's input has focus and handles keys. If focus is elsewhere, Esc closes it.
+      if (e.key === "Escape" && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        closePrompt(true);
+        focusView();
+      }
+      return;
+    }
     const v = view();
     if (helpOpen()) {
       if (e.key === "Escape" || e.key === "?" || e.key === "q") {
@@ -254,10 +308,10 @@ export function App(props: AppProps): JSX.Element {
                 if (kind === ":") runCommand(v);
               }}
               onCancel={() => {
-                if (kind === "/") view()?.filter?.set("");
-                setPrompt(null);
+                closePrompt(true);
                 focusView();
               }}
+              onLeave={leavePrompt}
             />
           )}
         </Show>
@@ -270,7 +324,7 @@ export function App(props: AppProps): JSX.Element {
                 </Frame>
               </Match>
               <Match when={spec().kind === "error" && (spec() as { message: string }).message}>
-                {(msg) => <ErrorView message={msg()} setView={setView} back={() => router.back()} />}
+                {(msg) => <ErrorView message={msg()} setView={setView} back={back} />}
               </Match>
               <Match when={spec().kind === "list" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <ResourceList route={untrack(route)} res={res()} />}

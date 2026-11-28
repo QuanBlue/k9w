@@ -122,3 +122,25 @@ describe("keyboard dispatcher", () => {
     expect(displayKey("d")).toBe("d");
   });
 });
+
+describe("shell keys", () => {
+  const shell: KeyCtx[] = ["global", "shell"];
+  it("Ctrl-Shift-X closes the shell; Ctrl-x alone is not taken", () => {
+    expect(keyName(ev("X", div, { ctrlKey: true, shiftKey: true }))).toBe("C-S-x");
+    expect(actionFor(ev("X", div, { ctrlKey: true, shiftKey: true }), shell)).toBe("leave");
+    expect(actionFor(ev("x", div, { ctrlKey: true }), shell)).toBeNull();
+    expect(displayKey("C-S-x")).toBe("ctrl-shift-x");
+  });
+  it("Ctrl-Shift-letter does not trigger the plain Ctrl binding", () => {
+    expect(actionFor(ev("F", div, { ctrlKey: true, shiftKey: true }), VIEWS.list)).toBeNull();
+    expect(actionFor(ev("f", div, { ctrlKey: true }), VIEWS.list)).toBe("pageDown");
+  });
+  it("Esc outside the terminal is a shell key; inside the terminal it belongs to the program", () => {
+    expect(actionFor(ev("Escape"), shell)).toBe("escape");
+    const xtermTextarea = el({ tagName: "TEXTAREA", closest: () => ({}) });
+    expect(actionFor(ev("Escape", xtermTextarea), shell)).toBeNull();
+  });
+  it("the shell exit chord is shown in the header hints", () => {
+    expect(bindingsFor(shell).some((b) => b.action === "leave" && b.hint)).toBe(true);
+  });
+});

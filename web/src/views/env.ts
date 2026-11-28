@@ -33,6 +33,8 @@ export interface Env {
   /** Last real namespace the user looked at (for cluster-scoped -> namespaced moves). */
   currentNs(): string;
   flash(text: string, level?: FlashLevel): void;
+  /** Esc: pop one level of the navigation stack; at the top it says so instead. */
+  back(): void;
   setView(v: ViewHandle | null): void;
   /** Cursor memory: the row to reselect when returning to a list. */
   rememberCursor(path: string, ns: string, name: string): void;

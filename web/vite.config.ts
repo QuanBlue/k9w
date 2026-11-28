@@ -7,8 +7,19 @@ const wsBackend = backend.replace(/^http/, "ws");
 
 // No changeOrigin: the backend checks Origin (and Host) against --external-url
 // http://localhost:5173, so the browser's headers must pass through untouched.
+// The entry script blocks rendering (where supported) so an explicit theme choice,
+// applied by theme.ts on <html>, is in place before the first paint. Vite rewrites
+// the tag, so the attribute is added to the built HTML.
+const renderBlocking = {
+  name: "w9s-render-blocking",
+  transformIndexHtml: {
+    order: "post" as const,
+    handler: (html: string) => html.replace(/<script type="module"(?![^>]*blocking)/, '<script type="module" blocking="render"'),
+  },
+};
+
 export default defineConfig({
-  plugins: [solid()],
+  plugins: [solid(), renderBlocking],
   server: {
     host: "localhost",
     port: 5173,

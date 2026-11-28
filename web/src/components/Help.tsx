@@ -14,6 +14,7 @@ const COMMANDS: [string, string][] = [
   [":<resource> [ns]", "Open a resource (pods, svc, deploy, crd...)"],
   [":ns [name]", "Namespaces / switch namespace"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
+  [":theme [light|dark|auto]", "Switch theme (auto follows the OS)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":help", "This help"],
@@ -34,7 +35,15 @@ export function Help(props: HelpProps): JSX.Element {
     return b.keys.map((k) => `<${displayKey(k)}>`).join(" ");
   };
   return (
-    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" tabindex="-1" ref={el}>
+    <div
+      class="overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="help-title"
+      tabindex="-1"
+      ref={el}
+      onClick={(e) => e.target === el && props.onClose()}
+    >
       <div class="dialog dialog-help">
         <div class="dialog-title" id="help-title">
           Help({props.title})

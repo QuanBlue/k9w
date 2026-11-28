@@ -1,113 +1,269 @@
 (function () {
   "use strict";
 
-  // Hide figures whose image is missing.
-  document.querySelectorAll("[data-img] img").forEach(function (img) {
-    function miss() { img.closest("[data-img]").classList.add("missing"); }
-    if (img.complete && img.naturalWidth === 0) miss();
-    img.addEventListener("error", miss);
-  });
-  var shots = document.querySelector(".shots");
-  function hideDemoIfEmpty() {
-    var demo = document.getElementById("demo");
-    if (demo && !demo.querySelector("[data-img]:not(.missing)")) demo.classList.add("demo-hidden");
-  }
-  window.addEventListener("load", hideDemoIfEmpty);
-  if (shots) setTimeout(hideDemoIfEmpty, 4000);
+  // Without this script every panel is simply shown, one after another.
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var observes = "IntersectionObserver" in window;
+  function each(selector, fn) { Array.prototype.forEach.call(document.querySelectorAll(selector), fn); }
 
-  // Copy button.
-  document.querySelectorAll(".copy").forEach(function (btn) {
-    if (!navigator.clipboard) return;
-    btn.hidden = false;
-    btn.addEventListener("click", function () {
-      var el = document.querySelector(btn.dataset.copy);
-      navigator.clipboard.writeText(el.innerText.trim() + "\n").then(function () {
-        btn.textContent = "Copied";
-        setTimeout(function () { btn.textContent = "Copy"; }, 1500);
+  document.querySelectorAll("[data-tabs]").forEach(function (root) {
+    var list = root.querySelector('[role="tablist"]');
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    var panels = tabs.map(function (t) {
+      return document.getElementById(t.getAttribute("aria-controls"));
+    });
+    if (list.classList.contains("stack")) list.setAttribute("aria-orientation", "vertical");
+
+    // A highlight that slides to the selected tab.
+    var glider = document.createElement("span");
+    glider.className = "glider";
+    glider.setAttribute("aria-hidden", "true");
+    list.insertBefore(glider, list.firstChild);
+    function place() {
+      var t = tabs[current()];
+      if (!t) return;
+      glider.style.width = t.offsetWidth + "px";
+      glider.style.height = t.offsetHeight + "px";
+      glider.style.transform = "translate(" + t.offsetLeft + "px," + t.offsetTop + "px)";
+      list.classList.add("glide");
+    }
+    // Keeps the selected tab in view when the list scrolls sideways on narrow screens.
+    function follow() {
+      var t = tabs[current()];
+      if (list.scrollWidth > list.clientWidth) {
+        list.scrollTo({ left: t.offsetLeft - (list.clientWidth - t.offsetWidth) / 2, behavior: still ? "auto" : "smooth" });
+      }
+    }
+
+    function select(i) {
+      tabs.forEach(function (t, j) {
+        var on = i === j;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+        panels[j].hidden = !on;
+      });
+      place();
+      follow();
+    }
+    function current() {
+      return tabs.findIndex(function (t) { return t.getAttribute("aria-selected") === "true"; });
+    }
+
+    var autoplay = root.hasAttribute("data-autoplay") && !still && observes;
+    function stop() {
+      autoplay = false;
+      list.classList.remove("playing");
+    }
+
+    tabs.forEach(function (t, i) {
+      panels[i].setAttribute("aria-label", t.textContent);
+      t.addEventListener("click", function () { stop(); select(i); });
+      t.addEventListener("keydown", function (e) {
+        var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        stop();
+        var n = (i + step + tabs.length) % tabs.length;
+        select(n);
+        tabs[n].focus();
       });
     });
+    select(Math.max(0, current()));
+    // Transitions start after the first placement, so the highlight does not fly in.
+    requestAnimationFrame(function () { requestAnimationFrame(function () { list.classList.add("moving"); }); });
+    if ("ResizeObserver" in window) {
+      var resized = new ResizeObserver(place);
+      tabs.concat(list).forEach(function (el) { resized.observe(el); });
+    }
+
+    if (autoplay) {
+      // The progress bar's animation is the timer, so pausing it pauses the tour.
+      list.addEventListener("animationend", function (e) {
+        if (autoplay && e.animationName === "progress") select((current() + 1) % tabs.length);
+      });
+      new IntersectionObserver(function (entries) {
+        if (autoplay) list.classList.toggle("playing", entries[0].isIntersecting);
+      }, { threshold: 0.25 }).observe(root);
+      root.querySelector(".window").addEventListener("click", stop);
+    }
   });
 
-  // Fake terminal: scripted keystrokes.
-  var rows = Array.prototype.slice.call(document.querySelectorAll("#fake-rows tr"));
-  var promptEl = document.getElementById("fake-prompt");
-  var inputEl = document.getElementById("fake-input");
-  var keysEl = document.getElementById("fake-keys");
-  var countEl = document.getElementById("fake-count");
-  if (!rows.length || !promptEl) return;
-
-  var sel = 0;
-  function render(filter) {
-    var inv = filter.charAt(0) === "!";
-    var q = (inv ? filter.slice(1) : filter).toLowerCase();
-    var shown = 0, first = null;
-    rows.forEach(function (r) {
-      var m = !q || (r.dataset.n.toLowerCase().indexOf(q) !== -1) !== inv;
-      r.classList.toggle("hide", !m);
-      if (m) { shown++; if (!first) first = r; }
+  // Navigation state, reading progress and the hero window straightening as you scroll.
+  var nav = document.querySelector(".nav");
+  var win = document.querySelector(".showcase .window");
+  var links = Array.prototype.slice.call(document.querySelectorAll('.links a[href^="#"]'));
+  var queued = false;
+  function onScroll() {
+    queued = false;
+    var y = window.scrollY;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    nav.classList.toggle("scrolled", y > 8);
+    nav.style.setProperty("--read", max > 0 ? Math.min(1, y / max) : 0);
+    var middle = window.innerHeight * 0.4;
+    var active = null;
+    links.forEach(function (a) {
+      var box = document.querySelector(a.getAttribute("href")).getBoundingClientRect();
+      if (box.top <= middle && box.bottom > middle) active = a;
     });
-    countEl.textContent = "[" + shown + "]";
-    return first;
-  }
-  function select(i) {
-    var vis = rows.filter(function (r) { return !r.classList.contains("hide"); });
-    if (!vis.length) return;
-    sel = Math.max(0, Math.min(vis.length - 1, i));
-    rows.forEach(function (r) { r.classList.remove("sel"); });
-    vis[sel].classList.add("sel");
-  }
-  function keys(list) {
-    keysEl.innerHTML = list.map(function (k) { return "<kbd>" + k + "</kbd>"; }).join(" ");
-  }
-
-  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduced) {
-    promptEl.textContent = "/";
-    inputEl.textContent = "api";
-    render("api"); select(0); keys(["/", "a", "p", "i"]);
-    return;
-  }
-
-  var steps = [
-    { k: ["j"], f: function () { select(sel + 1); } },
-    { k: ["j"], f: function () { select(sel + 1); } },
-    { k: ["g"], f: function () { select(0); } },
-    { k: ["/"], f: function () { promptEl.textContent = "/"; } },
-    { type: "api" },
-    { k: ["Esc"], f: function () { promptEl.textContent = ""; inputEl.textContent = ""; render(""); select(0); } },
-    { k: [":"], f: function () { promptEl.textContent = ":"; } },
-    { type: "ns" },
-    { k: ["Esc"], f: function () { promptEl.textContent = ""; inputEl.textContent = ""; } },
-    { k: ["G"], f: function () { select(rows.length - 1); } }
-  ];
-  var si = 0, timer;
-  function later(fn, ms) { timer = setTimeout(fn, ms); }
-  function step() {
-    var s = steps[si];
-    if (s.type) {
-      var i = 0;
-      (function typeNext() {
-        if (i < s.type.length) {
-          inputEl.textContent = s.type.slice(0, ++i);
-          if (promptEl.textContent === "/") { render(inputEl.textContent); select(0); }
-          keys([s.type.charAt(i - 1)]);
-          later(typeNext, 220);
-        } else { advance(900); }
-      })();
-      return;
+    links.forEach(function (a) { a.classList.toggle("active", a === active); });
+    if (!still) {
+      var p = Math.min(1, y / 360);
+      win.style.transform = p < 1
+        ? "perspective(1500px) rotateX(" + (14 * (1 - p)).toFixed(2) + "deg) scale(" + (0.94 + 0.06 * p).toFixed(4) + ")"
+        : "";
     }
-    keys(s.k); s.f(); advance(800);
   }
-  function advance(ms) {
-    si = (si + 1) % steps.length;
-    later(step, si === 0 ? 2200 : ms);
+  function queue() {
+    if (!queued) { queued = true; requestAnimationFrame(onScroll); }
   }
-  select(0);
-  // Pause when off-screen or tab hidden.
-  var running = false;
-  function start() { if (!running) { running = true; step(); } }
-  function stop() { running = false; clearTimeout(timer); }
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver(function (e) { e[0].isIntersecting ? start() : stop(); }).observe(document.getElementById("fake"));
-  } else { start(); }
+  window.addEventListener("scroll", queue, { passive: true });
+  window.addEventListener("resize", queue);
+  onScroll();
+
+  // A light that follows the pointer across the feature cards.
+  each(".grid article", function (card) {
+    card.addEventListener("pointermove", function (e) {
+      var box = card.getBoundingClientRect();
+      card.style.setProperty("--mx", e.clientX - box.left + "px");
+      card.style.setProperty("--my", e.clientY - box.top + "px");
+    });
+  });
+
+  if (!still && observes) {
+    reveal();
+    countUp();
+    marquee();
+    typing();
+  }
+
+  // Fades content in as it scrolls into view; siblings arrive one after another.
+  function reveal() {
+    var seen = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("in");
+        seen.unobserve(entry.target);
+      });
+    }, { rootMargin: "0px 0px -8% 0px" });
+
+    // [selector, delay between siblings in ms]
+    [
+      [".metrics .eyebrow, .metrics .note", 0],
+      [".metrics dl > div", 90],
+      [".block h2, .block .lede, .block .sub, .head2 p", 90],
+      [".loop", 0],
+      [".grid article", 80],
+      [".table-scroll, #security .note", 0],
+      ["tbody tr", 55],
+      [".install .tabs, .install .panels", 100],
+      ["details", 50],
+      [".final .wrap > *", 100],
+      [".foot > div", 70]
+    ].forEach(function (group) {
+      var count = new Map();
+      each(group[0], function (el) {
+        var n = count.get(el.parentNode) || 0;
+        count.set(el.parentNode, n + 1);
+        el.style.setProperty("--d", n * group[1] + "ms");
+        el.classList.add("reveal");
+        // Drop the classes afterwards so hover transforms work again.
+        el.addEventListener("animationend", function done(e) {
+          if (e.target !== el || e.animationName !== "rise") return;
+          el.classList.remove("reveal", "in");
+          el.removeEventListener("animationend", done);
+        });
+        seen.observe(el);
+      });
+    });
+  }
+
+  // Counts the footprint figures up once they are visible.
+  function countUp() {
+    var seen = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var el = entry.target;
+        seen.unobserve(el);
+        var parts = el.textContent.match(/^(\D*)([\d.]+)(.*)$/);
+        if (!parts) return;
+        var end = Number(parts[2]);
+        var digits = (parts[2].split(".")[1] || "").length;
+        var start = null;
+        requestAnimationFrame(function tick(now) {
+          if (start === null) start = now;
+          var p = Math.min(1, (now - start) / 1400);
+          el.textContent = parts[1] + (end * (1 - Math.pow(1 - p, 3))).toFixed(digits) + parts[3];
+          if (p < 1) requestAnimationFrame(tick);
+        });
+      });
+    }, { threshold: 0.6 });
+    each(".metrics dd", function (el) { seen.observe(el); });
+  }
+
+  // Turns the resource list into two rows drifting in opposite directions.
+  // The original list stays in the page for screen readers.
+  function marquee() {
+    var list = document.querySelector(".chips");
+    var items = Array.prototype.slice.call(list.children);
+    var box = document.createElement("div");
+    box.className = "marquee";
+    box.setAttribute("aria-hidden", "true");
+    var half = Math.ceil(items.length / 2);
+    [items.slice(0, half), items.slice(half)].forEach(function (row) {
+      var track = document.createElement("ul");
+      track.className = "chips";
+      // Four copies: each half of the track is wider than the page, so the loop is seamless.
+      for (var i = 0; i < 4; i++) {
+        row.forEach(function (li) { track.appendChild(li.cloneNode(true)); });
+      }
+      box.appendChild(track);
+    });
+    list.parentNode.insertBefore(box, list);
+    list.className = "sr-only";
+  }
+
+  // Types example commands into the command bar demo while it is on screen.
+  function typing() {
+    each("[data-type]", function (el) {
+      var words = el.getAttribute("data-type").split("|");
+      var word = 0, length = words[0].length, erasing = true, timer = null;
+      el.classList.add("live");
+      function step() {
+        var wait = erasing ? 45 : 95;
+        if (erasing && length === 0) {
+          erasing = false;
+          word = (word + 1) % words.length;
+        } else if (!erasing && length === words[word].length) {
+          erasing = true;
+          wait = 1600;
+        } else {
+          length += erasing ? -1 : 1;
+        }
+        el.textContent = words[word].slice(0, length);
+        timer = setTimeout(step, wait);
+      }
+      new IntersectionObserver(function (entries) {
+        clearTimeout(timer);
+        if (entries[entries.length - 1].isIntersecting) timer = setTimeout(step, 1200);
+      }).observe(el);
+    });
+  }
+
+  if (navigator.clipboard) {
+    document.querySelectorAll(".code pre").forEach(function (pre) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "copy";
+      b.textContent = "Copy";
+      b.addEventListener("click", function () {
+        // Comment lines stay out of the clipboard.
+        var text = pre.textContent.split("\n").filter(function (l) { return !/^\s*#/.test(l); }).join("\n").trim();
+        navigator.clipboard.writeText(text).then(function () {
+          b.textContent = "Copied";
+          setTimeout(function () { b.textContent = "Copy"; }, 1500);
+        });
+      });
+      pre.parentNode.insertBefore(b, pre);
+    });
+  }
 })();

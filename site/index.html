@@ -3,204 +3,281 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>w9s: k9s for the browser</title>
-<meta name="description" content="w9s is a keyboard-first Kubernetes web UI. One static Go binary with an embedded SolidJS frontend. Lightweight, k9s keys, secure by default.">
-<meta name="theme-color" content="#0b0f14">
-<link rel="canonical" href="https://quanblue.github.io/w9s/">
+<title>w9s: the Kubernetes UI that feels like k9s</title>
+<meta name="description" content="w9s is a keyboard-first Kubernetes web UI. Browse any resource, tail logs, open shells and edit YAML from a browser tab. One small binary, secure by default.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://w9s.thanhquan.dev/">
 <link rel="icon" href="assets/favicon.ico" sizes="32x32">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 
 <meta property="og:type" content="website">
 <meta property="og:title" content="w9s: k9s for the browser">
-<meta property="og:description" content="A keyboard-first Kubernetes web UI. Single binary, under 40 MB RAM, secure by default.">
-<meta property="og:url" content="https://quanblue.github.io/w9s/">
-<meta property="og:image" content="https://quanblue.github.io/w9s/assets/social-preview.png">
+<meta property="og:description" content="A keyboard-first Kubernetes web UI. Single binary, small footprint, secure by default.">
+<meta property="og:url" content="https://w9s.thanhquan.dev/">
+<meta property="og:image" content="https://w9s.thanhquan.dev/assets/social-preview.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="w9s: k9s for the browser">
-<meta name="twitter:description" content="A keyboard-first Kubernetes web UI. Single binary, under 40 MB RAM, secure by default.">
-<meta name="twitter:image" content="https://quanblue.github.io/w9s/assets/social-preview.png">
+<meta name="twitter:description" content="A keyboard-first Kubernetes web UI. Single binary, small footprint, secure by default.">
+<meta name="twitter:image" content="https://w9s.thanhquan.dev/assets/social-preview.png">
 
 <link rel="stylesheet" href="styles.css">
+<script src="main.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="site-header">
-  <div class="wrap bar">
-    <a class="brand" href="#top" aria-label="w9s home">
-      <svg class="logo" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M104 184 L172 344 L256 232 L340 344 L408 184" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>w9s</span>
-    </a>
-    <nav aria-label="Primary">
-      <a href="#properties">Why</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M104 184 L172 344 L256 232 L340 344 L408 184" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>w9s</a>
+    <nav class="links" aria-label="Main">
+      <a href="#tour">Tour</a>
       <a href="#features">Features</a>
-      <a href="#keys">Keys</a>
-      <a href="#start">Quick start</a>
-      <a href="#roadmap">Roadmap</a>
-      <a class="gh" href="https://github.com/QuanBlue/w9s">GitHub</a>
+      <a href="#security">Security</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/QuanBlue/w9s/tree/master/docs">Docs</a>
     </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/w9s"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="#install">Get w9s</a>
+    </div>
   </div>
 </header>
 
 <main id="main">
+
 <section class="hero" id="top">
-  <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <p class="badge"><span class="dot" aria-hidden="true"></span>Early development, milestone M0</p>
-      <h1>k9s for the <span class="accent">browser</span>.</h1>
-      <p class="lead">A keyboard-first Kubernetes web UI for people who like the k9s workflow. One static binary, a Go backend with an embedded SolidJS frontend. Small, fast and read-only by default.</p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/QuanBlue/w9s">View on GitHub</a>
-        <a class="btn" href="#start">Quick start</a>
-        <a class="btn" href="#demo">Demo</a>
-      </div>
-      <p class="fine">Apache-2.0. No CDN, no telemetry.</p>
+  <div class="wrap center">
+    <a class="pill" href="#install"><b>New</b> Run it in your cluster with Helm <span aria-hidden="true">→</span></a>
+    <h1><span class="w" style="--i:0">The</span> <span class="w" style="--i:1">k9s</span> <span class="w" style="--i:2">workflow,</span> <span class="w" style="--i:3">in</span> <span class="w" style="--i:4">your</span> <span class="w last" style="--i:5">browser<i class="caret" aria-hidden="true"></i></span></h1>
+    <p class="lede">Browse any resource, tail logs, open a shell and edit YAML without leaving the keyboard. One small binary that lives inside your cluster, read-only until you say otherwise.</p>
+    <div class="cta">
+      <a class="btn solid" href="#install">Get w9s</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/w9s"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
     </div>
+    <p class="fine">Apache-2.0 · no database · no CDN · no telemetry</p>
+  </div>
 
-    <div class="term" role="img" aria-label="Animated terminal-style preview of w9s: a pod table is filtered with the slash key and a command is entered with the colon key.">
-      <div class="term-bar"><i></i><i></i><i></i><span>w9s :: /ns/default/pods</span></div>
-      <div class="term-body" id="fake">
-        <div class="term-head"><span>pods(default)</span><span id="fake-count">[5]</span></div>
-        <table class="pods" aria-hidden="true">
-          <thead><tr><th>NAME</th><th>READY</th><th>STATUS</th><th>RESTARTS</th><th>AGE</th></tr></thead>
-          <tbody id="fake-rows">
-            <tr data-n="api-7d9f8c6b5-4xk2p"><td>api-7d9f8c6b5-4xk2p</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>3d</td></tr>
-            <tr data-n="api-7d9f8c6b5-m8q7z"><td>api-7d9f8c6b5-m8q7z</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>3d</td></tr>
-            <tr data-n="redis-0"><td>redis-0</td><td>1/1</td><td class="ok">Running</td><td>1</td><td>12d</td></tr>
-            <tr data-n="worker-5c7b9d-hq2lt"><td>worker-5c7b9d-hq2lt</td><td>0/1</td><td class="warn">CrashLoopBackOff</td><td>14</td><td>41m</td></tr>
-            <tr data-n="web-6f4d7c8b9-zp5wn"><td>web-6f4d7c8b9-zp5wn</td><td>1/1</td><td class="ok">Running</td><td>0</td><td>9h</td></tr>
-          </tbody>
-        </table>
-        <div class="term-cmd"><span id="fake-prompt"></span><span id="fake-input"></span><span class="caret" aria-hidden="true"></span></div>
-        <div class="term-keys" id="fake-keys" aria-hidden="true"></div>
+  <div class="wrap showcase" data-tabs data-autoplay>
+    <div class="tabs" role="tablist" aria-label="Product tour">
+      <button role="tab" aria-selected="true" aria-controls="s-pods">Browse resources</button>
+      <button role="tab" aria-selected="false" aria-controls="s-logs">Tail logs</button>
+      <button role="tab" aria-selected="false" aria-controls="s-shell">Open a shell</button>
+      <button role="tab" aria-selected="false" aria-controls="s-editor">Edit YAML</button>
+      <button role="tab" aria-selected="false" aria-controls="s-light">Pick a theme</button>
+    </div>
+    <div class="window">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>w9s.example.com</span></div>
+      <div class="panels">
+        <div role="tabpanel" id="s-pods"><img src="img/pods.webp" width="1920" height="1140" alt="Pod list with status, restarts, CPU and memory columns; a crash-looping pod is highlighted"></div>
+        <div role="tabpanel" id="s-logs"><img src="img/logs.webp" width="1920" height="1140" alt="Live log view with autoscroll, timestamps and wrap toggles"></div>
+        <div role="tabpanel" id="s-shell"><img src="img/shell.webp" width="1920" height="1140" alt="Interactive shell inside a container"></div>
+        <div role="tabpanel" id="s-editor"><img src="img/editor.webp" width="1920" height="1140" alt="YAML editor for a deployment"></div>
+        <div role="tabpanel" id="s-light"><img src="img/theme-light.webp" width="1920" height="1140" alt="Pod list in the w9s Light theme"></div>
       </div>
     </div>
   </div>
 </section>
 
-<section class="strip" aria-label="Numbers">
-  <div class="wrap strip-grid">
-    <div><b>5.5 MiB</b><span>container image<br>target &lt; 25 MiB</span></div>
-    <div><b>~15 MB</b><span>RSS with one viewer<br>target &lt; 40 MB idle</span></div>
-    <div><b>12.9 KB</b><span>gzipped initial JS</span></div>
-    <div><b>10k</b><span>pods in a virtualized table</span></div>
+<section class="metrics" aria-label="Footprint">
+  <div class="wrap">
+    <p class="eyebrow">Small enough to forget about</p>
+    <dl>
+      <div><dt>idle memory</dt><dd>~14&nbsp;MB</dd></div>
+      <div><dt>memory with 5,000 pods on screen</dt><dd>~28&nbsp;MB</dd></div>
+      <div><dt>initial JavaScript, gzipped</dt><dd>48&nbsp;KB</dd></div>
+      <div><dt>static binary, UI included</dt><dd>17.5&nbsp;MB</dd></div>
+    </dl>
+    <p class="note">Measured on small test clusters; the 5,000-pod figure uses simulated kwok pods. A login briefly peaks near 85 MB for password hashing.</p>
   </div>
 </section>
 
-<section id="properties">
+<section class="block" id="tour">
   <div class="wrap">
-    <h2>Three properties that outrank features</h2>
-    <p class="sub">When a feature conflicts with one of these, the feature loses or gets redesigned.</p>
-    <div class="cards">
-      <article class="card">
-        <h3><span class="n">1</span> Lightweight</h3>
-        <p>Design targets: idle RSS under 40 MB, image under 25 MB, and it runs with <code>requests: 20m CPU / 32Mi</code> and <code>limits: 128Mi</code>. Lists use the Table API, watches exist only while someone is looking, and events are coalesced into batches.</p>
-      </article>
-      <article class="card">
-        <h3><span class="n">2</span> Keyboard-first</h3>
-        <p>Every action is reachable without a mouse, using k9s conventions: <code>j</code>/<code>k</code>, <code>/</code> to filter, <code>:</code> for the command bar. Keys never fire while you are typing in an input.</p>
-      </article>
-      <article class="card">
-        <h3><span class="n">3</span> Secure by default</h3>
-        <p>w9s can read Secrets and open shells, so defaults are read-only and every risky capability is opt-in. Kubernetes RBAC decides what a user may do. No CDN assets, no telemetry, no update checks.</p>
-      </article>
+    <h2 class="center">Your kubectl loop, without the terminal</h2>
+    <div data-tabs class="loop">
+      <div class="tabs wide" role="tablist" aria-label="Workflow">
+        <button role="tab" aria-selected="true" aria-controls="l-jump">Jump</button>
+        <button role="tab" aria-selected="false" aria-controls="l-describe">Inspect</button>
+        <button role="tab" aria-selected="false" aria-controls="l-scale">Scale</button>
+        <button role="tab" aria-selected="false" aria-controls="l-delete">Delete safely</button>
+        <button role="tab" aria-selected="false" aria-controls="l-help">Learn the keys</button>
+      </div>
+      <div class="panels">
+        <div role="tabpanel" id="l-jump" class="split">
+          <div><h3>Command bar</h3><p>Press <kbd>:</kbd> and type a resource name or alias. Completion fills in the rest, and the same bar switches namespace or theme.</p><p class="keys"><kbd>:</kbd><code class="typed" data-type="deploy|po|ns kube-system|svc">deploy</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/command.webp" width="1920" height="1140" loading="lazy" alt="Command bar completing the word deployments"></figure>
+        </div>
+        <div role="tabpanel" id="l-describe" class="split">
+          <div><h3>Describe and YAML</h3><p>Press <kbd>d</kbd> for the object and its events, or <kbd>y</kbd> for YAML. Search inside either one. Secret values are masked on the server.</p><p class="keys"><kbd>d</kbd><kbd>y</kbd><kbd>/</kbd><kbd>n</kbd></p></div>
+          <figure><img src="img/describe.webp" width="1920" height="1140" loading="lazy" alt="Describe view of a crash-looping pod"></figure>
+        </div>
+        <div role="tabpanel" id="l-scale" class="split">
+          <div><h3>Scale and restart</h3><p>Scale anything with a scale subresource and roll out restarts. Writes stay off until the server is started with <code>--read-only=false</code>.</p><p class="keys"><kbd>s</kbd><kbd>r</kbd></p></div>
+          <figure><img src="img/scale.webp" width="1920" height="1140" loading="lazy" alt="Scale dialog for a deployment"></figure>
+        </div>
+        <div role="tabpanel" id="l-delete" class="split">
+          <div><h3>Delete, on purpose</h3><p>Deleting asks you to type the object's name, and the button stays disabled until it matches. Outside dev mode every write also needs a recent TOTP code.</p><p class="keys"><kbd>Ctrl-d</kbd><kbd>Ctrl-k</kbd></p></div>
+          <figure><img src="img/delete.webp" width="1920" height="1140" loading="lazy" alt="Delete confirmation dialog asking for the pod name"></figure>
+        </div>
+        <div role="tabpanel" id="l-help" class="split">
+          <div><h3>Help that matches the view</h3><p>Press <kbd>?</kbd> anywhere. The overlay is generated from the same key table the app runs on, so it always matches what you are looking at.</p><p class="keys"><kbd>?</kbd><kbd>Esc</kbd></p></div>
+          <figure><img src="img/help.webp" width="1920" height="1140" loading="lazy" alt="Help overlay listing resource, general and navigation keys"></figure>
+        </div>
+      </div>
     </div>
   </div>
 </section>
 
-<section id="features" class="alt">
-  <div class="wrap">
-    <h2>What works today</h2>
-    <p class="sub">Milestone M0. Nothing else is implemented yet: no describe, YAML, logs, shell, edit or delete.</p>
-    <ul class="features">
-      <li><b>Live pod list</b> for one namespace, loaded through the Kubernetes Table API with a live watch.</li>
-      <li><b>Virtualized table</b>, so only visible rows are in the DOM.</li>
-      <li><b>Deep-linkable URLs</b> of the form <code>/ns/&lt;namespace&gt;/&lt;resource&gt;</code>.</li>
-      <li><b>Keyboard navigation</b> with k9s-style keys.</li>
-      <li><b>Filter</b> with <code>/</code>: substring match, and a <code>!</code> prefix inverts it.</li>
-      <li><b>Command bar</b> with <code>:</code>, supporting <code>:pods</code> and <code>:ns</code>.</li>
-      <li><b>One static binary</b> with the frontend embedded through <code>go:embed</code>.</li>
-      <li><b>Dev mode</b> using your kubeconfig, bound to <code>127.0.0.1</code> only.</li>
+<section class="block line">
+  <div class="wrap center">
+    <h2>Every resource, including your CRDs</h2>
+    <p class="lede">w9s asks the API server what exists and renders the same columns kubectl would. New custom resources show up without a plugin.</p>
+    <ul class="chips">
+      <li>Pods</li><li>Deployments</li><li>StatefulSets</li><li>DaemonSets</li><li>ReplicaSets</li><li>Jobs</li><li>CronJobs</li><li>Services</li><li>Ingresses</li><li>ConfigMaps</li><li>Secrets</li><li>Namespaces</li><li>Nodes</li><li>PersistentVolumeClaims</li><li>Events</li><li>CustomResourceDefinitions</li><li class="more">Any other API resource</li>
     </ul>
   </div>
 </section>
 
-<section id="demo">
+<section class="block line" id="features">
   <div class="wrap">
-    <h2>Demo</h2>
-    <p class="sub">Recorded from the current M0 build.</p>
-    <figure class="shot main-shot" data-img>
-      <img src="demo/demo.gif" alt="Animated demo of w9s listing pods, filtering and using the command bar" width="1280" height="720">
-      <figcaption>Pod list, filter and command bar.</figcaption>
-    </figure>
-    <div class="shots">
-      <figure class="shot" data-img><img src="demo/screenshot-pods.png" alt="Screenshot: pod table" width="1280" height="720"><figcaption>Pod table</figcaption></figure>
-      <figure class="shot" data-img><img src="demo/screenshot-filter.png" alt="Screenshot: filtering pods with slash" width="1280" height="720"><figcaption>Filter</figcaption></figure>
-      <figure class="shot" data-img><img src="demo/screenshot-command.png" alt="Screenshot: command bar" width="1280" height="720"><figcaption>Command bar</figcaption></figure>
-      <figure class="shot" data-img><img src="demo/screenshot-help.png" alt="Screenshot: help" width="1280" height="720"><figcaption>Help</figcaption></figure>
+    <h2>Keyboard&#8209;first, end to end</h2>
+    <p class="sub">The keys you already know from k9s, in a page you can link to.</p>
+    <div class="grid">
+      <article><img src="img/card-table.webp" width="960" height="600" loading="lazy" alt=""><h3>Live usage columns</h3><p>CPU and memory against requests and limits, updated over a watch. Needs metrics-server.</p></article>
+      <article><img src="img/card-command.webp" width="960" height="600" loading="lazy" alt=""><h3>Aliases and completion</h3><p><code>:po</code>, <code>:deploy</code>, <code>:ns kube-system</code>. Number keys jump between recent namespaces.</p></article>
+      <article><img src="img/card-drill.webp" width="960" height="600" loading="lazy" alt=""><h3>Drill down and back</h3><p><kbd>Enter</kbd> goes from deployment to pods to containers to logs. <kbd>Esc</kbd> returns to the row you left.</p></article>
+      <article><img src="img/card-yaml.webp" width="960" height="600" loading="lazy" alt=""><h3>Server-side apply</h3><p>Edit YAML in the browser. Field conflicts are listed and never forced without your confirmation.</p></article>
+      <article><img src="img/card-themes.webp" width="960" height="600" loading="lazy" alt=""><h3>Thirteen themes</h3><p>k9s, Dracula, Nord, Gruvbox and more, previewed before you keep one. Follows your OS until you choose.</p></article>
+      <article><img src="img/card-dracula.webp" width="960" height="600" loading="lazy" alt=""><h3>URLs for everything</h3><p>Each view has an address, so you can send a teammate straight to the namespace or object.</p></article>
     </div>
   </div>
 </section>
 
-<section id="keys" class="alt">
+<section class="block line" id="security">
   <div class="wrap">
-    <h2>Keyboard cheat-sheet</h2>
-    <p class="sub">The keys that work in M0. Keys do not fire while focus is in a text input; <kbd>Esc</kbd> leaves it.</p>
-    <div class="table-wrap">
-      <table class="keys">
-        <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+    <div class="head2">
+      <h2>Secure by default,<br>not retrofitted</h2>
+      <p>w9s can read Secrets and open shells, so risky capabilities are off until an operator turns them on. Kubernetes RBAC stays the only authorization layer: each user's requests are impersonated.</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Out of the box</th><th scope="col">How to change it</th></tr></thead>
         <tbody>
-          <tr><td><kbd>j</kbd> <kbd>k</kbd> <kbd>&darr;</kbd> <kbd>&uarr;</kbd></td><td>Move down / up</td></tr>
-          <tr><td><kbd>g</kbd> <kbd>G</kbd></td><td>Jump to top / bottom</td></tr>
-          <tr><td><kbd>Ctrl-f</kbd> <kbd>Ctrl-b</kbd></td><td>Page down / up</td></tr>
-          <tr><td><kbd>/</kbd></td><td>Filter (substring; a <code>!</code> prefix inverts)</td></tr>
-          <tr><td><kbd>:</kbd></td><td>Command bar: <code>:pods</code>, <code>:ns</code></td></tr>
-          <tr><td><kbd>Esc</kbd></td><td>Go back; leave the filter or command bar</td></tr>
+          <tr><th scope="row">Browse, describe, logs</th><td><span class="on">On</span></td><td>Limited by each user's RBAC</td></tr>
+          <tr><th scope="row">Edit, delete, scale, restart</th><td><span class="off">Off</span></td><td><code>--read-only=false</code></td></tr>
+          <tr><th scope="row">Shell into containers</th><td><span class="off">Off</span></td><td><code>--feature-exec</code></td></tr>
+          <tr><th scope="row">Secret values</th><td><span class="off">Masked</span></td><td><code>--feature-secret-reveal</code></td></tr>
+          <tr><th scope="row">Two-factor login (TOTP)</th><td><span class="on">Required</span></td><td><code>--require-2fa</code> (dev mode has no login)</td></tr>
+          <tr><th scope="row">Fresh TOTP code for writes and shells</th><td><span class="on">Required</span></td><td>Always, outside dev mode</td></tr>
+          <tr><th scope="row">Audit log</th><td><span class="on">On</span></td><td>Written to standard output</td></tr>
+          <tr><th scope="row">CDN assets and telemetry</th><td><span class="off">None</span></td><td>Not available</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="fine">Planned: <kbd>Enter</kbd> drill down, <kbd>d</kbd> describe, <kbd>y</kbd> YAML, <kbd>l</kbd> logs (M1); <kbd>s</kbd> shell, <kbd>e</kbd> edit, <kbd>Ctrl-d</kbd> delete (M3). See the <a href="https://github.com/QuanBlue/w9s/blob/main/docs/keybindings.md">full reference</a>.</p>
+    <p class="note">Not yet independently reviewed. Read the <a href="https://github.com/QuanBlue/w9s/blob/master/docs/security.md">threat model and known limits</a> before exposing it.</p>
   </div>
 </section>
 
-<section id="start">
-  <div class="wrap">
-    <h2>Quick start</h2>
-    <p class="sub">Dev mode builds from source. Needs Go 1.27.4 or newer, Node 22 or newer, npm and a working kubeconfig.</p>
-    <div class="code">
-      <button class="copy" type="button" data-copy="#cmd" hidden>Copy</button>
-      <pre id="cmd"><code>git clone https://github.com/QuanBlue/w9s
+<section class="block line" id="install">
+  <div class="wrap install" data-tabs>
+    <div>
+      <h2>Install it where it runs best</h2>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. There is no tagged release yet, so cluster installs use the <code>edge</code> image built from the main branch.</p>
+      <div class="tabs stack" role="tablist" aria-label="Install method">
+        <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
+        <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
+        <button role="tab" aria-selected="false" aria-controls="i-kustomize">Kustomize</button>
+        <button role="tab" aria-selected="false" aria-controls="i-local">Local with login</button>
+      </div>
+    </div>
+    <div class="panels code">
+      <div role="tabpanel" id="i-dev">
+<pre><code><span class="c"># Go 1.27.4+, Node 22+, a working kubeconfig</span>
+git clone https://github.com/QuanBlue/w9s
 cd w9s
 make build
-./bin/w9s serve --dev-kubeconfig</code></pre>
+./bin/w9s serve --dev-kubeconfig
+<span class="c"># open http://127.0.0.1:8080</span></code></pre>
+        <p>No login, loopback only. It acts with your own kubeconfig identity.</p>
+      </div>
+      <div role="tabpanel" id="i-helm">
+<pre><code>git clone https://github.com/QuanBlue/w9s
+cd w9s
+helm install w9s deploy/helm/w9s -n w9s --create-namespace \
+  --set externalURL=https://w9s.example.com \
+  --set image.tag=edge
+
+<span class="c"># create the first user</span>
+kubectl -n w9s exec -it deploy/w9s -- \
+  w9s user add alice --group w9s:admin</code></pre>
+        <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. See the <a href="https://github.com/QuanBlue/w9s/blob/master/docs/deploy.md">deploy guide</a>.</p>
+      </div>
+      <div role="tabpanel" id="i-kustomize">
+<pre><code>git clone https://github.com/QuanBlue/w9s
+cd w9s
+
+<span class="c"># edit the lines marked CHANGE, and set the image tag to edge</span>
+kubectl apply -k deploy/kustomize/overlays/gateway-api</code></pre>
+        <p>Overlays are included for read-only, Gateway API and ingress-nginx setups.</p>
+      </div>
+      <div role="tabpanel" id="i-local">
+<pre><code>make build
+mkdir -p ~/.config/w9s
+./bin/w9s user add alice --group w9s:admin \
+  --users-file ~/.config/w9s/users.json
+./bin/w9s serve --kubeconfig ~/.kube/config \
+  --users-file ~/.config/w9s/users.json \
+  --external-url http://localhost:8080</code></pre>
+        <p>Real login with TOTP and impersonation, for development and testing. See <a href="https://github.com/QuanBlue/w9s/blob/master/docs/local-mode.md">local mode</a>.</p>
+      </div>
     </div>
-    <p>Open the address the server prints, on <code>127.0.0.1:8080</code>. The server warns that login is skipped: it acts with your kubeconfig identity and refuses to bind any other address. Do not expose dev mode to a network.</p>
-    <p>Container image: <code>ghcr.io/quanblue/w9s</code>, coming with the first release. There is no image, Helm chart or release yet.</p>
   </div>
 </section>
 
-<section id="roadmap" class="alt">
-  <div class="wrap">
-    <h2>Roadmap</h2>
-    <ol class="timeline">
-      <li class="current"><span class="tag">M0 &middot; current</span><h3>Skeleton</h3><p>Single binary, dev mode, pod list with live watch, core keys.</p></li>
-      <li><span class="tag">M1</span><h3>Read-only browser</h3><p>Any resource including CRDs, describe, YAML with Secrets masked, logs, drill-down, reconnect, a published benchmark.</p></li>
-      <li><span class="tag">M2</span><h3>Accounts and in-cluster</h3><p>Local accounts with TOTP, impersonation, Helm chart and Kustomize base, security documentation.</p></li>
-      <li><span class="tag">M3</span><h3>Write actions</h3><p>Edit, delete, scale, restart, shell, Secret reveal, behind feature flags with step-up and audit.</p></li>
-      <li><span class="tag">M4</span><h3>Release</h3><p>Multi-arch image, OCI chart, signatures, SBOM, install guide.</p></li>
-    </ol>
+<section class="block line" id="faq">
+  <div class="wrap narrow">
+    <h2 class="center">Frequently asked questions</h2>
+    <details><summary>What is w9s?</summary><p>A web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
+    <details><summary>Is it part of the k9s project?</summary><p>No. w9s is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. In-cluster installs are tested on kind behind Envoy Gateway; it has not been run on a production cluster or independently reviewed, and there is no tagged release.</p></details>
+    <details><summary>How are permissions handled?</summary><p>Kubernetes RBAC. Each request is sent to the API server impersonating the logged-in user as <code>w9s:&lt;name&gt;</code> with their groups. w9s adds no authorization layer of its own.</p></details>
+    <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts and keys live in two Kubernetes Secrets. Local mode uses a file.</p></details>
+    <details><summary>Can one instance manage several clusters?</summary><p>No. One w9s process serves one cluster.</p></details>
+    <details><summary>Which keys differ from k9s?</summary><p>A few, where browsers reserve shortcuts: <kbd>w</kbd> toggles wide columns and <kbd>Ctrl-Shift-X</kbd> closes a shell. The <a href="https://github.com/QuanBlue/w9s/blob/master/docs/keybindings.md">key reference</a> lists them all.</p></details>
   </div>
 </section>
+
+<section class="final line">
+  <div class="wrap center">
+    <h2>Get w9s</h2>
+    <p class="lede">Open source under Apache-2.0. Try it against a cluster you already have.</p>
+    <div class="cta">
+      <a class="btn solid" href="#install">Install</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/w9s"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
 </main>
 
-<footer>
+<footer class="line">
   <div class="wrap foot">
-    <span>w9s &middot; Apache-2.0</span>
-    <span><a href="https://github.com/QuanBlue/w9s">GitHub</a> &middot; <a href="https://github.com/QuanBlue/w9s/blob/main/docs/architecture.md">Architecture</a> &middot; <a href="https://github.com/QuanBlue/w9s/blob/main/LICENSE">License</a></span>
+    <div class="about">
+      <a class="brand" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>w9s</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h4>Product</h4><a href="#tour">Tour</a><a href="#features">Features</a><a href="#security">Security</a><a href="#install">Install</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/w9s/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/w9s/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/w9s/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/w9s/blob/master/docs/api.md">API</a></div>
+    <div><h4>Project</h4><a href="https://github.com/QuanBlue/w9s">GitHub</a><a href="https://github.com/QuanBlue/w9s/issues">Issues</a><a href="https://github.com/QuanBlue/w9s/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/w9s/blob/master/LICENSE">License</a></div>
   </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
 </footer>
-
-<script src="main.js" defer></script>
 </body>
 </html>

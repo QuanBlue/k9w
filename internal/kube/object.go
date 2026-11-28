@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"sigs.k8s.io/yaml"
 )
@@ -33,6 +35,49 @@ func (c *Client) GetObject(ctx context.Context, gvr GVR, ns, name string) (Objec
 	}
 	defer resp.Body.Close()
 	return decodeObject(resp.Body)
+}
+
+// EachObject lists gvr in ns ("" = all namespaces) with the selectors and
+// calls fn for each object, one page at a time so a long list is never held
+// whole. It stops after max objects.
+func (c *Client) EachObject(ctx context.Context, gvr GVR, ns string, sel Selectors, max int, fn func(Object)) error {
+	cont := ""
+	seen := 0
+	for {
+		q := url.Values{"limit": {strconv.Itoa(listPageSize)}}
+		sel.apply(q)
+		if cont != "" {
+			q.Set("continue", cont)
+		}
+		resp, err := c.get(ctx, gvr.path(ns), q, "application/json")
+		if err != nil {
+			return err
+		}
+		var page struct {
+			Metadata struct {
+				Continue string `json:"continue"`
+			} `json:"metadata"`
+			Items []Object `json:"items"`
+		}
+		dec := json.NewDecoder(io.LimitReader(resp.Body, maxObjectBytes*4))
+		dec.UseNumber()
+		err = dec.Decode(&page)
+		resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("decode %s list: %w", gvr, err)
+		}
+		for _, it := range page.Items {
+			if seen >= max {
+				return nil
+			}
+			seen++
+			fn(it)
+		}
+		cont = page.Metadata.Continue
+		if cont == "" {
+			return nil
+		}
+	}
 }
 
 func decodeObject(r io.Reader) (Object, error) {

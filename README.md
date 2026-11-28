@@ -19,7 +19,7 @@ Under 40 MB RAM. Read-only and secure by default. No CDN, no telemetry.
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-Table%20API-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://quanblue.github.io/w9s/)** · [Demo & Screenshots](docs/demo) · [Docs](docs/architecture.md) · [Issues](https://github.com/QuanBlue/w9s/issues)
+**[Website](https://w9s.thanhquan.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](docs/architecture.md) · [Issues](https://github.com/QuanBlue/w9s/issues)
 
 <p align="center">
   <img src="docs/demo/assets/demo.gif" alt="w9s demo: navigate a 10,000-pod list with j/k, filter with /, switch namespace with :ns, open help with ?" width="800">

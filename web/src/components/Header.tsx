@@ -5,6 +5,7 @@ import { For, Show, type JSX } from "solid-js";
 import type { Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { Logo } from "./Logo";
+import { Pulse } from "./Pulse";
 
 export interface Hint {
   key: string;
@@ -23,6 +24,8 @@ export interface Usage {
 export interface HeaderProps {
   me: Me | null;
   usage?: Usage;
+  /** Cluster usage samples, oldest first, for the pulse charts. */
+  usageHistory?: readonly Usage[];
   nsHints: Hint[];
   hints: Hint[];
   onLogout?: () => void;
@@ -110,6 +113,7 @@ export function Header(props: HeaderProps): JSX.Element {
         <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} />}</For>
         <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} />}</For>
       </div>
+      <Pulse history={props.usageHistory ?? []} />
       <span class="sr-only">w9s</span>
       <Logo />
     </header>

@@ -302,6 +302,9 @@ func containerPorts(ports []any) (string, string) {
 	var cp, hp []string
 	for _, p := range ports {
 		proto := str(p, "protocol")
+		if proto == "" {
+			proto = "TCP" // the API server's default, which kubectl shows
+		}
 		suffix := ""
 		if n := str(p, "name"); n != "" {
 			suffix = " (" + n + ")"

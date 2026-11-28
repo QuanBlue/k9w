@@ -223,6 +223,16 @@ func renderDescribe(obj Object, opts describeOptions) string {
 		d.describeEvents()
 	}
 	_ = d.tw.Flush()
+	// The cap counts bytes before tabwriter padding; cut the padded text too,
+	// at a line end, so the result stays within it.
+	if buf.Len() > maxDescribeBytes {
+		b := buf.Bytes()[:maxDescribeBytes]
+		if i := bytes.LastIndexByte(b, '\n'); i > 0 {
+			b = b[:i+1]
+		}
+		buf.Truncate(len(b))
+		d.truncated = true
+	}
 	if d.truncated {
 		buf.WriteString("\n... output truncated\n")
 	}
@@ -626,7 +636,8 @@ func (d *describer) describeEvents() {
 			interval = fmt.Sprintf("%s (x%d over %s)", d.since(e.LastTimestamp), e.Count, first)
 		}
 		source := stringOrDefault(e.Source.Component, e.ReportingController)
-		msg := strings.TrimSpace(e.Message)
+		// One line per event: a multi-line message would break the table.
+		msg := strings.Join(strings.Fields(e.Message), " ")
 		if e.InvolvedObject.FieldPath != "" {
 			msg = e.InvolvedObject.FieldPath + ": " + msg
 		}

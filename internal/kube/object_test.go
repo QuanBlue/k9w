@@ -153,30 +153,37 @@ func TestRenderDescribePod(t *testing.T) {
 	}
 	evs[1].Source.Component = "kubelet"
 	out := RenderDescribe(decode(t, podJSON), evs, nil, now)
+	// kubectl describe pod, field for field (dates are in the server's zone, so not pinned here).
 	for _, want := range []string{
 		"Name:             web-0\n",
 		"Namespace:        default\n",
-		"Labels:           app=web\n",
-		"Owner:            StatefulSet/web (controller)\n",
-		"Created:          2026-11-27T10:00:00Z (60m ago)\n",
 		"Service Account:  default\n",
-		"Node:             n1\n",
+		"Node:             n1/172.18.0.2\n",
+		"Labels:           app=web\n",
+		"Annotations:      <none>\n",
 		"Status:           Running\n",
-		"IPs:              10.0.0.5, fd00::5\n",
-		"QoS Class:        Burstable\n",
-		"Containers:\n  app:\n    Image:          nginx:1.27\n",
-		"    Ports:          80/TCP (http)\n",
-		"    State:          Running\n      Started:        2026-11-27T10:05:00Z (55m ago)\n",
-		"    Last State:     Terminated\n      Reason:         Error\n      Exit Code:      137\n",
-		"    Restarts:       3\n",
-		"    Environment:    MODE=prod\n                    PW (from Secret db, key password)\n",
-		"/data from data (ro)",
-		"    State:          Waiting\n      Reason:         CrashLoopBackOff\n",
-		"Conditions:\n  Type          Status  Reason\n  Ready         True\n",
-		"Volumes:\n  data:\n    persistentVolumeClaim:\n      claimName: data-web-0\n",
-		"node.kubernetes.io/not-ready op=Exists:NoExecute for 300s",
-		"Events:\n  Type     Reason     Age               From     Message\n",
-		"  Warning  BackOff    2m (x4 over 50m)  kubelet  Back-off restarting",
+		"IP:               10.0.0.5\n",
+		"IPs:\n  IP:           10.0.0.5\n  IP:           fd00::5\n",
+		"Controlled By:  StatefulSet/web\n",
+		"Containers:\n  app:\n",
+		"    Image:          nginx:1.27\n",
+		"    Port:           80/TCP (http)\n",
+		"    Host Port:      0/TCP (http)\n",
+		"    State:          Running\n",
+		"    Last State:     Terminated\n      Reason:       Error\n      Exit Code:    137\n",
+		"    Ready:          True\n    Restart Count:  3\n",
+		"    Limits:\n      memory:  64Mi\n",
+		"      MODE:  prod\n",
+		"      PW:    <set to the key 'password' in secret 'db'>",
+		"      /data from data (ro)\n",
+		"    State:          Waiting\n      Reason:       CrashLoopBackOff\n",
+		"Conditions:\n  Type           Status\n  Ready          True \n",
+		"Volumes:\n  data:\n    Type:        PersistentVolumeClaim",
+		"    ClaimName:   data-web-0\n",
+		"QoS Class:       Burstable\n",
+		"Tolerations:     node.kubernetes.io/not-ready:NoExecute op=Exists for 300s\n",
+		"Events:\n  Type     Reason     Age               From     Message\n  ----     ------     ----              ----     -------\n",
+		"  Warning  BackOff    2m (x4 over 50m)  kubelet  Back-off restarting\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("describe lacks %q", want)
@@ -185,19 +192,28 @@ func TestRenderDescribePod(t *testing.T) {
 	if strings.Index(out, "assigned to n1") > strings.Index(out, "Back-off restarting") {
 		t.Error("events not in the given (oldest first) order")
 	}
-	// Keys longer than the default width ("Service Account:") still line up
-	// with the rest of their block.
-	col := -1
-	for _, l := range strings.Split(out[:strings.Index(out, "Containers:")], "\n") {
-		k, v, ok := strings.Cut(l, ": ")
-		if !ok || strings.HasPrefix(l, " ") || strings.TrimSpace(v) == "" {
-			continue
-		}
-		at := len(k) + 2 + len(v) - len(strings.TrimLeft(v, " "))
-		if col < 0 {
-			col = at
-		} else if at != col {
-			t.Errorf("value of %q starts at column %d, want %d", k, at, col)
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+func TestRenderDescribeDeployment(t *testing.T) {
+	o := decode(t, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"default","creationTimestamp":"2026-11-27T10:00:00Z"},
+	 "spec":{"replicas":3,"selector":{"matchLabels":{"app":"web"}},"template":{"spec":{"containers":[{"name":"app","image":"nginx","args":["a","b"]}]}}},
+	 "status":{"replicas":3,"conditions":[{"type":"Available","status":"True","reason":"MinimumReplicasAvailable","lastTransitionTime":"2026-11-27T10:01:00Z","message":"ok"}]}}`)
+	now, _ := time.Parse(time.RFC3339, "2026-11-27T11:00:00Z")
+	out := RenderDescribe(o, nil, errors.New("x"), now)
+	for _, want := range []string{
+		"Name:               web\nNamespace:          default\n",
+		"Selector:           app=web\n",
+		"Replicas:           3 desired | 0 updated | 3 total | 0 available | 0 unavailable\n",
+		"Pod Template:\n  Labels:  <none>\n  Containers:\n   app:\n    Image:      nginx\n",
+		"    Args:\n      a\n      b\n",
+		"Conditions:\n  Type        Status  Reason\n  ----        ------  ------\n  Available   True    MinimumReplicasAvailable\n",
+		"Events:       <cannot list events>\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("describe lacks %q", want)
 		}
 	}
 	if t.Failed() {
@@ -206,17 +222,21 @@ func TestRenderDescribePod(t *testing.T) {
 }
 
 func TestRenderDescribeGeneric(t *testing.T) {
-	o := decode(t, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"default","creationTimestamp":"2026-11-27T10:00:00Z"},
-	 "spec":{"replicas":3,"selector":{"matchLabels":{"app":"web"}},"template":{"spec":{"containers":[{"name":"app","image":"nginx","args":["a","b"]}]}},"script":"line1\nline2"},
-	 "status":{"replicas":3,"conditions":[{"type":"Available","status":"True","reason":"MinimumReplicasAvailable","lastTransitionTime":"2026-11-27T10:01:00Z","message":"ok"}]}}`)
+	// A kind without its own describer: kubectl's generic form, field names in Title Case.
+	o := decode(t, `{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"w","namespace":"default","creationTimestamp":"2026-11-27T10:00:00Z"},
+	 "spec":{"replicas":3,"selector":{"matchLabels":{"app":"web"}},"items":[{"name":"a","args":["x","y"]}]},
+	 "status":{"conditions":[{"type":"Ready","status":"True","reason":"Done","lastTransitionTime":"2026-11-27T10:01:00Z","message":"ok"}]}}`)
 	now, _ := time.Parse(time.RFC3339, "2026-11-27T11:00:00Z")
 	out := RenderDescribe(o, nil, errors.New("x"), now)
 	for _, want := range []string{
-		"Kind:           Deployment\nAPI Version:    apps/v1\n",
-		"Spec:\n  replicas: 3\n  script: |\n    line1\n    line2\n  selector:\n    matchLabels:\n      app: web\n",
-		"      containers:\n        - name: app\n          args: a, b\n          image: nginx\n",
-		"Status:\n  conditions:\n    Type       Status  Reason                    Age  Message\n    Available  True    MinimumReplicasAvailable  59m  ok\n",
-		"Events:         <cannot list events>\n",
+		"Name:         w\nNamespace:    default\n",
+		"API Version:  example.com/v1\nKind:         Widget\n",
+		"Metadata:\n  Creation Timestamp:  2026-11-27T10:00:00Z\n",
+		"Spec:\n  Items:\n    Args:\n      x\n      y\n    Name:    a\n  Replicas:  3\n",
+		"  Selector:\n    Match Labels:\n      App:  web\n",
+		"Status:\n  Conditions:\n    Last Transition Time:  2026-11-27T10:01:00Z\n",
+		"    Type:                  Ready\n",
+		"Events:                    <cannot list events>\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("describe lacks %q", want)
@@ -279,7 +299,8 @@ func TestDescribeFetchesEvents(t *testing.T) {
 			t.Fatalf("describe leaks %q:\n%s", v, out)
 		}
 	}
-	if !strings.Contains(out, "password: ********") || strings.Index(out, "Early") > strings.Index(out, "Late") {
+	// kubectl describe secret: sizes, never values, and no events section.
+	if !strings.Contains(out, "Data\n====\n") || !strings.Contains(out, "password:  ") || !strings.Contains(out, " bytes\n") {
 		t.Fatalf("unexpected describe:\n%s", out)
 	}
 }

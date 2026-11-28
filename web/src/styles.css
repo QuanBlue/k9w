@@ -237,7 +237,7 @@ body {
   font-weight: normal;
 }
 .menu {
-  flex: 1;
+  flex: 0 1 auto; /* as wide as its columns; the pulse charts take the rest */
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
@@ -292,7 +292,61 @@ body {
   user-select: none;
   background: none;
 }
+/* Cluster pulse (Pulse.tsx): CPU and MEM bar charts between the key hints and the logo. */
+.pulse {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  gap: 3ch;
+  justify-content: center;
+  height: calc(var(--row-h) * 6);
+  overflow: hidden;
+  position: relative;
+  user-select: none;
+}
+.pulse-chart {
+  margin: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.pulse-title {
+  height: var(--row-h);
+  white-space: pre;
+  overflow: hidden;
+  color: var(--dim);
+}
+.pulse-name {
+  color: var(--title);
+  font-weight: bold;
+}
+.pulse-axis {
+  color: var(--dim);
+  margin-right: 1ch;
+}
+.pulse-row {
+  height: var(--row-h);
+  line-height: var(--row-h);
+  white-space: pre;
+}
+.pl-ok {
+  color: var(--on);
+}
+.pl-warn {
+  color: var(--pending);
+}
+.pl-hot {
+  color: var(--error);
+}
+.pl-na,
+.pulse-na {
+  color: var(--dim);
+}
+.pulse-na {
+  margin: 0;
+  align-self: center;
+}
 @media (max-width: 1000px) {
+  .pulse,
   .menu,
   .header > .logo {
     display: none;

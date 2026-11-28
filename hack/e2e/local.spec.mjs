@@ -146,7 +146,7 @@ test("logout returns to the login page and the old URL needs a login again", asy
   await expect(page.locator("#login-user")).toBeVisible();
 });
 
-test("admin: a recovery-code login is not a step-up; the shell asks for one and runs on the same socket", async () => {
+test("admin: a recovery-code login is not a step-up; the shell asks for one and runs after it", async () => {
   await signIn(admin);
   await enroll(admin, false);
   await loaded(page);
@@ -176,7 +176,9 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await page.keyboard.type("echo admin-$((20+22))");
   await page.keyboard.press("Enter");
   await waitTerm(page, /^admin-42$/m);
-  expect(sockets, "no new WebSocket for the retry").toBe(socketsBefore);
+  // A step-up rotates the session ID and revokes the old one (security audit run-1), so the
+  // socket bound to the old session is replaced by one on the new cookie.
+  expect(sockets, "one new WebSocket, on the rotated session").toBe(socketsBefore + 1);
   expect(w.sent.filter((s) => s.includes('"op":"exec"')).length - execsBefore, "exec sent, refused, sent again").toBe(2);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");

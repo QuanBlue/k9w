@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMo
 import { errorText, getNamespaces, getResources, logout, logoutAll, type Me } from "./api";
 import { completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
+import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
 import { Banner, Frame } from "./components/Frame";
 import { Prompt } from "./components/Prompt";
@@ -60,7 +61,13 @@ export function App(props: AppProps): JSX.Element {
   const [fullScreen, setFullScreen] = createSignal(false);
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
-  const stopStats = ws.stats((f) => setUsage(f.t === "stats" ? { cpu: f.cpu, mem: f.mem } : { cpu: null, mem: null }));
+  const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
+  const stopStats = ws.stats((f) => {
+    const u = f.t === "stats" ? { cpu: f.cpu, mem: f.mem } : { cpu: null, mem: null };
+    setUsage(u);
+    setUsageHistory((h) => push(h, u));
+    saveHistory(usageHistory());
+  });
   onCleanup(stopStats);
   const [flash, setFlashSig] = createSignal<Flash | null>(null);
   const [nsNames, setNsNames] = createSignal<string[]>([]);
@@ -336,7 +343,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} usage={usage()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
+        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt

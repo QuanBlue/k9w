@@ -101,6 +101,10 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   });
   const tokens = createMemo(() => lines().map((l) => (props.kind === "yaml" || props.kind === "describe" ? tokenizeYaml(l) : [{ text: l, cls: "" as const }])));
 
+  const maxCols = createMemo(() => lines().reduce((m, l) => Math.max(m, l.length), 0));
+  /** Wrap off and the longest line is wider than the view: h/l scroll sideways. */
+  const wide = () => !wrap() && maxCols() * hs().cw > hs().width;
+
   // Rows above each line when wrapping (null: one row per line).
   const prefix = createMemo(() => (wrap() ? prefixRows(lines(), cpl()) : null));
   const topOf = (i: number) => (prefix()?.[i] ?? i) * ROW_H;
@@ -171,6 +175,15 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     if (!a || !b) return;
     e.clipboardData.setData("text/plain", sliceLines(lines(), a, b));
     e.preventDefault();
+  }
+
+  function onWheel(e: WheelEvent) {
+    if (wrap()) return;
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (!dx || (!e.shiftKey && Math.abs(e.deltaX) <= Math.abs(e.deltaY))) return;
+    e.preventDefault();
+    el.scrollLeft += dx;
+    measure();
   }
 
   function scrollTo(top: number) {
@@ -298,6 +311,24 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       <Show when={loading()}>
         <Banner level="info">Loading…</Banner>
       </Show>
+      <div class="text-indicator" role="status" aria-live="off">
+        <Show when={!decode && !hiddenActions(props.res, env.me.features).includes("edit")}>
+          <span>
+            <kbd>&lt;e&gt;</kbd> Edit
+          </span>
+        </Show>
+        <span>
+          <kbd>&lt;w&gt;</kbd> Wrap:<b classList={{ on: wrap() }}>{wrap() ? "On" : "Off"}</b>
+        </span>
+        <Show when={wide()}>
+          <span>
+            <kbd>&lt;h&gt;/&lt;l&gt;</kbd> Scroll ◀▶
+          </span>
+        </Show>
+        <span>
+          <kbd>&lt;/&gt;</kbd> Search
+        </span>
+      </div>
       <div class="scroll-wrap">
         <div
           ref={el}
@@ -308,13 +339,14 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           aria-label={`${title} of ${scope()}`}
           onScroll={measure}
           onCopy={onCopy}
+          onWheel={onWheel}
         >
           <span ref={probe} class="probe" aria-hidden="true">
             {"M".repeat(50)}
           </span>
           {/* Lines are blocks in normal flow inside one moved window, so a drag past the end of
               a line or below the text extends the selection to the nearest line end. */}
-          <div class="text-body" style={{ height: `${topOf(lines().length)}px` }}>
+          <div class="text-body" style={{ height: `${topOf(lines().length)}px`, width: wrap() ? undefined : `${Math.ceil(maxCols() * hs().cw) + 8}px` }}>
             <div class="text-win" style={{ transform: `translateY(${topOf(win()[0] ?? 0)}px)` }}>
               <For each={win()}>
                 {(i) => {

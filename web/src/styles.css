@@ -279,14 +279,18 @@ body {
   color: var(--text);
   font-weight: bold;
 }
-/* The wordmark (Logo.tsx): six rows tall at most, top-aligned like the k9s logo. */
+/* The wordmark (Logo.tsx): figlet text, six rows on the terminal grid like the k9s logo. */
 .logo {
   display: block;
   flex: none;
-  height: calc(var(--row-h) * 5);
-  width: auto;
-  margin: 4px 4px 0 auto;
-  fill: var(--logo);
+  margin: 0 0 0 auto;
+  padding: 0;
+  font: inherit;
+  line-height: var(--row-h);
+  white-space: pre;
+  color: var(--logo);
+  user-select: none;
+  background: none;
 }
 @media (max-width: 1000px) {
   .menu,
@@ -555,8 +559,30 @@ body {
 .text-view {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* No horizontal bar: h/l, shift+wheel and the edge markers instead. */
+  overflow: hidden auto;
   outline: none;
+}
+/* Key notes over a text view, in the style of the logs indicator line. */
+.text-indicator {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 4ch;
+  flex: none;
+  color: var(--dim);
+  user-select: none;
+}
+.text-indicator kbd {
+  font: inherit;
+  color: var(--menu-key);
+}
+.text-indicator b {
+  color: var(--off);
+  font-weight: normal;
+}
+.text-indicator b.on {
+  color: var(--on);
 }
 /* Lines are blocks in normal flow in one moved window (TextView.tsx): a drag past the end
    of a line or below the text lands on the nearest line end instead of losing the selection. */
@@ -564,7 +590,7 @@ body {
   position: relative;
   min-width: 100%;
   min-height: 100%;
-  width: max-content;
+  width: max-content; /* TextView sets the longest line's width when wrap is off */
 }
 .text-win {
   will-change: transform;
@@ -642,7 +668,8 @@ body {
 .log-view {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* No horizontal bar: h/l, shift+wheel and the edge markers instead. */
+  overflow: hidden auto;
   outline: none;
   position: relative;
   overflow-anchor: none;
@@ -950,7 +977,6 @@ button.link:hover {
   padding: calc(var(--sp-page) * 2);
 }
 .auth-logo {
-  height: calc(var(--row-h) * 4);
   margin: 0;
 }
 .auth-box {

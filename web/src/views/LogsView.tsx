@@ -33,6 +33,10 @@ export function LogsView(props: { route: Route }): JSX.Element {
   const env = useEnv();
   let el!: HTMLDivElement;
   let probe!: HTMLSpanElement;
+  let winEl!: HTMLDivElement;
+  // Widest line rendered so far: the body keeps that width, so the sideways range does
+  // not shrink as lines leave the window.
+  const [maxW, setMaxW] = createSignal(0);
   const buf = new LogBuffer(LOG_CAP);
   const [ver, setVer] = createSignal(0);
   const [phase, setPhase] = createSignal<Phase>("resolving");
@@ -176,11 +180,21 @@ export function LogsView(props: { route: Route }): JSX.Element {
       el.scrollTop = want;
     }
     setHs({ left: el.scrollLeft, width: el.clientWidth });
+    if (!wrap() && winEl && winEl.scrollWidth > maxW()) setMaxW(winEl.scrollWidth);
   }
   function schedule() {
     if (!raf) raf = requestAnimationFrame(frame);
   }
   onCleanup(() => cancelAnimationFrame(raf));
+
+  function onWheel(e: WheelEvent) {
+    if (wrap()) return;
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (!dx || (!e.shiftKey && Math.abs(e.deltaX) <= Math.abs(e.deltaY))) return;
+    e.preventDefault();
+    el.scrollLeft += dx;
+    setHs({ left: el.scrollLeft, width: el.clientWidth });
+  }
 
   function onScroll() {
     setHs({ left: el.scrollLeft, width: el.clientWidth });
@@ -473,12 +487,13 @@ export function LogsView(props: { route: Route }): JSX.Element {
           role="log"
           aria-label={`Logs of ${scope()}`}
           onScroll={onScroll}
+          onWheel={onWheel}
         >
           <span ref={probe} class="probe" aria-hidden="true">
             {"M".repeat(50)}
           </span>
           <div class="log-body" style={{ height: `${layout().total}px` }}>
-            <div class="log-win" style={{ transform: `translateY(${win().top}px)` }}>
+            <div ref={winEl} class="log-win" style={{ transform: `translateY(${win().top}px)`, "min-width": wrap() ? undefined : `max(100%, ${maxW()}px)` }}>
               <For each={win().seqs}>
                 {(seq) => {
                   const l = () => win().info.get(seq);

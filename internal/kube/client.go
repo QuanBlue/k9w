@@ -67,6 +67,15 @@ type StatusError struct {
 	Code    int
 	Reason  string
 	Message string
+	// Causes are the details.causes of the Status, when given.
+	Causes []StatusCause
+}
+
+// StatusCause is one entry of a Status's details.causes.
+type StatusCause struct {
+	Type    string `json:"reason"`
+	Message string `json:"message"`
+	Field   string `json:"field"`
 }
 
 func (e *StatusError) Error() string {
@@ -200,10 +209,13 @@ func statusFromBody(resp *http.Response) error {
 		Code    int    `json:"code"`
 		Reason  string `json:"reason"`
 		Message string `json:"message"`
+		Details struct {
+			Causes []StatusCause `json:"causes"`
+		} `json:"details"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	_ = json.Unmarshal(body, &st)
-	e := &StatusError{Code: resp.StatusCode, Reason: st.Reason, Message: st.Message}
+	e := &StatusError{Code: resp.StatusCode, Reason: st.Reason, Message: st.Message, Causes: st.Details.Causes}
 	if e.Reason == "" {
 		e.Reason = strings.ReplaceAll(http.StatusText(resp.StatusCode), " ", "")
 	}

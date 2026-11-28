@@ -1,7 +1,9 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { errorText, getObjectJson, objectPath } from "../api";
+import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject } from "../api";
+import { withStepUp } from "../auth/stepup";
+import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
@@ -11,6 +13,7 @@ import { ALL_NS, formatRoute, type Route } from "../router";
 import { Banner, Frame } from "../components/Frame";
 import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
+import { armReveal, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
 
 const GRID_ID = "main-grid";
@@ -168,13 +171,65 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     }),
   );
 
-  const isPods = () => listRes().group === "" && listRes().resource === "pods";
+  const isPods = () => isPodRes(listRes());
   const ctxs = createMemo<KeyCtx[]>(() => {
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
     if (isPods()) c.push("pod");
+    c.push(...writeCtxs(listRes()));
     return c;
   });
+
+  type Row = { ns: string; name: string };
+  type Dlg = { kind: "delete" | "kill" | "restart"; row: Row } | { kind: "scale"; row: Row; current: number | null | undefined };
+  const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  const rowPath = (row: Row) => objectPath(listRes(), row.ns, row.name);
+  const rowText = (row: Row) => `${listRes().kind} ${row.ns ? row.ns + "/" : ""}${row.name}`;
+  function closeDlg() {
+    setDlg(null);
+    focusGrid();
+  }
+
+  /** Runs a confirmed write; the table follows through the watch. */
+  async function write(what: string, fn: () => Promise<unknown>, done: string) {
+    closeDlg();
+    try {
+      await withStepUp(fn);
+      env.flash(done);
+    } catch (e) {
+      env.flash(writeErrorText(what, e), "err");
+    }
+  }
+
+  function writeKey(action: "edit" | "delete" | "kill" | "scale" | "restart" | "decode", row: Row) {
+    const off = disabledReason(action, listRes(), env.me.features);
+    if (off) return env.flash(off, "err");
+    switch (action) {
+      case "edit":
+      case "decode":
+        if (listRes().group === "" && listRes().resource === "secrets") armReveal(rowPath(row));
+        return child(row, action);
+      case "delete":
+      case "kill":
+      case "restart":
+        return setDlg({ kind: action, row });
+      case "scale": {
+        setDlg({ kind: "scale", row, current: undefined });
+        getObjectJson<{ spec?: { replicas?: number } }>(rowPath(row)).then(
+          ({ object }) => {
+            const d = dlg();
+            const n = object?.spec?.replicas;
+            if (d?.kind === "scale" && d.row === row) setDlg({ ...d, current: typeof n === "number" ? n : null });
+          },
+          () => {
+            const d = dlg();
+            if (d?.kind === "scale" && d.row === row) setDlg({ ...d, current: null });
+          },
+        );
+        return;
+      }
+    }
+  }
 
   const enterLabel = (): string => {
     switch (enterAction(listRes())) {
@@ -227,6 +282,14 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         if (!row) return;
         env.rememberCursor(path(), row.ns, row.name);
         return openShell(env, { ns: row.ns, resource: "pods", name: row.name, view: "shell" });
+      case "edit":
+      case "delete":
+      case "kill":
+      case "scale":
+      case "restart":
+      case "decode":
+        if (row) writeKey(b.action, { ns: row.ns, name: row.name });
+        return;
       case "nsFav": {
         const favs = favourites();
         const i = Number(e.key);
@@ -248,6 +311,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       helpTitle: listRes().title,
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
+      hidden: hiddenActions(listRes(), env.me.features),
     });
   });
 
@@ -262,15 +326,65 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   };
 
   return (
-    <TableFrame
-      m={m}
-      title={listRes().title}
-      scope={scope()}
-      extra={extra()}
-      label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
-      error={qErr()}
-      onActivate={activate}
-    />
+    <>
+      <TableFrame
+        m={m}
+        title={listRes().title}
+        scope={scope()}
+        extra={extra()}
+        label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
+        error={qErr()}
+        onActivate={activate}
+      />
+      <Show when={dlg()} keyed>
+        {(d) =>
+          d.kind === "scale" ? (
+            <ScaleDialog
+              title={`Scale ${rowText(d.row)}`}
+              current={d.current}
+              onCancel={closeDlg}
+              onApply={(n) => void write("scale", () => scaleObject(rowPath(d.row), n), `scaled ${rowText(d.row)} to ${n}`)}
+            />
+          ) : d.kind === "restart" ? (
+            <ConfirmDialog
+              title="Restart"
+              confirmLabel="Restart"
+              message={<p>Restart {rowText(d.row)}? Its pods are replaced one by one, as kubectl rollout restart does.</p>}
+              onCancel={closeDlg}
+              onConfirm={() => void write("restart", () => restartObject(rowPath(d.row)), `restarted ${rowText(d.row)}`)}
+            />
+          ) : d.kind === "kill" ? (
+            <ConfirmDialog
+              title="Kill"
+              danger
+              confirmLabel="Kill"
+              typeName={d.row.name}
+              message={
+                <>
+                  <p>Kill {rowText(d.row)}?</p>
+                  <p class="confirm-warn">
+                    This force-deletes the pod at once (grace period 0): its containers get no time to shut down, and they may keep running on the node for a
+                    while. A controller may start a replacement before they stop.
+                  </p>
+                </>
+              }
+              onCancel={closeDlg}
+              onConfirm={() => void write("kill", () => deleteObject(rowPath(d.row), true), `killed ${rowText(d.row)}`)}
+            />
+          ) : (
+            <ConfirmDialog
+              title="Delete"
+              danger
+              confirmLabel="Delete"
+              typeName={d.row.name}
+              message={<p>Delete {rowText(d.row)}? Dependents are deleted in the background.</p>}
+              onCancel={closeDlg}
+              onConfirm={() => void write("delete", () => deleteObject(rowPath(d.row)), `deleted ${rowText(d.row)}`)}
+            />
+          )
+        }
+      </Show>
+    </>
   );
 }
 

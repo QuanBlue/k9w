@@ -37,7 +37,15 @@ export type Action =
   | "columnLock"
   | "fullScreen"
   | "tail"
-  | "leave";
+  | "leave"
+  | "edit"
+  | "delete"
+  | "kill"
+  | "scale"
+  | "restart"
+  | "decode"
+  | "apply"
+  | "reveal";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -51,8 +59,30 @@ export type Action =
  * - logs: log view toggles
  * - ended: a finished shell session
  * - shell: a shell view that is starting or running (keys outside the terminal)
+ * - edit, delete, kill, scale, restart, secret: write actions for the resource (D.2);
+ *   bound even when the server disables them, so the key can say so
+ * - editor: the YAML editor, with focus outside CodeMirror (inside, CodeMirror maps the same keys)
+ * - reveal: a Secret view waiting for the user to ask for the values
  */
-export type KeyCtx = "global" | "nav" | "table" | "res" | "nsKeys" | "pod" | "text" | "logs" | "ended" | "shell";
+export type KeyCtx =
+  | "global"
+  | "nav"
+  | "table"
+  | "res"
+  | "nsKeys"
+  | "pod"
+  | "text"
+  | "logs"
+  | "ended"
+  | "shell"
+  | "edit"
+  | "delete"
+  | "kill"
+  | "scale"
+  | "restart"
+  | "secret"
+  | "editor"
+  | "reveal";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -100,6 +130,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
+  { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },
+  { keys: ["C-d"], action: "delete", help: "Delete", ctx: "delete", group: "resource", hint: true },
+  { keys: ["C-k"], action: "kill", help: "Kill", ctx: "kill", group: "resource", hint: true },
+  { keys: ["s"], action: "scale", help: "Scale", ctx: "scale", group: "resource", hint: true },
+  { keys: ["r"], action: "restart", help: "Restart", ctx: "restart", group: "resource", hint: true },
+  { keys: ["x"], action: "decode", help: "Decode", ctx: "secret", group: "resource", hint: true },
+  { keys: ["Enter", "x"], action: "reveal", help: "Reveal the values", ctx: "reveal", group: "resource", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },
@@ -122,6 +160,9 @@ export const BINDINGS: readonly Binding[] = [
   // terminal programs do not use and browsers do not reserve.
   { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
+  // YAML editor, focus outside CodeMirror
+  { keys: ["C-s"], action: "apply", help: "Apply", ctx: "editor", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back (asks first when changed)", ctx: "editor", group: "general", hint: true },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
 ];

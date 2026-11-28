@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/w9s/internal/audit"
 	"github.com/QuanBlue/w9s/internal/config"
 	"github.com/QuanBlue/w9s/internal/kube"
 	"github.com/QuanBlue/w9s/internal/ws"
@@ -107,6 +108,9 @@ type Options struct {
 	AuthMiddleware func(http.Handler) http.Handler
 	// Auditor records exec start and end. Nil logs them with Logger.
 	Auditor ws.Auditor
+	// Audit records write actions and Secret reveals. Required when either
+	// is enabled.
+	Audit audit.Auditor
 	// WSRecheck validates a WebSocket's session every WSRecheckInterval
 	// (default 60 s). Nil outside dev mode re-runs Auth.Identify on the
 	// upgrade request and requires the same identity.
@@ -119,6 +123,7 @@ type Server struct {
 	cfg     *config.Config
 	kube    *kube.Factory
 	auth    Authenticator
+	audit   audit.Auditor
 	log     *slog.Logger
 	version string
 	hosts   map[string]bool
@@ -158,11 +163,14 @@ func New(o Options) (*Server, error) {
 	if !o.Config.Dev && (o.AuthHandler == nil || o.AuthMiddleware == nil) {
 		return nil, errors.New("server: login handler and session middleware are required outside dev mode")
 	}
+	if o.Audit == nil && (!o.Config.Features.ReadOnly || o.Config.Features.SecretReveal) {
+		return nil, errors.New("server: write actions and Secret reveal need an audit log")
+	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
 	s := &Server{
-		cfg: o.Config, kube: o.Kube, auth: o.Auth, log: o.Logger, version: o.Version,
+		cfg: o.Config, kube: o.Kube, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
@@ -206,7 +214,9 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/me", s.api(s.handleMe))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/resources", s.api(s.handleResources))
-	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleObject))
+	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
+	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))
+	mux.Handle("/api/restart/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opRestart)))
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	if o.AuthHandler != nil {
 		mux.Handle("/api/auth/", noStore(o.AuthHandler))

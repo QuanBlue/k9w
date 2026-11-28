@@ -273,7 +273,7 @@ func TestResourcesAggregated(t *testing.T) {
 				{"resource":"nodes","responseKind":{"kind":"Node"},"scope":"Cluster","shortNames":["no"],"verbs":["list"]}]}]}]}`)
 		case "/apis":
 			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{"name":"apps"},"versions":[
-				{"version":"v1","resources":[{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","shortNames":["deploy"],"verbs":["get","list"]}]},
+				{"version":"v1","resources":[{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","shortNames":["deploy"],"verbs":["get","list"],"subresources":[{"subresource":"status"},{"subresource":"scale"}]}]},
 				{"version":"v1beta1","resources":[
 					{"resource":"deployments","responseKind":{"kind":"Deployment"},"scope":"Namespaced","verbs":["list"]},
 					{"resource":"olds","responseKind":{"kind":"Old"},"scope":"Namespaced","verbs":["list"]}]}]},
@@ -290,9 +290,10 @@ func TestResourcesAggregated(t *testing.T) {
 	got := fmt.Sprint(rs)
 	// Not listable (bindings) is left out; deployments appear once, in the
 	// preferred version; a resource only in an older version is kept.
-	want := "[{ v1 nodes Node [no] false [list] []} { v1 pods Pod [po] true [get list watch] [all]} " +
-		"{apps v1 deployments Deployment [deploy] true [get list] []} {apps v1beta1 olds Old [] true [list] []} " +
-		"{stable.example.com v1 crontabs CronTab [ct] true [list watch] []}]"
+	// Only deployments declare a scale subresource.
+	want := "[{ v1 nodes Node [no] false [list] [] false} { v1 pods Pod [po] true [get list watch] [all] false} " +
+		"{apps v1 deployments Deployment [deploy] true [get list] [] true} {apps v1beta1 olds Old [] true [list] [] false} " +
+		"{stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -364,7 +365,7 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		case "/api/v1":
 			io.WriteString(w, `{"resources":[{"name":"pods","kind":"Pod","namespaced":true,"shortNames":["po"],"verbs":["list"],"categories":["all"]},{"name":"pods/log","kind":"Pod","namespaced":true},{"name":"bindings","kind":"Binding","namespaced":true,"verbs":["create"]}]}`)
 		case "/apis/apps/v1":
-			io.WriteString(w, `{"resources":[{"name":"deployments","kind":"Deployment","namespaced":true,"verbs":["list"]}]}`)
+			io.WriteString(w, `{"resources":[{"name":"deployments","kind":"Deployment","namespaced":true,"verbs":["list"]},{"name":"deployments/scale","kind":"Scale","namespaced":true,"verbs":["get","patch"]}]}`)
 		case "/apis/apps/v1beta1":
 			io.WriteString(w, `{"resources":[{"name":"deployments","kind":"Deployment","namespaced":true,"verbs":["list"]},{"name":"olds","kind":"Old","namespaced":true,"verbs":["list"]}]}`)
 		case "/apis/broken.io/v1":
@@ -376,7 +377,7 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 pods Pod [po] true [list] [all]} {apps v1 deployments Deployment [] true [list] []} {apps v1beta1 olds Old [] true [list] []}]"
+	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

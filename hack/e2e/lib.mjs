@@ -174,3 +174,73 @@ export async function nextTotp(secret) {
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
+
+// ---- write actions ----
+
+/** kubectl apply -f - with the given YAML. */
+export const kubectlApply = (yaml) =>
+  execFileSync("kubectl", ["apply", "-f", "-"], { input: yaml, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } });
+
+/** Screenshots asked for by the M3 review: /tmp/x-w9s-<name>.png. */
+export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-w9s-${name}.png` });
+
+/** A same-origin API call from the page, with the session's CSRF token. */
+export async function api(page, method, path, body) {
+  return page.evaluate(
+    async ([method, path, body]) => {
+      const me = await (await fetch("api/me")).json();
+      const r = await fetch(path.replace(/^\//, ""), {
+        method,
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": me.csrfToken ?? "" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      let j = null;
+      try {
+        j = await r.json();
+      } catch {
+        // no JSON body
+      }
+      return { status: r.status, body: j, cacheControl: r.headers.get("cache-control") };
+    },
+    [method, path, body],
+  );
+}
+
+/** The server's output so far (run.sh sets E2E_SERVER_LOG). */
+export const serverLog = () => readFileSync(process.env.E2E_SERVER_LOG ?? "/dev/null", "utf8");
+
+export const editorText = (page) => page.locator(".editor-host .cm-content");
+
+/** Replaces the editor's whole text. */
+export async function setYaml(page, text) {
+  await editorText(page).click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(text);
+}
+
+// ---- local mode ----
+
+export async function signIn(page, u) {
+  await expect(page.locator("#login-user")).toBeVisible();
+  await page.fill("#login-user", u.name);
+  await page.fill("#login-pass", u.pw);
+  await page.press("#login-pass", "Enter");
+}
+
+/** First login: enrollment with the secret shown on the page; keeps the secret and recovery codes on u. */
+export async function enroll(page, u) {
+  await expect(page.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+  await expect(page.locator(".secret")).not.toHaveText("…");
+  u.secret = (await page.locator(".secret").innerText()).replace(/\s/g, "");
+  await page.fill("#enroll-code", await nextTotp(u.secret));
+  await page.press("#enroll-code", "Enter");
+  await expect(page.locator(".auth-title")).toHaveText("Recovery codes");
+  u.recovery = await page.locator(".codes li").allInnerTexts();
+  await page.check(".check input");
+  await page.getByRole("button", { name: "<Continue>" }).click();
+}
+
+export async function signOut(page) {
+  await command(page, "logout");
+  await expect(page.locator("#login-user")).toBeVisible();
+}

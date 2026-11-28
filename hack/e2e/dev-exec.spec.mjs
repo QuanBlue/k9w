@@ -238,7 +238,9 @@ test("Enter drills deployment -> pods -> containers; service and node drill down
   await page.goto(`${BASE}/ns/${NS}/deployments`);
   await loaded(page);
   await selectRow(page, "web");
-  await page.keyboard.press("Escape"); // clear the filter, keep the cursor
+  await page.keyboard.press("Escape"); // clear the filter
+  await page.keyboard.press("G"); // web sorts after scaler (dev-write fixture)
+  await expect(selected()).toHaveText("web");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments/web/pods$`));
   await expect(title(page)).toContainText("<deployment:web>");
@@ -483,7 +485,9 @@ const selected = () => page.locator("#main-grid .tbody [role=row][aria-selected=
 
 test("Esc pops one level at a time; at the top it stays and says so", async () => {
   await page.goto(`${BASE}/ns/${NS}/deployments`);
-  await loaded(page);
+  await loaded(page, 2);
+  await page.keyboard.press("G");
+  await expect(selected()).toHaveText("web");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/deployments\/web\/pods$/);
   await loaded(page, 2);

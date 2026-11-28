@@ -1,0 +1,141 @@
+// Confirmation dialogs for write actions: delete and kill (typed name),
+// restart, scale, apply conflict, discard changes. Each is modal: the app
+// leaves keys alone while one is open ([data-modal]); Esc cancels.
+
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+
+function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean }): JSX.Element {
+  let el!: HTMLDivElement;
+  const prev = document.activeElement as HTMLElement | null;
+  onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));
+  return (
+    <div
+      ref={el}
+      class="overlay"
+      data-modal=""
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      onClick={(e) => e.target === el && props.onCancel()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          props.onCancel();
+        }
+      }}
+    >
+      <div class="dialog dialog-confirm" classList={{ "dialog-danger": !!props.danger }}>
+        <div class="dialog-title" id="modal-title">
+          {props.title}
+        </div>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+export interface ConfirmProps {
+  title: string;
+  message: JSX.Element;
+  confirmLabel: string;
+  danger?: boolean;
+  /** When set, the user must type this to enable the confirm button. */
+  typeName?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog(props: ConfirmProps): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  let ok!: HTMLButtonElement;
+  let cancel!: HTMLButtonElement;
+  const [typed, setTyped] = createSignal("");
+  const match = () => props.typeName === undefined || typed() === props.typeName;
+  onMount(() => (input ? input.focus() : props.danger ? cancel.focus() : ok.focus()));
+  return (
+    <Modal title={props.title} onCancel={props.onCancel} danger={props.danger}>
+      <form
+        class="auth-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (match()) props.onConfirm();
+        }}
+      >
+        <div class="confirm-msg">{props.message}</div>
+        <Show when={props.typeName !== undefined}>
+          <label for="confirm-name">
+            Type <span class="confirm-name">{props.typeName}</span> to confirm
+          </label>
+          <input
+            ref={input}
+            id="confirm-name"
+            autocomplete="off"
+            spellcheck={false}
+            autocapitalize="off"
+            value={typed()}
+            onInput={(e) => setTyped(e.currentTarget.value)}
+          />
+        </Show>
+        <div class="row">
+          <button ref={ok} type="submit" class="btn" classList={{ "btn-danger": !!props.danger }} disabled={!match()}>
+            &lt;{props.confirmLabel}&gt;
+          </button>
+          <button ref={cancel} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+            &lt;Cancel&gt;
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const MAX_REPLICAS = 2 ** 31 - 1;
+
+export function ScaleDialog(props: { title: string; current: number | null | undefined; onApply: (n: number) => void; onCancel: () => void }): JSX.Element {
+  let input!: HTMLInputElement;
+  const [v, setV] = createSignal("");
+  const [touched, setTouched] = createSignal(false);
+  const value = () => (touched() ? v() : props.current != null ? String(props.current) : "");
+  const valid = () => /^\d{1,10}$/.test(value()) && Number(value()) <= MAX_REPLICAS;
+  onMount(() => {
+    input.focus();
+    input.select();
+  });
+  return (
+    <Modal title={props.title} onCancel={props.onCancel}>
+      <form
+        class="auth-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid()) props.onApply(Number(value()));
+        }}
+      >
+        <div class="confirm-msg">
+          Current replicas: <span class="confirm-name">{props.current === undefined ? "…" : props.current === null ? "n/a" : props.current}</span>
+        </div>
+        <label for="scale-replicas">Replicas</label>
+        <input
+          ref={input}
+          id="scale-replicas"
+          inputmode="numeric"
+          autocomplete="off"
+          value={value()}
+          onInput={(e) => {
+            // Read before setTouched: the value binding rewrites the input at once.
+            setV(e.currentTarget.value.trim());
+            setTouched(true);
+          }}
+        />
+        <div class="row">
+          <button type="submit" class="btn" disabled={!valid()}>
+            &lt;Scale&gt;
+          </button>
+          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+            &lt;Cancel&gt;
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

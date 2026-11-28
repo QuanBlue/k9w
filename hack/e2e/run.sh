@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Browser e2e: the real w9s binary against a kind cluster, in dev mode (with
-# and without --feature-exec) and in local mode. Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|local ...]   (default: all three)
+# and without --feature-exec, and with the write actions) and in local mode
+# (read-only, and with the write actions). Usage:
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write ...]   (default: all five)
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/w9s; default the root).
@@ -17,7 +18,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec local)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -37,6 +38,14 @@ echo "== fixtures"
 kc apply -f "$here/fixtures.yaml" >/dev/null
 kc -n w9s-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
 kc -n w9s-e2e rollout status deploy/web --timeout=180s >/dev/null
+kc -n w9s-e2e rollout status deploy/scaler --timeout=180s >/dev/null
+kc wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
+kc apply -f - >/dev/null <<'WIDGET'
+apiVersion: stable.example.com/v1
+kind: Widget
+metadata: {name: w1, namespace: w9s-e2e}
+spec: {replicas: 1}
+WIDGET
 # restarted must be on its second run, crashy must have crashed once.
 for i in $(seq 90); do
   r="$(kc -n w9s-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
@@ -77,12 +86,37 @@ start_server() { # name, args...
 
 rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$server/status" 2>/dev/null || echo "n/a"; }
 
+# Values the specs put in Secrets and YAML. The server output (logs and audit
+# lines) must never contain them.
+LEAKS=(e2e-fake-pw-7Qx9Zr ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker)
+scan_log() { # file
+  local hit=0
+  for v in "${LEAKS[@]}"; do
+    if grep -qF -- "$v" "$1"; then
+      echo "   LEAK: server output contains '$v'" >&2
+      hit=1
+    fi
+  done
+  return "$hit"
+}
+
 declare -A result
 pw() { head -c 18 /dev/urandom | base64 | tr -d '/+=' ; }
+
+add_users() { # users file
+  export E2E_USERS_FILE="$1" E2E_BIN="$bin"
+  export E2E_VIEWER=e2e-viewer E2E_ADMIN=e2e-admin
+  E2E_VIEWER_PW="e2e-$(pw)"
+  E2E_ADMIN_PW="e2e-$(pw)"
+  export E2E_VIEWER_PW E2E_ADMIN_PW
+  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group w9s:viewer --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group w9s:admin --users-file "$1" >/dev/null
+}
 
 run_mode() {
   local mode="$1" rc=0
   echo "== $mode"
+  export E2E_SERVER_LOG="$work/$mode.log"
   case "$mode" in
     dev-exec)
       export E2E_EXEC_IDLE=15
@@ -91,16 +125,16 @@ run_mode() {
     dev-noexec)
       start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG"
       ;;
+    dev-write)
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-secret-reveal
+      ;;
     local)
-      local users="$work/users.json"
-      export E2E_USERS_FILE="$users" E2E_BIN="$bin"
-      export E2E_VIEWER=e2e-viewer E2E_ADMIN=e2e-admin
-      E2E_VIEWER_PW="e2e-$(pw)"
-      E2E_ADMIN_PW="e2e-$(pw)"
-      export E2E_VIEWER_PW E2E_ADMIN_PW
-      printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group w9s:viewer --users-file "$users" >/dev/null
-      printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group w9s:admin --users-file "$users" >/dev/null
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$users" --feature-exec
+      add_users "$work/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec
+      ;;
+    local-write)
+      add_users "$work/users-write.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal
       ;;
     *)
       echo "unknown mode $mode" >&2
@@ -112,6 +146,7 @@ run_mode() {
   rm -rf "$here/test-results/$mode"
   (cd "$here" && E2E_OUT="$here/test-results/$mode" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
   echo "   RSS after the run: $(rss)"
+  scan_log "$work/$mode.log" || rc=1
   if [ "$rc" -ne 0 ]; then
     echo "-- server log ($mode), last 40 lines:"
     tail -40 "$work/$mode.log"

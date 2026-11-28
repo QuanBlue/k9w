@@ -1,0 +1,116 @@
+// Write actions (docs/api.md D.2): which keys apply to a resource, what the
+// server allows, the error texts, the step-up retry, and the k9s "decode"
+// rendering of a Secret.
+
+import { ApiError, errorText, type Features } from "./api";
+import type { Action, KeyCtx } from "./keys";
+import type { ResourceInfo } from "./resources";
+
+type Res = Pick<ResourceInfo, "group" | "resource"> & { scalable?: boolean };
+
+export const isSecretRes = (r: Res) => r.group === "" && r.resource === "secrets";
+export const isPodRes = (r: Res) => r.group === "" && r.resource === "pods";
+export const isRestartable = (r: Res) => r.group === "apps" && ["deployments", "statefulsets", "daemonsets"].includes(r.resource);
+export const isScalable = (r: Res) => !!r.scalable && !isPodRes(r);
+
+/** Key contexts for the write actions on a list of r. */
+export function writeCtxs(r: Res): KeyCtx[] {
+  const c: KeyCtx[] = ["edit", "delete"];
+  if (isPodRes(r)) c.push("kill");
+  if (isScalable(r)) c.push("scale");
+  if (isRestartable(r)) c.push("restart");
+  if (isSecretRes(r)) c.push("secret");
+  return c;
+}
+
+/** Why the server would refuse action on r, or null when it is enabled. */
+export function disabledReason(action: Action, r: Res, f: Features): string | null {
+  switch (action) {
+    case "edit":
+    case "apply":
+      if (f.readOnly) return "editing is disabled on this server (read-only)";
+      if (isSecretRes(r) && !f.secretReveal) return "editing a Secret needs its values, and revealing Secrets is disabled on this server";
+      return null;
+    case "delete":
+    case "kill":
+      return f.readOnly ? "deleting is disabled on this server (read-only)" : null;
+    case "scale":
+      return f.readOnly ? "scaling is disabled on this server (read-only)" : null;
+    case "restart":
+      return f.readOnly ? "restarting is disabled on this server (read-only)" : null;
+    case "decode":
+    case "reveal":
+      return f.secretReveal ? null : "revealing Secrets is disabled on this server";
+    default:
+      return null;
+  }
+}
+
+const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal"];
+
+/** Bound actions the server refuses: left out of the hints. */
+export function hiddenActions(r: Res, f: Features): Action[] {
+  return WRITE_ACTIONS.filter((a) => disabledReason(a, r, f) !== null);
+}
+
+/** User-facing text for a failed write. */
+export function writeErrorText(what: string, e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === "stepup_required") return `${what} cancelled: it needs a recent two-factor verification`;
+    if (e.code === "feature_disabled") return e.message;
+    if (e.status === 403) return `${what} refused by Kubernetes (403): ${e.message}`;
+  }
+  return `${what} failed: ${errorText(e)}`;
+}
+
+// ---- explicit reveal ----
+// A Secret's values are fetched only after a key press for that Secret. The key arms
+// the path; the view consumes it. A deep link, reload or history step asks first.
+let armed: string | null = null;
+
+export function armReveal(path: string) {
+  armed = path;
+}
+
+export function takeReveal(path: string): boolean {
+  const ok = armed === path;
+  armed = null;
+  return ok;
+}
+
+// ---- decode ----
+
+function decodeValue(b64: string): string {
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  } catch {
+    return "<not valid base64>";
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return `<binary, ${bytes.length} bytes>`;
+  }
+}
+
+const PLAIN = /^[^\s'"{}[\]#&*!|>%@`,?:-][^\n#]*$/;
+
+function yamlLine(key: string, v: string): string[] {
+  const k = /^[\w.-]+$/.test(key) ? key : JSON.stringify(key);
+  if (v.includes("\n")) {
+    const body = v.endsWith("\n") ? v.slice(0, -1) : v;
+    return [`${k}: |${v.endsWith("\n") ? "" : "-"}`, ...body.split("\n").map((l) => "  " + l)];
+  }
+  if (v !== "" && PLAIN.test(v) && v.trim() === v && !v.includes(": ") && !v.endsWith(":") && !/^(true|false|null|~|yes|no|on|off|[-+.\d][\d.eE+-]*)$/i.test(v))
+    return [`${k}: ${v}`];
+  return [`${k}: ${JSON.stringify(v)}`];
+}
+
+/** k9s "decode": the Secret's data with every value base64-decoded, as YAML. */
+export function decodeSecret(obj: { data?: Record<string, string> | null; type?: string } | null | undefined): string {
+  const data = obj?.data ?? {};
+  const keys = Object.keys(data).sort();
+  if (keys.length === 0) return "# this Secret has no data\n";
+  return keys.flatMap((k) => yamlLine(k, decodeValue(data[k] ?? ""))).join("\n") + "\n";
+}

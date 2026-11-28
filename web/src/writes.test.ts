@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import { ApiError, type Features } from "./api";
+import { bindingFor, bindingsFor, type KeyCtx } from "./keys";
+import { armReveal, decodeSecret, disabledReason, hiddenActions, takeReveal, writeCtxs, writeErrorText } from "./writes";
+
+const ro: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false };
+const rw: Features = { ...ro, readOnly: false };
+const all: Features = { ...rw, secretReveal: true };
+
+const pods = { group: "", resource: "pods" };
+const secrets = { group: "", resource: "secrets" };
+const cms = { group: "", resource: "configmaps" };
+const deploy = { group: "apps", resource: "deployments", scalable: true };
+const ds = { group: "apps", resource: "daemonsets" };
+const widgets = { group: "stable.example.com", resource: "widgets", scalable: true };
+
+/** Header hint labels, as hintsFrom computes them (Header.tsx needs a DOM). */
+const hintsFrom = (bs: ReturnType<typeof bindingsFor>, _l: object, hidden: readonly string[]) =>
+  bs.filter((b) => b.hint && !hidden.includes(b.action)).map((b) => ({ label: b.help }));
+const ev = (key: string, ctrl = false, target: unknown = null) => ({ key, ctrlKey: ctrl, metaKey: false, altKey: false, target: target as EventTarget | null });
+const list = (r: Parameters<typeof writeCtxs>[0], extra: KeyCtx[] = []): KeyCtx[] => ["global", "nav", "table", "res", ...extra, ...writeCtxs(r)];
+
+describe("write keys per resource", () => {
+  it("k9s keys map to the write actions where they apply", () => {
+    expect(bindingFor(ev("e"), list(cms))?.action).toBe("edit");
+    expect(bindingFor(ev("d", true), list(cms))?.action).toBe("delete");
+    expect(bindingFor(ev("k", true), list(cms))).toBeNull();
+    expect(bindingFor(ev("k", true), list(pods, ["pod"]))?.action).toBe("kill");
+    expect(bindingFor(ev("s"), list(pods, ["pod"]))?.action).toBe("shell");
+    expect(bindingFor(ev("s"), list(deploy))?.action).toBe("scale");
+    expect(bindingFor(ev("s"), list(widgets))?.action).toBe("scale");
+    expect(bindingFor(ev("s"), list(ds))).toBeNull();
+    expect(bindingFor(ev("r"), list(deploy))?.action).toBe("restart");
+    expect(bindingFor(ev("r"), list(ds))?.action).toBe("restart");
+    expect(bindingFor(ev("r"), list(cms))).toBeNull();
+    expect(bindingFor(ev("R"), list(deploy))?.action).toBe("sortReady");
+    expect(bindingFor(ev("x"), list(secrets))?.action).toBe("decode");
+    expect(bindingFor(ev("x"), list(cms))).toBeNull();
+  });
+  it("no write key fires while typing in an input, the terminal or the editor", () => {
+    const input = { tagName: "INPUT", type: "text" };
+    const editor = { tagName: "DIV", isContentEditable: true };
+    const term = { tagName: "TEXTAREA" };
+    for (const t of [input, editor, term]) {
+      for (const [k, c] of [["e", false], ["d", true], ["k", true], ["s", false], ["r", false], ["x", false], ["s", true]] as const) {
+        expect(bindingFor(ev(k, c, t), [...list(pods, ["pod"]), "secret", "editor"]), `${k} in ${t.tagName}`).toBeNull();
+      }
+    }
+  });
+  it("the editor binds Ctrl-s and Esc outside CodeMirror", () => {
+    expect(bindingFor(ev("s", true), ["global", "editor"])?.action).toBe("apply");
+    expect(bindingFor(ev("Escape"), ["global", "editor"])?.action).toBe("escape");
+  });
+});
+
+describe("server flags", () => {
+  it("read-only refuses every write with a reason and hides the hints", () => {
+    for (const a of ["edit", "delete", "kill", "scale", "restart", "apply"] as const) expect(disabledReason(a, deploy, ro)).toMatch(/disabled on this server \(read-only\)/);
+    expect(disabledReason("edit", cms, ro)).toBe("editing is disabled on this server (read-only)");
+    expect(hiddenActions(deploy, ro)).toEqual(["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal"]);
+    const hints = hintsFrom(bindingsFor(list(deploy)), {}, hiddenActions(deploy, ro)).map((h) => h.label);
+    expect(hints).not.toContain("Scale");
+    expect(hints).not.toContain("Delete");
+    expect(hints).toContain("Describe");
+  });
+  it("write on: everything but Secret values", () => {
+    expect(hiddenActions(deploy, rw)).toEqual(["decode", "reveal"]);
+    expect(disabledReason("edit", secrets, rw)).toMatch(/revealing Secrets is disabled/);
+    expect(hiddenActions(secrets, rw)).toEqual(["edit", "decode", "apply", "reveal"]);
+    expect(hintsFrom(bindingsFor(list(deploy)), {}, hiddenActions(deploy, rw)).map((h) => h.label)).toEqual(
+      expect.arrayContaining(["Delete", "Edit", "Restart", "Scale"]),
+    );
+  });
+  it("write and reveal on: nothing hidden", () => {
+    expect(hiddenActions(secrets, all)).toEqual([]);
+    expect(disabledReason("decode", secrets, { ...ro, secretReveal: true })).toBeNull();
+  });
+});
+
+describe("error texts", () => {
+  it("names RBAC refusals, step-up cancels and disabled features", () => {
+    expect(writeErrorText("delete", new ApiError(403, "forbidden", 'pods "x" is forbidden'))).toBe('delete refused by Kubernetes (403): pods "x" is forbidden');
+    expect(writeErrorText("scale", new ApiError(401, "stepup_required", "verify"))).toMatch(/cancelled: it needs a recent two-factor verification/);
+    expect(writeErrorText("apply", new ApiError(403, "feature_disabled", "editing is disabled on this server (read-only)"))).toBe(
+      "editing is disabled on this server (read-only)",
+    );
+    expect(writeErrorText("apply", new ApiError(400, "mismatch", "name"))).toBe("apply failed: 400 name");
+  });
+});
+
+describe("reveal needs an explicit key per Secret", () => {
+  it("arms one path once", () => {
+    expect(takeReveal("p")).toBe(false);
+    armReveal("p");
+    expect(takeReveal("q")).toBe(false);
+    armReveal("p");
+    expect(takeReveal("p")).toBe(true);
+    expect(takeReveal("p")).toBe(false);
+  });
+});
+
+describe("decode", () => {
+  const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  it("decodes values as YAML, sorted, multi-line as blocks", () => {
+    const text = decodeSecret({ data: { user: b64("admin"), password: b64("p@ss: w0rd"), "ca.crt": b64("line1\nline2\n"), empty: "", uni: b64("日本") } });
+    expect(text).toBe('ca.crt: |\n  line1\n  line2\nempty: ""\npassword: "p@ss: w0rd"\nuni: 日本\nuser: admin\n');
+  });
+  it("marks binary and invalid values instead of printing garbage", () => {
+    expect(decodeSecret({ data: { bin: btoa("\xff\xfe\x00"), bad: "!!" } })).toBe("bad: <not valid base64>\nbin: <binary, 3 bytes>\n");
+    expect(decodeSecret({})).toBe("# this Secret has no data\n");
+  });
+});

@@ -51,3 +51,16 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	}
 	b.Auditor.Record(ev)
 }
+
+// timedAuditor stamps events with the app clock (tests use a fake one).
+type timedAuditor struct {
+	a   audit.Auditor
+	now func() time.Time
+}
+
+func (t timedAuditor) Record(e audit.Event) {
+	if e.Time.IsZero() {
+		e.Time = t.now()
+	}
+	t.a.Record(e)
+}

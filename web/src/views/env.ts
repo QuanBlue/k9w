@@ -3,7 +3,7 @@
 import { createContext, useContext } from "solid-js";
 import type { Me } from "../api";
 import type { Hint } from "../components/Header";
-import type { Binding, KeyCtx } from "../keys";
+import type { Action, Binding, KeyCtx } from "../keys";
 import type { Registry } from "../resources";
 import type { Router } from "../router";
 import type { WsClient } from "../ws/client";
@@ -26,6 +26,8 @@ export interface ViewHandle {
   filter?: FilterTarget;
   /** Replaces the namespace keys in the header (the log range presets). */
   numHints?: Hint[];
+  /** Bound but disabled on this server: left out of the hints, marked in the help. */
+  hidden?: readonly Action[];
 }
 
 export interface Env {

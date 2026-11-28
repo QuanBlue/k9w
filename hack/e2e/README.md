@@ -1,18 +1,20 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/w9s` binary in Chromium against a
-kind cluster, in three server modes:
+kind cluster, in five server modes:
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
 | `dev-noexec` | `serve --dev-kubeconfig`                                         | `dev-noexec.spec.mjs` |
+| `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`      |
+| `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
 
 ## Run
 
 ```sh
-make e2e                                   # build, then all three modes
+make e2e                                   # build, then all five modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
 ```
@@ -25,15 +27,19 @@ hack/e2e/run.sh local                      # one mode, binary already built
 2. applies `fixtures.yaml` (idempotent) and waits for the pods;
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
-4. for `local`, creates `e2e-viewer` (`w9s:viewer`) and `e2e-admin`
+4. for `local` and `local-write`, creates `e2e-viewer` (`w9s:viewer`) and `e2e-admin`
    (`w9s:admin`) with random `e2e-…` passwords in a temp users file, removed on
-   exit.
+   exit;
+5. fails a mode whose server output (logs and audit lines) contains any of
+   the fake Secret values or YAML markers the specs use.
 
 Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/w9s`), `E2E_SHOTS` (screenshot directory,
-`/tmp`; files are `i-w9s-<name>.png`), `E2E_PATH` (serve under a base path,
+`/tmp`; files are `i-w9s-<name>.png`, and `x-w9s-<name>.png` for the write
+actions), `E2E_PATH` (serve under a base path,
 e.g. `E2E_PATH=/a/w9s`: the external URL becomes `http://127.0.0.1:$E2E_PORT/a/w9s`
-and every spec runs under it; default the root). Failure traces go to
+and every spec runs under it; default the root). `run.sh` exports
+`E2E_SERVER_LOG` (the mode's server output) for the audit checks. Failure traces go to
 `hack/e2e/test-results/<mode>/` (git-ignored).
 
 The `local` project takes about 3.5 minutes: it waits the real 60 s keep-alive
@@ -80,7 +86,8 @@ then `hack/metrics-server.sh up`. The script refuses a context not named
 
 ## Left on the cluster
 
-Namespace `w9s-e2e` with its objects, the `crontabs.stable.example.com` CRD,
+Namespace `w9s-e2e` with its objects, the `crontabs.stable.example.com` and
+`widgets.stable.example.com` CRDs,
 ClusterRole `w9s-e2e-node-reader` and ClusterRoleBindings `w9s-e2e-viewer`,
 `w9s-e2e-viewer-nodes`, `w9s-e2e-admin`. Remove them with
 `kubectl delete -f hack/e2e/fixtures.yaml`.

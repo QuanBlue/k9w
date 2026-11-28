@@ -995,3 +995,52 @@ button.link:hover {
   width: min(440px, 100%);
   padding: 12px 22px 16px;
 }
+
+/* ---- Write actions: editor and confirmation dialogs ---- */
+.editor-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.editor-host .cm-editor {
+  height: 100%;
+}
+.dialog-confirm {
+  width: min(560px, 100%);
+  padding: 12px 22px 16px;
+}
+.dialog-danger {
+  border-color: var(--error);
+}
+.confirm-msg p {
+  margin: 4px 0;
+}
+.confirm-name {
+  color: var(--title-hl);
+  font-weight: bold;
+}
+.confirm-warn {
+  color: var(--pending);
+}
+.conflict {
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--pending);
+}
+.btn-danger {
+  color: var(--error);
+  border-color: var(--error);
+}
+.btn-danger:hover:not(:disabled),
+.btn-danger:focus-visible {
+  background: var(--error);
+  color: var(--btn-fg);
+}
+.help-off {
+  color: var(--dim);
+}

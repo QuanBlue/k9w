@@ -406,15 +406,41 @@ func TestLoad(t *testing.T) {
 			wantErr: "not available",
 		},
 		{
-			name:    "read-only off rejected",
-			args:    []string{"--dev-kubeconfig", "--read-only=false"},
-			wantErr: "read-only=false",
+			name: "read-only off and secret reveal accepted",
+			args: []string{"--dev-kubeconfig", "--read-only=false", "--feature-secret-reveal"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features.ReadOnly || !c.Features.SecretReveal || c.Features.Exec {
+					t.Fatalf("features %+v", c.Features)
+				}
+				if got := strings.Join(c.Features.Risky(), "; "); got != "write (--read-only=false); secret reveal (--feature-secret-reveal)" {
+					t.Fatalf("risky %q", got)
+				}
+			},
 		},
 		{
-			name:    "unsafe feature from env rejected",
+			name: "write features from env",
+			args: []string{"--dev-kubeconfig"},
+			env:  map[string]string{"W9S_READ_ONLY": "false", "W9S_FEATURE_SECRET_REVEAL": "true"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features.ReadOnly || !c.Features.SecretReveal {
+					t.Fatalf("features %+v", c.Features)
+				}
+			},
+		},
+		{
+			name: "defaults stay read-only",
+			args: []string{"--dev-kubeconfig"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features != DefaultFeatures() || len(c.Features.Risky()) != 0 {
+					t.Fatalf("features %+v", c.Features)
+				}
+			},
+		},
+		{
+			name:    "port forward from env rejected",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_FEATURE_SECRET_REVEAL": "true"},
-			wantErr: "secret-reveal",
+			env:     map[string]string{"W9S_FEATURE_PORT_FORWARD": "true"},
+			wantErr: "port-forward",
 		},
 		{
 			name:    "bad env bool",

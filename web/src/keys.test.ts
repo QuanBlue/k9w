@@ -86,7 +86,8 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("x"))).toBeNull();
     expect(keyName(ev("ArrowLeft", div, { ctrlKey: true }))).toBeNull();
     const all = BINDINGS.flatMap((b) => b.keys);
-    for (const k of ["C-w", "C-t", "C-n", "C-d", "C-k"]) expect(all).not.toContain(k);
+    // Ctrl-d and Ctrl-k are k9s delete and kill: a page may take them (bookmark, search bar).
+    for (const k of ["C-w", "C-t", "C-n"]) expect(all).not.toContain(k);
   });
 
   it.each([

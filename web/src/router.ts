@@ -7,7 +7,7 @@ import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
 import { isNamespace, isResourceName } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";

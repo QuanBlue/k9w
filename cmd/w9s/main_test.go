@@ -74,7 +74,7 @@ current-context: x
 		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=" + loose, "--external-url", "http://127.0.0.1:8080"}, 1, "chmod 600"},
 		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=" + loose, "--external-url", "http://w9s.example.com"}, 1, "loopback"},
 		{[]string{"serve", "--kubeconfig=/nonexistent/kc", "--users-file=/tmp/u", "--external-url", "http://127.0.0.1:8080"}, 1, "local mode:"},
-		{[]string{"serve", "--dev-kubeconfig", "--feature-secret-reveal"}, 1, "not available"},
+		{[]string{"serve", "--dev-kubeconfig", "--feature-port-forward"}, 1, "not available"},
 		{[]string{"user"}, 2, "missing command"},
 		{[]string{"user", "-h"}, 0, "add <name> --group"},
 	}

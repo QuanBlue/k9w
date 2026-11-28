@@ -97,6 +97,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	opts := server.Options{
 		Config: cfg, Kube: factory, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
 		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
+		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
 	}
 	if cfg.Dev {

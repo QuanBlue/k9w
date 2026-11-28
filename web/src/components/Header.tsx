@@ -39,10 +39,10 @@ export const LOGO = [
 
 export const ROWS = 6;
 
-/** The current view's key hints, sorted by action name as k9s does. */
-export function hintsFrom(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}): Hint[] {
+/** The current view's key hints, sorted by action name as k9s does. Hidden actions (disabled on the server) are left out. */
+export function hintsFrom(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}, hidden: readonly string[] = []): Hint[] {
   return bs
-    .filter((b) => b.hint)
+    .filter((b) => b.hint && !hidden.includes(b.action))
     .map((b) => ({ key: displayKey(b.keys[0]!), label: labels[b.action] ?? b.help }))
     .sort((a, b) => a.label.localeCompare(b.label, "en"));
 }

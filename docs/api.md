@@ -342,3 +342,19 @@ attempt, allowed or refused, writes one audit line.
   otherwise) by patching `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`.
 - `/api/me` `features` keeps the four flags; the header tag shows `[RW]` when
   `readOnly` is false.
+
+Implementation notes (M3):
+
+- Edit drops `metadata.managedFields` and `metadata.resourceVersion` before applying, so
+  an object that changed since it was loaded is not refused for that alone; field
+  ownership still reports real conflicts. One YAML document only; at most 1 MiB.
+- Delete: `force` requires `gracePeriodSeconds` 0 (the default with `force`); a grace of
+  0 without `force` is `400`. Propagation is `Background`.
+- Scale answers `{"replicas":n}`, restart `{"restartedAt":"<RFC 3339>"}`.
+- Reveal also answers `format=json` (`{"object":...}`); `data` stays base64 as stored, and
+  `managedFields` and the last-applied annotation are removed.
+- `GET /api/resources` entries carry `"scalable":true` for resources with a `scale`
+  subresource, so the client knows where `s` applies.
+- Audit: `apply`, `delete` (kill included), `scale`, `restart`, `secret_reveal`, with
+  `denied` for CSRF, step-up and RBAC refusals. A disabled feature is `feature_denied`
+  with resource `<group/version/resource>/<verb>`.

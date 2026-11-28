@@ -110,6 +110,7 @@ func (s *Server) objectTarget(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	return gvr, ns, name, true
 }
 
+// handleObject is the masked read; ?reveal=true goes to revealSecret.
 func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	format := r.URL.Query().Get("format")
 	if format != "" && format != "json" && format != "yaml" {

@@ -22,7 +22,8 @@ import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env"
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
-import { TextView } from "./views/TextView";
+import { EditView } from "./views/EditView";
+import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 
 type Flash = { text: string; level: FlashLevel };
@@ -33,7 +34,8 @@ type ViewSpec =
   | { kind: "list"; res: ResourceInfo }
   | { kind: "drill"; res: ResourceInfo }
   | { kind: "containers" }
-  | { kind: "text"; res: ResourceInfo; text: "describe" | "yaml" }
+  | { kind: "text"; res: ResourceInfo; text: TextKind }
+  | { kind: "edit"; res: ResourceInfo }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -126,6 +128,10 @@ export function App(props: AppProps): JSX.Element {
         return isPod ? { kind: "logs" } : { kind: "error", message: "logs exist only for pods" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
+      case "edit":
+        return { kind: "edit", res: hit };
+      case "decode":
+        return hit.group === "" && hit.resource === "secrets" ? { kind: "text", res: hit, text: "decode" } : { kind: "error", message: "decode exists only for Secrets" };
     }
   });
 
@@ -213,7 +219,7 @@ export function App(props: AppProps): JSX.Element {
 
   function focusView() {
     queueMicrotask(() => {
-      const el = document.querySelector<HTMLElement>("#main-grid, .text-view, .log-view, .picker-list");
+      const el = document.querySelector<HTMLElement>("#main-grid, .text-view, .log-view, .picker-list, .editor-host .cm-content");
       el?.focus({ preventScroll: true });
     });
   }
@@ -256,6 +262,7 @@ export function App(props: AppProps): JSX.Element {
       }
       return;
     }
+    if (document.querySelector("[data-modal]")) return; // a confirmation dialog handles its own keys
     if (themeOpen()) return; // the picker handles its own keys
     if (prompt()) {
       // Normally the prompt's input has focus and handles keys. If focus is elsewhere, Esc closes it.
@@ -293,7 +300,7 @@ export function App(props: AppProps): JSX.Element {
     const cur = route().ns;
     return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, active: (ns === "" ? ALL_NS : ns) === cur }));
   });
-  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), view()?.labels));
+  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), view()?.labels, view()?.hidden));
 
   const connText = () => {
     const s = ws.state();
@@ -347,8 +354,11 @@ export function App(props: AppProps): JSX.Element {
               <Match when={spec().kind === "containers"}>
                 <ContainersList route={untrack(route)} />
               </Match>
-              <Match when={spec().kind === "text" && (spec() as { res: ResourceInfo; text: "describe" | "yaml" })}>
+              <Match when={spec().kind === "text" && (spec() as { res: ResourceInfo; text: TextKind })}>
                 {(s) => <TextView route={untrack(route)} res={s().res} kind={s().text} />}
+              </Match>
+              <Match when={spec().kind === "edit" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />
@@ -409,6 +419,7 @@ export function App(props: AppProps): JSX.Element {
             title={view()?.helpTitle ?? ""}
             bindings={bindingsFor(ctxs())}
             labels={view()?.labels}
+            hidden={view()?.hidden}
             onClose={() => {
               setHelpOpen(false);
               focusView();

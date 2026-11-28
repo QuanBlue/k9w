@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -104,6 +104,25 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   await expect(page.locator(".banner.err")).toContainText(/403/);
   await expect(page.locator(".banner.err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
   await page.keyboard.press("Escape");
+});
+
+test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await loaded(page);
+  await selectRow(page, "text-check");
+  const before = w.requests.length;
+  await page.keyboard.press("e");
+  await expect(page.locator(".flash").first()).toContainText("editing is disabled on this server (read-only)");
+  await page.keyboard.press("Control+d");
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  expect(w.requests.slice(before).filter((r) => /^(PUT|DELETE|POST) /.test(r))).toEqual([]);
+  const r = await api(page, "DELETE", `/api/object/_/v1/configmaps/${NS}/text-check`);
+  expect(r.status).toBe(403);
+  expect(r.body.error.code).toBe("feature_disabled");
+  const rv = await api(page, "GET", `/api/object/_/v1/secrets/${NS}/db?reveal=true`);
+  expect(rv.status).toBe(403);
+  expect(rv.body.error.code).toBe("feature_disabled");
+  expect(execFileSync("kubectl", ["-n", NS, "get", "cm", "text-check", "-o", "name"], { encoding: "utf8", env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } }).trim()).toBe("configmap/text-check");
 });
 
 test("the session cookie is HttpOnly and nothing sensitive is in web storage", async () => {

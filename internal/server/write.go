@@ -1,0 +1,526 @@
+package server
+
+// Write actions (docs/api.md D.2): apply, delete, scale, restart, and the
+// Secret reveal read. Gates, in order: method and CSRF (middleware), feature
+// flag, step-up outside dev mode, then Kubernetes RBAC via impersonation.
+// Every attempt writes one audit line; YAML and Secret values never reach a
+// log.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"mime"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
+	"time"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/config"
+	"github.com/QuanBlue/w9s/internal/kube"
+)
+
+// target is the object a write acts on, scope resolved from discovery.
+type target struct {
+	gvr      kube.GVR
+	ns, name string
+	// res is the discovery entry; found is false when discovery does not list it.
+	res   kube.APIResource
+	found bool
+}
+
+func (t target) isSecret() bool { return t.gvr.Group == "" && t.gvr.Resource == "secrets" }
+
+// refusal is an error answered with its own status and code.
+type refusal struct {
+	status  int
+	code    string
+	msg     string
+	outcome audit.Outcome
+}
+
+func (e *refusal) Error() string { return e.code + ": " + e.msg }
+
+func badRequest(code, msg string) error {
+	return &refusal{status: http.StatusBadRequest, code: code, msg: msg, outcome: audit.Failure}
+}
+
+type writeOp struct {
+	action audit.Action
+	// verb names the action on a feature_denied line: "<gvr>/<verb>".
+	verb    string
+	enabled func(config.Features) bool
+	run     func(s *Server, w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error
+}
+
+func writeEnabled(f config.Features) bool  { return !f.ReadOnly }
+func revealEnabled(f config.Features) bool { return f.SecretReveal }
+
+var (
+	opApply   = writeOp{audit.ObjectApply, "apply", writeEnabled, (*Server).applyObject}
+	opDelete  = writeOp{audit.ObjectDelete, "delete", writeEnabled, (*Server).deleteObject}
+	opScale   = writeOp{audit.ObjectScale, "scale", writeEnabled, (*Server).scaleObject}
+	opRestart = writeOp{audit.ObjectRestart, "restart", writeEnabled, (*Server).restartObject}
+	opReveal  = writeOp{audit.SecretReveal, "reveal", revealEnabled, (*Server).revealSecret}
+)
+
+// objectRoutes dispatches /api/object/... by method.
+func (s *Server) objectRoutes() http.Handler {
+	get, apply, del := s.api(s.handleObject), s.write(opApply), s.write(opDelete)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			if r.URL.Query().Has("reveal") {
+				s.write(opReveal).ServeHTTP(w, r)
+				return
+			}
+			get.ServeHTTP(w, r)
+		case http.MethodPut:
+			apply.ServeHTTP(w, r)
+		case http.MethodDelete:
+			del.ServeHTTP(w, r)
+		default:
+			w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	})
+}
+
+func postOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) record(ev audit.Event) {
+	if s.audit != nil {
+		s.audit.Record(ev)
+	}
+}
+
+func (s *Server) sourceIP(r *http.Request) netip.Addr {
+	ip, err := netip.ParseAddr(s.clientIP(r))
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ip.Unmap()
+}
+
+// write runs the gates of op, then op itself, and audits the attempt.
+func (s *Server) write(op writeOp) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ev := audit.Event{Action: op.action, SourceIP: s.sourceIP(r)}
+		gvr, ns, name, perr := pathTarget(r.PathValue("group"), r.PathValue("version"), r.PathValue("resource"), r.PathValue("ns"), r.PathValue("name"))
+		if perr == nil {
+			ev.Resource, ev.Namespace, ev.Name = gvr.String(), ns, name
+		}
+		deny := func(outcome audit.Outcome) {
+			ev.Outcome = outcome
+			s.record(ev)
+		}
+		id, err := s.auth.Identify(r)
+		if err != nil {
+			deny(audit.Denied)
+			writeAuthError(w, err)
+			return
+		}
+		ev.User = id.Username
+		if perr != nil {
+			deny(audit.Failure)
+			writeError(w, http.StatusBadRequest, "bad_request", perr.Error())
+			return
+		}
+		if !op.enabled(s.cfg.Features) {
+			ev.Action, ev.Resource = audit.FeatureDenied, ev.Resource+"/"+op.verb
+			deny(audit.Denied)
+			msg := "editing is disabled on this server (read-only)"
+			if op.action == audit.SecretReveal {
+				msg = "revealing Secrets is disabled on this server"
+			}
+			writeError(w, http.StatusForbidden, "feature_disabled", msg)
+			return
+		}
+		if !s.cfg.Dev {
+			if _, ok := s.auth.StepUp(r); !ok {
+				deny(audit.Denied)
+				writeError(w, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to continue")
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		c, err := s.kube.For(id)
+		if err != nil {
+			s.log.Warn("no client for identity", "err", err)
+			deny(audit.Denied)
+			writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
+			return
+		}
+		t, err := resolveTarget(ctx, c, gvr, ns, name)
+		if err == nil {
+			ev.Namespace = t.ns
+			err = op.run(s, w, r, c, t)
+		}
+		if err == nil {
+			ev.Outcome = audit.Success
+			s.record(ev)
+			return
+		}
+		var rf *refusal
+		switch {
+		case errors.As(err, &rf):
+			ev.Outcome = rf.outcome
+			writeError(w, rf.status, rf.code, rf.msg)
+		default:
+			ev.Outcome = audit.Failure
+			if se, ok := kube.AsStatus(err); ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized) {
+				ev.Outcome = audit.Denied
+			}
+			s.kubeError(w, err)
+		}
+		s.record(ev)
+	})
+}
+
+// auditCSRFDenied records a write refused by the CSRF check. The target is
+// parsed from the raw path on a best-effort basis.
+func (s *Server) auditCSRFDenied(r *http.Request) {
+	action, rest, ok := writeAction(r.Method, r.URL.Path)
+	if !ok {
+		return
+	}
+	ev := audit.Event{Action: action, SourceIP: s.sourceIP(r), Outcome: audit.Denied}
+	if id, err := s.auth.Identify(r); err == nil {
+		ev.User = id.Username
+	}
+	if p := strings.Split(rest, "/"); len(p) == 5 {
+		if gvr, ns, name, err := pathTarget(p[0], p[1], p[2], p[3], p[4]); err == nil {
+			ev.Resource, ev.Namespace, ev.Name = gvr.String(), ns, name
+		}
+	}
+	s.record(ev)
+}
+
+// writeAction maps a state-changing request to its audit action.
+func writeAction(method, path string) (audit.Action, string, bool) {
+	if rest, ok := strings.CutPrefix(path, "/api/object/"); ok {
+		switch method {
+		case http.MethodPut:
+			return audit.ObjectApply, rest, true
+		case http.MethodDelete:
+			return audit.ObjectDelete, rest, true
+		}
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/scale/"); ok && method == http.MethodPost {
+		return audit.ObjectScale, rest, true
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/restart/"); ok && method == http.MethodPost {
+		return audit.ObjectRestart, rest, true
+	}
+	return audit.Action{}, "", false
+}
+
+// pathTarget checks the path segments without asking the cluster.
+func pathTarget(group, version, resource, ns, name string) (kube.GVR, string, string, error) {
+	gvr, err := kube.ParseGVR(group + "/" + version + "/" + resource)
+	if err != nil {
+		return kube.GVR{}, "", "", errors.New("invalid group, version or resource")
+	}
+	if ns == "_" {
+		ns = ""
+	}
+	if ns != "" && !kube.ValidNamespace(ns) {
+		return kube.GVR{}, "", "", errors.New("invalid namespace")
+	}
+	if !kube.ValidName(name) {
+		return kube.GVR{}, "", "", errors.New("invalid name")
+	}
+	return gvr, ns, name, nil
+}
+
+// resolveTarget applies the scope from discovery, as objectTarget does.
+func resolveTarget(ctx context.Context, c *kube.Client, gvr kube.GVR, ns, name string) (target, error) {
+	res, found, err := c.Lookup(ctx, gvr)
+	if err != nil {
+		return target{}, err
+	}
+	t := target{gvr: gvr, ns: ns, name: name, res: res, found: found}
+	if found {
+		if !res.Namespaced {
+			t.ns = ""
+		} else if ns == "" {
+			return target{}, badRequest("bad_request", "this resource is namespaced; give a namespace")
+		}
+	}
+	return t, nil
+}
+
+// decodeBody reads a JSON body into v. An empty body is accepted when
+// optional; a non-empty one needs Content-Type application/json.
+func decodeBody(r *http.Request, v any, optional bool) error {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return &refusal{status: http.StatusRequestEntityTooLarge, code: "body_too_large", msg: "request body too large", outcome: audit.Failure}
+		}
+		return badRequest("bad_request", "cannot read the request body")
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		if optional {
+			return nil
+		}
+		return badRequest("bad_request", "a JSON body is required")
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return &refusal{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type", msg: "Content-Type must be application/json", outcome: audit.Failure}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil || dec.More() {
+		return badRequest("bad_request", "invalid JSON body")
+	}
+	return nil
+}
+
+func boolParam(r *http.Request, name string) (bool, error) {
+	switch r.URL.Query().Get(name) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	return false, badRequest("bad_request", name+" must be true or false")
+}
+
+func formatParam(r *http.Request) (string, error) {
+	f := r.URL.Query().Get("format")
+	if f != "" && f != "json" && f != "yaml" {
+		return "", badRequest("bad_request", "format must be json or yaml")
+	}
+	return f, nil
+}
+
+// writeObject answers with obj as in B.3.
+func (s *Server) writeObject(w http.ResponseWriter, format string, obj kube.Object, masked bool) error {
+	if format == "yaml" {
+		y, err := kube.ToYAML(obj)
+		if err != nil {
+			s.log.Error("yaml encoding failed", "err", err)
+			return &refusal{status: http.StatusInternalServerError, code: "internal", msg: "cannot render YAML", outcome: audit.Failure}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"yaml": y, "masked": masked})
+		return nil
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": obj, "masked": masked})
+	return nil
+}
+
+// A document separator after the first line: more than one object.
+var reDocSep = regexp.MustCompile(`(?m)^---\s*$`)
+
+// maxApplyBytes bounds the YAML of one edit (etcd stores objects up to ~1.5 MiB;
+// the request body limit is 1 MiB).
+const maxApplyBytes = maxBodyBytes
+
+func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error {
+	format, err := formatParam(r)
+	if err != nil {
+		return err
+	}
+	force, err := boolParam(r, "force")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		YAML string `json:"yaml"`
+	}
+	if err := decodeBody(r, &body, false); err != nil {
+		return err
+	}
+	src := strings.TrimPrefix(strings.TrimSpace(body.YAML), "---")
+	switch {
+	case strings.TrimSpace(src) == "":
+		return badRequest("bad_request", "the YAML is empty")
+	case len(body.YAML) > maxApplyBytes:
+		return &refusal{status: http.StatusRequestEntityTooLarge, code: "body_too_large", msg: "the YAML is too large", outcome: audit.Failure}
+	case reDocSep.MatchString(src):
+		return badRequest("bad_request", "the YAML holds more than one document; edit one object at a time")
+	}
+	j, err := yaml.YAMLToJSON([]byte(src))
+	if err != nil {
+		// The parser's message may quote the input; it goes to the user only.
+		return badRequest("bad_request", "invalid YAML: "+strings.TrimPrefix(err.Error(), "error converting YAML to JSON: "))
+	}
+	var obj kube.Object
+	dec := json.NewDecoder(bytes.NewReader(j))
+	dec.UseNumber()
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return badRequest("bad_request", "the YAML must be one object (a mapping)")
+	}
+	if err := matchTarget(obj, t); err != nil {
+		return err
+	}
+	if t.isSecret() && kube.HasMaskedValue(obj) {
+		return badRequest("masked_values", "the YAML holds masked values (********); reveal the Secret and edit the real values")
+	}
+	meta := obj["metadata"].(map[string]any)
+	// Server-side apply refuses managedFields; resourceVersion would turn
+	// every status update in between into a conflict. Field ownership
+	// still catches changes made by others.
+	delete(meta, "managedFields")
+	delete(meta, "resourceVersion")
+	payload, err := json.Marshal(obj)
+	if err != nil {
+		return badRequest("bad_request", "cannot encode the object")
+	}
+	res, err := c.Apply(r.Context(), t.gvr, t.ns, t.name, payload, force)
+	if err != nil {
+		if kube.IsFieldConflict(err) {
+			se, _ := kube.AsStatus(err)
+			return &refusal{status: http.StatusConflict, code: "apply_conflict", msg: se.Message, outcome: audit.Failure}
+		}
+		return err
+	}
+	masked := kube.Sanitize(t.gvr, res)
+	return s.writeObject(w, format, res, masked)
+}
+
+// matchTarget checks that the object is the one in the path.
+func matchTarget(obj kube.Object, t target) error {
+	wantAV := t.gvr.Version
+	if t.gvr.Group != "" {
+		wantAV = t.gvr.Group + "/" + t.gvr.Version
+	}
+	av, _ := obj["apiVersion"].(string)
+	kind, _ := obj["kind"].(string)
+	meta, _ := obj["metadata"].(map[string]any)
+	if meta == nil {
+		return badRequest("mismatch", "the YAML has no metadata")
+	}
+	name, _ := meta["name"].(string)
+	ns, _ := meta["namespace"].(string)
+	var bad []string
+	if av != wantAV {
+		bad = append(bad, fmt.Sprintf("apiVersion %q (want %q)", av, wantAV))
+	}
+	if t.found && kind != t.res.Kind {
+		bad = append(bad, fmt.Sprintf("kind %q (want %q)", kind, t.res.Kind))
+	}
+	if name != t.name {
+		bad = append(bad, fmt.Sprintf("name %q (want %q)", name, t.name))
+	}
+	if _, isStr := meta["namespace"].(string); meta["namespace"] != nil && !isStr {
+		bad = append(bad, "namespace is not a string")
+	} else if ns != t.ns {
+		bad = append(bad, fmt.Sprintf("namespace %q (want %q)", ns, t.ns))
+	}
+	if len(bad) > 0 {
+		return badRequest("mismatch", "the YAML does not match the object being edited: "+strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// maxGrace bounds gracePeriodSeconds (one day).
+const maxGrace = 86400
+
+func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error {
+	var body struct {
+		GracePeriodSeconds *int64 `json:"gracePeriodSeconds"`
+		Force              bool   `json:"force"`
+	}
+	if err := decodeBody(r, &body, true); err != nil {
+		return err
+	}
+	grace := body.GracePeriodSeconds
+	switch {
+	case body.Force && grace == nil:
+		grace = new(int64(0))
+	case body.Force && *grace != 0:
+		return badRequest("bad_request", "force needs gracePeriodSeconds 0")
+	case !body.Force && grace != nil && *grace == 0:
+		return badRequest("bad_request", "gracePeriodSeconds 0 needs force")
+	case grace != nil && (*grace < 0 || *grace > maxGrace):
+		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
+	}
+	if err := c.Delete(r.Context(), t.gvr, t.ns, t.name, grace); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+	return nil
+}
+
+func (s *Server) scaleObject(w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error {
+	var body struct {
+		Replicas *int64 `json:"replicas"`
+	}
+	if err := decodeBody(r, &body, false); err != nil {
+		return err
+	}
+	if body.Replicas == nil || *body.Replicas < 0 || *body.Replicas > math.MaxInt32 {
+		return badRequest("bad_request", "replicas must be a number from 0")
+	}
+	if !t.found || !t.res.Scalable {
+		return badRequest("not_scalable", t.gvr.Resource+" have no scale subresource")
+	}
+	n, err := c.Scale(r.Context(), t.gvr, t.ns, t.name, int32(*body.Replicas))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"replicas": n})
+	return nil
+}
+
+func (s *Server) restartObject(w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error {
+	if err := decodeBody(r, &struct{}{}, true); err != nil {
+		return err
+	}
+	if !kube.Restartable(t.gvr) {
+		return badRequest("not_restartable", "only deployments, statefulsets and daemonsets can be restarted")
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	if err := c.Restart(r.Context(), t.gvr, t.ns, t.name, at); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"restartedAt": at.Format(time.RFC3339)})
+	return nil
+}
+
+// revealSecret answers GET /api/object/_/v1/secrets/{ns}/{name}?reveal=true
+// with the values. The response is not stored anywhere on the server.
+func (s *Server) revealSecret(w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error {
+	format, err := formatParam(r)
+	if err != nil {
+		return err
+	}
+	if v := r.URL.Query().Get("reveal"); v != "true" {
+		return badRequest("bad_request", "reveal must be true")
+	}
+	if !t.isSecret() {
+		return badRequest("bad_request", "reveal applies to v1 Secrets only")
+	}
+	obj, err := c.GetObject(r.Context(), t.gvr, t.ns, t.name)
+	if err != nil {
+		return err
+	}
+	if !kube.IsSecret(t.gvr, obj) {
+		return badRequest("bad_request", "reveal applies to v1 Secrets only")
+	}
+	kube.RevealSecret(obj)
+	return s.writeObject(w, format, obj, false)
+}

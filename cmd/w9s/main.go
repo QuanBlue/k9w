@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -97,16 +98,26 @@ func serve(args []string, stdout, stderr io.Writer) int {
 
 	switch cfg.Mode {
 	case config.ModeDev:
-		fmt.Fprintf(stderr, devBanner, cfg.AppURL(), a.Factory.Host())
-		log.Warn("dev mode: no login, requests use the local kubeconfig credentials", "listen", ln.Addr().String(), "externalURL", cfg.AppURL())
-		if cfg.Features.Exec {
-			log.Warn("shell access is enabled (--feature-exec); in dev mode there is no step-up")
+		features := "read-only"
+		if risky := cfg.Features.Risky(); len(risky) > 0 {
+			features = strings.Join(risky, ", ") + " (no step-up in dev mode)"
 		}
+		fmt.Fprintf(stderr, devBanner, cfg.AppURL(), a.Factory.Host(), features)
+		log.Warn("dev mode: no login, requests use the local kubeconfig credentials", "listen", ln.Addr().String(), "externalURL", cfg.AppURL())
 	case config.ModeLocal:
 		log.Info("local mode: local accounts, requests impersonate the logged-in user",
 			"usersFile", a.UsersFile, "keysFile", a.KeysFile, "apiServer", a.Factory.Host(), "externalURL", cfg.AppURL())
 	default:
 		log.Info("in-cluster mode: accounts in Secret w9s-users, requests impersonate the logged-in user", "externalURL", cfg.AppURL())
+	}
+	if risky := cfg.Features.Risky(); len(risky) > 0 {
+		stepUp := "each needs a TOTP step-up within 15 minutes"
+		if cfg.Dev {
+			stepUp = "dev mode: no step-up"
+		}
+		log.Warn("risky features enabled: "+strings.Join(risky, ", "), "stepUp", stepUp)
+	} else {
+		log.Info("read-only: no write actions, no shell, Secret values hidden")
 	}
 	if a.NoUsers {
 		log.Warn("no user accounts exist yet; create one with 'w9s user add <name> --group <group>'")
@@ -144,5 +155,6 @@ const devBanner = `
   ************************************************************
   URL:        %s
   API server: %s
+  Features:   %s
 
 `

@@ -85,6 +85,7 @@ function pairs(scheme: Scheme): [string, string, string, number][] {
     ["hit-fg", "hit-bg", "search hit", 4.5],
     ["match-fg", "match-bg", "current search hit", 4.5],
     ["btn-fg", "title", "focused button", 4.5],
+    ["btn-fg", "error", "focused danger button (delete, kill, force apply)", 4.5],
     ["title", "bg", "button", 4.5],
     ["text", "input-bg", "input text", 4.5],
     ["qr-fg", "qr-bg", "QR code", 4.5],

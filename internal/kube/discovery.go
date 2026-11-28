@@ -18,6 +18,8 @@ type APIResource struct {
 	Namespaced bool     `json:"namespaced"`
 	Verbs      []string `json:"verbs"`
 	Categories []string `json:"categories,omitempty"`
+	// Scalable: the resource has a scale subresource.
+	Scalable bool `json:"scalable,omitempty"`
 }
 
 const acceptAggregated = "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList," +
@@ -36,10 +38,13 @@ type aggregatedList struct {
 				ResponseKind struct {
 					Kind string `json:"kind"`
 				} `json:"responseKind"`
-				Scope      string   `json:"scope"`
-				ShortNames []string `json:"shortNames"`
-				Verbs      []string `json:"verbs"`
-				Categories []string `json:"categories"`
+				Scope        string   `json:"scope"`
+				ShortNames   []string `json:"shortNames"`
+				Verbs        []string `json:"verbs"`
+				Categories   []string `json:"categories"`
+				Subresources []struct {
+					Subresource string `json:"subresource"`
+				} `json:"subresources"`
 			} `json:"resources"`
 		} `json:"versions"`
 	} `json:"items"`
@@ -61,6 +66,21 @@ func (c *Client) Resources(ctx context.Context) ([]APIResource, error) {
 	}
 	c.disc, c.discAt = rs, time.Now()
 	return rs, nil
+}
+
+// Lookup returns the discovery entry for gvr's group and resource (any
+// version). found is false when discovery does not list it.
+func (c *Client) Lookup(ctx context.Context, gvr GVR) (APIResource, bool, error) {
+	rs, err := c.Resources(ctx)
+	if err != nil {
+		return APIResource{}, false, err
+	}
+	for _, r := range rs {
+		if r.Group == gvr.Group && r.Resource == gvr.Resource {
+			return r, true, nil
+		}
+	}
+	return APIResource{}, false, nil
 }
 
 // Scope reports whether gvr is namespaced, according to discovery.
@@ -98,10 +118,15 @@ func (c *Client) fetchResources(ctx context.Context) ([]APIResource, error) {
 						continue
 					}
 					seen[r.Resource] = true
+					scalable := false
+					for _, sr := range r.Subresources {
+						scalable = scalable || sr.Subresource == "scale"
+					}
 					out = append(out, APIResource{
 						Group: g.Metadata.Name, Version: v.Version, Resource: r.Resource,
 						Kind: r.ResponseKind.Kind, ShortNames: nonNil(r.ShortNames),
 						Namespaced: r.Scope == "Namespaced", Verbs: nonNil(r.Verbs), Categories: r.Categories,
+						Scalable: scalable,
 					})
 				}
 			}
@@ -164,6 +189,12 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 				}
 				return nil, err
 			}
+			scalable := map[string]bool{}
+			for _, r := range rl.Resources {
+				if base, ok := strings.CutSuffix(r.Name, "/scale"); ok {
+					scalable[base] = true
+				}
+			}
 			for _, r := range rl.Resources {
 				if strings.Contains(r.Name, "/") || seen[r.Name] || !listable(r.Verbs) {
 					continue
@@ -172,7 +203,7 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 				out = append(out, APIResource{
 					Group: x.group, Version: x.version, Resource: r.Name, Kind: r.Kind,
 					ShortNames: nonNil(r.ShortNames), Namespaced: r.Namespaced, Verbs: nonNil(r.Verbs),
-					Categories: r.Categories,
+					Categories: r.Categories, Scalable: scalable[r.Name],
 				})
 			}
 		}

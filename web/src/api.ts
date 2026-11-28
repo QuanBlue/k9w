@@ -33,6 +33,8 @@ export interface ApiResource {
   shortNames?: string[];
   namespaced: boolean;
   verbs?: string[];
+  /** Has a scale subresource. */
+  scalable?: boolean;
 }
 
 export class ApiError extends Error {
@@ -67,7 +69,7 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
 }
 
 interface ReqOpts {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   /** Auth calls handle their own 401s. */
   auth?: boolean;
@@ -144,6 +146,19 @@ export function objectPath(r: { group: string; version: string; resource: string
 export const getObjectYaml = (path: string) => request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml`);
 export const getObjectJson = <T = unknown>(path: string) => request<{ object: T; masked?: boolean }>(`/api/object/${path}`);
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
+
+// ---- writes (D.2) ----
+
+/** Secret with real values (needs secretReveal and a step-up). Kept by the caller's view only. */
+export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/object/${path}?format=yaml&reveal=true`);
+export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
+export const applyYaml = (path: string, yaml: string, force = false) =>
+  request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml } });
+export const deleteObject = (path: string, kill = false) =>
+  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {} });
+export const scaleObject = (path: string, replicas: number) =>
+  request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas } });
+export const restartObject = (path: string) => request<{ restartedAt: string }>(`/api/restart/${path}`, { method: "POST", body: {} });
 
 // ---- auth (B.2) ----
 

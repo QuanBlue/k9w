@@ -241,9 +241,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
-	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions (env W9S_READ_ONLY)")
+	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a TOTP step-up outside dev mode (env W9S_READ_ONLY)")
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env W9S_FEATURE_EXEC)")
-	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values; not available yet (env W9S_FEATURE_SECRET_REVEAL)")
+	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env W9S_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env W9S_FEATURE_PORT_FORWARD)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env W9S_REQUIRE_2FA)")
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env W9S_SESSION_IDLE_TIMEOUT)")
@@ -385,20 +385,26 @@ func (c *Config) Validate() error {
 
 // validateFeatures rejects features this build cannot provide safely.
 func validateFeatures(f Features) error {
-	var bad []string
-	if !f.ReadOnly {
-		bad = append(bad, "read-only=false")
-	}
-	if f.SecretReveal {
-		bad = append(bad, "secret-reveal")
-	}
 	if f.PortForward {
-		bad = append(bad, "port-forward")
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("features not available in this build: %s", strings.Join(bad, ", "))
+		return errors.New("features not available in this build: port-forward")
 	}
 	return nil
+}
+
+// Risky lists the enabled features that can change the cluster or show
+// Secret values, for the startup log.
+func (f Features) Risky() []string {
+	var on []string
+	if !f.ReadOnly {
+		on = append(on, "write (--read-only=false)")
+	}
+	if f.Exec {
+		on = append(on, "shell (--feature-exec)")
+	}
+	if f.SecretReveal {
+		on = append(on, "secret reveal (--feature-secret-reveal)")
+	}
+	return on
 }
 
 // ParseCIDRs parses a comma-separated list of CIDRs; a bare IP is a /32 or /128.

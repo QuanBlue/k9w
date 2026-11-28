@@ -116,6 +116,45 @@ kind: CronTab
 metadata: {name: nightly, namespace: w9s-e2e}
 spec: {cronSpec: "0 3 * * *"}
 ---
+# Write actions (dev-write, local-write): a deployment to scale and restart, and a
+# custom resource with a scale subresource. The specs create the objects they edit,
+# delete and kill themselves.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: scaler, namespace: w9s-e2e, labels: {app: scaler}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: scaler}}
+  template:
+    metadata: {labels: {app: scaler}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - {name: main, image: busybox:1.36, command: ["sh", "-c", "sleep 1000000"]}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.stable.example.com
+spec:
+  group: stable.example.com
+  scope: Namespaced
+  names: {plural: widgets, singular: widget, kind: Widget}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    subresources:
+      scale: {specReplicasPath: .spec.replicas, statusReplicasPath: .status.replicas}
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec: {type: object, properties: {replicas: {type: integer}}}
+          status: {type: object, properties: {replicas: {type: integer}}}
+    additionalPrinterColumns:
+    - {name: Replicas, type: integer, jsonPath: .spec.replicas}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: w9s-e2e-viewer}

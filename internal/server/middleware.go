@@ -119,6 +119,7 @@ func (s *Server) checkCSRF(next http.Handler) http.Handler {
 		p := r.URL.Path
 		safe := r.Method == http.MethodGet || r.Method == http.MethodHead
 		if !safe && (p == "/api" || strings.HasPrefix(p, "/api/")) && !strings.HasPrefix(p, "/api/auth/") && !s.auth.CheckCSRF(r) {
+			s.auditCSRFDenied(r)
 			writeError(w, http.StatusForbidden, "csrf_failed", "missing or invalid CSRF token")
 			return
 		}

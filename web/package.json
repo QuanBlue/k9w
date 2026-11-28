@@ -16,6 +16,12 @@
     "mock": "node mock/server.mjs"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-yaml": "6.1.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "solid-js": "1.9.20"

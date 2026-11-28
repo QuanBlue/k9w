@@ -895,3 +895,89 @@ func TestBasePathLogin(t *testing.T) {
 	}
 	expect(t, c.me(), 401, "unauthenticated")
 }
+
+// TestWriteStepUp runs the write gates with the real authenticator: a TOTP
+// at enrollment counts as a step-up, it expires after 15 minutes, a
+// recovery-code login is none, and RBAC errors pass through.
+func TestWriteStepUp(t *testing.T) {
+	e := newEnv(t, "--read-only=false", "--feature-secret-reveal")
+	e.addUser("bob", "w9s:admin")
+	c := e.client()
+	secret, recovery := c.enroll("bob")
+	put := func() resp {
+		return c.do(http.MethodPut, "/api/object/_/v1/configmaps/default/cm",
+			`{"yaml":"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: cm, namespace: default}\ndata: {k: fake-value-in-yaml}\n"}`)
+	}
+	// Fresh step-up: the request reaches the API server as bob, which refuses it.
+	expect(t, put(), 403, "forbidden")
+	if got := e.kube.requests(); !slices.ContainsFunc(got, func(s string) bool {
+		return strings.HasSuffix(s, " as w9s:bob w9s:admin") && strings.HasPrefix(s, "/api")
+	}) {
+		t.Fatalf("not sent as bob: %v", got)
+	}
+	expect(t, c.do(http.MethodPut, "/api/object/_/v1/configmaps/default/cm", `{"yaml":"x: 1"}`, auth.CSRFHeader, ""), 403, "csrf_failed")
+
+	// 16 minutes later the step-up has expired.
+	e.clock.Advance(8 * time.Minute)
+	c.me()
+	e.clock.Advance(8 * time.Minute)
+	c.me()
+	n := len(e.kube.requests())
+	expect(t, put(), 401, "stepup_required")
+	expect(t, c.do(http.MethodGet, "/api/object/_/v1/secrets/default/db?reveal=true", ""), 401, "stepup_required")
+	if len(e.kube.requests()) != n {
+		t.Fatalf("the API server was called without a step-up: %v", e.kube.requests()[n:])
+	}
+	if r := c.post("/api/auth/stepup", `{"code":"`+e.code(secret)+`"}`); r.status != 200 {
+		t.Fatalf("stepup: %d %s", r.status, r.body)
+	}
+	expect(t, put(), 403, "forbidden")
+
+	// A recovery-code login is no step-up.
+	c2 := e.client()
+	c2.login("bob", testPassword)
+	if r := c2.post("/api/auth/totp", `{"recoveryCode":"`+recovery[0]+`"}`); r.status != 200 {
+		t.Fatalf("recovery login: %d %s", r.status, r.body)
+	}
+	c2.me()
+	expect(t, c2.do(http.MethodDelete, "/api/object/_/v1/pods/default/web-0", ""), 401, "stepup_required")
+
+	lines := e.audit.String()
+	for _, want := range []string{
+		`"user":"bob","sourceIP":"127.0.0.1","action":"apply","resource":"v1/configmaps","namespace":"default","name":"cm","outcome":"denied"`,
+		`"user":"bob","sourceIP":"127.0.0.1","action":"secret_reveal","resource":"v1/secrets","namespace":"default","name":"db","outcome":"denied"`,
+		`"user":"bob","sourceIP":"127.0.0.1","action":"delete","resource":"v1/pods","namespace":"default","name":"web-0","outcome":"denied"`,
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("audit lacks %s\n%s", want, lines)
+		}
+	}
+	if got := strings.Count(lines, `"action":"apply"`); got != 4 {
+		t.Errorf("%d apply lines, want 4 (RBAC, CSRF, step-up, RBAC)\n%s", got, lines)
+	}
+	if strings.Contains(lines, "fake-value-in-yaml") || strings.Contains(lines, secret) {
+		t.Fatal("audit log holds request content")
+	}
+}
+
+func TestWriteFeatureDisabledLocal(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("bob", "w9s:admin")
+	c := e.client()
+	c.enroll("bob")
+	n := len(e.kube.requests())
+	expect(t, c.post("/api/scale/apps/v1/deployments/default/web", `{"replicas":2}`), 403, "feature_disabled")
+	expect(t, c.do(http.MethodGet, "/api/object/_/v1/secrets/default/db?format=yaml&reveal=true", ""), 403, "feature_disabled")
+	if len(e.kube.requests()) != n {
+		t.Fatalf("the API server was called: %v", e.kube.requests()[n:])
+	}
+	lines := e.audit.String()
+	for _, want := range []string{
+		`"user":"bob","sourceIP":"127.0.0.1","action":"feature_denied","resource":"apps/v1/deployments/scale","namespace":"default","name":"web","outcome":"denied"`,
+		`"user":"bob","sourceIP":"127.0.0.1","action":"feature_denied","resource":"v1/secrets/reveal","namespace":"default","name":"db","outcome":"denied"`,
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("audit lacks %s\n%s", want, lines)
+		}
+	}
+}

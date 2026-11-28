@@ -10,7 +10,7 @@ w9s can read Secrets and open shells in a cluster. The design rules are: safe de
 |---|---|
 | Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
 | Local mode (`--kubeconfig`, `--users-file`) | Works. Login, TOTP, impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
-| In-cluster mode (ServiceAccount, accounts in Secrets) | Code exists. It has not been run in a real pod. There is no Helm chart yet |
+| In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/w9s`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `w9s user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
 
 Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`), and a kind-tagged impersonation test. Nothing here has had an independent security review.
 
@@ -159,9 +159,27 @@ The client address is the socket peer, unless the peer is inside `--trusted-prox
 
 ## Step-up
 
-The shell requires a TOTP verification within the last 15 minutes. A code entered at login or at enrollment counts; `POST /api/auth/stepup` renews it; a recovery code does not. Without it the answer is `401 stepup_required`, and the page opens a dialog and retries on the same WebSocket. The check runs on the server for every `exec` request, with the latest state, so a step-up made after the socket opened applies and an expired one does not. Dev mode has no step-up; the feature flag alone decides.
+The shell, every write and every Secret reveal require a TOTP verification within the last 15 minutes. A code entered at login or at enrollment counts; `POST /api/auth/stepup` renews it; a recovery code does not. Without it the answer is `401 stepup_required`, and the page opens a dialog and retries on the same WebSocket. The check runs on the server for every `exec` request, with the latest state, so a step-up made after the socket opened applies and an expired one does not. Dev mode has no step-up; the feature flag alone decides.
 
-Secret reveal, delete and apply will use the same mechanism when they exist.
+For writes and reveal the check runs on every HTTP request, after the feature flag and before any Kubernetes call. The page opens the same dialog and retries the request once.
+
+## Write actions
+
+Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field manager `w9s`), `DELETE /api/object/...`, `POST /api/scale/...`, `POST /api/restart/...`, and `GET /api/object/...?reveal=true` for Secrets. Every one passes the same gates, in this order, and stops at the first refusal:
+
+1. Method and CSRF token (`403 csrf_failed`), and the Origin check.
+2. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
+3. Step-up outside dev mode (`401 stepup_required`).
+4. Kubernetes RBAC, through impersonation. A 403 from the API server is passed through as it is.
+
+Each attempt writes one audit line, refusals included. Request checks:
+
+- Apply: at most 1 MiB of YAML, one document, a mapping. `apiVersion`, `kind`, `metadata.name` and `metadata.namespace` must match the URL (`400 mismatch`). `metadata.managedFields` and `metadata.resourceVersion` are dropped before the apply; field ownership still detects concurrent changes, and a conflict is `409 apply_conflict` unless the user confirms `?force=true`. YAML of a Secret that still contains `********` is refused (`400 masked_values`) so a masked copy cannot overwrite the real data. The response is masked like any other read.
+- Delete uses background propagation. Kill is `?force=true`, which requires a grace period of 0.
+- Scale goes through the `scale` subresource only, so only resources that advertise one can be scaled (`400 not_scalable`). Replicas are 0 to 2^31-1.
+- Restart is a patch of `kubectl.kubernetes.io/restartedAt` on deployments, statefulsets and daemonsets only (`400 not_restartable`).
+
+The page asks before every write: delete and kill need the object name typed, restart needs a confirmation, a force apply needs its own confirmation. These are for the user's benefit; the server does not rely on them.
 
 ## Impersonation
 
@@ -201,7 +219,9 @@ Not covered:
 - Container logs and shells show whatever the container prints or holds.
 - The mask hides values from the page. Whether a user may read Secrets is decided by RBAC, and a user who can `get` them can read them in other ways, for instance with a shell.
 
-Revealing a Secret is not implemented.
+### Reveal
+
+With `--feature-secret-reveal`, `GET /api/object/_/v1/secrets/<ns>/<name>?reveal=true` returns the Secret with its real `data` (base64, as stored), without `managedFields` and without the last-applied annotation. It passes the write gates above (CSRF token, flag, step-up, RBAC `get`), answers with `Cache-Control: no-store`, and is audited as `secret_reveal` with the Secret's name only. The page asks for an explicit key press for each Secret (`x` to decode, `e` to edit, `Enter` when arriving by a link), keeps the values only while the view is open, and never stores them. Values are not written to any log; the e2e suite greps the server output for the test values.
 
 ## Feature flags
 
@@ -209,12 +229,12 @@ Defaults are the safe values. A disabled feature is refused by the backend.
 
 | Flag | Default | Behavior today |
 |---|---|---|
-| `readOnly` | `true` | Cannot be turned off: `--read-only=false` stops startup. There are no write endpoints |
+| `readOnly` | `true` | On: every write is `403 feature_disabled`, audited as `feature_denied`. `--read-only=false` enables edit, delete, kill, scale and restart, each behind step-up and RBAC |
 | `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
-| `secretReveal` | `false` | `--feature-secret-reveal` stops startup; not implemented |
+| `secretReveal` | `false` | Off: `?reveal=true` is `403 feature_disabled` and Secrets stay masked everywhere. On: reveal and editing Secrets, behind step-up and RBAC |
 | `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
 
-The exec gate runs before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
+The startup log names every risky feature that is on (`risky features enabled: ...`), and the dev banner lists them. The exec and write gates run before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
 
 ## Audit log
 
@@ -230,10 +250,11 @@ Written today:
 | `lockout` | A lockout starts |
 | `logout`, `logout_all` | Successful logout |
 | `exec_start`, `exec_end` | A shell opens and closes, with outcomes such as `started`, `exited`, `idle_timeout`, `disconnected` |
-| `feature_denied` | A shell was requested while disabled |
+| `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
+| `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
 
-Defined for later and not emitted yet: `secret_reveal`, `apply`, `delete`, `scale`, `restart`, `port_forward`.
+Defined for later and not emitted yet: `port_forward`. The YAML of an edit and the values of a Secret are never logged.
 
 Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell. The API server's own audit log, if enabled, records requests under the impersonated identity.
 
@@ -253,7 +274,7 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 
 **One replica.** Rate limits, lockouts, the table of logged-out sessions, per-session activity and step-up state are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
 
-**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time. The initial JavaScript is 35.8 KB gzipped and the binary 16.7 MB.
+**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time; `w9s user` in the pod hashes too, so the chart's memory limit is 192Mi (128Mi was OOM-killed when the two overlapped). The initial JavaScript is 44.9 KB gzipped and the binary 16.7 MB.
 
 **TLS.** w9s serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
 
@@ -263,10 +284,6 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 
 Not implemented:
 
-- Helm chart, generated Kustomize base and NetworkPolicy. `deploy/` is empty.
-- Container hardening settings for a deployment (non-root, read-only root filesystem and so on) in a chart.
-- Secret reveal.
-- Write actions: edit, delete, scale, restart. The HTTP routes in `docs/api.md` for them do not exist.
 - Port forward.
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
@@ -274,7 +291,8 @@ Not implemented:
 
 Not verified:
 
-- In-cluster mode has not run in a real pod. The Secret-backed store is covered by unit tests with fakes and by an opt-in integration test (build tag `integration`) that talks to a real API server with a ServiceAccount token from outside a pod. `w9s user` inside a pod, and writing its audit lines to the container log, are not verified in a real pod.
-- Behavior behind a real ingress and TLS proxy, including `X-Forwarded-For` handling.
+- In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
+- Behavior behind proxies other than Envoy Gateway, and `X-Forwarded-For` handling with several proxy hops.
+- Write actions are tested in Chromium only.
 - Resource use of w9s with a large cluster; the figures above are from small runs.
 - No independent review or penetration test.

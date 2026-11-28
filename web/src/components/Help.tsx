@@ -25,6 +25,8 @@ export interface HelpProps {
   title: string;
   bindings: readonly Binding[];
   labels?: Partial<Record<string, string>>;
+  /** Actions disabled on this server. */
+  hidden?: readonly string[];
   onClose: () => void;
 }
 
@@ -60,7 +62,10 @@ export function Help(props: HelpProps): JSX.Element {
                       {(b) => (
                         <tr>
                           <td class="help-keys">{keysOf(b)}</td>
-                          <td>{props.labels?.[b.action] ?? b.help}</td>
+                          <td>
+                            {props.labels?.[b.action] ?? b.help}
+                            {props.hidden?.includes(b.action) ? <span class="help-off"> (disabled on this server)</span> : null}
+                          </td>
                         </tr>
                       )}
                     </For>

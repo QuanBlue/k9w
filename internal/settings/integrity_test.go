@@ -148,3 +148,27 @@ func TestRetiredKeyIsDropped(t *testing.T) {
 		t.Fatal("require-2fa is still an editable setting")
 	}
 }
+
+// A stored session timeout above the 12h cap (an older version allowed it) is
+// dropped so its default applies; the rest of the file is kept.
+func TestStoreDropsTooLongSessionTimeouts(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, FileName)
+	key := []byte("0123456789abcdef0123456789abcdef")
+	f := &File{Version: Version, Values: map[string]string{"session-absolute-timeout": "24h0m0s", "session-idle-timeout": "8h", "feature-ai": "true"}}
+	if err := save(p, f, key); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(p)
+	s.SetIntegrity(key, false)
+	got, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Values["session-absolute-timeout"]; ok || got.Values["session-idle-timeout"] != "8h" || got.Values["feature-ai"] != "true" {
+		t.Fatalf("values = %v", got.Values)
+	}
+	if raw := mustRead(t, p); strings.Contains(string(raw), "24h") {
+		t.Fatalf("file still holds the dropped value: %s", raw)
+	}
+}

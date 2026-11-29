@@ -89,23 +89,35 @@ var Retired = []string{"require-2fa"}
 
 func isRetired(name string) bool { return slices.Contains(Retired, name) }
 
-// dropRetired removes retired keys from f and returns them, sorted.
+// tooLong reports a stored session timeout above the cap an older version did
+// not have: it is dropped like a retired key (the default applies) instead of
+// refusing the whole file at start.
+func tooLong(name, v string) bool {
+	if name != "session-absolute-timeout" && name != "session-idle-timeout" {
+		return false
+	}
+	d, err := time.ParseDuration(v)
+	return err == nil && d > config.MaxSessionAbsolute
+}
+
+// dropRetired removes retired keys, and session timeouts above the cap, from f
+// and returns them, sorted.
 func dropRetired(f *File) []string {
 	var gone []string
-	for k := range f.Values {
-		if isRetired(k) {
+	for k, v := range f.Values {
+		if isRetired(k) || tooLong(k, v) {
 			gone = append(gone, k)
 			delete(f.Values, k)
 		}
 	}
 	if p := f.Pending; p != nil {
-		for k := range p.Previous {
-			if isRetired(k) {
+		for k, v := range p.Previous {
+			if isRetired(k) || tooLong(k, v) {
 				gone = append(gone, k)
 				delete(p.Previous, k)
 			}
 		}
-		p.Keys = slices.DeleteFunc(p.Keys, isRetired)
+		p.Keys = slices.DeleteFunc(p.Keys, func(k string) bool { return isRetired(k) || slices.Contains(gone, k) })
 	}
 	slices.Sort(gone)
 	return slices.Compact(gone)
@@ -113,7 +125,7 @@ func dropRetired(f *File) []string {
 
 func warnRetired(path string, gone []string) {
 	if len(gone) > 0 {
-		slog.Warn("settings: dropped keys that are no longer supported; TOTP is always required", "file", path, "keys", gone)
+		slog.Warn("settings: dropped keys that are no longer supported (TOTP is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"); their defaults apply", "file", path, "keys", gone)
 	}
 }
 

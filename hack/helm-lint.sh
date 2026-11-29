@@ -66,6 +66,9 @@ good features "${url[@]}" --set features.exec=true --set features.readOnly=false
 good no-netpol-no-bindings "${url[@]}" --set networkPolicy.enabled=false --set rbac.createDefaultBindings=false
 good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/32}' \
   --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=envoy-gateway-system'
+good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --set 'clusters.denyCidrs={10.9.0.0/16,192.168.0.0/16}' \
+  --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32,198.51.100.0/24}' --set 'networkPolicy.egressToClusters[0].ports={6443}' \
+  --set 'networkPolicy.egressToClusters[1].cidrs={192.0.2.0/24}'
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
@@ -152,6 +155,22 @@ for pat in 'K9W_AI_CONFIG' 'name: ai-config' 'checksum/ai-config' 'kind: ConfigM
 done
 grep -q 'name: ai-keys' "$out/ai-web-only-secret.yaml" || { echo "FAIL  ai-web-only-secret: key Secret not mounted"; fail=1; }
 
+# Remote clusters: the allow and deny CIDRs reach the server and `k9w cluster`, and
+# networkPolicy.egressToClusters adds one egress rule per entry.
+grep -A1 'name: K9W_CLUSTER_ALLOW_CIDRS' "$out/clusters-netpol.yaml" | grep -q 'value: "10.96.0.0/12"' || { echo "FAIL  clusters-netpol: K9W_CLUSTER_ALLOW_CIDRS is not set"; fail=1; }
+grep -A1 'name: K9W_CLUSTER_DENY_CIDRS' "$out/clusters-netpol.yaml" | grep -q 'value: "10.9.0.0/16,192.168.0.0/16"' || { echo "FAIL  clusters-netpol: K9W_CLUSTER_DENY_CIDRS is not set"; fail=1; }
+grep -A1 'name: K9W_CLUSTER_ALLOW_CIDRS' "$out/defaults.yaml" | grep -q 'value: ""' || { echo "FAIL  defaults: K9W_CLUSTER_ALLOW_CIDRS is not empty"; fail=1; }
+for cidr in 203.0.113.10/32 198.51.100.0/24 192.0.2.0/24; do
+  grep -q "cidr: $cidr" "$out/clusters-netpol.yaml" || { echo "FAIL  clusters-netpol: egress to $cidr missing"; fail=1; }
+done
+grep -B3 -A8 'cidr: 203.0.113.10/32' "$out/clusters-netpol.yaml" | grep -q 'port: 6443' || { echo "FAIL  clusters-netpol: egress ports of the first entry are not 6443"; fail=1; }
+# An entry without ports gets the defaults, 443 and 6443.
+grep -B8 'cidr: 192.0.2.0/24' "$out/clusters-netpol.yaml" | grep -q 'port: 443' || { echo "FAIL  clusters-netpol: an entry without ports does not get 443"; fail=1; }
+if grep -q 'cidr: 203.0.113.10/32' "$out/defaults.yaml"; then
+  echo "FAIL  defaults: a cluster egress rule without a configuration"
+  fail=1
+fi
+
 echo "== refuse"
 bad empty-url "externalURL"
 bad blank-url "externalURL" --set 'externalURL= '
@@ -181,6 +200,10 @@ bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x
 bad ai-bad-secret-name "existingSecret" "${url[@]}" --set ai.existingSecret=Bad_Name
 bad ai-bad-group "allowedGroups" "${url[@]}" --set 'ai.config.allowedGroups={editor}'
 bad bad-duration "sessionIdleTimeout" "${url[@]}" --set auth.sessionIdleTimeout=30min
+bad clusters-bad-cidr "allowCidrs" "${url[@]}" --set 'clusters.allowCidrs={nope}'
+bad clusters-unknown-key "additional properties" "${url[@]}" --set clusters.mode=all
+bad egress-no-cidrs "cidrs" "${url[@]}" --set 'networkPolicy.egressToClusters[0].ports={6443}'
+bad egress-bad-port "ports" "${url[@]}" --set 'networkPolicy.egressToClusters[0].cidrs={10.0.0.0/8}' --set 'networkPolicy.egressToClusters[0].ports={0}'
 bad trust-all "trustedProxies" "${url[@]}" --set 'trustedProxies={0.0.0.0/0}'
 bad bad-digest "digest" "${url[@]}" --set image.digest=latest
 bad writable-root "readOnlyRootFilesystem" "${url[@]}" --set securityContext.readOnlyRootFilesystem=false

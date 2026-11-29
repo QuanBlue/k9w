@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -283,15 +284,29 @@ func errFrame(id string, code int, message string) []byte {
 	return withID(id, errBody(code, message))
 }
 
-// errReasonFrame is an err frame with a machine-readable reason.
-func errReasonFrame(id string, code int, reason, message string) []byte {
+// errReasonBody is an err body (no id yet) with a machine-readable reason.
+func errReasonBody(code int, reason, message string) []byte {
 	b, _ := json.Marshal(struct {
 		T       string `json:"t"`
 		Code    int    `json:"code"`
 		Reason  string `json:"reason"`
 		Message string `json:"message"`
 	}{"err", code, reason, message})
-	return withID(id, b)
+	return b
+}
+
+// errReasonFrame is an err frame with a machine-readable reason.
+func errReasonFrame(id string, code int, reason, message string) []byte {
+	return withID(id, errReasonBody(code, reason, message))
+}
+
+// ReasonUnknownCluster is the reason of the err frame that ends every stream
+// of a cluster that was removed (or whose credentials changed): the same
+// thing a request for it answers, 404 unknown_cluster.
+const ReasonUnknownCluster = "unknown_cluster"
+
+func unknownClusterBody() []byte {
+	return errReasonBody(http.StatusNotFound, ReasonUnknownCluster, "unknown cluster: it was removed, or its credentials changed")
 }
 
 func logFrame(id string, lines []string) []byte {

@@ -303,6 +303,17 @@ Prompts, answers, tool results and API keys are never written to the audit log o
 - **The answer may be wrong.** The assistant explains what it read and says what it could not check; it is not a source of truth.
 - **Dev mode** is always allowed to use the assistant, with no group check.
 
+## Remote clusters
+
+An admin can make k9w connect to another cluster by giving it an API server URL. That makes k9w an HTTP client for an address an admin typed, so the usual server-side request forgery rules apply.
+
+- **Dial-time check.** The address is checked when the cluster is saved or tested and again by the dialer on every connection, against the addresses the name resolves to at that moment (so DNS rebinding does not help). Always refused: link-local (the cloud metadata service `169.254.169.254`) and unspecified addresses. Refused by default: loopback and k9w's own API server. `--cluster-deny-cidrs` adds ranges, `--cluster-allow-cidrs` lifts the default refusals for a range (never the two always-refused ones); the Helm values are `clusters.allowCidrs` and `clusters.denyCidrs`. A refusal says `(SSRF protection)`. Limit: the exec and attach streams of client-go use their own dialer, so a refused address that is only discovered there is caught by the check at save time and by the monitor, not at that stream.
+- **Rate limit.** Add, update and the two test endpoints share 10 requests a minute per administrator; the next ones get `429 rate_limited` with `Retry-After`. They need a step-up (add, update) or the CSRF token and an admin session (tests) as before.
+- **Network policy.** The chart's NetworkPolicy lets the pod reach the API server and DNS only. Remote clusters need an entry in `networkPolicy.egressToClusters` (CIDRs and ports); without it the connection is dropped by the network, which is a second layer.
+- **Credentials.** Stored sealed (AES-256-GCM, bound to the id and the server) and never returned. The RBAC manifest the console offers (`y`) grants the cluster's credential `impersonate` and read of nodes and node metrics, nothing else; what a user may do on the cluster stays with that cluster's RBAC and the groups k9w sends. k9w has no per-user role layer of its own for remote clusters: k9w groups plus impersonation, with `allowedGroups` per cluster to hide a cluster from groups.
+- **Monitoring** uses the cluster's own credential for read-only calls (`/readyz`, nodes, node metrics); a write through that client is refused in code. State changes are audited as `cluster_down` and `cluster_up`. The snapshot, with the last error text, is only in the admin API.
+- **Removal.** Deleting a cluster or changing its credential or server closes its watches, logs and exec sessions at once.
+
 ## Impersonation
 
 For every request made for a user, k9w impersonates `k9w:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.

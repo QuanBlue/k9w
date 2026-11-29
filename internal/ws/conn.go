@@ -91,6 +91,7 @@ type Handler struct {
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
+	conns   map[*conn]struct{} // the open sockets, for CloseCluster
 	lastID  uint64
 	closing bool
 	done    sync.WaitGroup // one per live connection
@@ -230,7 +231,63 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		streams: map[string]*ioStream{},
 		log:     log,
 	}
+	h.mu.Lock()
+	if h.conns == nil {
+		h.conns = map[*conn]struct{}{}
+	}
+	h.conns[cn] = struct{}{}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.conns, cn)
+		h.mu.Unlock()
+	}()
 	cn.run(ctx)
+}
+
+// CloseCluster ends everything open on cluster ("" is the primary one):
+// watches and stats (through the hub), log streams and shells. Each stream is
+// told with an err frame, reason "unknown_cluster", so that the page shows
+// its "Unknown cluster" notice at once, and is then cancelled; the socket stays
+// open and is closed by the next session check, which finds the cluster gone.
+func (h *Handler) CloseCluster(cluster string) {
+	if h.Hub != nil {
+		h.Hub.DropCluster(cluster)
+	}
+	h.mu.Lock()
+	var cs []*conn
+	for c := range h.conns {
+		if c.id.Cluster == cluster {
+			cs = append(cs, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range cs {
+		c.clusterGone()
+	}
+}
+
+// clusterGone ends the streams and subscriptions still open on the
+// connection's cluster, after telling the client about each.
+func (c *conn) clusterGone() {
+	c.mu.Lock()
+	subs, streams := c.subs, c.streams
+	c.subs = map[string]*Sub{}
+	c.streams = map[string]*ioStream{}
+	body := unknownClusterBody()
+	for id := range subs {
+		c.enqueue(withID(id, body))
+	}
+	for id := range streams {
+		c.enqueue(withID(id, body))
+	}
+	c.mu.Unlock()
+	for _, s := range subs {
+		c.hub.Unsubscribe(s)
+	}
+	for _, st := range streams {
+		st.cancel()
+	}
 }
 
 // escapePattern makes origin a literal path.Match pattern.

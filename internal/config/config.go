@@ -102,6 +102,10 @@ type Config struct {
 	TOTPIssuer  string
 	SessionIdle time.Duration
 	SessionMax  time.Duration
+	// ClusterAllowCIDRs and ClusterDenyCIDRs adjust which addresses a remote
+	// cluster may be dialed at (--cluster-allow-cidrs, --cluster-deny-cidrs).
+	// Link-local and unspecified addresses are refused whatever these say.
+	ClusterAllowCIDRs, ClusterDenyCIDRs []netip.Prefix
 	// Groups is the impersonation group allowlist.
 	Groups []string
 
@@ -231,6 +235,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
+		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
+		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses (env K9W_CLUSTER_DENY_CIDRS)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
 	)
@@ -353,6 +359,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
+	}
+	if c.ClusterAllowCIDRs, err = ParseCIDRs(*allowCIDRs); err != nil {
+		return nil, fmt.Errorf("--cluster-allow-cidrs: %w", err)
+	}
+	if c.ClusterDenyCIDRs, err = ParseCIDRs(*denyCIDRs); err != nil {
+		return nil, fmt.Errorf("--cluster-deny-cidrs: %w", err)
 	}
 
 	if c.Dev {

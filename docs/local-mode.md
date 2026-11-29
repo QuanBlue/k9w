@@ -253,6 +253,10 @@ An admin can add remote Kubernetes clusters in the admin console and users switc
 
 The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`.
 
+k9w refuses to dial some addresses (SSRF protection): always the link-local ones (`169.254.169.254`) and the unspecified ones, and by default loopback. To add a cluster on `127.0.0.1` (a kind cluster on the same machine), start k9w with `--cluster-allow-cidrs 127.0.0.0/8` (or `K9W_CLUSTER_ALLOW_CIDRS`); `--cluster-deny-cidrs` refuses more ranges. Adding, editing and testing are limited to 10 a minute per administrator. k9w checks each cluster every minute; the Clusters section shows nodes, CPU, memory, latency and the last error.
+
+From a shell, without the browser: `k9w cluster list`, `k9w cluster add --id prod --kubeconfig prod.yaml [--context C] [--groups a,b]`, `k9w cluster test <id>` (or `test --kubeconfig FILE`) and `k9w cluster delete <id>`. Give `--users-file` to name the same files the server uses; it applies the same checks and writes the same audit lines. A running k9w reads the clusters at start, so restart it after a change made this way.
+
 In the browser an admin adds, tests, edits and deletes clusters in the admin console (`:admin clusters`, section 6). Everyone switches with `:ctx` (a picker with each cluster's status and version) or `:ctx <id>`; the address then starts with `/c/<id>/` (the primary cluster has no prefix), so several tabs can show different clusters. See [keybindings.md](keybindings.md#clusters-admin-clusters-section-6). API: [api.md](api.md#appendix-g-several-clusters).
 
 ## Settings saved in the admin console

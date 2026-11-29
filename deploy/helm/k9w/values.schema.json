@@ -121,6 +121,14 @@
       }
     },
     "protectedNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
+    "clusters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "denyCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}}
+      }
+    },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
@@ -191,6 +199,18 @@
             "enabled": {"type": "boolean"},
             "to": {"type": "array", "items": {"type": "object"}},
             "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "egressToClusters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["cidrs"],
+            "properties": {
+              "cidrs": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/cidr"}},
+              "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+            }
           }
         },
         "extraEgress": {"type": "array", "items": {"type": "object"}}

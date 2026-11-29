@@ -87,7 +87,7 @@ func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.reg = clusters.New(f, st, clusters.Options{Groups: groups, Test: func(context.Context, clusters.Credentials) clusters.TestResult { return clusters.TestResult{OK: true} }})
+	e.reg = clusters.New(f, st, clusters.Options{Groups: groups, Net: &clusters.NetPolicy{AllowLoopback: true}, Test: func(context.Context, clusters.Credentials) clusters.TestResult { return clusters.TestResult{OK: true} }})
 	yes := true
 	opsOnly := []string{"k9w:ops"}
 	for _, c := range []struct {

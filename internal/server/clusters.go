@@ -85,6 +85,16 @@ func (s *Server) identifyScoped(r *http.Request) (kube.Identity, error) {
 	return id, nil
 }
 
+// CloseCluster ends every watch, log stream and shell open on a cluster that
+// was removed (or whose credentials changed), telling each client with an
+// unknown_cluster err frame. The cluster registry calls it.
+func (s *Server) CloseCluster(id string) {
+	if id == clusters.DefaultID {
+		id = ""
+	}
+	s.ws.CloseCluster(id)
+}
+
 // clusterDetail adds the cluster to the audit note of an action on a
 // cluster other than the primary one. Ids are DNS labels, valid in a note.
 func clusterDetail(detail, cluster string) string {

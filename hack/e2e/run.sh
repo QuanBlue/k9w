@@ -180,11 +180,11 @@ run_mode() {
       ;;
     local)
       add_users "$work/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-write)
       add_users "$work/users-write.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal --cluster-allow-cidrs 127.0.0.0/8
       ;;
     dev-ai)
       start_fake || { result[$mode]=1; return 0; }
@@ -197,7 +197,7 @@ run_mode() {
     local-ai)
       start_fake || { result[$mode]=1; return 0; }
       add_users "$work/users-ai.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
       ;;
     *)
       echo "unknown mode $mode" >&2

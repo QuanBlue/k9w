@@ -26,8 +26,9 @@ type TestResult struct {
 
 const testTimeout = 10 * time.Second
 
-func restConfig(c Credentials, userAgent string) *rest.Config {
-	return &rest.Config{
+// restConfig is the client configuration of a remote cluster.
+func restConfig(c Credentials, userAgent string, np *NetPolicy) *rest.Config {
+	cfg := &rest.Config{
 		Host:        c.Server,
 		BearerToken: c.Token,
 		UserAgent:   userAgent,
@@ -36,14 +37,17 @@ func restConfig(c Credentials, userAgent string) *rest.Config {
 			ServerName: c.TLSServerName, Insecure: c.SkipTLS,
 		},
 	}
+	// Every connection goes through the network policy (nil: the strictest).
+	np.Apply(cfg)
+	return cfg
 }
 
 // testCredentials connects, reads /version and checks, with
 // SelfSubjectAccessReviews, that the credentials may impersonate users and
 // groups.
-func testCredentials(ctx context.Context, c Credentials, userAgent string) TestResult {
+func testCredentials(ctx context.Context, c Credentials, userAgent string, np *NetPolicy) TestResult {
 	res := TestResult{Warnings: []string{}}
-	cfg := restConfig(c, userAgent)
+	cfg := restConfig(c, userAgent, np)
 	cfg.Timeout = testTimeout
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {

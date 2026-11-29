@@ -212,6 +212,7 @@ type Hub struct {
 
 type watchKey struct {
 	identity string
+	cluster  string // the cluster of the identity, "" for the primary one
 	gvr      kube.GVR
 	ns       string
 	sel      kube.Selectors
@@ -251,7 +252,7 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 	if ns != "" && !namespacedOrUnknown(src, gvr) {
 		ns = ""
 	}
-	k := watchKey{identity: id.Key(), gvr: gvr, ns: ns, sel: s.Selectors}
+	k := watchKey{identity: id.Key(), cluster: id.Cluster, gvr: gvr, ns: ns, sel: s.Selectors}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	w := h.watches[k]
@@ -382,6 +383,52 @@ func (h *Hub) Watches() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.watches)
+}
+
+// DropCluster ends every watch and stats poll of cluster ("" is the primary
+// one) at once: each subscriber gets an err frame with reason
+// "unknown_cluster" and is released. It is for a cluster that was removed or
+// whose credentials changed; a watch left running would keep reading the
+// cluster with credentials that are gone.
+func (h *Hub) DropCluster(cluster string) {
+	body := unknownClusterBody()
+	h.mu.Lock()
+	var ws []*watch
+	for k, w := range h.watches {
+		if k.cluster == cluster {
+			ws = append(ws, w)
+		}
+	}
+	var polls []*statsPoll
+	for k, st := range h.stats {
+		if st.cluster == cluster {
+			polls = append(polls, st)
+			delete(h.stats, k)
+		}
+	}
+	var told []*Sub
+	for _, st := range polls {
+		st.closed = true
+		if st.linger != nil {
+			st.linger.Stop()
+		}
+		st.cancel()
+		for s := range st.subs {
+			s.st = nil
+			told = append(told, s)
+		}
+		st.subs = map[*Sub]struct{}{}
+	}
+	h.mu.Unlock()
+	for _, w := range ws {
+		w.terminate(body) // takes h.mu itself
+	}
+	for _, s := range told {
+		s.Send(withID(s.ID, body))
+		if s.Ended != nil {
+			s.Ended()
+		}
+	}
 }
 
 // Close stops every watch.

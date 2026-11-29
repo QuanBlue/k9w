@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -32,6 +33,9 @@ type clustersAPI struct {
 	log   *slog.Logger
 	// problem is why clusters cannot be saved ("" when they can).
 	problem string
+	// limit bounds how often one admin makes k9w connect to a cluster (test,
+	// add, update): 10 a minute. Nil: no limit.
+	limit *netLimiter
 }
 
 func (c *clustersAPI) mount(adm *http.ServeMux) {
@@ -41,6 +45,40 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
 	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
 	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminActionBody(maxClusterBody, c.testStored))
+	// The RBAC manifest to apply to the cluster k9w is going to serve: one that
+	// does not exist yet (the Add dialog), or a stored one.
+	adm.Handle("GET /api/admin/clusters/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
+	adm.Handle("GET /api/admin/clusters/{id}/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
+}
+
+// throttle refuses the call (429 rate_limited, with Retry-After) when the
+// admin has already made netLimitPerMinute calls that connect to a cluster in
+// the last minute.
+func (c *clustersAPI) throttle(sess auth.Session) error {
+	if c.limit == nil {
+		return nil
+	}
+	wait, ok := c.limit.allow(sess.Username, c.now())
+	if ok {
+		return nil
+	}
+	secs := int((wait + time.Second - 1) / time.Second)
+	return &auth.Error{
+		Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
+		Message: "too many connection attempts to clusters (" + strconv.Itoa(netLimitPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s",
+	}
+}
+
+// rbac answers the manifest as YAML.
+func (c *clustersAPI) rbac(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	y, err := c.reg.RBACManifest(r.PathValue("id"))
+	if err != nil {
+		return c.clusterError(err)
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, y)
+	return nil
 }
 
 // clusterBody is the request of add, update and test.
@@ -133,6 +171,9 @@ func detailOf(a clusters.AdminInfo, force bool) string {
 }
 
 func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := c.throttle(sess); err != nil {
+		return err
+	}
 	b, err := c.decode(r)
 	if err != nil {
 		return err
@@ -147,6 +188,9 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 }
 
 func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := c.throttle(sess); err != nil {
+		return err
+	}
 	id := r.PathValue("id")
 	b, err := c.decode(r)
 	if err != nil {
@@ -190,7 +234,10 @@ func (c *clustersAPI) fail(w http.ResponseWriter, err error) error {
 	return c.clusterError(err)
 }
 
-func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := c.throttle(sess); err != nil {
+		return err
+	}
 	b, err := c.decode(r)
 	if err != nil {
 		return err
@@ -198,7 +245,10 @@ func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, _ auth.Ses
 	return c.test(w, r, "", b)
 }
 
-func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := c.throttle(sess); err != nil {
+		return err
+	}
 	b, err := c.decode(r)
 	if err != nil {
 		return err

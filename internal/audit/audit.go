@@ -103,6 +103,11 @@ var (
 	ClusterAdd    = Action{"cluster_add"}
 	ClusterUpdate = Action{"cluster_update"}
 	ClusterRemove = Action{"cluster_remove"}
+	// ClusterDown and ClusterUp are the monitor seeing a cluster stop and start
+	// answering (Resource "clusters", Name the cluster id, no user). They are
+	// written once per change, not once per failed check.
+	ClusterDown = Action{"cluster_down"}
+	ClusterUp   = Action{"cluster_up"}
 
 	// AIBlocked is a message of the assistant that the input guard refused (or
 	// refused because the person is in the cooldown after repeated blocks);
@@ -121,7 +126,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked}
 	out := make([]string, len(all))
 	for i, a := range all {

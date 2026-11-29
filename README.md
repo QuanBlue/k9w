@@ -90,10 +90,6 @@ make build
 
 Open the address the server prints (`127.0.0.1:8080`). The server warns that login is skipped: it acts with the identity from your kubeconfig and refuses to bind any other address. To use a different kubeconfig, pass it with `=`: `--dev-kubeconfig=/path/to/config`.
 
-## Renamed from w9s
-
-The project was called w9s before it became k9w ("k9s for the web"). If you used the old name, these changed: the binary and command are `k9w`, environment variables go from `W9S_*` to `K9W_*`, the Helm chart is `deploy/helm/k9w` and the Secrets are `k9w-users` and `k9w-keys` (install release `k9w`, namespace `k9w`), the session cookie is `__Host-k9w` (everyone signs in again), browser settings saved under the old `w9s.*` keys (theme, guide language, recent namespaces) move to `k9w.*` on the first visit, and the image is `ghcr.io/quanblue/k9w`. The `~/.config/k9w` directory used in the local-mode examples is only a suggested path, not something the binary reads on its own.
-
 ## Keys
 
 | Key | Action |

@@ -400,6 +400,10 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		t.reject("bad_request", err.Error())
 		return false
 	}
+	if rej := t.screen(ct, now); rej != nil {
+		t.reject(rej.code, rej.note)
+		return false
+	}
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 

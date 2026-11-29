@@ -30,6 +30,11 @@ type Config struct {
 	// one user (see Config.limitsFor).
 	GroupLimits map[string]RateLimits `json:"groupLimits"`
 	UserLimits  map[string]RateLimits `json:"userLimits"`
+	// Guard is the input guard (guard.go): "standard" (also when empty) blocks
+	// jailbreak, bypass and clearly harmful messages before they reach the
+	// model, "strict" also blocks obviously off-topic ones, "off" turns the
+	// guard off.
+	Guard string `json:"guard"`
 }
 
 // ProviderConfig is one model provider: where it is, how to reach it and which
@@ -172,6 +177,9 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 	if err := c.validateLimits(); err != nil {
 		return nil, err
 	}
+	if err := c.validateGuard(); err != nil {
+		return nil, err
+	}
 	if len(c.AllowedGroups) == 0 {
 		c.AllowedGroups = append([]string(nil), DefaultAllowedGroups...)
 	}
@@ -187,6 +195,22 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 		}
 	}
 	return &c, nil
+}
+
+// GuardMode is the effective mode of the input guard: GuardStandard when none
+// is set.
+func (c *Config) GuardMode() string {
+	if c == nil || c.Guard == "" {
+		return GuardStandard
+	}
+	return c.Guard
+}
+
+func (c *Config) validateGuard() error {
+	if !ValidGuard(c.Guard) {
+		return fmt.Errorf("ai config: guard: must be %q, %q or %q", GuardStrict, GuardStandard, GuardOff)
+	}
+	return nil
 }
 
 // validateLimits checks every limit and applies the tool-call default.

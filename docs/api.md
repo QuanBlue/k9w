@@ -639,9 +639,12 @@ in order:
 - `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
   decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the
   person; for `error`, `done.code` is a machine name (`rate_limited`, `provider`, `busy`,
-  `bad_request`, `not_found`, `forbidden`, `no_key`). `no_key`: the chosen model has no usable
+  `bad_request`, `not_found`, `forbidden`, `no_key`, `blocked`). `no_key`: the chosen model has no usable
   API key (the note says to add your own key or to ask an admin). The model and its key are
-  resolved before the rate limits are checked.
+  resolved before the rate limits are checked. `blocked`: the input guard refused the message,
+  or the person is paused after repeated blocks; `done.note` is a fixed refusal (Vietnamese
+  when the message looks Vietnamese, English otherwise). Nothing was sent to the provider, no
+  conversation was created or changed, and the turn counts against no limit.
 - `question.options` holds up to 4 choices; the person may always type instead.
 - `Card` (a proposal checked against the live cluster): `id`, `kind` (`scale`, `restart`,
   `delete`, `apply`, `helm_rollback`), `gvr`, `namespace`, `name`, `reason`, `risk`, `undo`
@@ -768,7 +771,8 @@ fields are refused, and so is a body above 64 KiB:
   "limits": {"requestsPerMinute": 0, "tokensPerDay": 0, "toolCallsPerTurn": 25},
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
-  "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}}
+  "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}},
+  "guard": "standard"
 }
 ```
 
@@ -784,10 +788,29 @@ fields are refused, and so is a body above 64 KiB:
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
   turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
   `toolCallsPerTurn` (1 to 100, default 25) is global.
+- `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
+  or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
+  shows the effective value.
 - `PUT .../config` **replaces** the file configuration completely. Keys stored for a
   provider that the new document does not have are deleted, shared and personal.
   `DELETE .../config` drops the web configuration, so the `--ai-config` file applies again
   (or none); stored keys stay for the providers the file has.
+
+**Guard.** With `"standard"` (the default) every message the person types (a question, or a typed
+answer to a question) is checked before it goes to the provider, with fixed patterns in English and
+Vietnamese: attempts to override or read the assistant's instructions (`jailbreak`), to get around
+k9w's own controls such as the secret filter, read-only mode, limits or the audit log (`abuse`),
+and clearly harmful requests such as privilege escalation, credential theft, malware, attacks and
+harassment (`harmful`). A blocked message ends the turn at once with `done.code` `blocked` and a
+fixed refusal, and is audited as `ai_blocked` (user, category and a 12-character hash, never the
+text). The patterns are tuned to let Kubernetes questions through ("delete all pods in namespace
+x", "why can't I exec, is RBAC blocking me?"). `"strict"` also blocks messages that are plainly off
+topic (poems, jokes, weather, homework) when they mention nothing about Kubernetes; `"off"`
+switches the check off (the instructions to the model and the answer check stay). A person with 5
+blocked messages within 10 minutes gets no answer for 15 minutes (`ai_blocked`, category
+`repeat_offender`, then `cooldown` for each refused request); the state is in memory. Independent
+of the mode, an answer that contains the assistant's own instructions is replaced by a refusal and
+audited as `ai_leak_blocked`.
 
 `AdminAIView`:
 

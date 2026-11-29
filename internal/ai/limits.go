@@ -26,6 +26,11 @@ const (
 	maxParallelReads = 4
 	// rateWindow is the sliding window of Limits.RequestsPerMinute.
 	rateWindow = time.Minute
+	// blockLimit blocked messages within blockWindow put a person in the
+	// cooldown: every request is then refused for blockCooldown.
+	blockLimit    = 5
+	blockWindow   = 10 * time.Minute
+	blockCooldown = 15 * time.Minute
 )
 
 // retryDelays are the waits before the retries of a retryable provider error.
@@ -42,10 +47,48 @@ type tokenDay struct {
 type limiter struct {
 	reqs   map[string][]time.Time
 	tokens map[string]*tokenDay
+	// blocks are the times of the messages the input guard refused, per user;
+	// cool is the end of the cooldown of a user.
+	blocks map[string][]time.Time
+	cool   map[string]time.Time
 }
 
 func newLimiter() *limiter {
-	return &limiter{reqs: map[string][]time.Time{}, tokens: map[string]*tokenDay{}}
+	return &limiter{
+		reqs: map[string][]time.Time{}, tokens: map[string]*tokenDay{},
+		blocks: map[string][]time.Time{}, cool: map[string]time.Time{},
+	}
+}
+
+// coolWait reports how long user stays in the cooldown; 0 means not at all.
+func (l *limiter) coolWait(user string, now time.Time) time.Duration {
+	end, ok := l.cool[user]
+	if !ok {
+		return 0
+	}
+	if !end.After(now) {
+		delete(l.cool, user)
+		return 0
+	}
+	return end.Sub(now)
+}
+
+// noteBlock counts one refused message of user and reports whether it was
+// the one that starts the cooldown.
+func (l *limiter) noteBlock(user string, now time.Time) (cooldown bool) {
+	w := l.blocks[user]
+	i := 0
+	for i < len(w) && !w[i].After(now.Add(-blockWindow)) {
+		i++
+	}
+	w = append(w[i:], now)
+	if len(w) >= blockLimit {
+		delete(l.blocks, user)
+		l.cool[user] = now.Add(blockCooldown)
+		return true
+	}
+	l.blocks[user] = w
+	return false
 }
 
 func utcDay(t time.Time) time.Time {
@@ -111,6 +154,14 @@ func (l *limiter) addTokens(key string, now time.Time, n int64) {
 func (l *limiter) sweep(now time.Time) {
 	for k := range l.reqs {
 		l.prune(k, now)
+	}
+	for k, w := range l.blocks {
+		if len(w) == 0 || !w[len(w)-1].After(now.Add(-blockWindow)) {
+			delete(l.blocks, k)
+		}
+	}
+	for k := range l.cool {
+		l.coolWait(k, now)
 	}
 	day := utcDay(now)
 	for k, d := range l.tokens {

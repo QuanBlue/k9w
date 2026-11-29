@@ -56,6 +56,7 @@ type turn struct {
 	tb     *Toolbox
 	prov   Provider
 
+	vi        bool // the person writes Vietnamese: fixed notes are too
 	usage     Usage
 	toolCalls int  // every tool call of the turn, answered or not
 	limitHit  bool // the model was told the limit was reached
@@ -200,6 +201,9 @@ func (t *turn) loop() endInfo {
 
 		m := resp.Message
 		m.Role = RoleAssistant
+		if leakIn(m) {
+			return t.leaked()
+		}
 		var items []Item
 		if m.Text != "" {
 			items = []Item{{Kind: ItemText, Text: m.Text}}
@@ -219,6 +223,22 @@ func (t *turn) loop() endInfo {
 			return *end
 		}
 	}
+}
+
+// leaked ends a turn whose answer contained the assistant's instructions: the
+// answer (and any tool call with it) is dropped, the history keeps a fixed
+// refusal in its place, and the event is audited.
+func (t *turn) leaked() endInfo {
+	t.s.record(audit.Event{
+		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AILeakBlocked,
+		Resource: "ai/" + t.pc.ID + "/" + t.mc.ID, Outcome: audit.Denied,
+	})
+	note := LeakNote(t.vi)
+	t.em.send(Event{Ev: EvText, Text: note})
+	if !t.appendMsg(Message{Role: RoleAssistant, Text: note}, Item{Kind: ItemText, Text: note}) {
+		return endInfo{End: EndLimit, Note: noteSizeLimit}
+	}
+	return endInfo{End: EndAnswer}
 }
 
 // auditHelmValues writes the audit line of one helm_values read, like the HTTP
@@ -252,7 +272,11 @@ func (t *turn) complete(req Request) (*Response, error) {
 		t.partialMu.Lock()
 		t.partial.Reset()
 		t.partialMu.Unlock()
+		var lw leakWatch
 		resp, err := t.prov.Complete(t.ctx, req, func(delta string) {
+			if !lw.pass(delta) {
+				return
+			}
 			shown.Store(true)
 			t.partialMu.Lock()
 			t.partial.WriteString(delta)
@@ -386,6 +410,9 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 	}
 
 	t.runReads(calls, reads, res)
+	for _, i := range reads {
+		res[i].Content = wrapUntrusted(res[i].Content)
+	}
 	if t.ctx.Err() != nil {
 		return &endInfo{End: EndStopped, Note: noteStopped}
 	}

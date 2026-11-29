@@ -103,6 +103,15 @@ var (
 	ClusterAdd    = Action{"cluster_add"}
 	ClusterUpdate = Action{"cluster_update"}
 	ClusterRemove = Action{"cluster_remove"}
+
+	// AIBlocked is a message of the assistant that the input guard refused (or
+	// refused because the person is in the cooldown after repeated blocks);
+	// Resource "ai", Detail "category=jailbreak hash=<12 hex>" (the category
+	// is jailbreak, abuse, harmful, cooldown or repeat_offender). The text is
+	// never logged. AILeakBlocked is an answer withheld because it contained
+	// the assistant's own instructions.
+	AIBlocked     = Action{"ai_blocked"}
+	AILeakBlocked = Action{"ai_leak_blocked"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -113,7 +122,7 @@ func Actions() []string {
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove,
-		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation}
+		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

@@ -3,7 +3,9 @@
 // storage and never logged. Paths are root-relative; request() adds the base.
 
 import { auditQueryString } from "./adminAudit";
+import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
+import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 
 export interface Features {
@@ -30,6 +32,8 @@ export interface Me {
   stepUpValidUntil?: string;
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
+  /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
+  ai?: { enabled: boolean; configured: boolean };
 }
 
 export interface ApiResource {
@@ -205,6 +209,8 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   const me = await request<Me>("/api/me", { ...o, auth: true });
   setCsrfToken(me.csrfToken ?? "");
   username = me.username;
+  noteServerVersion(me.version);
+  noteMeAi(me);
   return me;
 }
 

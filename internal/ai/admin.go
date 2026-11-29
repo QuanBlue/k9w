@@ -467,29 +467,42 @@ func sameBase(typ, a, b string) bool {
 	return strings.EqualFold(def(a), def(b))
 }
 
+// draftKey resolves the key of a request about a provider that may not be
+// saved yet: the typed key, else the stored shared key of q.ProviderID, but
+// only when the type and base URL are the saved ones, so the stored key is
+// never sent to another server by a call that needs no step-up.
+func (a *Admin) draftKey(q ModelsQuery) (string, error) {
+	key := strings.TrimSpace(q.APIKey)
+	if key != "" {
+		if _, err := CleanKey(key); err != nil {
+			return "", &ModelsError{Invalid: true, Message: ErrInvalidKey.Error()}
+		}
+		return key, nil
+	}
+	if q.ProviderID == "" {
+		return "", nil
+	}
+	a.mu.Lock()
+	st := a.st
+	a.mu.Unlock()
+	if p := providerOf(st, q.ProviderID); p != nil {
+		if r := st.shared[q.ProviderID]; r.key != "" {
+			if p.Type == q.Type && sameBase(q.Type, p.BaseURL, q.BaseURL) {
+				return r.key, nil
+			}
+			return "", &ModelsError{Invalid: true, Message: "the saved key is only used with the saved type and base URL; save the provider first, or type the key"}
+		}
+	}
+	return "", nil
+}
+
 // ListModels lists the models of a provider that may not be saved yet. The
 // stored key is only ever sent to the base URL it was stored for, so this
 // call, which needs no step-up, cannot be used to send it elsewhere.
 func (a *Admin) ListModels(ctx context.Context, q ModelsQuery) ([]ListedModel, error) {
-	key := strings.TrimSpace(q.APIKey)
-	if key != "" {
-		if _, err := CleanKey(key); err != nil {
-			return nil, &ModelsError{Invalid: true, Message: ErrInvalidKey.Error()}
-		}
-	}
-	if key == "" && q.ProviderID != "" {
-		a.mu.Lock()
-		st := a.st
-		a.mu.Unlock()
-		if p := providerOf(st, q.ProviderID); p != nil {
-			if r := st.shared[q.ProviderID]; r.key != "" {
-				if p.Type == q.Type && sameBase(q.Type, p.BaseURL, q.BaseURL) {
-					key = r.key
-				} else {
-					return nil, &ModelsError{Invalid: true, Message: "the saved key is only used with the saved type and base URL; save the provider first, or type the key"}
-				}
-			}
-		}
+	key, err := a.draftKey(q)
+	if err != nil {
+		return nil, err
 	}
 	var hc *http.Client
 	if a.svc != nil {
@@ -500,6 +513,58 @@ func (a *Admin) ListModels(ctx context.Context, q ModelsQuery) ([]ListedModel, e
 		a.log.Info("ai model list failed", "type", q.Type, "provider", q.ProviderID)
 	}
 	return out, err
+}
+
+// DraftCheckTimeout bounds one check of a model of an unsaved provider.
+const DraftCheckTimeout = 15 * time.Second
+
+// DraftCheck is the input of Admin.CheckDraft: a model and the provider as
+// the console shows it now, saved or not.
+type DraftCheck struct {
+	ModelsQuery
+	Model     string
+	Effort    string
+	MaxTokens int
+}
+
+// CheckDraft sends the tiny connectivity request of Check to one model of a
+// provider that may not be saved yet. Key rules are those of ListModels. A
+// request that is wrong in itself (type, base URL, model id, effort, max
+// tokens, key) is a *ModelsError with Invalid set; a provider that answers
+// badly is a CheckResult with the error text (never the key).
+func (a *Admin) CheckDraft(ctx context.Context, q DraftCheck) (CheckResult, error) {
+	key, err := a.draftKey(q.ModelsQuery)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	pc := ProviderConfig{
+		ID: "draft", Type: q.Type, BaseURL: q.BaseURL, AllowInsecure: q.AllowInsecure,
+		Models: []ModelConfig{{ID: q.Model, Effort: q.Effort, MaxTokens: q.MaxTokens}},
+	}
+	if err := pc.check(); err != nil {
+		msg := strings.TrimPrefix(err.Error(), `ai config: provider "draft": `)
+		return CheckResult{}, &ModelsError{Invalid: true, Message: msg}
+	}
+	if pc.Type == "anthropic" && key == "" {
+		return CheckResult{Error: "no key: type one, or set the shared key first"}, nil
+	}
+	pc.key = key
+	var hc *http.Client
+	if a.svc != nil {
+		hc = a.svc.opt.HTTPClient
+	}
+	prov, err := pc.NewProvider(hc)
+	if err != nil {
+		return CheckResult{Error: "the provider is not set up correctly"}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, DraftCheckTimeout)
+	defer cancel()
+	start := time.Now()
+	if _, err := Probe(ctx, prov, &pc.Models[0]); err != nil {
+		a.log.Info("ai draft check failed", "type", q.Type, "provider", q.ProviderID, "model", q.Model)
+		return CheckResult{Error: ProbeError(err, DraftCheckTimeout)}, nil
+	}
+	return CheckResult{OK: true, Took: time.Since(start)}, nil
 }
 
 // ConfigSummary is the audit detail of a configuration: "providers=2 models=5

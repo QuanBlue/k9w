@@ -71,6 +71,8 @@ export interface AdminAIView {
 }
 
 export type CheckResult = { ok: true; ms: number } | { ok: false; error: string };
+/** The answer of POST /api/admin/ai/check-draft. */
+export type DraftCheckResult = { ok: true; latencyMs: number } | { ok: false; error: string };
 
 // ---- limits of the document ----
 
@@ -92,6 +94,8 @@ export const guardOf = (s: string | undefined | null): Guard => (GUARDS.includes
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 export const MAX_PROVIDERS = 16;
 export const MAX_MODELS = 32;
+export const MAX_MODEL_ID = 128;
+export const MAX_LABEL = 80;
 export const DEFAULT_TOOL_CALLS = 25;
 export const MIN_MAX_TOKENS = 256;
 export const MAX_MAX_TOKENS = 128000;
@@ -226,7 +230,8 @@ export const sameForm = (a: FForm, b: FForm): boolean => canon(toDoc(a)) === can
 // ---- edits (immutable: the screen keeps its rows by position) ----
 
 export const emptyModel = (): FModel => ({ id: "", label: "", effort: "", maxTokens: "" });
-export const emptyProvider = (): FProvider => ({ id: "", label: "", type: "anthropic", baseURL: "", allowInsecure: false, redact: true, allowUserKeys: false, models: [emptyModel()] });
+/** A new provider has no model: the add row under it checks a model and adds it. */
+export const emptyProvider = (): FProvider => ({ id: "", label: "", type: "anthropic", baseURL: "", allowInsecure: false, redact: true, allowUserKeys: false, models: [] });
 
 const at = <T>(a: readonly T[], i: number, f: (x: T) => T): T[] => a.map((x, j) => (j === i ? f(x) : x));
 const without = <T>(a: readonly T[], i: number): T[] => a.filter((_, j) => j !== i);
@@ -234,8 +239,30 @@ const without = <T>(a: readonly T[], i: number): T[] => a.filter((_, j) => j !==
 export const addProvider = (f: FForm): FForm => (f.providers.length >= MAX_PROVIDERS ? f : { ...f, providers: [...f.providers, emptyProvider()] });
 export const removeProvider = (f: FForm, i: number): FForm => ({ ...f, providers: without(f.providers, i) });
 export const editProvider = (f: FForm, i: number, patch: Partial<Omit<FProvider, "models">>): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, ...patch })) });
-export const addModel = (f: FForm, i: number): FForm =>
-  ({ ...f, providers: at(f.providers, i, (p) => (p.models.length >= MAX_MODELS ? p : { ...p, models: [...p.models, emptyModel()] })) });
+/** Why the add row of provider i cannot take `d` as a new model, or "" (the live check comes after this). */
+export function addModelProblem(f: FForm, i: number, d: FModel): string {
+  const p = f.providers[i];
+  if (!p) return "this provider is gone";
+  const id = d.id.trim();
+  if (id === "") return "enter the model id";
+  if (id.length > MAX_MODEL_ID) return `the model id has at most ${MAX_MODEL_ID} characters`;
+  if (/[ -]/.test(id)) return "the model id must not contain control characters";
+  if (p.models.some((m) => m.id.trim() === id)) return `${id} is in the list already`;
+  if (p.models.length >= MAX_MODELS) return `at most ${MAX_MODELS} models per provider`;
+  if (d.label.trim().length > MAX_LABEL) return `the label has at most ${MAX_LABEL} characters`;
+  if (!EFFORTS.includes(d.effort as (typeof EFFORTS)[number])) return "effort: low, medium, high, xhigh, max or none";
+  const t = parseCount(d.maxTokens);
+  if (t === null) return "max tokens: a whole number, or empty for the default";
+  if (t !== 0 && (t < MIN_MAX_TOKENS || t > MAX_MAX_TOKENS)) return `max tokens: empty, or between ${MIN_MAX_TOKENS} and ${MAX_MAX_TOKENS}`;
+  return "";
+}
+
+/** Provider i with the model of the add row appended (trimmed); unchanged when the row is not valid. */
+export function appendModel(f: FForm, i: number, d: FModel): FForm {
+  if (addModelProblem(f, i, d) !== "") return f;
+  const m: FModel = { id: d.id.trim(), label: d.label.trim(), effort: d.effort, maxTokens: d.maxTokens.trim() };
+  return { ...f, providers: at(f.providers, i, (p) => ({ ...p, models: [...p.models, m] })) };
+}
 export const removeModel = (f: FForm, i: number, j: number): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: without(p.models, j) })) });
 export const editModel = (f: FForm, i: number, j: number, patch: Partial<FModel>): FForm =>
   ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: at(p.models, j, (m) => ({ ...m, ...patch })) })) });
@@ -354,7 +381,7 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
     const url = baseURLProblem(p.baseURL.trim(), p.allowInsecure);
     if (url) bad(`${at}.baseURL`, url);
     else if (p.type === COMPAT && p.baseURL.trim() === "") bad(`${at}.baseURL`, "required: the address of the server, usually ending in /v1");
-    if (p.models.length === 0) bad(`${at}.models`, "at least one model is required");
+    if (p.models.length === 0) bad(`${at}.models`, "at least one model is required: add one below, it is checked first");
     if (p.models.length > MAX_MODELS) bad(`${at}.models`, `at most ${MAX_MODELS} models`);
     const mids = new Set<string>();
     p.models.forEach((m, j) => {

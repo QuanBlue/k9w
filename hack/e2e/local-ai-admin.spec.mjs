@@ -116,12 +116,21 @@ async function addProvider(s, p) {
   const el = s.page.locator(".aia-prov").nth(n);
   await el.locator(".aia-id").fill(p.id);
   await el.locator(".aia-label").fill(p.label);
-  await el.locator(".aia-type").selectOption(p.type);
+  await el.locator(".aia-type").selectOption(p.addType ?? p.type);
   if (p.baseURL) await el.locator(".aia-url").fill(p.baseURL);
   if (p.http) await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
-  const m = el.locator(".aia-mrow").first();
-  await m.locator(".aia-mid").fill(p.model);
-  await m.locator(".aia-mlabel").fill(p.modelLabel);
+  // The model goes in through the add row: it is checked against the provider, then added.
+  await addModel(el, p.model, p.modelLabel);
+  if (p.addType) await el.locator(".aia-type").selectOption(p.type);
+}
+
+/** Types a model in the add row of provider `el` and presses "check & add"; waits for its row. */
+async function addModel(el, id, label) {
+  const add = el.locator(".aia-addmrow");
+  await add.locator(".aia-mid").fill(id);
+  if (label !== undefined) await add.locator(".aia-mlabel").fill(label);
+  await add.locator(".aia-add-model").click();
+  await expect(el.locator(`.aia-mrow[data-model="${id}"]`)).toBeVisible();
 }
 
 async function save(s) {
@@ -411,7 +420,9 @@ test("f: a provider of type anthropic without a key: its models are greyed out w
   test.setTimeout(240_000);
   const { page } = adm;
   await aiPage(adm);
-  await addProvider(adm, { id: "claude", label: "Claude", type: "anthropic", model: "claude-x", modelLabel: "Claude X" });
+  // An anthropic model cannot be checked here (the fake speaks Chat Completions): it is added while the type is
+  // OpenAI compatible, then the type is switched.
+  await addProvider(adm, { id: "claude", label: "Claude", type: "anthropic", addType: "openai-compatible", baseURL: `${FAKE}/v1`, http: true, model: "claude-x", modelLabel: "Claude X" });
   await save(adm);
   await expect(prov(adm, "claude").locator(".aia-keystate")).toContainText("none");
   expect(await checkModel(adm, "claude", "claude-x")).toBe("failed: no shared key: set one first");
@@ -472,8 +483,9 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   const asked = await fake.models();
   expect(asked).toEqual([{ path: "/v1/models", authorization: "" }]); // once, with no key
 
-  // 2. The model id is a combobox: it lists, filters, and takes free text.
-  const mid = el.locator(".aia-mrow").first().locator(".aia-mid");
+  // 2. The model id of the add row is a combobox: it lists, filters, and takes free text.
+  const add = el.locator(".aia-addmrow");
+  const mid = add.locator(".aia-mid");
   await mid.click();
   const opts = el.locator(".aia-combo-opt");
   await expect(opts).toHaveText(["fake-alpha", "fake-beta", "fake-gamma"]);
@@ -488,6 +500,9 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   await mid.fill("a-model-the-server-does-not-list");
   await expect(el.locator(".aia-combo-opt")).toHaveCount(0);
   await mid.fill("fake-beta");
+  await add.locator(".aia-add-model").click();
+  await expect(el.locator('.aia-mrow[data-model="fake-beta"]')).toBeVisible();
+  await expect(mid).toHaveValue("");
   await save(adm);
   const v = await apiView(adm);
   expect(v.config.providers.find((p) => p.id === "compat1")).toMatchObject({ type: "openai-compatible", baseURL: `${FAKE}/v1`, allowInsecure: true, models: [{ id: "fake-beta" }] });
@@ -528,6 +543,99 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   await page.locator(".aia-discard").click();
   await expect(page.locator(".aia-prov")).toHaveCount(m);
   await noLeak(adm, [LIST_KEY]);
+});
+
+test("g2: the add row: an unsaved provider loads its models; check & add adds a model only when the provider says ok, and refuses an empty, an invalid, a duplicate and a rejected one", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  await aiPage(adm);
+  await fake.reset();
+  const n = await page.locator(".aia-prov").count();
+  await page.locator(".aia-add-provider").click();
+  const el = page.locator(".aia-prov").nth(n);
+  await el.locator(".aia-id").fill("compat3");
+  await el.locator(".aia-label").fill("Compat Three");
+  await el.locator(".aia-type").selectOption("openai-compatible");
+  await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
+  await el.locator(".aia-url").fill(`${FAKE}/v1/`); // a trailing slash works like none
+  await expect(el.locator(".aia-models-state")).toHaveText("3 models", { timeout: 10_000 });
+
+  // A new provider has no blank row: only the add row, with the loaded list as a dropdown.
+  const add = el.locator(".aia-addmrow");
+  const mid = add.locator(".aia-mid");
+  await expect(el.locator(".aia-mrow")).toHaveCount(0);
+  await expect(add).toBeVisible();
+  await expect(add.locator(".aia-add-model")).toHaveText("check & add");
+  await expect(add.locator(".aia-combo-caret")).toBeVisible();
+  // Focusing the field opens the list by itself.
+  await mid.focus();
+  await expect(el.locator(".aia-combo-opt")).toHaveText(["fake-alpha", "fake-beta", "fake-gamma"]);
+
+  // 1. Nothing typed: refused with a line under the add row, no request, nothing added.
+  const reqs = async () => (await fake.requests()).length;
+  await add.locator(".aia-add-model").click();
+  await expect(add.locator(".aia-addmsg")).toContainText("enter the model id");
+  await expect(el.locator(".aia-mrow")).toHaveCount(0);
+  expect(await reqs()).toBe(0);
+  // 2. An invalid id.
+  await mid.fill("x".repeat(129));
+  await add.locator(".aia-add-model").click();
+  await expect(add.locator(".aia-addmsg")).toContainText("at most 128");
+  expect(await reqs()).toBe(0);
+  // 3. A model the provider rejects (404): the line says so, nothing is added.
+  await mid.fill("bad-model");
+  await expect(add.locator(".aia-addmsg")).toHaveCount(0); // typing clears the message
+  await add.locator(".aia-add-model").click();
+  await expect(add.locator(".aia-addmsg")).toContainText("check failed: not_found");
+  await expect(el.locator(".aia-mrow")).toHaveCount(0);
+  expect(await reqs()).toBe(1);
+  expect((await fake.last()).model).toBe("bad-model");
+  // 4. A model the provider accepts, with Enter in the row: added, the row is empty again.
+  await mid.fill("fake-alpha");
+  await add.locator(".aia-mlabel").fill("Alpha");
+  await mid.press("Enter");
+  await expect(el.locator('.aia-mrow[data-model="fake-alpha"]')).toBeVisible();
+  await expect(mid).toHaveValue("");
+  await expect(add.locator(".aia-mlabel")).toHaveValue("");
+  await expect(el.locator('.aia-mrow[data-model="fake-alpha"] .aia-mlabel')).toHaveValue("Alpha");
+  expect((await fake.last()).model).toBe("fake-alpha");
+  expect(await reqs()).toBe(2);
+  // 5. The same id again: refused before any request.
+  await mid.fill("fake-alpha");
+  await add.locator(".aia-add-model").click();
+  await expect(add.locator(".aia-addmsg")).toContainText("in the list already");
+  expect(await reqs()).toBe(2);
+  await expect(el.locator(".aia-mrow")).toHaveCount(1);
+  // 6. The check button of a model of an unsaved provider asks live (no "save first").
+  await el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check-btn').click();
+  await expect(el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check')).toHaveText(/^ok, \d+ ms$/);
+  // 7. The toolbar's <m> Add model, and the m key, go to the add row's id field.
+  await mid.fill("");
+  await page.locator("#aiadmin-list").focus();
+  await el.locator(".aia-prow").click();
+  await page.locator("#aiadmin-list").focus();
+  await page.keyboard.press("m");
+  await expect(mid).toBeFocused();
+  await page.locator("#aiadmin-list").focus();
+  await page.getByRole("toolbar", { name: "AI actions" }).getByRole("button", { name: /Add model/ }).click();
+  await expect(mid).toBeFocused();
+  // The picture: unsaved provider, the dropdown open in the add row, one model added.
+  await mid.fill("");
+  await el.scrollIntoViewIfNeeded();
+  await expect(el.locator(".aia-combo-opt")).toHaveCount(3);
+  await page.screenshot({ path: "/tmp/ai-addrow.png" });
+  // Outside click closes the list.
+  await page.locator(".aia-status").click();
+  await expect(el.locator(".aia-combo-list")).toHaveCount(0);
+  // Saved: one model, not a blank one.
+  await save(adm);
+  const v = await apiView(adm);
+  expect(v.config.providers.find((p) => p.id === "compat3").models.map((m) => m.id)).toEqual(["fake-alpha"]);
+  // Delete it again so the next tests start from what they expect.
+  await prov(adm, "compat3").locator(".aia-del").click();
+  await page.getByRole("dialog").getByRole("button", { name: "<Delete>" }).click();
+  await save(adm);
+  expect((await apiView(adm)).config.providers.map((p) => p.id)).not.toContain("compat3");
 });
 
 test("h: the guardrails: strict is saved and survives a reload; off warns; standard is back at the end", async () => {
@@ -582,6 +690,99 @@ test("i: a jailbreak message is refused politely, in the language of the message
   await say(adm, "after the refusal");
   await expect(u.md.last()).toContainText("Plain answer: after the refusal");
   expect((await fake.requests()).length).toBe(before + 1);
+});
+
+test("j: with no provider the Assistant is not offered (no button, no hint, no :ai); a panel that is open anyway says why; the first provider with a model brings the button back without a reload", async () => {
+  test.setTimeout(300_000);
+  const { page } = adm;
+  const dock = (s) => s.page.locator(".ai-dock");
+  const offered = async (s) => (await s.page.locator(".toolbar").innerText()).includes("Assistant");
+
+  // ed2 has the panel open while a provider is there.
+  await openAssistant(ed2);
+  await expect(dock(ed2)).toBeVisible();
+  expect(await offered(ed2)).toBe(true);
+
+  // The admin removes every provider and saves.
+  await aiPage(adm);
+  while ((await page.locator(".aia-prov").count()) > 0) {
+    await page.locator(".aia-prov").first().locator(".aia-del").click();
+    await page.getByRole("dialog").getByRole("button", { name: "<Delete>" }).click();
+  }
+  await save(adm);
+  expect((await apiView(adm)).config.providers).toEqual([]);
+  // The server says it plainly: on, and not configured.
+  const me = (await api(page, "GET", "/api/me")).body;
+  expect(me.ai).toEqual({ enabled: true, configured: false });
+  expect(me.features.ai).toBe(false);
+  // The admin's own page followed the save with no reload: no button, no hint.
+  await expect(page.locator(".toolbar")).not.toContainText("Assistant");
+  expect(await offered(adm)).toBe(false);
+
+  // A page load: no button, no hint, the key and :ai do nothing.
+  await gotoList(page, "pods");
+  await expect(page.locator(".toolbar")).not.toContainText("Assistant");
+  expect(await offered(adm)).toBe(false);
+  await page.keyboard.press("a");
+  await expect(ui(page).dock).toHaveCount(0);
+  await command(page, "ai");
+  await expect(page.locator(".flash")).toContainText("unknown command: ai");
+
+  // The first provider with a model: the button is there again, with no reload of the page.
+  await aiPage(adm);
+  await expect(page.locator(".aia-prov")).toHaveCount(0);
+  await page.locator(".aia-add-provider").click();
+  const el = page.locator(".aia-prov").first();
+  await el.locator(".aia-id").fill("back1");
+  await el.locator(".aia-type").selectOption("openai-compatible");
+  await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
+  await el.locator(".aia-url").fill(`${FAKE}/v1`);
+  await addModel(el, "fake-alpha");
+  await save(adm);
+  await expect(page.locator(".toolbar")).toContainText("Assistant");
+  expect(await offered(adm)).toBe(true);
+  expect((await api(page, "GET", "/api/me")).body.ai).toEqual({ enabled: true, configured: true });
+  // The button opens it and a question is answered.
+  await page.locator(".toolbar").getByRole("button", { name: /Assistant/ }).click();
+  await acceptNotice(page);
+  await expect(dock(adm)).toBeVisible();
+  await expect(page.locator(".ai-status")).toContainText("fake-alpha");
+  await say(adm, "back again");
+  await expect(ui(page).md.last()).toContainText("Plain answer: back again");
+
+  // Another account loads the page afterwards and has it.
+  await gotoList(ed2.page, "pods");
+  expect(await offered(ed2)).toBe(true);
+});
+
+test("k: a panel opened with no provider (a stale page) says so, with no endless loading", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  // ed2's page was loaded while the provider existed; the admin removes it; ed2 opens the panel anyway.
+  await gotoList(ed2.page, "pods");
+  expect(await (await ui(ed2.page).hints()).includes("Assistant")).toBe(true);
+  await aiPage(adm);
+  await page.locator(".aia-prov").first().locator(".aia-del").click();
+  await page.getByRole("dialog").getByRole("button", { name: "<Delete>" }).click();
+  await save(adm);
+  await expect(page.locator(".toolbar")).not.toContainText("Assistant");
+  // ed2's page was not told: the key still opens the panel.
+  await ed2.page.keyboard.press("a");
+  await expect(ed2.page.locator(".ai-dock")).toBeVisible();
+  await expect(ed2.page.locator(".ai-dock")).toContainText("No AI provider is set up yet. An admin adds one in Admin → AI.");
+  await expect(ed2.page.locator(".ai-dock")).not.toContainText("Loading");
+  await xshot(ed2.page, "ai-no-provider");
+  // Put one back for the tests that follow.
+  await aiPage(adm);
+  await page.locator(".aia-add-provider").click();
+  const el = page.locator(".aia-prov").first();
+  await el.locator(".aia-id").fill("back2");
+  await el.locator(".aia-type").selectOption("openai-compatible");
+  await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
+  await el.locator(".aia-url").fill(`${FAKE}/v1`);
+  await addModel(el, "fake-alpha");
+  await save(adm);
+  await expect(page.locator(".toolbar")).toContainText("Assistant");
 });
 
 test("e: reset to file brings the file's configuration back; accounts outside the admin group get 403 and no section", async () => {

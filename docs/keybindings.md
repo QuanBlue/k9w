@@ -247,7 +247,7 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 |---|---|
 | `Enter` | Edit the row |
 | `a` | Add a provider |
-| `m` | Add a model to the provider |
+| `m` | Go to the add row: a model is checked, then added |
 | `Ctrl-d` | Delete the provider, model or limit row |
 | `w` `W` | Set or replace the shared key of the provider; delete it (`W`). Typed in a password field |
 | `c` | Check the model: one small request, shows ok and the time, or the error |

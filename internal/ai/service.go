@@ -204,6 +204,18 @@ func (s *Service) Close() {
 	}
 }
 
+// Configured reports whether at least one provider with at least one model is
+// set up: without one the assistant has nothing to talk to, so the browser
+// does not offer it.
+func (s *Service) Configured() bool {
+	for _, p := range s.state().cfg.Providers {
+		if len(p.Models) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Allowed reports whether id may use the assistant.
 func (s *Service) Allowed(id kube.Identity) bool { return s.state().cfg.Allowed(id.Groups, id.Dev) }
 

@@ -39,6 +39,7 @@ func (s *aiAdminAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.deleteKey))
 	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminAction(s.check))
 	adm.Handle("POST /api/admin/ai/models", s.svc.AdminAction(s.models))
+	adm.Handle("POST /api/admin/ai/check-draft", s.svc.AdminAction(s.checkDraft))
 }
 
 // aiError maps the errors of internal/ai to the API's error codes. Messages
@@ -205,6 +206,45 @@ func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 		return aiError(s.log, err)
 	}
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"models": list})
+	return nil
+}
+
+// checkDraft runs the connectivity check on one model of a provider that may
+// not be saved yet (the console's "check & add"). Same guard and key rules as
+// models; the key comes from the body or from the stored shared key of the
+// provider, and is never echoed or logged.
+func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	var req struct {
+		Type          string `json:"type"`
+		BaseURL       string `json:"baseURL"`
+		AllowInsecure bool   `json:"allowInsecure"`
+		APIKey        string `json:"apiKey"`
+		ProviderID    string `json:"providerId"`
+		Model         string `json:"model"`
+		Effort        string `json:"effort"`
+		MaxTokens     int    `json:"maxTokens"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}`)
+	}
+	res, err := s.admin.CheckDraft(r.Context(), ai.DraftCheck{
+		ModelsQuery: ai.ModelsQuery{Type: req.Type, BaseURL: req.BaseURL, AllowInsecure: req.AllowInsecure, APIKey: req.APIKey, ProviderID: req.ProviderID},
+		Model:       req.Model, Effort: req.Effort, MaxTokens: req.MaxTokens,
+	})
+	if err != nil {
+		var me *ai.ModelsError
+		if errors.As(err, &me) {
+			return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
+		}
+		return aiError(s.log, err)
+	}
+	if res.OK {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "latencyMs": res.Took.Milliseconds()})
+	} else {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": false, "error": res.Error})
+	}
 	return nil
 }
 

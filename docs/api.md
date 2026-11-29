@@ -591,7 +591,12 @@ disabled feature is `feature_denied` with resource `helm.k9w.io/v1/helm/values`,
 ## Appendix F. AI assistant
 
 Design: `docs/plans/ai-assistant.md`. Off unless the server runs with `--feature-ai`;
-`/api/me` then shows `features.ai: true`. The assistant reads the cluster with the user's
+`/api/me` then shows `features.ai: true` for an account that may use it, once at least one provider
+with a model is set up (until then `features.ai` is false), and `ai: {"enabled":true,"configured":false|true}`
+(absent while the server runs without `--feature-ai`). The browser offers the Assistant (button, key,
+`:ai`) only when `features.ai` is true, and reads `/api/me` again after the admin saves the AI
+configuration. `/api/me` also carries `version`; a tab whose bundle was built with another version shows
+a notice to reload (it never reloads itself). The assistant reads the cluster with the user's
 own identity (never more than the user can read) and cannot write: a change it wants is a
 *proposal* that a person confirms, and the browser then calls the ordinary write endpoint
 (F.4). Go types of every shape below: `internal/ai/types.go` and `internal/ai/wire.go`.
@@ -756,6 +761,7 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
 | POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
 | POST | `/api/admin/ai/models` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
+| POST | `/api/admin/ai/check-draft` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}` | `{"ok":true,"latencyMs":412}` or `{"ok":false,"error":"<short message>"}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
 the same field names and the same validation (`baseURL` is checked as in the file). Unknown
@@ -880,6 +886,17 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   5xx)`, `the server answered with a redirect`, `the answer is not a model list`, `the host name does
   not resolve`, `cannot reach the server: connection refused`, `no answer within 10s`. `403
   admin_required` and `403 csrf_failed` as for every admin call.
+- **Check draft.** `POST /api/admin/ai/check-draft` is the check of one model of a provider that may
+  not be saved yet (the console's "check & add" and the check button of an unsaved provider). Same
+  guard as `models` (admin session, `Origin`, `X-CSRF-Token`, no step-up) and the same body fields
+  and key rules as `models` (typed `apiKey`, else the stored shared key of `providerId` only when
+  `type` and `baseURL` are those of that saved provider), plus `model` (required, as in the file),
+  `effort` and `maxTokens` (optional, validated as in the file). It sends the same one-word request as
+  `check`, redirects are refused and the call takes at most 15 s. The answer is `200
+  {"ok":true,"latencyMs":412}` or `200 {"ok":false,"error":"auth (HTTP 401 Unauthorized): the provider
+  refused the key"}`; the text is short and never contains a key or the provider's body, and a key is
+  never logged. `400 bad_request` for a wrong body, type, base URL, model id, effort or max tokens, or
+  when the stored key is withheld as for `models`.
 - **Audit.** `ai_config_change` (resource `ai`, detail like
   `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
   `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.

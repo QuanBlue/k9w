@@ -960,12 +960,11 @@ body {
   color: var(--completed);
 }
 
-/* Theme picker: no scrim, so the preview shows on the whole app; centred across, at the
-   top of the frame's body, so it never sits across the frame's border. */
+/* Theme picker: no scrim, so the preview shows on the whole app; centred both ways, and
+   short (about 16 rows), so most of the screen stays visible for the preview. */
 .overlay.overlay-clear {
   background: none;
-  align-items: flex-start;
-  padding-top: calc(var(--row-h) * 9 + var(--sp-page)); /* just below the header and the frame title */
+  align-items: center;
 }
 .theme-picker {
   min-width: 440px;
@@ -973,7 +972,7 @@ body {
 }
 /* The list scrolls: dozens of themes must not push the picker off the screen. */
 .theme-list {
-  max-height: min(70vh, calc(100vh - var(--row-h) * 9 - var(--sp-page) - var(--row-h) * 6));
+  max-height: min(calc(var(--row-h) * 16), calc(100vh - var(--row-h) * 8));
   min-height: calc(var(--row-h) * 4);
   overflow-y: auto;
 }
@@ -2822,4 +2821,24 @@ button.link:hover {
 }
 .cl-test-warn {
   color: var(--pending);
+}
+
+/* "k9w was updated": a button that stays until the page is reloaded; it never reloads by itself */
+.update-banner {
+  position: fixed;
+  right: 1ch;
+  bottom: 1ch;
+  z-index: 90;
+  max-width: calc(100vw - 2ch);
+  padding: 4px 1.5ch;
+  font: inherit;
+  color: var(--pending);
+  background: var(--bg);
+  border: 1px solid var(--pending);
+  cursor: pointer;
+}
+.update-banner:hover,
+.update-banner:focus-visible {
+  color: var(--cursor-fg);
+  background: var(--cursor-bg);
 }

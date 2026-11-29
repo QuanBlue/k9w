@@ -767,6 +767,18 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await expect.poll(bg).toBe("rgb(0, 0, 0)");
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("k9s");
 
+  // Short and centred both ways; a click outside cancels, like Esc.
+  await command(page, "theme");
+  const vh = page.viewportSize().height;
+  const pb = await picker.boundingBox();
+  expect(Math.abs(pb.y + pb.height / 2 - vh / 2)).toBeLessThan(vh * 0.05);
+  expect(pb.height).toBeLessThan(vh * 0.8);
+  await page.keyboard.press("j");
+  await expect.poll(bg).toBe("rgb(40, 42, 54)");
+  await page.mouse.click(5, vh - 5);
+  await expect(picker).toHaveCount(0);
+  await expect.poll(bg).toBe("rgb(0, 0, 0)");
+
   await command(page, "theme");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown"); // Nord

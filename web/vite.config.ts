@@ -25,6 +25,8 @@ const file = (path: string) => decodeURIComponent(new URL(path, import.meta.url)
 const testSolid = { hot: false, ssr: false, solid: { generate: "universal" as const, moduleName: file("./src/test/renderer.ts") } };
 
 export default defineConfig({
+  // The build's version, for the "k9w was updated" notice (src/version.ts); `make web` passes it.
+  define: { __K9W_VERSION__: JSON.stringify(process.env.K9W_VERSION ?? "dev") },
   plugins: [solid(underTest ? testSolid : {}), renderBlocking],
   resolve: underTest ? { alias: [{ find: /^solid-js$/, replacement: file("./node_modules/solid-js/dist/solid.js") }] } : {},
   // Relative asset URLs: the server sets <base href> in index.html, so one

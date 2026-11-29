@@ -34,6 +34,28 @@ export function sameBase(type: string, a: string, b: string): boolean {
   return def(a) === def(b);
 }
 
+/** The shared key stored for the saved provider may be used: same id, type and base URL. */
+export function storedKey(p: FProvider, saved: AiProviderDoc | undefined, keyState: KeySource | undefined): boolean {
+  return !!saved && saved.id === p.id.trim() && saved.type === p.type && sameBase(p.type, saved.baseURL, p.baseURL) && (keyState === "web" || keyState === "file");
+}
+
+/**
+ * The provider part of a live check of one model (the add row, or the check button of a
+ * model that is not saved), without its key; `problem` says why there is none. A key is
+ * optional but for anthropic; the server tells a refused key.
+ */
+export function checkPlan(p: FProvider, o: { typedKey: boolean; saved: AiProviderDoc | undefined; keyState: KeySource | undefined }): { req?: Omit<ModelsRequest, "apiKey">; problem: string } {
+  if (!TYPES.includes(p.type as (typeof TYPES)[number])) return { problem: "choose the provider type first" };
+  const url = p.baseURL.trim();
+  const bad = baseURLProblem(url, p.allowInsecure);
+  if (bad) return { problem: `base URL: ${bad}` };
+  if (p.type === COMPAT && url === "") return { problem: "enter the base URL of the provider first" };
+  const stored = storedKey(p, o.saved, o.keyState);
+  if (p.type === "anthropic" && !o.typedKey && !stored) return { problem: "enter the shared key of the provider first: the check needs it" };
+  const req = { type: p.type, baseURL: url, allowInsecure: p.allowInsecure, ...(stored ? { providerId: p.id.trim() } : {}) };
+  return { req, problem: "" };
+}
+
 /**
  * What a listing of provider `p` can use: the base URL must be fine, and a key must be there
  * (typed, or stored for the saved provider with this very type and base URL) unless the type
@@ -47,7 +69,7 @@ export function planList(p: FProvider, o: { typedKey: boolean; tick: number; sav
   if (bad) return none(`base URL: ${bad}`);
   if (p.type === COMPAT && url === "") return none("enter the base URL to load the models");
   const id = p.id.trim();
-  const stored = !!o.saved && o.saved.id === id && o.saved.type === p.type && sameBase(p.type, o.saved.baseURL, url) && (o.keyState === "web" || o.keyState === "file");
+  const stored = storedKey(p, o.saved, o.keyState);
   if (!o.typedKey && !stored && p.type !== COMPAT) return none("enter the key to load the models");
   const req = { type: p.type, baseURL: url, allowInsecure: p.allowInsecure, ...(stored ? { providerId: id } : {}) };
   return { req, sig: JSON.stringify([req, o.typedKey, o.tick]), hint: "" };

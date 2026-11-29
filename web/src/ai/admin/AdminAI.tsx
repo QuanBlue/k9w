@@ -14,14 +14,17 @@ import { useEnv } from "../../views/env";
 import { LeaveDialog } from "../../views/SettingsView";
 import {
   addListedModels,
-  addModel,
+  addModelProblem,
   addProvider,
+  aiErrorText,
+  appendModel,
   addRow,
   cursorRows,
   DEFAULT_TOOL_CALLS,
   COMPAT,
   EFFORTS,
   editGuard,
+  emptyModel,
   editLimits,
   editModel,
   editOwnKeyLimits,
@@ -48,11 +51,12 @@ import {
   usageNote,
   type Cursor,
   type FLimits,
+  type FModel,
   type RowsKind,
 } from "./form";
 import type { AiKeep } from "./keep";
 import { ModelCombo } from "./ModelCombo";
-import { createModelList, loadedModels, modelsStatus, planList, type ModelList } from "./models";
+import { checkPlan, createModelList, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
@@ -78,6 +82,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const [leave, setLeave] = createSignal<Leave | null>(null);
   /** The model listing of each provider row, for the keys L (load the list) and A (add all). */
   const lists = new Map<number, { list: ModelList; addAll: () => void }>();
+  /** The "check & add" of each provider's add row, for Enter in one of its fields. */
+  const adders = new Map<number, () => void>();
 
   const v = () => st.view();
   const ro = () => st.readOnly();
@@ -163,13 +169,34 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     focusRow(current());
   }
 
+  /** The m key and the toolbar: the cursor goes to the add row of provider p, in its model id field. */
   function addModelRow(p: number) {
     if (!editable()) return;
-    const n = st.form().providers[p]!.models.length;
-    st.edit((f) => addModel(f, p));
-    if (st.form().providers[p]!.models.length === n) return env.flash("at most 32 models per provider", "warn");
-    moveTo(`aia-row-p${p}m${n}`);
-    focusRow(current());
+    const el = document.getElementById(`aia-add-id-p${p}`) as HTMLInputElement | null;
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest" });
+    el.focus();
+    el.select();
+  }
+
+  /**
+   * The check button of a model row. A model that is saved, on a provider whose address is as
+   * saved, is checked as saved (with the shared key); any other is checked live with check-draft
+   * against the provider as typed.
+   */
+  function runCheck(p: number, mi: number) {
+    const prov = st.form().providers[p];
+    const m = prov?.models[mi];
+    if (!prov || !m) return;
+    const id = prov.id.trim();
+    const mid = m.id.trim();
+    const savedProv = (v()?.config.providers ?? []).find((x) => x.id === id);
+    const asSaved = !!savedProv && savedProv.type === prov.type && savedProv.allowInsecure === prov.allowInsecure && sameBase(prov.type, savedProv.baseURL, prov.baseURL) && savedProv.models.some((x) => x.id === mid);
+    if (asSaved) return void st.check(id, mid);
+    const keyEl = document.getElementById(`aia-key-p${p}`) as HTMLInputElement | null;
+    const cp = checkPlan(prov, { typedKey: (keyEl?.value.trim() ?? "") !== "", saved: savedProv, keyState: v()?.keys[id] });
+    if (!cp.req) return void env.flash(cp.problem, "warn");
+    void st.check(id, mid, { req: cp.req, model: m, field: keyEl });
   }
 
   function act(b: Binding) {
@@ -219,10 +246,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "aiaCheck": {
         const p = provOf(c);
         if (p < 0) return env.flash("move to a model first", "warn");
-        const prov = st.form().providers[p]!;
-        const m = prov.models[c?.kind === "model" ? c.m : 0];
-        if (!m) return env.flash("this provider has no model to check", "warn");
-        return void st.check(prov.id.trim(), m.id.trim());
+        const mi = c?.kind === "model" ? c.m : 0;
+        if (!st.form().providers[p]!.models[mi]) return env.flash("this provider has no model to check", "warn");
+        return runCheck(p, mi);
       }
       case "aiaGroupRow":
         if (!editable()) return;
@@ -255,7 +281,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     const hasWebKey = p >= 0 && v()?.keys[st.form().providers[p]?.id.trim() ?? ""] === "web";
     return [
       { key: "a", label: "Add provider", disabled: ro(), onClick: run("aiaAdd") },
-      { key: "m", label: "Add model", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider or one of its models first" : "Add a model to the provider (m)", onClick: run("aiaModel") },
+      { key: "m", label: "Add model", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider or one of its models first" : "Go to the add row of the provider: the model is checked, then added (m)", onClick: run("aiaModel") },
       { key: "Enter", label: "Edit row", disabled: !c, title: "Put the cursor in the row's first field", onClick: run("aiaEdit") },
       { key: "w", label: "Set key", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Set or replace the shared key (w)", onClick: run("aiaKey") },
       { key: "W", label: "Delete key", disabled: ro() || !hasWebKey, danger: true, title: hasWebKey ? "Delete the shared key (W)" : "No key is stored on the web for this provider", onClick: run("aiaKeyDelete") },
@@ -298,6 +324,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     if (e.key !== "Enter" || !(t instanceof HTMLInputElement) || t.type === "checkbox") return;
     e.preventDefault();
     if (t.classList.contains("aia-key-input")) return void submitKey(Number(t.dataset.p), t);
+    const addRow = t.closest<HTMLElement>(".aia-addmrow");
+    if (addRow) return void adders.get(Number(addRow.dataset.p))?.();
     if (t.id === "aia-add-user") return addUserRow(t);
     focusList();
   }
@@ -515,6 +543,42 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 }
                 lists.set(i, { list, addAll });
                 onCleanup(() => lists.delete(i));
+
+                // The add row: the model is checked live and joins the list only when the check is ok.
+                const [draft, setDraft] = createSignal<FModel>(emptyModel());
+                const [adding, setAdding] = createSignal(false);
+                const [addErr, setAddErr] = createSignal("");
+                const editDraft = (patch: Partial<FModel>) => {
+                  setAddErr("");
+                  setDraft((d) => ({ ...d, ...patch }));
+                };
+                async function submitAdd() {
+                  if (!editable() || adding()) return;
+                  const d = draft();
+                  const why = addModelProblem(st.form(), i, d);
+                  if (why) return setAddErr(why);
+                  const savedProv = (v()?.config.providers ?? []).find((x) => x.id === p().id.trim());
+                  const cp = checkPlan(p(), { typedKey: (keyEl()?.value.trim() ?? "") !== "", saved: savedProv, keyState: keyOf(p().id) });
+                  if (!cp.req) return setAddErr(cp.problem);
+                  setAdding(true);
+                  setAddErr("");
+                  try {
+                    const r = await st.checkDraft({ req: cp.req, model: d, field: keyEl() });
+                    if (!r.ok) return setAddErr(`check failed: ${r.error}`);
+                    const again = addModelProblem(st.form(), i, d);
+                    if (again) return setAddErr(again);
+                    st.edit((f) => appendModel(f, i, d));
+                    setDraft(emptyModel());
+                    env.flash(`${d.id.trim()} checked (${r.latencyMs} ms) and added`);
+                    addModelRow(i);
+                  } catch (e) {
+                    setAddErr(aiErrorText(e));
+                  } finally {
+                    setAdding(false);
+                  }
+                }
+                adders.set(i, () => void submitAdd());
+                onCleanup(() => adders.delete(i));
                 return (
                   <div class="aia-prov" classList={{ "aia-prov-bad": hasProblemUnder(probs(), `providers.${i}`) }} data-provider={p().id}>
                     <div id={rid} class="aia-row aia-prow" classList={{ "aia-sel": isSel(rid) }} onClick={() => moveTo(rid)}>
@@ -750,7 +814,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                                 tabindex="-1"
                                 disabled={ro() || res()?.state === "running"}
                                 title="Ask the provider with a tiny request (c)"
-                                onClick={() => void st.check(p().id.trim(), m().id.trim())}
+                                onClick={() => runCheck(i, j)}
                               >
                                 check
                               </button>
@@ -765,10 +829,72 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         );
                       }}
                     </Index>
-                    <div class="aia-addmodel">
-                      <button type="button" class="tool aia-add-model" disabled={ro()} title="Add a model (m)" onClick={() => addModelRow(i)}>
-                        + model
-                      </button>
+                    <div class="aia-addmrow" id={`aia-addrow-p${i}`} data-p={i} role="group" aria-label={`Add a model to ${p().id || "the provider"}`}>
+                      <Fld label="add a model" cls="aia-f-mid">
+                        <ModelCombo
+                          inputId={`aia-add-id-p${i}`}
+                          value={draft().id}
+                          models={listed}
+                          disabled={ro() || adding()}
+                          invalid={addErr() !== ""}
+                          onOpen={() => list.ensure()}
+                          onInput={(id) => editDraft({ id })}
+                          onPick={(lm) => editDraft({ id: lm.id, ...(lm.label && draft().label.trim() === "" ? { label: lm.label } : {}) })}
+                        />
+                      </Fld>
+                      <Fld label="label" cls="aia-f-mlabel">
+                        <input
+                          class="set-input aia-mlabel"
+                          aria-label="New model label"
+                          placeholder="label"
+                          autocomplete="off"
+                          spellcheck={false}
+                          disabled={ro() || adding()}
+                          value={draft().label}
+                          onInput={(e) => editDraft({ label: e.currentTarget.value })}
+                        />
+                      </Fld>
+                      <Fld label="effort">
+                        <select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} onChange={(e) => editDraft({ effort: e.currentTarget.value })}>
+                          <For each={EFFORTS}>
+                            {(ef) => (
+                              <option value={ef} selected={ef === draft().effort}>
+                                {ef === "" ? "none" : ef}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </Fld>
+                      <Fld label="max tokens">
+                        <input
+                          class="set-input aia-num aia-maxtokens"
+                          aria-label="New model max tokens"
+                          inputmode="numeric"
+                          placeholder="default"
+                          autocomplete="off"
+                          spellcheck={false}
+                          disabled={ro() || adding()}
+                          value={draft().maxTokens}
+                          onInput={(e) => editDraft({ maxTokens: e.currentTarget.value })}
+                        />
+                      </Fld>
+                      <div class="aia-end">
+                        <button
+                          type="button"
+                          class="tool aia-add-model"
+                          tabindex="-1"
+                          disabled={ro() || adding()}
+                          title="Ask the provider with a tiny request; the model is added only when the answer is ok (Enter, or m to get here)"
+                          onClick={() => void submitAdd()}
+                        >
+                          {adding() ? "checking…" : "check & add"}
+                        </button>
+                      </div>
+                      <Show when={addErr()}>
+                        <span class="aia-addmsg aia-check-err" role="alert">
+                          {addErr()}
+                        </span>
+                      </Show>
                     </div>
                   </div>
                 );

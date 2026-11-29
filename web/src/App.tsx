@@ -1,7 +1,7 @@
 // The app shell once signed in: header, prompt, the active view, crumbs and
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
-import { createEffect, createMemo, createSignal, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ClusterPicker } from "./components/ClusterPicker";
@@ -31,6 +31,7 @@ import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { HelmHistory } from "./views/HelmHistory";
+import { assistantOn } from "./ai/visibility";
 import { AdminView } from "./views/AdminView";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { TextView, type TextKind } from "./views/TextView";
@@ -95,8 +96,10 @@ export function App(props: AppProps): JSX.Element {
   const [aiMode, setAiMode] = createSignal<AiMode>("off");
   const [aiFocused, setAiFocused] = createSignal(false);
   let aiLoaded = false;
-  // The server sends features.ai only to accounts that may use the assistant.
-  const aiOn = () => !!props.me.features.ai;
+  // Offered when the server has it on, the account may use it and a provider with a model is
+  // set up. The newest /api/me answer counts: a provider saved in Admin → AI shows the button
+  // at once (see visibility.ts).
+  const aiOn = () => assistantOn(props.me);
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -607,6 +610,22 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         </div>
         <Show when={aiMode() !== "off" && aiOn()}>
+          <ErrorBoundary
+            fallback={(err, reset) => (
+              <div class="ai-dock ai-dock-panel" role="alert">
+                Cannot load the assistant ({errorText(err)}): k9w may have been updated.{" "}
+                <button type="button" class="link" onClick={() => window.location.reload()}>
+                  reload
+                </button>{" "}
+                <button type="button" class="link" onClick={reset}>
+                  retry
+                </button>{" "}
+                <button type="button" class="link" onClick={closeAi}>
+                  close
+                </button>
+              </div>
+            )}
+          >
           <Suspense fallback={<div class="ai-dock ai-dock-panel" role="status">Loading the assistant…</div>}>
             <AiHost
               ws={ws}
@@ -624,6 +643,7 @@ export function App(props: AppProps): JSX.Element {
               onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
             />
           </Suspense>
+          </ErrorBoundary>
         </Show>
         </div>
         <footer class="footer">

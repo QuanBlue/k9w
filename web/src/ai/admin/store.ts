@@ -5,10 +5,10 @@
 // when they start and clear it when they end (keyinput.ts).
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import { ApiError } from "../../api";
-import { checkModel, deleteAiConfig, deleteSharedKey, getAdminAi, listModels, putAiConfig, putSharedKey, type ListedModel, type ModelsRequest } from "../adminApi";
+import { ApiError, getMe } from "../../api";
+import { checkDraft, checkModel, deleteAiConfig, deleteSharedKey, getAdminAi, listModels, putAiConfig, putSharedKey, type DraftCheckRequest, type ListedModel, type ModelsRequest } from "../adminApi";
 import { sendKey, takeKey, type KeyField } from "../keyinput";
-import { aiErrorText, changeSummary, fromDoc, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type FForm, type Problem } from "./form";
+import { aiErrorText, changeSummary, fromDoc, parseCount, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type DraftCheckResult, type FForm, type Problem } from "./form";
 
 /** Everything the store asks of the server; tests give fakes. */
 export interface AiAdminApi {
@@ -19,9 +19,19 @@ export interface AiAdminApi {
   deleteKey(provider: string): Promise<unknown>;
   check(provider: string, model: string): Promise<CheckResult>;
   models(req: ModelsRequest): Promise<ListedModel[]>;
+  /** Reads /api/me again after a save, so the assistant button follows the providers. */
+  refreshStatus?(): Promise<unknown>;
+  checkDraft(req: DraftCheckRequest): Promise<DraftCheckResult>;
 }
 
-export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel, models: listModels };
+export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel, models: listModels, checkDraft, refreshStatus: () => getMe({ background: true }) };
+
+/** The provider as typed (without its key) and the model to check on it. */
+export interface DraftCheckInput {
+  req: Omit<ModelsRequest, "apiKey">;
+  model: { id: string; effort: string; maxTokens: string };
+  field?: KeyField | null;
+}
 
 /** The result of the last check of a model, by "<provider>/<model>". */
 export type CheckState = { state: "running" } | { state: "ok"; ms: number } | { state: "err"; error: string };
@@ -51,7 +61,10 @@ export interface AiAdminStore {
   setKey(provider: string, field: KeyField): Promise<boolean>;
   deleteKey(provider: string): Promise<boolean>;
   checks: Accessor<Record<string, CheckState>>;
-  check(provider: string, model: string): Promise<void>;
+  /** Checks the saved model; with `draft` (a model or provider that is not saved) it asks live instead. */
+  check(provider: string, model: string, draft?: DraftCheckInput): Promise<void>;
+  /** The live check of one model against the provider as typed. A typed key goes in this one request only. */
+  checkDraft(input: DraftCheckInput): Promise<DraftCheckResult>;
   /**
    * Lists the models of a provider that may not be saved yet. A key typed in `field` goes in
    * this one request only (the field is left as it is, and nothing keeps the key).
@@ -118,6 +131,13 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
     }
   }
 
+  function liveCheck(input: DraftCheckInput): Promise<DraftCheckResult> {
+    const k = input.field && input.field.value.trim() !== "" ? takeKey(input.field) : null;
+    if (k && "problem" in k) return Promise.reject(new Error(`the key: ${k.problem}`));
+    const tokens = parseCount(input.model.maxTokens) ?? 0;
+    return api.checkDraft({ ...input.req, ...(k ? { apiKey: k.key } : {}), model: input.model.id.trim(), ...(input.model.effort ? { effort: input.model.effort } : {}), ...(tokens > 0 ? { maxTokens: tokens } : {}) });
+  }
+
   const readOnly = () => !(view()?.enabled ?? false) || view()?.writable === false;
 
   return {
@@ -150,6 +170,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       const v = await run(() => api.put(toDoc(form())));
       if (!v) return false;
       take(v);
+      void api.refreshStatus?.().catch(() => undefined);
       return true;
     },
     async reset() {
@@ -157,6 +178,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       const v = await run(() => api.reset());
       if (!v) return false;
       take(v);
+      void api.refreshStatus?.().catch(() => undefined);
       return true;
     },
     reload,
@@ -216,17 +238,23 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       return api.models(k ? { ...req, apiKey: k.key } : req);
     },
     checks,
-    async check(provider, model) {
+    checkDraft: liveCheck,
+    async check(provider, model, draft) {
       const id = `${provider}/${model}`;
       const v = view();
       const known = v?.config.providers?.find((p) => p.id === provider)?.models?.some((m) => m.id === model);
-      if (!known) return void setChecks((c) => ({ ...c, [id]: { state: "err", error: "save the configuration first: the check uses the saved model" } }));
+      if (!known && !draft) return void setChecks((c) => ({ ...c, [id]: { state: "err", error: "this model is not saved: fill in the provider first" } }));
       if (checks()[id]?.state === "running") return;
       setChecks((c) => ({ ...c, [id]: { state: "running" } }));
       let r: CheckState;
       try {
-        const a = await api.check(provider, model);
-        r = a.ok ? { state: "ok", ms: a.ms } : { state: "err", error: a.error };
+        if (draft) {
+          const a = await liveCheck(draft);
+          r = a.ok ? { state: "ok", ms: a.latencyMs } : { state: "err", error: a.error };
+        } else {
+          const a = await api.check(provider, model);
+          r = a.ok ? { state: "ok", ms: a.ms } : { state: "err", error: a.error };
+        }
       } catch (e) {
         r = { state: "err", error: aiErrorText(e) };
       }

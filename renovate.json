@@ -2,5 +2,18 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Majors that need a deliberate migration: Node stays on the 22 LTS, CI on Helm 3 until the chart is e2e-tested with Helm 4, solid-js 2 is a rewrite that vite-plugin-solid does not support yet.",
+      "matchDepNames": ["node", "helm", "solid-js"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "The example overlay pins a placeholder digest of our own image; nothing to update.",
+      "matchDepNames": ["ghcr.io/quanblue/k9w"],
+      "enabled": false
+    }
   ]
 }

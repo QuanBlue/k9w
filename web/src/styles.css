@@ -262,6 +262,34 @@ body {
   color: var(--dim) !important;
   font-weight: normal;
 }
+.sess-end {
+  color: var(--dim);
+  font-weight: normal;
+}
+.session-warn {
+  position: fixed;
+  right: 12px;
+  bottom: 48px;
+  z-index: 20;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  background: var(--bg);
+  border: 1px solid var(--pending);
+  color: var(--pending);
+}
+.secret-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+.secret-row .auth-notice {
+  margin: 0;
+}
 .menu {
   flex: 0 1 auto; /* as wide as its columns; the pulse charts take the rest */
   display: flex;

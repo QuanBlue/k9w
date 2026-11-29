@@ -774,7 +774,7 @@ func TestNewValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.idle != DefaultIdleTimeout || s.absolute != DefaultAbsoluteTimeout || !s.require2FA || s.issuer != "k9w" {
+	if s.idle != 12*time.Hour || s.absolute != 12*time.Hour || !s.require2FA || s.issuer != "k9w" {
 		t.Fatal("defaults")
 	}
 }

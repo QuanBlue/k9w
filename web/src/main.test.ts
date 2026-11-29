@@ -10,6 +10,7 @@ vi.mock("solid-js/web", async () => {
 vi.mock("./theme", () => ({}));
 vi.mock("./App", () => ({ App: () => null }));
 vi.mock("./auth/AuthScreens", () => ({
+  ChangePasswordScreen: () => null,
   DeniedScreen: () => null,
   EnrollScreen: () => null,
   ErrorScreen: () => null,
@@ -38,7 +39,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("marks the reconnect check as background, and the keep-alive not", async () => {
   const marks: (string | undefined)[] = [];
   vi.stubGlobal("window", { history: { state: null, replaceState() {} }, location: { pathname: "/", search: "" }, addEventListener() {} });
-  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null, addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
     marks.push((init.headers as Record<string, string>)["X-K9w-Background"]);
     return new Response(JSON.stringify({ username: "alice", csrfToken: "t", mode: "local" }));

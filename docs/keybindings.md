@@ -275,7 +275,7 @@ Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds
 
 ### Security and Server (`:settings`, sections 3 and 4)
 
-One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts, `require-2fa` and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted; the bar at the bottom shows the number of edits.
+One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted; the bar at the bottom shows the number of edits.
 
 | Key | Action |
 |---|---|

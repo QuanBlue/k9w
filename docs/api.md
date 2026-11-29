@@ -12,13 +12,13 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/auth/login` | `{username, password}` → `{next: "totp" \| "enroll_totp" \| "done"}` |
+| POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done"}` |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
 | POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
-| GET | `/api/me` | `{username, groups, features, csrfToken}` |
+| GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
 | GET | `/api/resources` | API discovery: group, version, resource, kind, shortNames, namespaced, verbs |
 | GET | `/api/namespaces` | namespace names the user can list |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
@@ -140,11 +140,13 @@ See `docs/decisions/0002-m1-m3-contract.md`.
  "clusterId":"default",           // id of that cluster (Appendix G)
  "version":"v0.1.0",              // k9w version
  "k8sVersion":"v1.34.0",
- "stepUpValidUntil":"2026-01-01T00:00:00Z"}   // absent when no recent step-up; absent in dev
+ "stepUpValidUntil":"2026-01-01T00:00:00Z",   // absent when no recent step-up; absent in dev
+ "expiresAt":"2026-01-01T12:00:00Z",         // absolute end of the session; absent in dev
+ "idleExpiresAt":"2026-01-01T12:00:00Z"}     // end if the user stays idle, never after expiresAt; absent in dev
 ```
 
 Without a full session `/api/me` answers `401` with `error.code` one of
-`unauthenticated` (show login), `totp_required`, `enroll_required`.
+`unauthenticated` (show login), `password_change_required`, `totp_required`, `enroll_required`.
 
 ### B.2 Authentication requests
 
@@ -154,8 +156,8 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - `POST /api/auth/totp/enroll` with body `{}` starts enrollment and returns
   `{secret, otpauthUrl, passwordRequired}`; with `{code}` it confirms and returns
   `{recoveryCodes}`. A session is established on confirmation.
-- `passwordRequired` is true when the caller already has a full session (2FA optional, or
-  made mandatory after the login). Confirming then needs `{code, password}` with the
+- `passwordRequired` is true when the caller already has a full session (an account that
+  predates mandatory TOTP). Confirming then needs `{code, password}` with the
   current password: without it the answer is `400 bad_request`, a wrong one is
   `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
   every other session of the account; the answer carries the caller's new cookie.
@@ -164,6 +166,11 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
+- Login answers `next: "change_password"` for an account with a temporary password. The
+  cookie is then a limited stage: only `POST /api/auth/password` works (Origin check, no CSRF
+  token) and every other route answers `401 password_change_required`. It takes `{current,
+  new}` and answers `{next: "totp" | "enroll_totp"}`; a `new` equal to `current` is
+  `400 same_password`.
 - `POST /api/auth/password` with `{current, new}` changes the caller's password (full
   session, `X-CSRF-Token`). A wrong `current` is `401 invalid_credentials` and counts toward
   the rate limit and lockout; a `new` outside the policy is `400 weak_password`, the same as
@@ -268,10 +275,10 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/admin/users` | | `{users: [{username, groups, totp, recoveryCodes, disabled, self}], groups: [allowlist], adminGroup}` |
-| POST | `/api/admin/users` | `{username, groups}` | `201 {user, password}`: a one-time password of 20 characters, the only copy |
+| POST | `/api/admin/users` | `{username, groups, password?}` | `201 {user, generated, password?}`: without `password` k9w generates one of 20 characters and returns it (`generated: true`), the only copy; a typed one must meet the policy (`400 weak_password`) and is not returned. Either way the user must change it at first login |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
-| POST | `/api/admin/users/{name}/reset-password` | | `{user, password}`; sessions end |
+| POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 
@@ -294,7 +301,7 @@ Editable keys (anything else is `400 unknown_setting`):
 | group | keys |
 |---|---|
 | features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-ai` |
-| sessions | `require-2fa`, `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
+| sessions | `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
 

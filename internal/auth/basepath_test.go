@@ -50,7 +50,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 		{"/a/k9w", SubPathCookieName, CookieName, "Path=/a/k9w"},
 	} {
 		t.Run(tt.name+tt.base, func(t *testing.T) {
-			h := newHarness(t, func(o *Options) { o.BasePath = tt.base; o.TOTPOptional = true })
+			h := newOptionalHarness(t, func(o *Options) { o.BasePath = tt.base })
 			h.addUser("alice", []string{"k9w:viewer"}, false)
 			b := h.browser()
 			rr := b.login("alice", testPassword)
@@ -95,19 +95,19 @@ func TestSessionCookieAttributes(t *testing.T) {
 // A cookie sealed for one base path does not open under another, even with
 // the same keys (two instances sharing a key store).
 func TestCookieBoundToBasePath(t *testing.T) {
-	a := newHarness(t, func(o *Options) { o.BasePath = "/a/k9w"; o.TOTPOptional = true })
+	a := newOptionalHarness(t, func(o *Options) { o.BasePath = "/a/k9w" })
 	a.addUser("alice", []string{"k9w:viewer"}, false)
 	ba := a.browser()
 	ba.fullLogin("alice", "")
 
-	m, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, BasePath: "/m/k9w", TOTPOptional: true, Now: a.clock.Now, PasswordParams: testParams})
+	m, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, BasePath: "/m/k9w", Now: a.clock.Now, PasswordParams: testParams})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.codec.open(ba.cookie); err == nil {
 		t.Fatal("cookie of /a/k9w opened under /m/k9w")
 	}
-	root, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, TOTPOptional: true, Now: a.clock.Now, PasswordParams: testParams})
+	root, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, Now: a.clock.Now, PasswordParams: testParams})
 	if err != nil {
 		t.Fatal(err)
 	}

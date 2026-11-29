@@ -233,6 +233,8 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	}
 	st, next := stageFull, "done"
 	switch {
+	case u.MustChangePassword:
+		st, next = stageChangePw, "change_password"
 	case u.TOTP.Enabled:
 		st, next = stageTOTP, "totp"
 	case s.require2FA:
@@ -628,6 +630,9 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 	if !live {
 		return payload{}, errReplaced
 	}
+	if ok && s.persistRevoked(ctx, old.SID, until, true, now) != nil {
+		ok = false
+	}
 	if !ok {
 		// Revocation table full: end all of the user's other sessions instead.
 		u, err := s.users.Update(ctx, old.User, func(u *store.User) error {
@@ -666,7 +671,8 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) error {
 		if err := s.csrfMatches(r, p.SID); err != nil {
 			return err
 		}
-		if !s.table.revoke(p.SID, now, s.expiry(p)) {
+		exp := s.expiry(p)
+		if !s.table.revoke(p.SID, now, exp) || s.persistRevoked(r.Context(), p.SID, exp, false, now) != nil {
 			// Revocation table full: end all of the user's sessions instead.
 			_, err := s.users.Update(r.Context(), p.User, func(u *store.User) error {
 				if !p.matches(*u) {

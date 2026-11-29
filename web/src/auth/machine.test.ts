@@ -21,6 +21,28 @@ describe("auth state machine", () => {
     expect(run([{ e: "switchAccount" }], { s: "recovery", codes: ["a"] }).s).toBe("recovery");
   });
 
+  it("a temporary password: login -> choose a new password -> TOTP enrollment -> app", () => {
+    let st = run([{ e: "me401", code: "unauthenticated" }, { e: "login", next: "change_password", user: "bob" }]);
+    expect(st).toEqual({ s: "changePw", user: "bob" });
+    // The password step hands over to the next one with the same event.
+    expect(run([{ e: "login", next: "enroll_totp", user: "bob" }], st)).toEqual({ s: "enroll", user: "bob" });
+    expect(run([{ e: "login", next: "totp", user: "bob" }], st)).toEqual({ s: "totp", user: "bob" });
+    expect(run([{ e: "switchAccount" }], st)).toEqual({ s: "login" });
+    expect(run([{ e: "me401", code: "password_change_required" }]).s).toBe("changePw");
+    // A 401 from another call does not pull the user out of the step.
+    expect(run([{ e: "expired", code: "unauthenticated" }], st).s).toBe("changePw");
+    st = run([{ e: "me", me: me("local") }], st);
+    expect(st.s).toBe("app");
+  });
+
+  it("a login that ended asks to resume where it was; an explicit sign-out does not", () => {
+    expect(run([{ e: "me401", code: "unauthenticated" }])).toEqual({ s: "login", resume: true });
+    const ended = run([{ e: "me", me: me("local") }, { e: "expired", code: "unauthenticated" }]);
+    expect(ended.s === "login" && ended.resume).toBe(true);
+    expect(run([{ e: "me", me: me("local") }, { e: "loggedOut" }])).toEqual({ s: "login", notice: "Signed out." });
+    expect(run([{ e: "switchAccount" }], { s: "totp" })).toEqual({ s: "login" });
+  });
+
   it("dev mode goes straight in", () => {
     expect(run([{ e: "me", me: me("dev") }])).toEqual({ s: "app", me: me("dev") });
   });
@@ -29,6 +51,7 @@ describe("auth state machine", () => {
     ["unauthenticated", "login"],
     ["totp_required", "totp"],
     ["enroll_required", "enroll"],
+    ["password_change_required", "changePw"],
     ["something_else", "login"],
   ])("401 %s -> %s", (code, s) => {
     expect(run([{ e: "me401", code }]).s).toBe(s);

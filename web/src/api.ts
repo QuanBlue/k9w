@@ -34,6 +34,10 @@ export interface Me {
   basePath?: string;
   /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
   ai?: { enabled: boolean; configured: boolean };
+  /** RFC 3339: the login ends then whatever you do (absolute timeout). Absent in dev mode. */
+  expiresAt?: string;
+  /** RFC 3339: the login ends then if nothing else happens (idle timeout), never after expiresAt. */
+  idleExpiresAt?: string;
 }
 
 export interface ApiResource {
@@ -63,7 +67,7 @@ export class ApiError extends Error {
 }
 
 /** 401 codes that mean "no full session": the app returns to the auth screens. */
-export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required"]);
+export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required", "password_change_required"]);
 
 let csrfToken = "";
 /** Account the token belongs to; a request is repeated only for the same one. */
@@ -278,10 +282,13 @@ export const uninstallHelm = (ns: string, name: string) => request<object>(helmB
 
 // ---- auth (B.2) ----
 
-export type LoginNext = "totp" | "enroll_totp" | "done";
+export type LoginNext = "totp" | "enroll_totp" | "change_password" | "done";
 
 export const login = (username: string, password: string) =>
   request<{ next: LoginNext }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
+/** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
+export const choosePassword = (current: string, next: string) =>
+  request<{ next: "totp" | "enroll_totp" }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
 export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
 export const verifyRecovery = (recoveryCode: string) =>
   request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
@@ -329,6 +336,8 @@ export interface AdminUser {
   totp: boolean;
   recoveryCodes: number;
   disabled: boolean;
+  /** Still has the temporary password an admin set. */
+  mustChangePassword?: boolean;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
 }
@@ -341,8 +350,8 @@ const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}
 export const listUsers = (o: { background?: boolean } = {}) =>
   request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
 /** The answer carries the only copy of the new user's password. */
-export const createUser = (username: string, groups: string[]) =>
-  request<{ user: AdminUser; password: string }>("/api/admin/users", { method: "POST", body: { username, groups } });
+export const createUser = (username: string, groups: string[], password?: string) =>
+  request<{ user: AdminUser; password?: string; generated: boolean }>("/api/admin/users", { method: "POST", body: password ? { username, groups, password } : { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
   request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });

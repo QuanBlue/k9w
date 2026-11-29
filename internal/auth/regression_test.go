@@ -147,7 +147,7 @@ func TestConcurrentCodesCannotExceedLockout(t *testing.T) {
 }
 
 func TestEnrollFromFullSessionNeedsPassword(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b, other := h.browser(), h.browser()
 	b.fullLogin("carol", "")
@@ -183,7 +183,7 @@ func TestEnrollFromFullSessionNeedsPassword(t *testing.T) {
 }
 
 func TestEnrollPasswordIsRateLimited(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	b.fullLogin("carol", "")

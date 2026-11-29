@@ -188,7 +188,7 @@ func rollbacks(h *harness) []string {
 
 func TestRestartReusesTheListener(t *testing.T) {
 	h := startSup(t, nil)
-	h.waitFor(h.addr, "gen=1 idle=30m0s")
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
 	t0 := h.sup.RestartedAt()
 
 	h.clk.Advance(time.Second)
@@ -228,7 +228,7 @@ func TestFailedRestartFallsBackToTheRunningSettings(t *testing.T) {
 	})
 	setValues(t, h.st, map[string]string{"read-only": "false"}, nil)
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=2 idle=30m0s") // the old settings, in a new generation
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // the old settings, in a new generation
 	if f, _ := h.st.Load(); len(f.Values) != 0 {
 		t.Fatalf("file not reverted: %+v", f)
 	}
@@ -242,7 +242,7 @@ func TestFailedListenFallsBack(t *testing.T) {
 	setValues(t, h.st, map[string]string{"listen": "127.0.0.1:99999", "session-idle-timeout": "45m"},
 		&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(time.Hour), Keys: []string{"listen"}})
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=3 idle=30m0s") // gen 2 was built, then failed to listen
+	h.waitFor(h.addr, "gen=3 idle=12h0m0s") // gen 2 was built, then failed to listen
 	f, _ := h.st.Load()
 	if len(f.Values) != 0 || f.Pending != nil {
 		t.Fatalf("file not reverted: %+v", f)
@@ -281,7 +281,7 @@ func TestAddressChange(t *testing.T) {
 	if next.String() == old.String() {
 		t.Fatal("same address")
 	}
-	h.waitFor(next, "gen=2 idle=30m0s")
+	h.waitFor(next, "gen=2 idle=12h0m0s")
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if strings.HasPrefix(get(old), "error") {
 			break
@@ -300,7 +300,7 @@ func TestUnconfirmedChangeRollsBack(t *testing.T) {
 	})
 	h.waitFor(h.addr, "gen=1 idle=45m0s")
 	h.clk.Advance(time.Second) // past the deadline; the armed timer fires and rolls back
-	h.waitFor(h.addr, "gen=2 idle=30m0s")
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s")
 	if f, _ := h.st.Load(); len(f.Values) != 0 || f.Pending != nil {
 		t.Fatalf("file after rollback: %+v", f)
 	}
@@ -339,7 +339,7 @@ func TestExpiredPendingAtStart(t *testing.T) {
 		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
 			&settings.Pending{Previous: map[string]string{"read-only": "true"}, Deadline: testBase.Add(-time.Minute), Keys: []string{"session-idle-timeout"}})
 	})
-	h.waitFor(h.addr, "gen=1 idle=30m0s")
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
 	f, _ := h.st.Load()
 	if f.Pending != nil || f.Values["read-only"] != "true" || len(f.Values) != 1 {
 		t.Fatalf("file: %+v", f)
@@ -357,7 +357,7 @@ func TestUnusableFileAtStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	h.waitFor(h.addr, "gen=1 idle=30m0s")
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the unusable file is still in place: %v", err)
 	}
@@ -370,7 +370,7 @@ func TestInvalidValuesAtStartFallBackToNoSettings(t *testing.T) {
 	h := startSup(t, func(st *settings.Store) {
 		setValues(t, st, map[string]string{"session-idle-timeout": "1s"}, nil)
 	})
-	h.waitFor(h.addr, "gen=1 idle=30m0s")
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
 	if _, err := os.Stat(h.st.Path() + ".failed"); err != nil {
 		t.Fatalf("no copy kept: %v", err)
 	}

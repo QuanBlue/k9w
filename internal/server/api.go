@@ -70,6 +70,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 			stepUp = t.UTC().Format(time.RFC3339)
 		}
 	}
+	var expiresAt, idleExpiresAt string
+	if st, ok := s.auth.(sessionTimer); ok && !s.cfg.Dev {
+		if exp, idle, ok := st.SessionTimes(r); ok {
+			expiresAt = exp.UTC().Format(time.RFC3339)
+			idleExpiresAt = idle.UTC().Format(time.RFC3339)
+		}
+	}
 	// The assistant is on for this person only when the server has it on and
 	// the account may use it. The copy keeps the shared config as it is.
 	// It is offered only when a provider with a model is set up: with none,
@@ -98,7 +105,15 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		BasePath         string          `json:"basePath"`
 		ClusterID        string          `json:"clusterId"`
 		AI               *aiState        `json:"ai,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai})
+		ExpiresAt        string          `json:"expiresAt,omitempty"`
+		IdleExpiresAt    string          `json:"idleExpiresAt,omitempty"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai, expiresAt, idleExpiresAt})
+}
+
+// sessionTimer is implemented by an Authenticator that has sessions with an
+// end: /api/me reports it so the page can warn before it.
+type sessionTimer interface {
+	SessionTimes(r *http.Request) (expires, idleExpires time.Time, ok bool)
 }
 
 const unknownResource = "the API server does not list this resource"

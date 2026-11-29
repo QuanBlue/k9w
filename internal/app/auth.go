@@ -146,6 +146,16 @@ func (a *Auth) StepUp(r *http.Request) (time.Time, bool) {
 	return cur.StepUpValidUntil, true
 }
 
+// SessionTimes implements the optional server.sessionTimer: when the login
+// ends (absolute) and when it ends if the user does nothing more (idle).
+func (a *Auth) SessionTimes(r *http.Request) (expires, idleExpires time.Time, ok bool) {
+	s, err := a.session(r)
+	if err != nil || s.ExpiresAt.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	return s.ExpiresAt, s.IdleExpiresAt, true
+}
+
 // Recheck is the WebSocket re-check. It applies logout, logout-all (epoch),
 // disabled and deleted users, group changes, the absolute timeout and the
 // idle timeout. Activity is what HTTP requests of the same session record;

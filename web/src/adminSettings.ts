@@ -233,7 +233,7 @@ export function durationProblem(key: string, secs: number, other: (key: string) 
     }
     case "session-absolute-timeout": {
       if (secs < 60) return "at least 1 min";
-      if (secs > 30 * 86400) return "at most 30 days";
+      if (secs > 12 * 3600) return "at most 12 h (a login never lasts longer)";
       const min = other("session-idle-timeout");
       return min !== null && secs < min ? `not shorter than the idle timeout (${humanDuration(min)})` : "";
     }
@@ -253,7 +253,10 @@ export function durationProblems(settings: readonly SettingInfo[], edits: Edits)
   };
   const other = (k: string) => {
     const s = byKey.get(k);
-    return s ? secsOf(s) : null;
+    if (!s) return null;
+    // An idle timeout nobody set follows the absolute one on the server, so it cannot be in the way.
+    if (k === "session-idle-timeout" && edits[k] === undefined && s.source === "default") return null;
+    return secsOf(s);
   };
   const out: Record<string, string> = {};
   for (const s of byKey.values()) {

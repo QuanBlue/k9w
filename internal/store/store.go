@@ -47,6 +47,9 @@ type User struct {
 	RecoveryCodeHashes []string `json:"recoveryCodeHashes"`
 	SessionEpoch       uint64   `json:"sessionEpoch"`
 	Disabled           bool     `json:"disabled"`
+	// MustChangePassword is set when an admin (or `k9w user ... --temporary`)
+	// chose the password: the first login can only change it.
+	MustChangePassword bool `json:"mustChangePassword,omitempty"`
 	// MAC is the HMAC-SHA256 of the record under the integrity key. It is set
 	// when the record is written and cleared when it is read; code outside
 	// the store never sees it.

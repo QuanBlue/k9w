@@ -447,10 +447,10 @@ spec:
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: "k9w:viewer,k9w:editor,k9w:admin"
-            - name: K9W_REQUIRE_2FA
-              value: "true"
+            - name: K9W_TOTP_ISSUER
+              value: "k9w"
             - name: K9W_SESSION_IDLE_TIMEOUT
-              value: "30m"
+              value: "12h"
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT
               value: "12h"
             - name: K9W_READ_ONLY

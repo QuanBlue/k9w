@@ -133,10 +133,10 @@ func TestAdminCreatesAUserWithAOneTimePassword(t *testing.T) {
 	if ub.User.Username != "bob" || ub.User.TOTP || len(ub.Password) != 23 || CheckPasswordPolicy(ub.Password) != nil {
 		t.Fatalf("created: %+v %q", ub.User, ub.Password)
 	}
-	if rr := h.browser().login("bob", ub.Password); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "enroll_totp") {
+	if rr := h.browser().login("bob", ub.Password); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "change_password") {
 		t.Fatalf("new user login: %d %s", rr.Code, rr.Body)
 	}
-	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"k9w:editor"}) || u.ID == "" {
+	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"k9w:editor"}) || u.ID == "" || !u.MustChangePassword {
 		t.Fatalf("stored: %+v", u)
 	}
 	expect(t, b.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusConflict, "user_exists")

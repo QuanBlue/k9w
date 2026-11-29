@@ -135,7 +135,7 @@ fi
 # The settings Secret k9w-ai is always created and granted by name: get and update, no create.
 for f in defaults ai ai-web-only; do
   grep -q '^  name: k9w-ai$' "$out/$f.yaml" || { echo "FAIL  $f: Secret k9w-ai missing"; fail=1; }
-  grep -q 'resourceNames: \[k9w-users, k9w-keys, k9w-ai\]' "$out/$f.yaml" || { echo "FAIL  $f: Role does not name k9w-ai"; fail=1; }
+  grep -q 'resourceNames: \[k9w-users, k9w-keys, k9w-ai, k9w-clusters\]' "$out/$f.yaml" || { echo "FAIL  $f: Role does not name k9w-ai and k9w-clusters"; fail=1; }
   if grep -A3 'resourceNames: \[k9w-users' "$out/$f.yaml" | grep -q 'create'; then
     echo "FAIL  $f: the Secrets Role grants create"
     fail=1

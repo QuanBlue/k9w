@@ -47,6 +47,40 @@ func ClientSource(f *kube.Factory) SourceFunc {
 	}
 }
 
+// FactoryFunc returns the factory of the cluster an identity names.
+type FactoryFunc func(kube.Identity) (*kube.Factory, error)
+
+// ClusterSource is ClientSource for a registry of clusters: the identity's
+// Cluster picks the factory.
+func ClusterSource(f FactoryFunc) SourceFunc {
+	return func(id kube.Identity) (Source, error) {
+		fac, err := f(id)
+		if err != nil {
+			return nil, err
+		}
+		c, err := fac.For(id)
+		if err != nil {
+			return nil, err
+		}
+		return clientSource{c}, nil
+	}
+}
+
+// ClusterStreams is ClientStreams for a registry of clusters.
+func ClusterStreams(f FactoryFunc) StreamerFunc {
+	return func(id kube.Identity) (Streamer, error) {
+		fac, err := f(id)
+		if err != nil {
+			return nil, err
+		}
+		c, err := fac.For(id)
+		if err != nil {
+			return nil, err
+		}
+		return clientSource{c}, nil
+	}
+}
+
 type clientSource struct{ c *kube.Client }
 
 func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {

@@ -1,0 +1,286 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// maxClusterBody bounds a cluster request: a kubeconfig with embedded
+// certificates, with headroom.
+const maxClusterBody = 512 << 10
+
+// clustersAPI serves /api/admin/clusters. Credentials go in and never come
+// out: no answer, audit line or log line carries one.
+type clustersAPI struct {
+	reg *clusters.Registry
+	svc *auth.Service
+	// audit records cluster_add, cluster_update and cluster_remove.
+	audit audit.Auditor
+	now   func() time.Time
+	log   *slog.Logger
+	// problem is why clusters cannot be saved ("" when they can).
+	problem string
+}
+
+func (c *clustersAPI) mount(adm *http.ServeMux) {
+	adm.Handle("GET /api/admin/clusters", c.svc.AdminOnly(false, c.list))
+	adm.Handle("POST /api/admin/clusters", c.svc.AdminOnlyBody(maxClusterBody, c.add))
+	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.AdminOnlyBody(maxClusterBody, c.update))
+	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
+	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
+	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminActionBody(maxClusterBody, c.testStored))
+}
+
+// clusterBody is the request of add, update and test.
+type clusterBody struct {
+	ID            string    `json:"id"`
+	DisplayName   string    `json:"displayName"`
+	Kubeconfig    string    `json:"kubeconfig"`
+	Context       string    `json:"context"`
+	Server        string    `json:"server"`
+	CAData        string    `json:"caData"`
+	Token         string    `json:"token"`
+	ClientCert    string    `json:"clientCert"`
+	ClientKey     string    `json:"clientKey"`
+	AllowedGroups *[]string `json:"allowedGroups"`
+	Insecure      *bool     `json:"insecure"`
+	Force         bool      `json:"force"`
+}
+
+func (b clusterBody) spec(id string) clusters.Spec {
+	if id == "" {
+		id = b.ID
+	}
+	return clusters.Spec{
+		ID: id, DisplayName: b.DisplayName, Kubeconfig: b.Kubeconfig, Context: b.Context, Server: b.Server,
+		CAData: b.CAData, Token: b.Token, ClientCert: b.ClientCert, ClientKey: b.ClientKey,
+		AllowedGroups: b.AllowedGroups, Insecure: b.Insecure,
+	}
+}
+
+func (c *clustersAPI) decode(r *http.Request) (clusterBody, error) {
+	var b clusterBody
+	return b, decodeBody(r, &b)
+}
+
+// clusterError maps the errors of internal/clusters to API errors. Their
+// messages name a field and never carry a credential; anything else is
+// logged and answered without detail.
+func (c *clustersAPI) clusterError(err error) *auth.Error {
+	var inv *clusters.InvalidError
+	var unr *clusters.UnreachableError
+	switch {
+	case errors.As(err, &inv):
+		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: inv.Error()}
+	case errors.As(err, &unr):
+		return &auth.Error{Status: http.StatusBadGateway, Code: "cluster_unreachable", Message: "the cluster did not answer with these credentials (" + unr.Result.Error + "); fix them or set force to save anyway"}
+	case errors.Is(err, clusters.ErrExists):
+		return &auth.Error{Status: http.StatusConflict, Code: "cluster_exists", Message: "a cluster with this id already exists"}
+	case errors.Is(err, clusters.ErrUnknown):
+		return &auth.Error{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
+	case errors.Is(err, clusters.ErrNoStore):
+		msg := "clusters cannot be saved here"
+		if c.problem != "" {
+			msg += ": " + c.problem
+		}
+		return &auth.Error{Status: http.StatusNotImplemented, Code: "clusters_unavailable", Message: msg}
+	case errors.Is(err, store.ErrConflict):
+		return &auth.Error{Status: http.StatusConflict, Code: "store_conflict", Message: "the clusters were changed at the same time; try again"}
+	}
+	c.log.Error("clusters store", "err", err)
+	return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "cannot read or write the clusters"}
+}
+
+func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Action, id string, err error, detail string) {
+	o := audit.Success
+	if err != nil {
+		o = audit.Failure
+		detail = ""
+	}
+	c.audit.Record(audit.Event{
+		Time: c.now(), User: sess.Username, SourceIP: c.svc.ClientIP(r), Action: action,
+		Resource: "clusters", Name: id, Outcome: o, Detail: detail,
+	})
+}
+
+func (c *clustersAPI) list(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
+	out := map[string]any{"clusters": c.reg.Admin(), "writable": c.reg.Writable()}
+	if c.problem != "" {
+		out["storeProblem"] = c.problem
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func detailOf(a clusters.AdminInfo, force bool) string {
+	d := "auth=" + a.AuthKind + " groups=" + strconv.Itoa(len(a.AllowedGroups))
+	if force {
+		d += " force=true"
+	}
+	return d
+}
+
+func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	b, err := c.decode(r)
+	if err != nil {
+		return err
+	}
+	a, err := c.reg.Add(r.Context(), b.spec(""), b.Force)
+	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
+	if err != nil {
+		return c.fail(w, err)
+	}
+	writeSettingsJSON(w, http.StatusCreated, map[string]any{"cluster": a})
+	return nil
+}
+
+func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	b, err := c.decode(r)
+	if err != nil {
+		return err
+	}
+	if b.ID != "" && b.ID != id {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
+	}
+	a, err := c.reg.Update(r.Context(), id, b.spec(id), b.Force)
+	c.record(r, sess, audit.ClusterUpdate, auditID(id), err, detailOf(a, b.Force))
+	if err != nil {
+		return c.fail(w, err)
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": a})
+	return nil
+}
+
+func (c *clustersAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	err := c.reg.Remove(r.Context(), id)
+	c.record(r, sess, audit.ClusterRemove, auditID(id), err, "")
+	if err != nil {
+		return c.clusterError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// fail answers an unreachable cluster with the test result as well, so the
+// console can show the reason and offer force; any other error as usual.
+func (c *clustersAPI) fail(w http.ResponseWriter, err error) error {
+	var unr *clusters.UnreachableError
+	if errors.As(err, &unr) {
+		ae := c.clusterError(err)
+		writeSettingsJSON(w, ae.Status, map[string]any{
+			"error": map[string]string{"code": ae.Code, "message": ae.Message},
+			"test":  unr.Result,
+		})
+		return nil
+	}
+	return c.clusterError(err)
+}
+
+func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	b, err := c.decode(r)
+	if err != nil {
+		return err
+	}
+	return c.test(w, r, "", b)
+}
+
+func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	b, err := c.decode(r)
+	if err != nil {
+		return err
+	}
+	return c.test(w, r, r.PathValue("id"), b)
+}
+
+func (c *clustersAPI) test(w http.ResponseWriter, r *http.Request, id string, b clusterBody) error {
+	res, err := c.reg.Test(r.Context(), id, b.spec(id))
+	if err != nil {
+		return c.clusterError(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, res)
+	return nil
+}
+
+// auditID keeps what the audit log accepts: a valid id, or nothing.
+func auditID(id string) string {
+	if clusters.ValidID(id) != nil {
+		return ""
+	}
+	return id
+}
+
+// clusterBackend is the clusters store of the mode, or why there is none.
+func clusterBackend(cfg *config.Config, d Deps) (store.Backend, string) {
+	switch {
+	case d.ClustersBackend != nil:
+		return d.ClustersBackend, ""
+	case d.UsersBackend != nil:
+		// Tests that give their own user store get an in-memory one.
+		return store.NewMemoryBackend(), ""
+	case cfg.Mode == config.ModeLocal:
+		p := store.DefaultClustersFile(cfg.UsersFile)
+		if p == cfg.UsersFile {
+			return nil, "the users file is named clusters.json; rename it to keep the clusters apart"
+		}
+		return store.NewFileBackend(p), ""
+	case cfg.Mode == config.ModeInCluster:
+		b, err := store.InClusterClustersBackend("")
+		if err != nil {
+			return nil, "the in-cluster store is not available: " + err.Error()
+		}
+		return b, ""
+	}
+	return nil, "dev mode has no clusters store"
+}
+
+// setupClusters gives the registry its store (sealed with the key of the
+// TOTP secrets) and loads the stored clusters. A store that is missing or
+// unreadable does not stop the start: the admin console says why it cannot
+// save, and the stored clusters are not served.
+func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg *clusters.Registry, groups kube.GroupSource, log *slog.Logger) (problem string) {
+	b, problem := clusterBackend(cfg, d)
+	var st *clusters.Store
+	if b != nil {
+		lctx, cancel := context.WithTimeout(ctx, startupTimeout)
+		_, err := b.Load(lctx)
+		cancel()
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			problem = "Secret " + store.ClustersSecretName + " does not exist; the Helm chart creates it"
+		case err != nil:
+			problem = "the clusters store cannot be read: " + err.Error()
+		default:
+			var serr error
+			if st, serr = clusters.NewStore(b, a.keys.TOTP, log); serr != nil {
+				problem = serr.Error()
+				st = nil
+			}
+		}
+	}
+	reg.Configure(st, groups)
+	if st == nil {
+		log.Warn("clusters cannot be saved on the web", "reason", problem)
+		return problem
+	}
+	lctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	if err := reg.Load(lctx); err != nil {
+		log.Warn("the stored clusters cannot be read; none is served", "err", fmt.Sprint(err))
+		return "the stored clusters cannot be read"
+	}
+	return ""
+}

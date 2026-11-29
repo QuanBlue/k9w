@@ -15,6 +15,8 @@ type AuditEvent struct {
 	Namespace string
 	Name      string // pod
 	Container string
+	// Cluster is the id of a remote cluster; empty for the primary one.
+	Cluster string
 	// Outcome: "started", "exited", "closed", "disconnected", "idle_timeout",
 	// "error", "denied: <reason>".
 	Outcome  string

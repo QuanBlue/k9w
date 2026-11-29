@@ -26,6 +26,9 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 		return
 	}
 	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name}
+	if e.Cluster != "" {
+		ev.Detail = "cluster=" + e.Cluster
+	}
 	if b.Now != nil {
 		ev.Time = b.Now()
 	}

@@ -97,6 +97,12 @@ var (
 	AIConfigReset  = Action{"ai_config_reset"}
 	AIKeySet       = Action{"ai_key_set"}
 	AIKeyDelete    = Action{"ai_key_delete"}
+	// ClusterAdd, ClusterUpdate and ClusterRemove are a remote cluster added,
+	// changed or removed in the admin console (Resource "clusters", Name the
+	// cluster id). Its credentials are never logged.
+	ClusterAdd    = Action{"cluster_add"}
+	ClusterUpdate = Action{"cluster_update"}
+	ClusterRemove = Action{"cluster_remove"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -106,7 +112,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation}
 	out := make([]string, len(all))
 	for i, a := range all {

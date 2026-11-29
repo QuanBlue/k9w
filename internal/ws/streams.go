@@ -329,7 +329,7 @@ func (b *lineBatch) read(ctx context.Context, r io.Reader) error {
 // exec starts an interactive session. Gating happens before anything else.
 func (c *conn) exec(m ClientMsg) {
 	ev := AuditEvent{Action: "exec.start", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/exec",
-		Namespace: m.NS, Name: m.Pod, Container: m.Container}
+		Namespace: m.NS, Name: m.Pod, Container: m.Container, Cluster: c.id.Cluster}
 	if c.h == nil || !c.h.ExecEnabled {
 		ev.Outcome = "denied: feature_disabled"
 		c.audit(ev)

@@ -124,3 +124,20 @@ func TestGuardReader(t *testing.T) {
 		t.Fatal("admin reader is wrapped")
 	}
 }
+
+func TestRemoteClustersOnlyKeepTheRBACRule(t *testing.T) {
+	p := New([]string{"k9w"})
+	remote := kube.Identity{Username: "ed", Groups: []string{"k9w:editor"}, Cluster: "prod"}
+	if _, denied := p.Denied(remote, "k9w"); denied {
+		t.Fatal("a namespace named k9w on a remote cluster is not k9w's")
+	}
+	rb := kube.GVR{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}
+	if p.Target(remote, rb, "", "x", true) == "" {
+		t.Fatal("RBAC writes stay refused on remote clusters")
+	}
+	home := remote
+	home.Cluster = ""
+	if _, denied := p.Denied(home, "k9w"); !denied {
+		t.Fatal("the home cluster's protected namespace must stay refused")
+	}
+}

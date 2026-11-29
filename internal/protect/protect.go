@@ -77,9 +77,13 @@ func RBACMessage() string {
 	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
 }
 
+// home reports whether id is on the cluster k9w runs in: protected namespaces
+// name namespaces there. On the remote clusters only the RBAC rule applies.
+func home(id kube.Identity) bool { return id.Cluster == "" || id.Cluster == "default" }
+
 // Denied reports whether id must not reach ns, and the message to answer.
 func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
-	if p.IsProtected(ns) && !IsAdmin(id) {
+	if home(id) && p.IsProtected(ns) && !IsAdmin(id) {
 		return Message(ns), true
 	}
 	return "", false
@@ -98,10 +102,10 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 	if !p.Enabled() || IsAdmin(id) {
 		return ""
 	}
-	if p.IsProtected(ns) {
+	if home(id) && p.IsProtected(ns) {
 		return Message(ns)
 	}
-	if gvr.Group == "" && gvr.Resource == "namespaces" && p.IsProtected(name) {
+	if home(id) && gvr.Group == "" && gvr.Resource == "namespaces" && p.IsProtected(name) {
 		return Message(name)
 	}
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
@@ -114,7 +118,7 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 // namespaces at all (the alternative, listing them greyed out, would still
 // tell an attacker where k9w runs).
 func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
-	if !p.Enabled() || IsAdmin(id) {
+	if !p.Enabled() || IsAdmin(id) || !home(id) {
 		return namespaces
 	}
 	out := make([]string, 0, len(namespaces))
@@ -130,7 +134,7 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 // whether the row (namespace and name) is in a protected namespace, or is the
 // Namespace object of one. It returns nil when nothing is hidden from id.
 func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bool {
-	if !p.Enabled() || IsAdmin(id) {
+	if !p.Enabled() || IsAdmin(id) || !home(id) {
 		return nil
 	}
 	if gvr.Group == "" && gvr.Resource == "namespaces" {

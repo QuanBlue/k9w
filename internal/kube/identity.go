@@ -27,6 +27,10 @@ type Identity struct {
 	// Dev marks the local-kubeconfig identity: requests use the kubeconfig
 	// user and nothing is impersonated.
 	Dev bool
+	// Cluster names the cluster the request is for ("" is the primary one).
+	// A Factory ignores it; the cluster registry uses it to pick the Factory.
+	// It is part of Key, so watches are never shared between clusters.
+	Cluster string
 }
 
 // DevIdentity is the identity used in dev mode.
@@ -42,7 +46,10 @@ func (id Identity) Key() string {
 		Dev    bool     `json:"d"`
 		User   string   `json:"u"`
 		Groups []string `json:"g"`
-	}{id.Dev, id.Username, g})
+		// Cluster is last and omitted when empty: keys of the primary
+		// cluster are the same as before clusters existed.
+		Cluster string `json:"c,omitempty"`
+	}{id.Dev, id.Username, g, id.Cluster})
 	return string(b)
 }
 

@@ -123,7 +123,7 @@ func (s *Server) helmHistory(w http.ResponseWriter, r *http.Request, id kube.Ide
 	if !ok {
 		return
 	}
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -152,7 +152,7 @@ func (s *Server) helmManifest(w http.ResponseWriter, r *http.Request, id kube.Id
 	if !ok {
 		return
 	}
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -170,7 +170,7 @@ func (s *Server) helmNotes(w http.ResponseWriter, r *http.Request, id kube.Ident
 	if !ok {
 		return
 	}
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}

@@ -1,0 +1,503 @@
+package clusters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// AdminGroup sees every cluster whatever its allowedGroups say: an admin can
+// change them anyway.
+const AdminGroup = "k9w:admin"
+
+// Health states.
+const (
+	StatusOK          = "ok"
+	StatusUnreachable = "unreachable"
+	StatusUnknown     = "unknown"
+)
+
+// Info is what a signed-in user sees of a cluster.
+type Info struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Server      string `json:"server"`
+	Primary     bool   `json:"primary"`
+	Status      string `json:"status"`
+	Version     string `json:"version,omitempty"`
+}
+
+// AdminInfo is what an admin sees of a cluster. There is no credential in it.
+type AdminInfo struct {
+	Info
+	AuthKind       string    `json:"authKind"`
+	FromKubeconfig bool      `json:"fromKubeconfig"`
+	CAFingerprint  string    `json:"caFingerprint"`
+	Insecure       bool      `json:"insecure"`
+	AllowedGroups  []string  `json:"allowedGroups"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+// Options of New.
+type Options struct {
+	// Groups is the live group allowlist the factories check; nil uses the
+	// default groups.
+	Groups kube.GroupSource
+	// UserAgent is sent to remote API servers.
+	UserAgent string
+	Logger    *slog.Logger
+	Now       func() time.Time
+	// HealthTTL is how long a health check result is served (30 s).
+	HealthTTL time.Duration
+	// ProbeTimeout bounds one health check (5 s).
+	ProbeTimeout time.Duration
+	// Test replaces the connection test, for tests.
+	Test func(context.Context, Credentials) TestResult
+}
+
+type entry struct {
+	id      string
+	primary bool
+	stored  Stored // empty for the primary cluster
+	factory *kube.Factory
+
+	mu        sync.Mutex
+	status    string
+	version   string
+	checkedAt time.Time
+	checking  bool
+}
+
+func (e *entry) display() string {
+	if e.primary {
+		return e.factory.Cluster()
+	}
+	return e.stored.DisplayName
+}
+
+func (e *entry) server() string {
+	if e.primary {
+		return e.factory.Host()
+	}
+	return e.stored.Creds.Server
+}
+
+// Registry holds the primary cluster and the stored ones. It is safe for
+// concurrent use; changes take effect at once.
+type Registry struct {
+	opt     Options
+	store   *Store // nil: clusters cannot be added
+	primary *entry
+
+	wmu sync.Mutex // one change at a time
+
+	mu      sync.RWMutex
+	entries map[string]*entry
+}
+
+// StaticGroups is a fixed GroupSource.
+type StaticGroups []string
+
+// Allowed implements kube.GroupSource.
+func (s StaticGroups) Allowed() []string { return s }
+
+// New returns a registry whose primary cluster is primary. st may be nil:
+// then there are no stored clusters and the admin API answers "no store".
+func New(primary *kube.Factory, st *Store, o Options) *Registry {
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.HealthTTL == 0 {
+		o.HealthTTL = 30 * time.Second
+	}
+	if o.ProbeTimeout == 0 {
+		o.ProbeTimeout = 5 * time.Second
+	}
+	if o.UserAgent == "" {
+		o.UserAgent = "k9w"
+	}
+	r := &Registry{opt: o, store: st, entries: map[string]*entry{}}
+	r.primary = &entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}
+	return r
+}
+
+// Configure gives the registry its store (nil: clusters cannot be saved) and
+// the live group allowlist. Call it before Load and before serving.
+func (r *Registry) Configure(st *Store, groups kube.GroupSource) {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.store = st
+	if groups != nil {
+		r.opt.Groups = groups
+	}
+}
+
+// Writable reports whether clusters can be added.
+func (r *Registry) Writable() bool { return r.store != nil }
+
+// Primary returns the factory of the primary cluster.
+func (r *Registry) Primary() *kube.Factory { return r.primary.factory }
+
+// Load reads the stored clusters. An entry that cannot be used is skipped
+// with a warning: the server starts without it.
+func (r *Registry) Load(ctx context.Context) error {
+	if r.store == nil {
+		return nil
+	}
+	list, err := r.store.Load(ctx)
+	if err != nil {
+		return err
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	next := map[string]*entry{}
+	for _, c := range list {
+		f, err := r.build(c)
+		if err != nil {
+			r.opt.Logger.Warn("clusters: skipping a stored cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
+			continue
+		}
+		next[c.ID] = newEntry(c, f)
+	}
+	r.mu.Lock()
+	r.entries = next
+	r.mu.Unlock()
+	return nil
+}
+
+func newEntry(c Stored, f *kube.Factory) *entry {
+	return &entry{id: c.ID, stored: c, factory: f, status: StatusUnknown}
+}
+
+func (r *Registry) groupSource() kube.GroupSource {
+	if r.opt.Groups != nil && len(r.opt.Groups.Allowed()) > 0 {
+		return r.opt.Groups
+	}
+	return StaticGroups(kube.DefaultGroups)
+}
+
+// build makes the impersonating factory of a stored cluster.
+func (r *Registry) build(c Stored) (*kube.Factory, error) {
+	cfg := restConfig(c.Creds, r.opt.UserAgent)
+	cfg.Timeout = 0 // watches, logs and exec are long-lived
+	src := r.groupSource()
+	f, err := kube.NewImpersonatingFactory(cfg, c.DisplayName, slices.Clone(src.Allowed()), 0)
+	if err != nil {
+		return nil, err
+	}
+	f.UseAllowlist(src)
+	return f, nil
+}
+
+// visible reports whether a user in groups may see e.
+func visible(e *entry, groups []string) bool {
+	if e.primary || len(e.stored.AllowedGroups) == 0 || slices.Contains(groups, AdminGroup) {
+		return true
+	}
+	for _, g := range e.stored.AllowedGroups {
+		if slices.Contains(groups, g) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) lookup(clusterID string) *entry {
+	if clusterID == "" || clusterID == DefaultID {
+		return r.primary
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.entries[clusterID]
+}
+
+// FactoryFor returns the factory of the cluster id.Cluster names ("" or
+// "default": the primary one). ErrUnknown if there is no such cluster or the
+// user's groups may not see it. The dev identity only has the primary one.
+func (r *Registry) FactoryFor(id kube.Identity) (*kube.Factory, error) {
+	e := r.lookup(id.Cluster)
+	if e == nil || (!e.primary && (id.Dev || !visible(e, id.Groups))) {
+		return nil, ErrUnknown
+	}
+	return e.factory, nil
+}
+
+// Cluster returns the factory, display name and id of the cluster the
+// identity names, for answering /api/me.
+func (r *Registry) Cluster(id kube.Identity) (*kube.Factory, Info, error) {
+	e := r.lookup(id.Cluster)
+	if e == nil || (!e.primary && (id.Dev || !visible(e, id.Groups))) {
+		return nil, Info{}, ErrUnknown
+	}
+	return e.factory, r.info(e, false), nil
+}
+
+func (r *Registry) info(e *entry, refresh bool) Info {
+	if refresh {
+		r.refreshIfStale(e)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Status: e.status, Version: e.version}
+}
+
+// Visible lists the clusters a user in groups may see, the primary one first.
+// The status is the cached result of the last health check; a stale one is
+// refreshed in the background.
+func (r *Registry) Visible(groups []string) []Info {
+	out := []Info{r.info(r.primary, true)}
+	for _, e := range r.sorted() {
+		if visible(e, groups) {
+			out = append(out, r.info(e, true))
+		}
+	}
+	return out
+}
+
+func (r *Registry) sorted() []*entry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*entry, 0, len(r.entries))
+	for _, e := range r.entries {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// Admin lists every cluster with its settings, the primary one first.
+func (r *Registry) Admin() []AdminInfo {
+	out := []AdminInfo{r.adminInfo(r.primary)}
+	for _, e := range r.sorted() {
+		out = append(out, r.adminInfo(e))
+	}
+	return out
+}
+
+// AdminGet returns one cluster, ErrUnknown if there is none.
+func (r *Registry) AdminGet(id string) (AdminInfo, error) {
+	e := r.lookup(id)
+	if e == nil {
+		return AdminInfo{}, ErrUnknown
+	}
+	return r.adminInfo(e), nil
+}
+
+func (r *Registry) adminInfo(e *entry) AdminInfo {
+	a := AdminInfo{Info: r.info(e, true), AllowedGroups: []string{}}
+	if e.primary {
+		return a
+	}
+	a.AuthKind = e.stored.Creds.AuthKind()
+	a.FromKubeconfig = e.stored.Creds.FromKubeconfig
+	a.CAFingerprint = e.stored.Creds.Fingerprint()
+	a.Insecure = e.stored.Creds.Insecure
+	a.AllowedGroups = slices.Clone(e.stored.AllowedGroups)
+	if a.AllowedGroups == nil {
+		a.AllowedGroups = []string{}
+	}
+	a.CreatedAt, a.UpdatedAt = e.stored.CreatedAt, e.stored.UpdatedAt
+	return a
+}
+
+// refreshIfStale starts a health check in the background when the cached one
+// is older than the TTL and none is running.
+func (r *Registry) refreshIfStale(e *entry) {
+	e.mu.Lock()
+	if e.checking || (!e.checkedAt.IsZero() && time.Since(e.checkedAt) < r.opt.HealthTTL) {
+		e.mu.Unlock()
+		return
+	}
+	e.checking = true
+	e.mu.Unlock()
+	go r.check(e)
+}
+
+func (r *Registry) check(e *entry) {
+	ctx, cancel := context.WithTimeout(context.Background(), r.opt.ProbeTimeout)
+	defer cancel()
+	status, version := StatusOK, ""
+	if err := e.factory.Ready(ctx); err != nil {
+		status = StatusUnreachable
+	} else if v, err := e.factory.ServerVersion(ctx); err == nil {
+		version = v
+	}
+	e.mu.Lock()
+	e.status, e.version, e.checkedAt, e.checking = status, version, time.Now(), false
+	e.mu.Unlock()
+}
+
+// Test connects with the credentials a spec resolves to. With id set, the
+// stored credentials of that cluster fill what the spec leaves out.
+func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, error) {
+	var base *Credentials
+	if id != "" {
+		e := r.lookup(id)
+		if e == nil || e.primary {
+			return TestResult{}, ErrUnknown
+		}
+		base = &e.stored.Creds
+	}
+	c, err := resolve(spec, base)
+	if err != nil {
+		return TestResult{}, err
+	}
+	return r.test(ctx, c), nil
+}
+
+func (r *Registry) test(ctx context.Context, c Credentials) TestResult {
+	if r.opt.Test != nil {
+		return r.opt.Test(ctx, c)
+	}
+	return testCredentials(ctx, c, r.opt.UserAgent)
+}
+
+// Add stores a new cluster. Unless force is set, the cluster must answer a
+// connection test first (UnreachableError carries the result).
+func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, error) {
+	if r.store == nil {
+		return AdminInfo{}, ErrNoStore
+	}
+	if err := ValidID(spec.ID); err != nil {
+		return AdminInfo{}, err
+	}
+	name, err := cleanDisplayName(spec.DisplayName, spec.ID)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	groups := []string{}
+	if spec.AllowedGroups != nil {
+		if groups, err = cleanGroups(*spec.AllowedGroups); err != nil {
+			return AdminInfo{}, err
+		}
+	}
+	creds, err := resolve(spec, nil)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if r.lookup(spec.ID) != nil {
+		return AdminInfo{}, ErrExists
+	}
+	if err := r.mustPass(ctx, creds, force); err != nil {
+		return AdminInfo{}, err
+	}
+	now := r.opt.Now().UTC()
+	st := Stored{ID: spec.ID, DisplayName: name, AllowedGroups: groups, CreatedAt: now, UpdatedAt: now, Creds: creds}
+	f, err := r.build(st)
+	if err != nil {
+		return AdminInfo{}, invalid("server", "%v", err)
+	}
+	if err := r.store.Create(ctx, st); err != nil {
+		return AdminInfo{}, err
+	}
+	e := newEntry(st, f)
+	r.mu.Lock()
+	r.entries[st.ID] = e
+	r.mu.Unlock()
+	return r.adminInfo(e), nil
+}
+
+// Update changes a stored cluster. Credential fields the spec leaves out keep
+// their stored value; the factory is rebuilt.
+func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool) (AdminInfo, error) {
+	if r.store == nil {
+		return AdminInfo{}, ErrNoStore
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	old := r.lookup(id)
+	if old == nil || old.primary {
+		return AdminInfo{}, ErrUnknown
+	}
+	st := old.stored
+	if spec.DisplayName != "" {
+		name, err := cleanDisplayName(spec.DisplayName, id)
+		if err != nil {
+			return AdminInfo{}, err
+		}
+		st.DisplayName = name
+	}
+	if spec.AllowedGroups != nil {
+		g, err := cleanGroups(*spec.AllowedGroups)
+		if err != nil {
+			return AdminInfo{}, err
+		}
+		st.AllowedGroups = g
+	}
+	creds, err := resolve(spec, &st.Creds)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	changed := creds != st.Creds
+	if changed {
+		if err := r.mustPass(ctx, creds, force); err != nil {
+			return AdminInfo{}, err
+		}
+	}
+	st.Creds = creds
+	st.UpdatedAt = r.opt.Now().UTC()
+	f, err := r.build(st)
+	if err != nil {
+		return AdminInfo{}, invalid("server", "%v", err)
+	}
+	if err := r.store.Replace(ctx, st); err != nil {
+		return AdminInfo{}, err
+	}
+	e := newEntry(st, f)
+	r.mu.Lock()
+	r.entries[id] = e
+	r.mu.Unlock()
+	return r.adminInfo(e), nil
+}
+
+// Remove deletes a stored cluster.
+func (r *Registry) Remove(ctx context.Context, id string) error {
+	if r.store == nil {
+		return ErrNoStore
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if e := r.lookup(id); e == nil || e.primary {
+		return ErrUnknown
+	}
+	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
+		return err
+	}
+	r.mu.Lock()
+	delete(r.entries, id)
+	r.mu.Unlock()
+	return nil
+}
+
+// UnreachableError is returned by Add and Update when the test failed and
+// force was not set. It wraps ErrUnreachable.
+type UnreachableError struct{ Result TestResult }
+
+func (e *UnreachableError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrUnreachable, e.Result.Error)
+}
+func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
+
+func (r *Registry) mustPass(ctx context.Context, c Credentials, force bool) error {
+	if force {
+		return nil
+	}
+	if res := r.test(ctx, c); !res.OK {
+		return &UnreachableError{Result: res}
+	}
+	return nil
+}

@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -70,6 +71,15 @@ func (s *syncBuffer) String() string {
 }
 
 // fakeKube is a Kubernetes API that records who each request acts as.
+// fakeClusterTest stands for the connection test: every server answers,
+// except those named "unreachable".
+func fakeClusterTest(_ context.Context, c clusters.Credentials) clusters.TestResult {
+	if strings.Contains(c.Server, "unreachable") {
+		return clusters.TestResult{Warnings: []string{}, Error: "cannot read /version: connection refused"}
+	}
+	return clusters.TestResult{OK: true, Version: "v1.34.0", CanImpersonate: true, Warnings: []string{}}
+}
+
 type fakeKube struct {
 	srv *httptest.Server
 	mu  sync.Mutex
@@ -137,7 +147,7 @@ func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	ab := &syncBuffer{}
 	a, err := New(context.Background(), cfg, Deps{
-		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(),
+		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), ClusterTest: fakeClusterTest,
 		Audit: ab, Now: clk.Now, PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
 	})
 	if err != nil {

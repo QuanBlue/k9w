@@ -181,6 +181,13 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		return
 	}
 	ev.User = id.Username
+	r, id, ok := s.scoped(w, r, id)
+	if !ok {
+		// The 404 is written; no write was attempted.
+		finish(audit.Denied)
+		return
+	}
+	ev.Detail = clusterDetail(ev.Detail, id.Cluster)
 	if a.perr != nil {
 		finish(audit.Failure)
 		writeError(w, http.StatusBadRequest, "bad_request", a.perr.Error())
@@ -224,13 +231,13 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 	defer cancel()
 	if ps != nil {
-		ev.Detail = proposalDetail(ps.proposal)
+		ev.Detail = clusterDetail(proposalDetail(ps.proposal), id.Cluster)
 		ctx = context.WithValue(ctx, proposalKey{}, ps)
 		// A panic after the proposal was taken must not leave it unanswered.
 		defer ps.report("failed", "internal error")
 	}
 	r = r.WithContext(ctx)
-	c, err := s.kube.For(id)
+	c, err := requestScope(r).factory.For(id)
 	if err != nil {
 		s.log.Warn("no client for identity", "err", err)
 		finish(audit.Denied)

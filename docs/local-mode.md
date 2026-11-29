@@ -54,6 +54,8 @@ Rules:
 | `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The TOTP encryption key, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 
+`clusters.json` (next to the users file; see below) holds the remote clusters an admin adds in the console.
+
 Both JSON files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
 
 Do not delete or replace the keys file while accounts have TOTP enrolled. The TOTP secrets cannot be decrypted without the old key; every such user would then need `k9w user reset-2fa`. The session key can be rotated without logging everyone out by renaming `session-key` to `session-key-previous` in the keys file and removing `session-key`; a new one is generated on the next start. This is the behaviour of the code; it has no CLI command.
@@ -244,6 +246,12 @@ A bad `--ai-config` file stops startup. In local mode only users whose groups ar
 An admin opens the admin console, section AI (`:aiadmin`, or `:admin ai`, or key `5`), to edit providers, models, allowed groups and limits and to set the shared API key of each provider, with a TOTP verification from the last 5 minutes for every save. A configuration saved there **replaces the file completely**; `r` resets to the file. Changes apply at once. They are stored in `ai.json` next to the users file (mode `0600`, created at the first save; a copy of the file is a copy of the settings) with the keys encrypted under `ai-key` in the keys file. `ai.json` must not be group or world readable (k9w refuses to read it otherwise and the console says so), and the users file must not itself be named `ai.json`.
 
 A provider with `allowUserKeys: true` lets each user add a key of their own (`:aikeys`, or `a` in the model list of the assistant): it is used before the shared key and counts against `ownKeyLimits`. Setting or deleting one needs a TOTP verification from the last 15 minutes, so an account without TOTP cannot. If an account is deleted with `k9w user delete` while the server runs, its keys are removed at the next start; delete accounts in the console to have them removed at once.
+
+## More clusters
+
+An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). An admin can restrict a cluster to some k9w groups.
+
+The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`. API: [api.md](api.md#appendix-g-several-clusters).
 
 ## Settings saved in the admin console
 

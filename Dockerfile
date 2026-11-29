@@ -29,7 +29,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 
 # Runtime: no shell, non-root.
 # gcr.io/distroless/static:nonroot
-FROM gcr.io/distroless/static@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+FROM gcr.io/distroless/static@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 # On the PATH, so `kubectl exec deploy/k9w -- k9w user add ...` works.
 COPY --from=build /out/k9w /usr/local/bin/k9w
 # Numeric UID of "nonroot", so Kubernetes can verify runAsNonRoot.

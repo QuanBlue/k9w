@@ -83,7 +83,7 @@ jobs:
           go-version-file: go.mod
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.21.4
+          version: v3.22.1
       - name: Generated Kustomize base matches the chart
         run: |
           make kustomize

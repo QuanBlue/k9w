@@ -100,6 +100,14 @@ type Config struct {
 	ExecIdleTimeout time.Duration
 
 	LogLevel slog.Level
+
+	// IgnoreSettings is --ignore-settings: do not apply settings.json (local
+	// mode). Load itself ignores it; the supervisor in cmd/k9w acts on it.
+	IgnoreSettings bool
+	// Sources says where each flag's value came from: "default", "env" or
+	// "flag". Usage is the help text of each flag.
+	Sources map[string]string
+	Usage   map[string]string
 }
 
 // Origin returns the serialized origin of the external URL, as a browser
@@ -209,6 +217,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
 	)
+	ignoreSettings := fs.Bool("ignore-settings", false, "local mode: do not apply settings.json (the settings changed in the admin console) next to the users file; 'k9w settings reset' removes it")
 	fs.Var(&dev, "dev-kubeconfig", "dev mode: use a local kubeconfig (optional =path, else $KUBECONFIG, else ~/.kube/config); binds 127.0.0.1 only and skips login")
 
 	f := DefaultFeatures()
@@ -260,7 +269,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	c := &Config{
 		Listen:           *listen,
 		Context:          *kubeCtx,
-		UsersFile:        expandHome(*usersFile, getenv),
+		UsersFile:        ExpandHome(*usersFile, getenv),
 		Require2FA:       require2FA,
 		SessionIdle:      idle,
 		SessionMax:       absolute,
@@ -268,14 +277,29 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		Features:         f,
 		MaxSubscriptions: 8,
 		MaxExecSessions:  2,
+		IgnoreSettings:   *ignoreSettings,
+		Sources:          map[string]string{},
+		Usage:            map[string]string{},
 	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	fs.VisitAll(func(f *flag.Flag) {
+		c.Usage[f.Name] = f.Usage
+		c.Sources[f.Name] = "default"
+		switch {
+		case visited[f.Name]:
+			c.Sources[f.Name] = "flag"
+		case f.Name != "context" && f.Name != "dev-kubeconfig" && getenv("K9W_"+strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))) != "":
+			c.Sources[f.Name] = "env"
+		}
+	})
 	switch {
 	case dev.set && *kubeconfig != "":
 		return nil, errors.New("--dev-kubeconfig and --kubeconfig exclude each other")
 	case dev.set:
-		c.Mode, c.Kubeconfig = ModeDev, expandHome(dev.path, getenv)
+		c.Mode, c.Kubeconfig = ModeDev, ExpandHome(dev.path, getenv)
 	case *kubeconfig != "":
-		c.Mode, c.Kubeconfig = ModeLocal, expandHome(*kubeconfig, getenv)
+		c.Mode, c.Kubeconfig = ModeLocal, ExpandHome(*kubeconfig, getenv)
 	case getenv("KUBERNETES_SERVICE_HOST") != "" && getenv("KUBERNETES_SERVICE_PORT") != "":
 		c.Mode = ModeInCluster
 	default:
@@ -560,7 +584,8 @@ func isLoopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func expandHome(p string, getenv func(string) string) string {
+// ExpandHome replaces a leading ~ with the home directory.
+func ExpandHome(p string, getenv func(string) string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home := getenv("HOME")
 		if home == "" {

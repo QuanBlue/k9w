@@ -1,0 +1,185 @@
+package settings
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/config"
+)
+
+var base = []string{"--kubeconfig=/kc", "--users-file=/tmp/u/users.json", "--external-url=http://127.0.0.1:8080"}
+
+func load(t *testing.T, env map[string]string, args ...string) *config.Config {
+	t.Helper()
+	c, err := config.Load(args, func(k string) string { return env[k] }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDefaultsMatchConfig(t *testing.T) {
+	c := load(t, nil, base...)
+	skip := map[string]bool{"kubeconfig": true, "external-url": true}
+	for _, k := range Keys {
+		if c.Usage[k.Name] == "" {
+			t.Errorf("%s: no usage text from config", k.Name)
+		}
+		if got := Value(c, k.Name); got != k.Default && !skip[k.Name] {
+			t.Errorf("%s: Default %q, config gives %q", k.Name, k.Default, got)
+		}
+		if k.Confirm != (k.Group == GroupNetwork && k.Name != "log-level") {
+			t.Errorf("%s: confirm %v", k.Name, k.Confirm)
+		}
+	}
+}
+
+func TestOverlayPrecedence(t *testing.T) {
+	env := map[string]string{"K9W_SESSION_IDLE_TIMEOUT": "10m", "K9W_READ_ONLY": "false", "K9W_GROUPS": "k9w:admin"}
+	c := load(t, env, base...)
+	if c.SessionIdle != 10*time.Minute || c.Features.ReadOnly {
+		t.Fatalf("env not applied: %+v", c)
+	}
+	if c.Sources["session-idle-timeout"] != "env" || c.Sources["listen"] != "default" || c.Sources["external-url"] != "flag" {
+		t.Fatalf("sources %v", c.Sources)
+	}
+
+	// A flag beats the environment; the overlay beats both.
+	c = load(t, env, append(base, "--session-idle-timeout=20m")...)
+	if c.SessionIdle != 20*time.Minute || c.Sources["session-idle-timeout"] != "flag" {
+		t.Fatalf("flag: %v %v", c.SessionIdle, c.Sources)
+	}
+	f := &File{Version: Version, Values: map[string]string{"session-idle-timeout": "45m", "read-only": "true", "groups": "k9w:admin,ops"}}
+	args := append(append([]string{}, base...), "--session-idle-timeout=20m")
+	args = append(args, f.Overlay()...)
+	c = load(t, env, args...)
+	if c.SessionIdle != 45*time.Minute || !c.Features.ReadOnly || strings.Join(c.Groups, ",") != "k9w:admin,ops" {
+		t.Fatalf("overlay: %v %v %v", c.SessionIdle, c.Features.ReadOnly, c.Groups)
+	}
+	if got := Value(c, "session-idle-timeout"); got != "45m0s" {
+		t.Fatalf("value %q", got)
+	}
+	// The overlay is in key order and a value is one argument.
+	f = &File{Version: Version, Values: map[string]string{"log-level": "debug", "read-only": "false", "context": "a b"}}
+	if got := strings.Join(f.Overlay(), "|"); got != "--read-only=false|--context=a b|--log-level=debug" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestSaveLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := Path(filepath.Join(dir, "users.json"))
+	if path != filepath.Join(dir, "settings.json") {
+		t.Fatal(path)
+	}
+	f, err := Load(path)
+	if err != nil || len(f.Values) != 0 || f.Pending != nil {
+		t.Fatalf("missing file: %+v %v", f, err)
+	}
+	dl := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.Values["listen"] = "127.0.0.1:9000"
+	f.Pending = &Pending{Previous: map[string]string{}, Deadline: dl, Keys: []string{"listen"}}
+	if err := Save(path, f); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", st, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("leftover files: %v", ents)
+	}
+	g, err := Load(path)
+	if err != nil || g.Values["listen"] != "127.0.0.1:9000" || !g.Pending.Deadline.Equal(dl) || g.Pending.Keys[0] != "listen" {
+		t.Fatalf("%+v %v", g, err)
+	}
+	// Saving an invalid file leaves the old one.
+	g.Values["users-file"] = "/etc/passwd"
+	if err := Save(path, g); err == nil {
+		t.Fatal("saved an unknown key")
+	}
+	if h, err := Load(path); err != nil || len(h.Values) != 1 {
+		t.Fatalf("%+v %v", h, err)
+	}
+	// An empty file is removed.
+	if err := Save(path, &File{Version: Version}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("not removed: %v", err)
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown key":   `{"version":1,"values":{"users-file":"x"}}`,
+		"unknown field": `{"version":1,"values":{},"extra":1}`,
+		"version":       `{"version":2,"values":{}}`,
+		"not a string":  `{"version":1,"values":{"read-only":false}}`,
+		"trailing":      `{"version":1,"values":{}} {}`,
+		"garbage":       `nope`,
+		"no deadline":   `{"version":1,"values":{},"pending":{"previous":{},"keys":["listen"]}}`,
+		"control char":  `{"version":1,"values":{"context":"a\u0000b"}}`,
+	} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestPendingAndConfirm(t *testing.T) {
+	now := time.Now()
+	var nilP *Pending
+	if nilP.Expired(now) {
+		t.Fatal("nil pending expired")
+	}
+	p := &Pending{Deadline: now.Add(time.Minute)}
+	if p.Expired(now) || !p.Expired(now.Add(time.Minute)) {
+		t.Fatal("deadline")
+	}
+
+	st := NewStore(filepath.Join(t.TempDir(), "settings.json"))
+	if _, err := st.Confirm(); !errors.Is(err, ErrNothingPending) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := st.Update(func(f *File) error {
+		f.Values["listen"] = "127.0.0.1:1"
+		f.Pending = &Pending{Previous: map[string]string{}, Deadline: now.Add(time.Minute), Keys: []string{"listen"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := st.Confirm()
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("%v %v", keys, err)
+	}
+	f, _ := st.Load()
+	if f.Pending != nil || f.Values["listen"] != "127.0.0.1:1" {
+		t.Fatalf("%+v", f)
+	}
+	// An update that fails writes nothing.
+	if _, err := st.Update(func(f *File) error { f.Values["listen"] = "x"; return errors.New("no") }); err == nil {
+		t.Fatal("no error")
+	}
+	if f, _ := st.Load(); f.Values["listen"] != "127.0.0.1:1" {
+		t.Fatalf("%+v", f)
+	}
+	// Quarantine keeps the file aside.
+	if err := st.Quarantine(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.Path() + ".failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Quarantine(); err != nil {
+		t.Fatalf("second quarantine: %v", err)
+	}
+}

@@ -82,6 +82,15 @@ func (s *Service) AdminHandler() http.Handler {
 
 type adminFunc func(w http.ResponseWriter, r *http.Request, sess Session) error
 
+// AdminOnly guards an admin API handler outside this package with the same
+// checks as the account API: a session in k9w:admin, and for writes the
+// Origin, the CSRF token, a JSON body (if any, at most 64 KiB) and a TOTP
+// step-up within AdminStepUpWindow. An error h returns is written with
+// WriteError.
+func (s *Service) AdminOnly(write bool, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.admin(write, h)
+}
+
 func (s *Service) admin(write bool, h adminFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

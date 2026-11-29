@@ -2,6 +2,7 @@
 // The CSRF token lives in this module's memory only; it is never written to
 // storage and never logged. Paths are root-relative; request() adds the base.
 
+import { auditQueryString } from "./adminAudit";
 import { withBase } from "./base";
 
 export interface Features {
@@ -317,6 +318,73 @@ export const deleteUser = (name: string) => request<object>(userPath(name), { me
 /** reset-password answers with the only copy of the new password. */
 export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions") =>
   request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
+
+// ---- audit log (admin console) ----
+
+export interface AuditEvent {
+  /** RFC 3339 with nanoseconds. */
+  time: string;
+  user: string;
+  sourceIP?: string;
+  action: string;
+  resource: string;
+  namespace?: string;
+  name?: string;
+  outcome: string;
+}
+
+export interface AuditQuery {
+  limit?: number;
+  /** Events strictly older than this time. */
+  before?: string;
+  user?: string;
+  action?: string;
+  outcome?: string;
+  /** Case-insensitive substring over user, action, resource, namespace, name and source IP. */
+  q?: string;
+}
+
+export const listAudit = (q: AuditQuery, o: { background?: boolean } = {}) =>
+  request<{ events: AuditEvent[]; more: boolean }>(`/api/admin/audit?${auditQueryString(q)}`, o);
+export const auditActions = () => request<{ actions: string[]; outcomes: string[] }>("/api/admin/audit/actions");
+
+// ---- server settings (admin console) ----
+
+export type SettingGroup = "features" | "sessions" | "access" | "network";
+export type SettingSource = "default" | "env" | "flag" | "web";
+export type SettingKind = "bool" | "duration" | "string" | "list";
+
+export interface SettingInfo {
+  key: string;
+  group: SettingGroup;
+  /** The effective value; lists are comma-joined. */
+  value: string;
+  default: string;
+  source: SettingSource;
+  /** A change needs a confirmation within the deadline, or it rolls back. */
+  confirm: boolean;
+  kind: SettingKind;
+  help: string;
+}
+
+export interface PendingSettings {
+  deadline: string;
+  keys: string[];
+  secondsLeft: number;
+}
+
+export interface SettingsState {
+  settings: SettingInfo[];
+  pending: PendingSettings | null;
+  file: string;
+  restartedAt: string;
+}
+
+export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
+/** A value of null removes the web override. The answer is 202: the server restarts. */
+export const putSettings = (values: Record<string, string | null>) =>
+  request<{ restarting: boolean; confirmBy: string | null; url: string }>("/api/admin/settings", { method: "PUT", body: { values } });
+export const confirmSettings = () => request<object>("/api/admin/settings/confirm", { method: "POST", body: {} });
 
 /** Changes the caller's password; every session of the account ends, this one too. */
 export const changePassword = (current: string, next: string) =>

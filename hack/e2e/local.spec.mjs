@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -237,9 +237,9 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await loaded(page);
 
   // The toolbar button and the command open the same view.
-  await page.locator(".toolbar .tool", { hasText: "Users" }).click();
+  await page.locator(".toolbar .tool", { hasText: "Admin" }).click();
   await expect(title(page)).toContainText("Users");
-  await expect(page).toHaveURL(/\/ns\/_\/users$/);
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
   await loaded(page, 2);
   await expect(row(page, `${admin.name}(*)`)).toHaveCount(1);
   // The keep-alive test disabled the viewer with the CLI.
@@ -327,6 +327,280 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await signOut();
 });
 
+
+// ---- admin console: navigation, audit log, settings ----
+
+/**
+ * Answers the step-up dialog if the server asks for one (a code is valid for 5 minutes). Returns
+ * as soon as the dialog is answered or the next thing shows (the restart overlay, or what is given).
+ */
+async function stepUpIfAsked(next = page.locator("#restart-title")) {
+  const code = page.locator("#stepup-code");
+  // null: nothing reliable shows when no code is asked for, so give the dialog a few seconds.
+  if (next === null) await code.waitFor({ state: "visible", timeout: 4000 }).catch(() => {});
+  else await code.or(next).first().waitFor({ state: "visible", timeout: 15_000 });
+  if (!(await code.isVisible())) return;
+  await code.fill(await nextTotp(admin.secret));
+  await page.press("#stepup-code", "Enter");
+  await expect(code).toHaveCount(0);
+}
+
+/** Edits a setting's input in the open section; the list gets the focus back. */
+async function setSetting(key, value) {
+  const input = page.locator(`#set-in-${key}`);
+  await input.fill(value);
+  await page.press(`#set-in-${key}`, "Enter");
+  await expect(page.locator("#settings-list")).toBeFocused();
+}
+
+/** s, the summary, "Save and restart", the step-up if asked. */
+async function saveSettings(next) {
+  await page.keyboard.press("s");
+  await expect(page.getByRole("dialog")).toContainText("Save the settings");
+  await page.getByRole("button", { name: "<Save and restart>" }).click();
+  await stepUpIfAsked(next);
+}
+
+const settingRow = (key) => page.locator(`#set-row-${key}`);
+const restartGone = () => expect(page.locator("#restart-title")).toHaveCount(0, { timeout: 90_000 });
+
+test("admin console: :admin opens the sidebar, 2/3/4 switch sections, Tab moves the focus, Esc goes back", async () => {
+  test.setTimeout(120_000);
+  await totpLogin(admin);
+  await loaded(page);
+  await command(page, "admin");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
+  await expect(page.locator(".admin-side")).toBeVisible();
+  await expect(page.locator("#side-users")).toHaveClass(/active/);
+  await expect(title(page)).toContainText("Users");
+  await loaded(page, 2);
+
+  for (const [key, id, text] of [
+    ["2", "audit", "Audit"],
+    ["3", "security", "Security"],
+    ["4", "server", "Server"],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(page).toHaveURL(new RegExp(`/ns/_/admin/${id}$`));
+    await expect(page.locator(`#side-${id}`)).toHaveClass(/active/);
+    await expect(title(page)).toContainText(text);
+  }
+  await expect(page.locator("#settings-list")).toBeFocused();
+  await shot(page, "admin-server");
+  await page.keyboard.press("3");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  await expect(page.locator("#settings-list")).toBeVisible();
+  await shot(page, "admin-security");
+
+  // Tab: sidebar and content, back and forth; j/k move through the sections from the sidebar.
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#admin-side")).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  await expect(page.locator("#admin-side")).toBeFocused();
+  await page.keyboard.press("k");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#settings-list")).toBeFocused();
+
+  // Esc leaves the console, from the content and from the sidebar.
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/\/admin\//);
+  await command(page, "admin");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#admin-side")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/\/admin\//);
+
+  // :audit and :settings are shortcuts into the console.
+  await command(page, "audit");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
+  await command(page, "settings");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+});
+
+test("admin console: the audit log lists earlier events newest first; search and the outcome filter narrow it", async () => {
+  await command(page, "audit");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
+  await loaded(page, 5);
+  const cells = () => page.locator("#main-grid .tbody [role=row]").evaluateAll((rs) => rs.map((r) => [...r.querySelectorAll("[role=gridcell]")].map((c) => c.innerText)));
+  const col = (r, name) => r[["TIME", "USER", "ACTION", "RESOURCE", "NAMESPACE", "NAME", "OUTCOME", "SOURCE"].indexOf(name)];
+  const all = await cells();
+  const actions = all.map((r) => col(r, "ACTION"));
+  expect(actions).toContain("user_add");
+  expect(actions).toContain("login");
+  expect(all.map((r) => col(r, "USER"))).toContain(admin.name);
+  // Newest first: the times (MM-DD HH:MM:SS) never go up the list.
+  const times = all.map((r) => col(r, "TIME"));
+  expect(times).toEqual([...times].sort().reverse());
+  await shot(page, "admin-audit");
+
+  // `/` is the server-side substring search.
+  await filter(page, "user_add");
+  await expect.poll(async () => (await cells()).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await cells()).every((r) => col(r, "ACTION") === "user_add")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await cells()).some((r) => col(r, "ACTION") === "login")).toBe(true);
+
+  // The outcome picker: the wrong password of the second test is a failure.
+  await page.getByLabel("Filter by outcome").selectOption("failure");
+  await expect.poll(async () => (await cells()).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await cells()).every((r) => col(r, "OUTCOME") === "failure")).toBe(true);
+  await page.getByLabel("Filter by outcome").selectOption("");
+  await expect.poll(async () => (await cells()).some((r) => col(r, "OUTCOME") === "success")).toBe(true);
+
+  // Enter opens the event's details.
+  await page.locator("#main-grid .tbody [role=row]").first().click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("Audit event");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("admin console: a setting that needs no confirmation (session-idle-timeout) is saved, restarts k9w, shows source web, is audited, and resets", async () => {
+  test.setTimeout(240_000);
+  await command(page, "settings");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  const input = page.locator("#set-in-session-idle-timeout");
+  await expect(input).toBeVisible();
+  const before = await input.inputValue();
+  const next = before.startsWith("45m") ? "50m" : "45m";
+  const src = settingRow("session-idle-timeout").locator(".set-src");
+  const sourceBefore = (await src.innerText()).trim();
+  expect(sourceBefore).not.toBe("web");
+  const startedAt = (await api(page, "GET", "api/admin/settings")).body.restartedAt;
+
+  await setSetting("session-idle-timeout", next);
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await expect(settingRow("session-idle-timeout")).toHaveClass(/set-dirty/);
+  await page.keyboard.press("s");
+  const summary = page.getByRole("dialog");
+  await expect(summary).toContainText("Save the settings");
+  await expect(summary).toContainText(`session-idle-timeout: ${before} → ${next}`);
+  await page.getByRole("button", { name: "<Save and restart>" }).click();
+  await stepUpIfAsked();
+  await restartGone();
+  await expect(page.locator(".flash").first()).toContainText("settings saved: k9w restarted");
+  await expect(input).toHaveValue(new RegExp(`^${next}`));
+  await expect(src).toHaveText("web");
+  expect((await api(page, "GET", "api/admin/settings")).body.restartedAt).not.toBe(startedAt);
+  await expect(page.locator(".set-pending")).toHaveCount(0);
+
+  // The session survives the restart and the audit log has the change.
+  await command(page, "audit");
+  await filter(page, "settings_change");
+  await expect(page.locator("#main-grid .tbody [role=row]", { hasText: "session-idle-timeout" }).first()).toBeVisible();
+  await command(page, "settings");
+
+  // r removes the web value; saving puts the old source back.
+  await settingRow("session-idle-timeout").locator(".set-help").click();
+  await page.keyboard.press("r");
+  await expect(input).toBeDisabled();
+  await saveSettings();
+  await restartGone();
+  await expect(src).toHaveText(sourceBefore);
+  await expect(input).toHaveValue(before);
+});
+
+test("admin console: a network setting (trusted-proxies) needs the confirmation, which keeps it; an unconfirmed one rolls back", async () => {
+  test.setTimeout(420_000);
+  await page.keyboard.press("4");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  const input = page.locator("#set-in-trusted-proxies");
+  const src = settingRow("trusted-proxies").locator(".set-src");
+  await expect(input).toBeVisible();
+  const original = await input.inputValue();
+  const sourceBefore = (await src.innerText()).trim();
+  const pending = page.locator(".set-pending");
+  const confirm = async () => {
+    await pending.getByRole("button", { name: "<Confirm>" }).click();
+    await stepUpIfAsked(null);
+    await expect(pending).toHaveCount(0);
+    await expect(page.locator(".flash").first()).toContainText("settings confirmed");
+  };
+
+  // Kept: restart, countdown banner, Confirm.
+  await setSetting("trusted-proxies", "10.1.2.0/24");
+  await page.keyboard.press("s");
+  await expect(page.getByRole("dialog")).toContainText("you have 60 s to confirm");
+  await page.getByRole("button", { name: "<Save and restart>" }).click();
+  await stepUpIfAsked();
+  await restartGone();
+  await expect(pending).toBeVisible();
+  await expect(pending).toContainText("trusted-proxies");
+  await expect(pending.locator(".set-secs")).toHaveText(/^\d+ s$/);
+  await shot(page, "admin-pending");
+  // The banner shows on every section.
+  await page.keyboard.press("3");
+  await expect(pending).toBeVisible();
+  await page.keyboard.press("4");
+  await confirm();
+  await expect(input).toHaveValue("10.1.2.0/24");
+  await expect(src).toHaveText("web");
+  await page.reload();
+  await expect(page.locator("#set-in-trusted-proxies")).toHaveValue("10.1.2.0/24");
+  await expect(pending).toHaveCount(0);
+
+  // Not confirmed: after 60 s k9w restarts with the value from before.
+  await setSetting("trusted-proxies", "10.9.0.0/16");
+  await saveSettings();
+  await restartGone();
+  await expect(pending).toBeVisible();
+  await expect(pending).toHaveCount(0, { timeout: 150_000 });
+  await restartGone();
+  await expect(page.locator("#set-in-trusted-proxies")).toHaveValue("10.1.2.0/24");
+  await expect(page.locator(".flash").first()).toContainText("not confirmed in time");
+
+  // Removing the override is a network change too: confirm it, and the state is as before.
+  await settingRow("trusted-proxies").locator(".set-help").click();
+  await page.keyboard.press("r");
+  await saveSettings();
+  await restartGone();
+  await expect(pending).toBeVisible();
+  await confirm();
+  await expect(page.locator("#set-in-trusted-proxies")).toHaveValue(original);
+  await expect(src).toHaveText(sourceBefore);
+
+  // The audit log recorded all of it.
+  await command(page, "audit");
+  await filter(page, "settings_");
+  for (const a of ["settings_change", "settings_confirm", "settings_rollback"]) {
+    await expect(page.locator("#main-grid .tbody [role=row]", { hasText: a }).first()).toBeVisible();
+  }
+});
+
+test("admin console: refused settings show their message inline", async () => {
+  test.setTimeout(120_000);
+  await command(page, "settings");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  const err = page.locator(".set-error");
+
+  // groups without k9w:admin: the server's groups_admin.
+  await setSetting("groups", "k9w:viewer,k9w:editor");
+  await saveSettings(err);
+  await expect(err).toContainText("must keep k9w:admin");
+  await page.keyboard.press("d");
+  await expect(err).toHaveCount(0);
+
+  // A value the form does not flag but the server refuses (idle timeout under a minute): invalid_setting.
+  await setSetting("session-idle-timeout", "5s");
+  await saveSettings(err);
+  await expect(err).toContainText("invalid value");
+  await shot(page, "admin-invalid");
+  await page.keyboard.press("d");
+
+  // Not a duration: the form says so before saving.
+  await setSetting("session-idle-timeout", "banana");
+  await expect(settingRow("session-idle-timeout").locator(".set-problem")).toContainText("a duration");
+  await page.keyboard.press("d");
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await signOut();
+});
+
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {
   test.setTimeout(150_000);
   await signIn(admin);
@@ -346,6 +620,6 @@ test("an account whose groups left the allowlist gets an access-denied message, 
 });
 
 test("no console errors and no CSP violations", async () => {
-  // The browser logs refused requests (401 at the login page, RBAC 403s) by itself.
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (401|403)/]);
+  // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|409)/]);
 });

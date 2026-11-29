@@ -212,9 +212,25 @@ Other limits: 2 shells at once per browser tab, and a shell with no input for 15
 
 Run with `--feature-exec` only on clusters you are willing to give that power.
 
+## Settings saved in the admin console
+
+An admin can change some `serve` flags in the browser (`:admin`, sections Security and Server): the feature flags, the session timeouts, the group allowlist, and `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` and `log-level`. They are saved in `settings.json` next to the users file (mode 0600, written atomically). At start k9w appends them to the command line as `--key=value`, so they win over the flags and the environment you gave. Removing a value in the UI brings the flag, the environment or the default back. After a save, k9w restarts inside the process; sessions survive.
+
+The network keys (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`) can cut you off, so they are confirmed: after the restart you have 60 seconds to confirm in the UI. If you cannot reach the new address, or do nothing, k9w puts the previous values back and restarts. It also goes back by itself if it cannot start with the new values. An allowlist without `k9w:admin`, or without a group a user still has, is refused.
+
+If a saved setting still locks you out (for example a wrong `external-url` that you confirmed), use the escape hatch on the machine:
+
+```sh
+k9w settings show  --users-file ~/.config/k9w/users.json   # print settings.json
+k9w settings reset --users-file ~/.config/k9w/users.json   # remove it, then restart k9w
+k9w serve ... --ignore-settings                             # start once without it
+```
+
+`--ignore-settings` also turns off editing settings in the UI (the routes answer 501). Settings changes are in the audit log as `settings_change`, `settings_confirm` and `settings_rollback`.
+
 ## Reset and clean up
 
-To start over, stop the server and delete the users file, the keys file and the lock file. Sessions held by browsers stop working, because their key is gone.
+To start over, stop the server and delete the users file, the keys file, the lock file and `settings.json` (or run `k9w settings reset`). Sessions held by browsers stop working, because their key is gone.
 
 ## Not covered
 

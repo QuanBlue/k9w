@@ -1,0 +1,378 @@
+// Package settings is the web-editable overlay of the serve flags: a small
+// JSON file (settings.json) next to the users file. At start its values are
+// appended to the serve arguments as --key=value; flags later on the command
+// line win in Go's flag package, so the web value overrides the command line
+// and the environment. config.Load does all the validation.
+package settings
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/config"
+)
+
+// Version is the file format version.
+const Version = 1
+
+// FileName is the name of the settings file, next to the users file.
+const FileName = "settings.json"
+
+// ConfirmWindow is how long an admin has to confirm a change to a network key
+// before the previous values come back.
+const ConfirmWindow = 60 * time.Second
+
+// ErrNothingPending is returned by Confirm when no change awaits confirmation.
+var ErrNothingPending = errors.New("settings: nothing pending")
+
+// Kinds of value.
+const (
+	KindBool     = "bool"
+	KindDuration = "duration"
+	KindString   = "string"
+	KindList     = "list"
+)
+
+// Groups of keys.
+const (
+	GroupFeatures = "features"
+	GroupSessions = "sessions"
+	GroupAccess   = "access"
+	GroupNetwork  = "network"
+)
+
+// Key is one editable setting; its Name is the serve flag.
+type Key struct {
+	Name  string
+	Group string
+	Kind  string
+	// Default is the value with no flag, environment variable or web value.
+	Default string
+	// Confirm: a change needs a confirmation within ConfirmWindow, or it is
+	// rolled back (a wrong value may cut the admin off).
+	Confirm bool
+}
+
+// Keys are the only keys the file and the API accept, in display order.
+var Keys = []Key{
+	{"read-only", GroupFeatures, KindBool, "true", false},
+	{"feature-exec", GroupFeatures, KindBool, "false", false},
+	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false},
+	{"require-2fa", GroupSessions, KindBool, "true", false},
+	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false},
+	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false},
+	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false},
+	{"groups", GroupAccess, KindList, strings.Join(config.DefaultGroups, ","), false},
+	{"listen", GroupNetwork, KindString, config.DefaultListen, true},
+	{"external-url", GroupNetwork, KindString, "", true},
+	{"trusted-proxies", GroupNetwork, KindList, "", true},
+	{"kubeconfig", GroupNetwork, KindString, "", true},
+	{"context", GroupNetwork, KindString, "", true},
+	{"log-level", GroupNetwork, KindString, "info", false},
+}
+
+// Lookup returns the key with the given name.
+func Lookup(name string) (Key, bool) {
+	for _, k := range Keys {
+		if k.Name == name {
+			return k, true
+		}
+	}
+	return Key{}, false
+}
+
+// Value returns the effective value of key in cfg, as a string: durations in
+// Go format, lists comma-joined.
+func Value(cfg *config.Config, key string) string {
+	switch key {
+	case "read-only":
+		return strconv.FormatBool(cfg.Features.ReadOnly)
+	case "feature-exec":
+		return strconv.FormatBool(cfg.Features.Exec)
+	case "feature-secret-reveal":
+		return strconv.FormatBool(cfg.Features.SecretReveal)
+	case "require-2fa":
+		return strconv.FormatBool(cfg.Require2FA)
+	case "session-idle-timeout":
+		return cfg.SessionIdle.String()
+	case "session-absolute-timeout":
+		return cfg.SessionMax.String()
+	case "exec-idle-timeout":
+		return cfg.ExecIdleTimeout.String()
+	case "groups":
+		return strings.Join(cfg.Groups, ",")
+	case "listen":
+		return cfg.Listen
+	case "external-url":
+		if cfg.ExternalURL == nil {
+			return ""
+		}
+		return cfg.ExternalURL.String()
+	case "trusted-proxies":
+		p := make([]string, len(cfg.TrustedProxies))
+		for i, x := range cfg.TrustedProxies {
+			p[i] = x.String()
+		}
+		return strings.Join(p, ",")
+	case "kubeconfig":
+		return cfg.Kubeconfig
+	case "context":
+		return cfg.Context
+	case "log-level":
+		return strings.ToLower(cfg.LogLevel.String())
+	}
+	return ""
+}
+
+// Pending is a change awaiting confirmation. If Deadline passes first, the
+// supervisor restores Previous.
+type Pending struct {
+	Previous map[string]string `json:"previous"`
+	Deadline time.Time         `json:"deadline"`
+	Keys     []string          `json:"keys"`
+}
+
+// File is the content of settings.json.
+type File struct {
+	Version int               `json:"version"`
+	Values  map[string]string `json:"values"`
+	Pending *Pending          `json:"pending,omitempty"`
+}
+
+// Path returns where the settings file lives for a users file.
+func Path(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), FileName)
+}
+
+// Clone returns a deep copy.
+func (f *File) Clone() *File {
+	c := &File{Version: Version, Values: map[string]string{}}
+	for k, v := range f.Values {
+		c.Values[k] = v
+	}
+	if p := f.Pending; p != nil {
+		c.Pending = &Pending{Previous: map[string]string{}, Deadline: p.Deadline, Keys: slices.Clone(p.Keys)}
+		for k, v := range p.Previous {
+			c.Pending.Previous[k] = v
+		}
+	}
+	return c
+}
+
+// Validate checks the file's shape: the version, and that every key is
+// editable. Values are validated by config.Load.
+func (f *File) Validate() error {
+	if f.Version != Version {
+		return fmt.Errorf("unsupported version %d (want %d)", f.Version, Version)
+	}
+	check := func(where string, m map[string]string) error {
+		for k, v := range m {
+			if _, ok := Lookup(k); !ok {
+				return fmt.Errorf("%s: unknown setting %q", where, k)
+			}
+			if !ValidValue(v) {
+				return fmt.Errorf("%s: invalid value for %q", where, k)
+			}
+		}
+		return nil
+	}
+	if err := check("values", f.Values); err != nil {
+		return err
+	}
+	if f.Pending != nil {
+		if err := check("pending.previous", f.Pending.Previous); err != nil {
+			return err
+		}
+		if f.Pending.Deadline.IsZero() {
+			return errors.New("pending: no deadline")
+		}
+	}
+	return nil
+}
+
+// MaxValueLen is the longest accepted value.
+const MaxValueLen = 1024
+
+// ValidValue reports whether v is a plausible value: short, no control
+// characters.
+func ValidValue(v string) bool {
+	if len(v) > MaxValueLen {
+		return false
+	}
+	for _, r := range v {
+		if r < ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// Overlay returns the values as serve arguments (--key=value), in key order.
+func (f *File) Overlay() []string { return OverlayOf(f.Values) }
+
+// OverlayOf returns values as serve arguments (--key=value), in key order.
+func OverlayOf(values map[string]string) []string {
+	var out []string
+	for _, k := range Keys {
+		if v, ok := values[k.Name]; ok {
+			out = append(out, "--"+k.Name+"="+v)
+		}
+	}
+	return out
+}
+
+// Load reads and checks the file at path. A missing file is an empty file.
+func Load(path string) (*File, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &File{Version: Version, Values: map[string]string{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var f File
+	if err := dec.Decode(&f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("%s: trailing data", path)
+	}
+	if f.Values == nil {
+		f.Values = map[string]string{}
+	}
+	if f.Pending != nil && f.Pending.Previous == nil {
+		f.Pending.Previous = map[string]string{}
+	}
+	if err := f.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &f, nil
+}
+
+// Save writes the file atomically with mode 0600: a temporary file in the same
+// directory, synced, then renamed. A file with no values and no pending change
+// is removed instead.
+func Save(path string, f *File) error {
+	if len(f.Values) == 0 && f.Pending == nil {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	c := f.Clone()
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// Store serializes read-modify-write cycles on one settings file, for the
+// supervisor and the API handlers of one process.
+type Store struct {
+	path string
+	mu   sync.Mutex
+}
+
+// NewStore returns a Store for the file at path.
+func NewStore(path string) *Store { return &Store{path: path} }
+
+// Path returns the file path.
+func (s *Store) Path() string { return s.path }
+
+// Load reads the file.
+func (s *Store) Load() (*File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Load(s.path)
+}
+
+// Update loads the file, calls fn, and saves the result unless fn returns an
+// error.
+func (s *Store) Update(fn func(*File) error) (*File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := Load(s.path)
+	if err != nil {
+		return nil, err
+	}
+	if err := fn(f); err != nil {
+		return nil, err
+	}
+	if err := Save(s.path, f); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// Quarantine moves an unusable file aside, to <path>.failed, keeping it for
+// inspection.
+func (s *Store) Quarantine() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := os.Rename(s.path, s.path+".failed")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Confirm clears the pending change and returns its keys, or ErrNothingPending.
+func (s *Store) Confirm() ([]string, error) {
+	var keys []string
+	_, err := s.Update(func(f *File) error {
+		if f.Pending == nil {
+			return ErrNothingPending
+		}
+		keys = f.Pending.Keys
+		f.Pending = nil
+		return nil
+	})
+	return keys, err
+}
+
+// Expired reports whether the pending change's deadline has passed.
+func (p *Pending) Expired(now time.Time) bool { return p != nil && !now.Before(p.Deadline) }

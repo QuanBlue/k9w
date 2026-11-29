@@ -16,6 +16,8 @@ function routeOf(path: string): Route | null {
 function labels(r: Route, prev: Route | null): string[] {
   const res = r.resource.split(".")[0]!;
   if (r.name === undefined) return [res];
+  // The admin console: "admin › audit", not an object with a view.
+  if (r.resource === "admin" && r.ns === "_" && !r.view) return [res, r.name];
   let view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
   // Helm release views: describe shows the notes, yaml the manifest.
   if (res === "helm") view = ({ describe: "notes", yaml: "manifest" } as Record<string, string>)[view] ?? view;

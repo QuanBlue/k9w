@@ -177,13 +177,29 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
 | `:passwd` `:password` | Change your password (local mode); every session of the account ends |
-| `:users` `:accounts` `:admin` | Account administration (local mode, members of `k9w:admin`); also the Users toolbar button |
+| `:admin` `[section]` | The admin console (local mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server` |
+| `:users` `:accounts` | Admin console, Users section |
+| `:audit` | Admin console, Audit log section |
+| `:settings` | Admin console, Security section |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 | `:ctx` `:context` `:contexts` | Refused: one k9w serves one cluster |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. In local mode a `[logout]` link in the header does the same as `:logout`.
 
-### Users (`:users`)
+### Admin console (`:admin`)
+
+The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`) and the section on its right. Its address is `/ns/_/admin/<section>`; the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+
+| Key | Action |
+|---|---|
+| `1` `2` `3` `4` | Jump to a section |
+| `Tab` `Shift-Tab` | Move the focus between the sidebar and the content |
+| `j` `k` `↓` `↑` `g` `G` | In the sidebar: previous or next section, first, last |
+| `Enter` | In the sidebar: open the section (the focus goes to the content) |
+| `Esc` | Back to where the console was opened from |
+| `Shift-c` | Confirm pending network settings (see Security and Server) |
+
+### Users (`:users`, section 1)
 
 | Key | Action |
 |---|---|
@@ -196,6 +212,34 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 | `Ctrl-d` | Delete (type the name to confirm) |
 
 Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
+
+### Audit log (`:audit`, section 2)
+
+Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds the source IP); success is green, denied and failure red, anything else amber. Newest first, read from the server's `audit.jsonl`. The first page (200 events) is re-read every 5 seconds while the list is scrolled to the top.
+
+| Key | Action |
+|---|---|
+| `/` | Search: the server matches user, action, resource, namespace, name or source IP (case-insensitive) |
+| `u` `c` `o` | Cycle the user, action and outcome filters through all values; the same pickers sit in the bar above the table |
+| `x` | Clear all filters |
+| `Enter` | The event in full |
+| `m` | Load older events (moving the cursor to the last row does it too) |
+| `Esc` | Clear the search, then go back |
+
+### Security and Server (`:settings`, sections 3 and 4)
+
+One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts, `require-2fa` and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted; the bar at the bottom shows the number of edits.
+
+| Key | Action |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` | Pick a row |
+| `Enter` `Space` | Edit the value (a switch toggles); `Enter` or `Esc` in the field returns to the list |
+| `r` | Remove the web value (back to flag, environment or default); again undoes |
+| `s` | Save: a summary of old and new values, an authenticator code if needed, then k9w restarts |
+| `d` | Discard all edits |
+| `Esc` | Back (asks once when edits are unsaved) |
+
+Network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
 
 ### Themes
 

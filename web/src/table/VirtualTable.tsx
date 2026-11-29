@@ -18,6 +18,8 @@ export interface VirtualTableProps {
   label: string;
   onActivate?: (key: string) => void;
   empty?: JSX.Element;
+  /** An extra class for a cell, from its column name (upper case) and text. */
+  cellClass?: (col: string, text: string) => string | undefined;
 }
 
 export function VirtualTable(props: VirtualTableProps): JSX.Element {
@@ -175,7 +177,10 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                         return ageCols().has(ci) ? liveAge(t, m.receivedAt(k), now()) : t;
                       };
                       return (
-                        <div role="gridcell" class="td" classList={{ num: numeric().has(ci) }}>
+                        <div
+                          role="gridcell"
+                          class={`td${numeric().has(ci) ? " num" : ""} ${props.cellClass?.(m.cols()[ci]?.name.toUpperCase() ?? "", text()) ?? ""}`.trimEnd()}
+                        >
                           {text()}
                         </div>
                       );

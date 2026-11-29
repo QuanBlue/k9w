@@ -39,9 +39,9 @@ describe("users view", () => {
     expect(isAdmin(me("dev", ["k9w:admin"]))).toBe(false);
   });
 
-  it("parses :users and :passwd", () => {
+  it("parses :users and :passwd (:users opens the Users section of the admin console)", () => {
     const reg = new Registry(DISCOVERY);
-    for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "users" });
+    for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "admin", section: "users" });
     for (const c of ["passwd", "password"]) expect(parseCommand(c, reg)).toEqual({ kind: "passwd" });
   });
 });

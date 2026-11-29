@@ -540,7 +540,8 @@ body {
 .frame:focus-within {
   border-color: var(--border-focus);
 }
-.frame-title {
+.frame-title,
+.side-title {
   position: absolute;
   top: calc(var(--row-h) / -2);
   left: 50%;
@@ -1703,4 +1704,299 @@ button.link:hover {
   background: var(--input-bg);
   border: 1px dashed var(--title);
   user-select: all;
+}
+
+/* ---- Admin console (:admin) ---- */
+.admin {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--sp-gap);
+}
+.admin-side {
+  flex: none;
+  width: 26ch;
+  flex-direction: column;
+}
+.admin-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.side-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  outline: none;
+}
+.side-item {
+  display: flex;
+  gap: 1ch;
+  padding: 0 1ch;
+  height: var(--row-h);
+  cursor: pointer;
+  color: var(--std);
+}
+.side-item:hover {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
+.side-mark {
+  visibility: hidden;
+  color: var(--title);
+}
+.side-num {
+  color: var(--menu-num);
+}
+.side-name {
+  flex: 1;
+}
+.side-item.active {
+  font-weight: bold;
+  color: var(--title);
+}
+.side-item.active .side-mark {
+  visibility: visible;
+}
+/* With the focus in the sidebar the active section is the cursor bar, as in a table. */
+.side-list:focus-visible .side-item.active {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.side-list:focus-visible .side-item.active .side-mark,
+.side-list:focus-visible .side-item.active .side-num {
+  color: var(--cursor-fg);
+}
+.side-hint {
+  margin: auto 0 0;
+  padding: 0 1ch;
+  color: var(--dim);
+}
+
+/* Audit log */
+.td.oc-ok {
+  color: var(--on);
+}
+.td.oc-err {
+  color: var(--error);
+}
+.td.oc-warn {
+  color: var(--pending);
+}
+.tr.sel .td.oc-ok,
+.tr.sel .td.oc-err,
+.tr.sel .td.oc-warn {
+  color: inherit;
+}
+.audit-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 3ch;
+  color: var(--dim);
+}
+.audit-pick {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+}
+.audit-pick-name kbd {
+  font: inherit;
+  color: var(--menu-key);
+}
+.audit-pick select {
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  height: var(--row-h);
+  max-width: 24ch;
+}
+.audit-pick select:focus-visible {
+  outline: none;
+  border-color: var(--title);
+}
+.audit-note {
+  margin-left: auto;
+}
+.audit-detail {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 2ch;
+  margin: 4px 0 8px;
+}
+.audit-detail dt {
+  color: var(--info-label);
+}
+.audit-detail dd {
+  margin: 0;
+  word-break: break-all;
+}
+.audit-detail dd.oc-ok {
+  color: var(--on);
+}
+.audit-detail dd.oc-err {
+  color: var(--error);
+}
+.audit-detail dd.oc-warn {
+  color: var(--pending);
+}
+
+/* Security and Server: one row per setting */
+.set-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+}
+.set-group-title {
+  margin: 8px 0 2px;
+  font: inherit;
+  font-weight: bold;
+  color: var(--info-label);
+  border-bottom: 1px solid var(--sep);
+}
+.set-row {
+  display: grid;
+  grid-template-columns: 2ch 28ch minmax(16ch, 1fr) 9ch 8ch;
+  column-gap: 1ch;
+  align-items: center;
+  padding: 2px 0 4px;
+  border-left: 2px solid transparent;
+  cursor: default;
+}
+.set-row.set-sel {
+  background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
+}
+.set-row.set-dirty {
+  border-left-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 14%, transparent);
+}
+.set-mark {
+  color: var(--title);
+}
+.set-key {
+  color: var(--std);
+  font-weight: bold;
+}
+.set-edit {
+  min-width: 0;
+}
+.set-input {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 0 6px;
+  height: calc(var(--row-h) + 4px);
+}
+.set-input:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.set-input:disabled {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.set-bool {
+  font: inherit;
+  color: var(--on);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.set-bool[aria-checked="false"] {
+  color: var(--off);
+}
+.set-src {
+  color: var(--dim);
+}
+.set-src-web {
+  color: var(--title-hl);
+  font-weight: bold;
+}
+.set-src-flag,
+.set-src-env {
+  color: var(--info-label);
+}
+.set-act {
+  text-align: right;
+}
+.set-help {
+  grid-column: 2 / -1;
+  color: var(--dim);
+}
+.set-confirm {
+  color: var(--pending);
+}
+.set-was {
+  color: var(--std);
+}
+.set-problem {
+  color: var(--error);
+}
+.set-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  border-top: 1px solid var(--sep);
+  padding-top: 4px;
+}
+.set-bar .btn {
+  margin-top: 0;
+}
+.set-count {
+  color: var(--counter);
+}
+.set-file {
+  margin-left: auto;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-error {
+  flex: none;
+  white-space: pre-wrap;
+}
+.set-diff {
+  margin: 4px 0;
+  padding-left: 3ch;
+}
+.set-pending {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2ch;
+  margin-top: calc(var(--row-h) / 2);
+  padding: 4px var(--sp-inset);
+  border: 1px solid var(--pending);
+  color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 12%, var(--bg));
+}
+.set-pending .btn {
+  margin-top: 0;
+  color: var(--pending);
+  border-color: var(--pending);
+}
+.set-pending .btn:hover:not(:disabled) {
+  background: var(--pending);
+  color: var(--btn-fg);
+}
+.set-pending-low {
+  border-color: var(--error);
+  color: var(--error);
+}
+.set-pending-note {
+  color: var(--dim);
+  margin-left: auto;
+}
+.set-secs {
+  font-variant-numeric: tabular-nums;
 }

@@ -278,6 +278,68 @@ allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever
 hash, a TOTP secret or a recovery code. Two admins demoting each other at the same instant
 could both succeed; the CLI (`k9w user`) still works then.
 
+### B.7 Server settings
+
+Local mode only, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
+JSON body and a TOTP step-up within 5 minutes). The settings are an overlay of the `serve`
+flags, saved in `settings.json` next to the users file (mode 0600): at start its values
+are appended to the serve arguments as `--key=value`, so they win over the command line and
+the environment, and `config.Load` validates them. Without a supervisor (a server started
+with `--ignore-settings`) every route answers `501 settings_unavailable`.
+
+Editable keys (anything else is `400 unknown_setting`):
+
+| group | keys |
+|---|---|
+| features | `read-only`, `feature-exec`, `feature-secret-reveal` |
+| sessions | `require-2fa`, `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
+| access | `groups` |
+| network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/admin/settings` | | `{settings: [{key, group, value, default, source, confirm, kind, help}], pending, file, restartedAt}` |
+| PUT | `/api/admin/settings` | `{values: {key: "value" or null}}` | `202 {restarting: true, confirmBy: RFC3339 or null, url}` |
+| POST | `/api/admin/settings/confirm` | none | `200 {}` |
+
+- `value` is the effective value as a string (lists comma-joined, durations in Go format).
+  `default` is the value with no flag, environment variable or web value. `source` is
+  `default`, `env`, `flag` or `web`. `kind` is `bool`, `duration`, `string` or `list`.
+  `help` is the flag's usage text. `pending` is `null` or `{deadline, keys, secondsLeft}`.
+- `null` removes the web value, so the flag, the environment or the default applies again.
+- PUT checks the new values with `config.Load(original arguments + overlay)`:
+  `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
+  no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
+  `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
+  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound;
+  `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
+  `ServerVersion` call within 5 s; `409 change_pending` while an earlier change awaits
+  confirmation.
+- On success the file is written atomically, `settings_change` is audited (name = the
+  changed keys, comma-joined), and k9w restarts inside the process: the new app is built
+  first, the listening socket is reused when the address is unchanged, and the old server
+  drains for up to 5 s. Sessions survive, since keys and users live in the stores.
+- A change to a key that needs a confirmation also saves `pending` (the previous values and a
+  deadline 60 s away). The admin reaches the server at `url` (the new external URL if it
+  changed) and calls `POST /api/admin/settings/confirm`: `settings_confirm` is audited,
+  or `409 nothing_pending` if none is pending. Without a confirmation, the previous values
+  come back at the deadline and k9w restarts (`settings_rollback`). The same happens at start
+  if the deadline has passed; if it has not, the timer is re-armed.
+- If the restart with the new values fails (building the app, or binding the address), k9w
+  goes back to the previous values at once (`settings_rollback`); if nothing starts, the
+  running server stays and the file is made to match it. A `settings.json` that cannot be
+  read at start is moved to `settings.json.failed` and k9w starts without it.
+
+### B.8 Audit log
+
+Local mode only, admin group, read only. The log is also kept in `audit.jsonl` next to the
+users file (rotated to `audit.jsonl.1` above 10 MiB).
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome}], more}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
+
 ## Appendix C. Resource usage (metrics)
 
 Added at the owner's request: usage figures like k9s, read from the `metrics.k8s.io` API

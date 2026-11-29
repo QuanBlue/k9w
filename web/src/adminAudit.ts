@@ -1,0 +1,82 @@
+// The audit log section: query building, table rows, merging a refreshed first page.
+
+import type { AuditEvent, AuditQuery } from "./api";
+import type { Col, Row } from "./ws/protocol";
+
+export const AUDIT_COLS: Col[] = [
+  { name: "TIME", priority: 0 },
+  { name: "USER", priority: 0 },
+  { name: "ACTION", priority: 0 },
+  { name: "RESOURCE", priority: 0 },
+  { name: "NAMESPACE", priority: 0 },
+  { name: "NAME", priority: 0 },
+  { name: "OUTCOME", priority: 0 },
+  { name: "SOURCE", priority: 1 },
+];
+
+export const AUDIT_PAGE = 200;
+
+/** Query string of a request: only the filters that are set. */
+export function auditQueryString(q: AuditQuery): string {
+  const p = new URLSearchParams();
+  p.set("limit", String(q.limit ?? AUDIT_PAGE));
+  if (q.before) p.set("before", q.before);
+  for (const k of ["user", "action", "outcome", "q"] as const) {
+    const v = q[k];
+    if (v) p.set(k, v);
+  }
+  return p.toString();
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Local "MM-DD HH:MM:SS"; the text as it came when it is not a date. */
+export function shortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/**
+ * One row per event, in the order given (newest first). The row name is the position,
+ * which keeps the table's own order the server's; the cursor follows the event, see eventKey.
+ */
+export function auditRows(events: readonly AuditEvent[]): Row[] {
+  return events.map((e, i) => ({
+    uid: String(i),
+    ns: "",
+    name: String(i),
+    cells: [shortTime(e.time), e.user, e.action, e.resource, e.namespace ?? "", e.name ?? "", e.outcome, e.sourceIP ?? ""],
+  }));
+}
+
+/** What identifies an event across refreshes. */
+export const eventKey = (e: AuditEvent): string => [e.time, e.user, e.action, e.resource, e.namespace, e.name, e.outcome].join("\u0000");
+
+/** Colour class of an OUTCOME cell: success green, denied and failure red, anything else amber. */
+export function outcomeClass(outcome: string): "oc-ok" | "oc-err" | "oc-warn" {
+  if (outcome === "success") return "oc-ok";
+  if (outcome === "denied" || outcome === "failure") return "oc-err";
+  return "oc-warn";
+}
+
+const ms = (iso: string) => Date.parse(iso);
+
+/**
+ * A refreshed first page over what is loaded: the fetched events, then the loaded ones that
+ * are older than the oldest fetched. `more` says whether anything older than the result exists.
+ */
+export function mergeHead(loaded: readonly AuditEvent[], loadedMore: boolean, fetched: readonly AuditEvent[], fetchedMore: boolean): { events: AuditEvent[]; more: boolean } {
+  const last = fetched[fetched.length - 1];
+  if (!fetchedMore || !last) return { events: [...fetched], more: fetchedMore };
+  const edge = ms(last.time);
+  const rest = loaded.filter((e) => ms(e.time) < edge);
+  return rest.length === 0 ? { events: [...fetched], more: fetchedMore } : { events: [...fetched, ...rest], more: loadedMore };
+}
+
+/** The next value of a picker: "" (all), then each option, then all again; backwards with dir -1. */
+export function cycle(options: readonly string[], cur: string, dir: 1 | -1 = 1): string {
+  const all = ["", ...options];
+  const i = Math.max(all.indexOf(cur), 0);
+  return all[(i + dir + all.length) % all.length]!;
+}

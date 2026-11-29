@@ -1,0 +1,323 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/settings"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// Supervisor is what the settings API needs from the process that runs the
+// app (cmd/k9w): restarting it with new settings, and the facts the API
+// reports. A nil Supervisor (tests, a server started with --ignore-settings)
+// makes the settings routes answer 501.
+type Supervisor interface {
+	// Restart asks for an in-process restart with the settings now on disk.
+	Restart(reason string)
+	// Confirm clears the pending change; settings.ErrNothingPending if none.
+	Confirm() error
+	// Pending returns the change awaiting confirmation, or nil.
+	Pending() *settings.Pending
+	// RestartedAt is when the running app was started.
+	RestartedAt() time.Time
+	// Args are the serve arguments as given, without the settings overlay,
+	// and Getenv the environment they were loaded with.
+	Args() []string
+	Getenv(string) string
+	// Store is the settings file.
+	Store() *settings.Store
+}
+
+// settingsAPI serves /api/admin/settings.
+type settingsAPI struct {
+	sup     Supervisor
+	cfg     *config.Config
+	users   *store.UserStore
+	svc     *auth.Service
+	audit   audit.Auditor
+	now     func() time.Time
+	version string
+	// checkCluster verifies that a changed kubeconfig or context reaches a
+	// cluster (tests replace it).
+	checkCluster func(context.Context, *config.Config) error
+}
+
+func settingsErr(status int, code, msg string) *auth.Error {
+	return &auth.Error{Status: status, Code: code, Message: msg}
+}
+
+var (
+	errSettingsUnavailable = settingsErr(http.StatusNotImplemented, "settings_unavailable", "settings are not editable here (server started with --ignore-settings, or without the supervisor)")
+	errNothingToChange     = settingsErr(http.StatusBadRequest, "nothing_to_change", "no setting would change")
+	errNothingPending      = settingsErr(http.StatusConflict, "nothing_pending", "no change is waiting for confirmation")
+	errChangePending       = settingsErr(http.StatusConflict, "change_pending", "a previous change is waiting for confirmation; confirm it or wait for the rollback first")
+)
+
+// mount adds the settings routes to the admin mux.
+func (s *settingsAPI) mount(adm *http.ServeMux) {
+	adm.Handle("GET /api/admin/settings", s.svc.AdminOnly(false, s.get))
+	adm.Handle("PUT /api/admin/settings", s.svc.AdminOnly(true, s.put))
+	adm.Handle("POST /api/admin/settings/confirm", s.svc.AdminOnly(true, s.confirm))
+}
+
+type settingRow struct {
+	Key     string `json:"key"`
+	Group   string `json:"group"`
+	Value   string `json:"value"`
+	Default string `json:"default"`
+	Source  string `json:"source"`
+	Confirm bool   `json:"confirm"`
+	Kind    string `json:"kind"`
+	Help    string `json:"help"`
+}
+
+type pendingView struct {
+	Deadline    time.Time `json:"deadline"`
+	Keys        []string  `json:"keys"`
+	SecondsLeft int       `json:"secondsLeft"`
+}
+
+func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
+	if s.sup == nil {
+		return errSettingsUnavailable
+	}
+	f, err := s.sup.Store().Load()
+	if err != nil {
+		return settingsErr(http.StatusInternalServerError, "settings_unreadable", "cannot read the settings file")
+	}
+	rows := make([]settingRow, 0, len(settings.Keys))
+	for _, k := range settings.Keys {
+		src := s.cfg.Sources[k.Name]
+		if _, ok := f.Values[k.Name]; ok {
+			src = "web"
+		}
+		if src == "" {
+			src = "default"
+		}
+		rows = append(rows, settingRow{
+			Key: k.Name, Group: k.Group, Value: settings.Value(s.cfg, k.Name), Default: k.Default,
+			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name],
+		})
+	}
+	var pending *pendingView
+	if p := f.Pending; p != nil {
+		pending = &pendingView{Deadline: p.Deadline, Keys: p.Keys, SecondsLeft: max(0, int(p.Deadline.Sub(s.now()).Round(time.Second)/time.Second))}
+	}
+	path, err := filepath.Abs(s.sup.Store().Path())
+	if err != nil {
+		path = s.sup.Store().Path()
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{
+		"settings": rows, "pending": pending, "file": path,
+		"restartedAt": s.sup.RestartedAt().UTC().Format(time.RFC3339),
+	})
+	return nil
+}
+
+type putRequest struct {
+	Values map[string]*string `json:"values"`
+}
+
+func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.sup == nil {
+		return errSettingsUnavailable
+	}
+	var req putRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"values":{"key":"value"|null}}`)
+	}
+	if len(req.Values) == 0 {
+		return errNothingToChange
+	}
+	st := s.sup.Store()
+	f, err := st.Load()
+	if err != nil {
+		return settingsErr(http.StatusInternalServerError, "settings_unreadable", "cannot read the settings file")
+	}
+	if f.Pending != nil {
+		return errChangePending
+	}
+	next := f.Clone().Values
+	for _, name := range sortedKeys(req.Values) {
+		if _, ok := settings.Lookup(name); !ok {
+			return settingsErr(http.StatusBadRequest, "unknown_setting", fmt.Sprintf("%q is not an editable setting", name))
+		}
+		v := req.Values[name]
+		switch {
+		case v == nil:
+			delete(next, name)
+		case !settings.ValidValue(*v):
+			return settingsErr(http.StatusBadRequest, "invalid_setting", fmt.Sprintf("--%s: the value is too long or has control characters", name))
+		default:
+			next[name] = strings.TrimSpace(*v)
+		}
+	}
+
+	// config.Load is the one validator: the same arguments the restart uses.
+	args := append(slices.Clone(s.sup.Args()), settings.OverlayOf(next)...)
+	ncfg, err := config.Load(args, s.sup.Getenv, io.Discard)
+	if err != nil {
+		return settingsErr(http.StatusBadRequest, "invalid_setting", err.Error())
+	}
+	// Compare with what the file says now, which is what the running app has
+	// or is about to have; not with a config that a pending restart replaces.
+	curCfg := s.cfg
+	if c, err := config.Load(append(slices.Clone(s.sup.Args()), f.Overlay()...), s.sup.Getenv, io.Discard); err == nil {
+		curCfg = c
+	}
+	var changed, confirmKeys []string
+	for _, k := range settings.Keys {
+		if settings.Value(ncfg, k.Name) != settings.Value(curCfg, k.Name) {
+			changed = append(changed, k.Name)
+			if k.Confirm {
+				confirmKeys = append(confirmKeys, k.Name)
+			}
+		}
+	}
+	if len(changed) == 0 {
+		return errNothingToChange
+	}
+	if slices.Contains(changed, "groups") {
+		if err := s.checkGroups(r.Context(), ncfg.Groups); err != nil {
+			return err
+		}
+	}
+	if err := s.preCheck(r.Context(), ncfg, changed); err != nil {
+		return err
+	}
+
+	var deadline time.Time
+	_, err = st.Update(func(cur *settings.File) error {
+		if cur.Pending != nil {
+			return errChangePending
+		}
+		prev := cur.Clone().Values
+		cur.Values = next
+		if len(confirmKeys) > 0 {
+			deadline = s.now().Add(settings.ConfirmWindow)
+			cur.Pending = &settings.Pending{Previous: prev, Deadline: deadline, Keys: confirmKeys}
+		}
+		return nil
+	})
+	if err != nil {
+		var ae *auth.Error
+		if errors.As(err, &ae) {
+			return ae
+		}
+		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
+	}
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success})
+	s.sup.Restart("settings change by " + sess.Username)
+
+	var confirmBy any
+	if !deadline.IsZero() {
+		confirmBy = deadline.UTC().Format(time.RFC3339)
+	}
+	writeSettingsJSON(w, http.StatusAccepted, map[string]any{"restarting": true, "confirmBy": confirmBy, "url": ncfg.AppURL()})
+	return nil
+}
+
+func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.sup == nil {
+		return errSettingsUnavailable
+	}
+	keys, err := s.sup.Store().Confirm()
+	switch {
+	case errors.Is(err, settings.ErrNothingPending):
+		return errNothingPending
+	case err != nil:
+		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
+	}
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsConfirm, Resource: "settings", Name: strings.Join(keys, ","), Outcome: audit.Success})
+	writeSettingsJSON(w, http.StatusOK, map[string]any{})
+	return nil
+}
+
+// checkGroups refuses an allowlist that drops the admin group, or a group a
+// user still has: that user could no longer act in the cluster.
+func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
+	if !slices.Contains(groups, auth.AdminGroup) {
+		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup)
+	}
+	users, err := s.users.List(ctx)
+	if err != nil {
+		return settingsErr(http.StatusServiceUnavailable, "unavailable", "cannot read the users")
+	}
+	used := map[string][]string{}
+	for _, u := range users {
+		for _, g := range u.Groups {
+			if !slices.Contains(groups, g) {
+				used[g] = append(used[g], u.Username)
+			}
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	names := sortedKeys(used)
+	g := names[0]
+	sort.Strings(used[g])
+	return settingsErr(http.StatusConflict, "groups_in_use", fmt.Sprintf("group %s is still used by: %s", g, strings.Join(used[g], ", ")))
+}
+
+// preCheck tries the network keys that changed before they are saved.
+func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed []string) error {
+	if slices.Contains(changed, "listen") {
+		ln, err := net.Listen("tcp", ncfg.Listen)
+		if err != nil {
+			return settingsErr(http.StatusBadRequest, "listen_unavailable", fmt.Sprintf("--listen %s: cannot bind: %v", ncfg.Listen, err))
+		}
+		_ = ln.Close()
+	}
+	if slices.Contains(changed, "kubeconfig") || slices.Contains(changed, "context") {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		check := s.checkCluster
+		if check == nil {
+			check = func(ctx context.Context, c *config.Config) error {
+				f, err := newFactory(c, s.version)
+				if err != nil {
+					return err
+				}
+				_, err = f.ServerVersion(ctx)
+				return err
+			}
+		}
+		if err := check(cctx, ncfg); err != nil {
+			return settingsErr(http.StatusBadRequest, "cluster_unreachable", "the cluster is not reachable with this kubeconfig and context: "+err.Error())
+		}
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func writeSettingsJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

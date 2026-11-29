@@ -63,6 +63,14 @@ test("an unauthenticated deep link shows the login page and keeps the URL", asyn
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page).toHaveURL(`${BASE}/ns/${NS}/pods`);
   await shot(page, "login");
+  // The window and the page behind it stay apart in every kind of theme.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  for (const t of ["one-dark", "catppuccin-mocha", "k9s", "k9w-light"]) {
+    await page.evaluate((id) => (document.documentElement.dataset.theme = id), t);
+    await page.screenshot({ path: `/tmp/polish-login-${t}.png` });
+  }
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  await page.setViewportSize({ width: 1400, height: 820 });
 });
 
 test("a wrong password gets a clear message", async () => {
@@ -227,15 +235,31 @@ async function totpLogin(u, view = "Pods(") {
   await expect(page.locator(".auth-err")).toHaveText("enter the 6-digit code");
   await expect(page.getByRole("button", { name: "<Verify>" })).toBeDisabled();
   await shot(page, "totp-boxes");
+  // ←/→ move the active box; a digit typed on a filled box replaces it and moves right.
+  await page.locator("#totp-code").pressSequentially("45");
+  await expect(page.locator("#totp-code")).toHaveValue("12345");
+  await page.press("#totp-code", "ArrowLeft");
+  await page.press("#totp-code", "ArrowLeft");
+  await expect(page.locator(".code-box.cur")).toHaveText("4");
+  await page.screenshot({ path: "/tmp/polish-totp-caret.png" });
+  await page.press("#totp-code", "9");
+  await expect(page.locator("#totp-code")).toHaveValue("12395");
+  await expect(page.locator(".code-box.cur")).toHaveText("5");
+  await page.press("#totp-code", "Home");
+  await page.press("#totp-code", "Delete");
+  await expect(page.locator("#totp-code")).toHaveValue("2395");
+  await page.press("#totp-code", "End");
+  await page.press("#totp-code", "Backspace");
+  await expect(page.locator("#totp-code")).toHaveValue("239");
   // "Not you?" ends the half-authenticated session and returns to an empty login form; then sign in again.
-  await page.getByRole("button", { name: `Not ${u.name}? Switch account` }).click();
+  await page.getByRole("button", { name: "Switch account" }).click();
   await expect(page.locator("#login-user")).toBeFocused();
   await expect(page.locator("#login-user")).toHaveValue("");
   await expect(page.locator("#login-pass")).toHaveValue("");
   await signIn(u);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   // "Not you?" ends the half-authenticated session and returns to an empty login form; then sign in again.
-  await page.getByRole("button", { name: `Not ${u.name}? Switch account` }).click();
+  await page.getByRole("button", { name: "Switch account" }).click();
   await expect(page.locator("#login-user")).toBeFocused();
   await expect(page.locator("#login-user")).toHaveValue("");
   await expect(page.locator("#login-pass")).toHaveValue("");
@@ -503,6 +527,13 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await setDuration("session-idle-timeout", { m: next });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await expect(settingRow("session-idle-timeout")).toHaveClass(/set-dirty/);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  for (const t of ["one-dark", "k9w-light"]) {
+    await page.evaluate((id) => (document.documentElement.dataset.theme = id), t);
+    await page.screenshot({ path: `/tmp/polish-settings-${t}.png` });
+  }
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  await page.setViewportSize({ width: 1400, height: 820 });
   await page.keyboard.press("s");
   const summary = page.getByRole("dialog");
   await expect(summary).toContainText("Save the settings");

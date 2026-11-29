@@ -1276,8 +1276,8 @@ button.link:hover {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 0 2px;
+  gap: 6px;
+  padding: 4px 2px 0;
 }
 .footer-row {
   display: flex;
@@ -1424,54 +1424,100 @@ button.link:hover {
 }
 
 /* ---- Auth screens ---- */
-/* The page is a flat terminal screen; the window is a plain bordered box. */
+/* The page is a shade off the theme background so the terminal windows (var(--bg)) stand out:
+   a little darker in dark schemes, a little greyer in light ones. */
 .auth {
   min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: calc(var(--sp-page) * 2);
-  background: var(--bg);
+  background: light-dark(color-mix(in srgb, var(--bg) 92%, black), color-mix(in srgb, var(--bg) 82%, black));
 }
 .auth-layout {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
-  gap: 48px;
+  gap: 4ch;
   width: 100%;
 }
 .auth-box {
   width: min(520px, 100%);
   flex: none;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
-  border: 1px solid var(--body);
-  border-radius: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px light-dark(color-mix(in srgb, black 16%, transparent), color-mix(in srgb, black 50%, transparent));
   overflow: hidden;
 }
-.auth-intro {
-  display: none;
-  min-width: 0;
-  color: var(--dim);
+.auth-body {
+  flex: 1;
 }
-.auth-intro > div {
-  line-height: var(--row-h);
-  min-height: var(--row-h);
-  white-space: pre;
+.auth-box.auth-intro {
+  display: none;
+  flex: 0 1 76ch;
+  width: auto;
+  min-width: 0;
   color: var(--text);
 }
-.auth-intro .ps {
+@media (min-width: 1100px) {
+  .auth-box.auth-intro {
+    display: flex;
+  }
+}
+.intro-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--row-h) * 0.5);
+  padding: 22px 28px 18px;
+  line-height: var(--row-h);
+}
+.intro-cmd {
+  color: var(--text);
+  font-weight: bold;
+}
+.intro-cmd .ps {
   color: var(--title);
 }
-.auth-intro .out {
+.intro-dim,
+.intro-out {
   color: var(--dim);
+  font-weight: normal;
 }
-.intro-row {
+.intro-out {
+  margin-top: calc(var(--row-h) * -0.5);
+}
+.intro-help {
   display: grid;
-  grid-template-columns: 26ch 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 3ch;
   padding-left: 2ch;
+}
+.intro-k {
+  color: var(--menu-key);
+  white-space: nowrap;
 }
 .intro-pods {
+  display: grid;
+  grid-template-columns: minmax(14ch, 1.6fr) 1fr 1fr 1fr;
+  column-gap: 2ch;
   padding-left: 2ch;
+}
+.intro-th {
+  color: var(--dim);
+  font-weight: bold;
+}
+.st-running {
+  color: var(--on);
+}
+.st-pending {
+  color: var(--pending);
+}
+.intro-cmd:last-child {
+  margin-top: auto;
 }
 .auth-caret {
   display: inline-block;
@@ -1480,11 +1526,6 @@ button.link:hover {
   vertical-align: text-bottom;
   background: var(--title);
   animation: code-blink 1.1s steps(1) infinite;
-}
-@media (min-width: 1100px) {
-  .auth-intro {
-    display: block;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-caret {
@@ -1500,8 +1541,8 @@ button.link:hover {
   gap: 12px;
   height: calc(var(--row-h) + 12px);
   padding: 0 12px;
-  background: color-mix(in srgb, var(--body) 14%, var(--bg));
-  border-bottom: 1px solid color-mix(in srgb, var(--body) 45%, transparent);
+  background: color-mix(in srgb, var(--body) 12%, var(--bg));
+  border-bottom: 1px solid var(--border);
 }
 .auth-dots {
   display: flex;
@@ -1520,7 +1561,8 @@ button.link:hover {
 .auth-dots i:nth-child(3) {
   background: var(--on);
 }
-.auth-title {
+.auth-title,
+.intro-title {
   flex: 1;
   margin: 0;
   text-align: center;
@@ -1687,6 +1729,11 @@ button.link:hover {
   border-color: var(--title);
   box-shadow: 0 0 0 1px var(--title);
 }
+/* A filled active box: the digit inverted, like a terminal cursor sitting on a character. */
+.code-box.cur.filled {
+  background: var(--title);
+  color: var(--bg);
+}
 .code-caret {
   width: 0.6em;
   height: 1.2em;
@@ -1707,6 +1754,9 @@ button.link:hover {
 .code-input.invalid .code-box.cur {
   border-color: var(--error);
   box-shadow: none;
+}
+.code-input.invalid .code-box.cur.filled {
+  background: var(--error);
 }
 .code-input.disabled {
   opacity: 0.5;
@@ -2130,8 +2180,10 @@ button.link:hover {
 }
 .set-row {
   display: grid;
-  grid-template-columns: 2ch 28ch minmax(16ch, 1fr) 9ch;
+  /* mark, key, editor (grows to 56ch), source badge, actions; the help line is the second row. */
+  grid-template-columns: 2ch 26ch minmax(16ch, 56ch) 8ch 11ch;
   column-gap: 1ch;
+  min-width: min(100%, 110ch);
   align-items: center;
   padding: 2px 0 4px;
   border-left: 2px solid transparent;
@@ -2195,21 +2247,24 @@ button.link:hover {
   color: var(--info-label);
 }
 .set-sub {
-  grid-column: 2 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 2ch;
+  grid-column: 2 / 5;
+  grid-row: 2;
+  min-width: 0;
 }
 .set-act {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0 1ch;
-  margin-left: auto;
+  grid-column: 5;
+  grid-row: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5ch;
+}
+.set-ico.tool {
+  width: 3ch;
+  padding: 0;
+  text-align: center;
+  height: calc(var(--row-h) + 4px);
 }
 .set-help {
-  flex: 1 1 30ch;
   color: var(--dim);
 }
 .set-default {

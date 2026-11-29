@@ -349,6 +349,55 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                       <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
                         {s.source}
                       </span>
+                        <span class="set-act">
+                          <button
+                            type="button"
+                            class="tool set-ico"
+                            tabindex="-1"
+                            disabled={reset() || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                            title={`Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
+                            aria-label={`Reset ${s.key} to default`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              selectRow();
+                              st.edit(s, s.default);
+                            }}
+                          >
+                            ↺
+                          </button>
+                          <Show when={dirty(s)}>
+                            <button
+                              type="button"
+                              class="tool set-ico"
+                              tabindex="-1"
+                              title="Undo: drop the edit of this row (u)"
+                              aria-label={`Undo the edit of ${s.key}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                selectRow();
+                                undo(s);
+                              }}
+                            >
+                              ↶
+                            </button>
+                          </Show>
+                          <Show when={s.source === "web" && !reset()}>
+                            <button
+                              type="button"
+                              class="tool set-ico"
+                              tabindex="-1"
+                              title="Remove the web value: back to the flag, environment or default (r)"
+                              aria-label={`Remove the web value of ${s.key}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                selectRow();
+                                toggleReset(s);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </Show>
+                        </span>
                       <div class="set-sub">
                         <span id={helpId} class="set-help">
                           {s.help}
@@ -367,52 +416,6 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                               {" "}
                               {problem()}
                             </span>
-                          </Show>
-                        </span>
-                        <span class="set-act">
-                          <button
-                            type="button"
-                            class="tool"
-                            tabindex="-1"
-                            disabled={reset() || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
-                            title={`Set the edit to the default, ${showValue(s.kind, s.default)} (the row counts as changed unless it already is)`}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              selectRow();
-                              st.edit(s, s.default);
-                            }}
-                          >
-                            ↺ default
-                          </button>
-                          <Show when={s.source === "web" && !reset()}>
-                            <button
-                              type="button"
-                              class="tool"
-                              tabindex="-1"
-                              title="Remove the web value: back to the flag, environment or default (r)"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
-                                selectRow();
-                                toggleReset(s);
-                              }}
-                            >
-                              × web value
-                            </button>
-                          </Show>
-                          <Show when={dirty(s)}>
-                            <button
-                              type="button"
-                              class="tool"
-                              tabindex="-1"
-                              title="Drop the edit of this row (u)"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
-                                selectRow();
-                                undo(s);
-                              }}
-                            >
-                              undo
-                            </button>
                           </Show>
                         </span>
                       </div>

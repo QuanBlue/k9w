@@ -33,37 +33,59 @@ const HELP_ROWS: readonly (readonly [string, string])[] = [
   ["e  edit, scale, restart", "RBAC-aware: only what you may do"],
   [":admin", "users, audit log, server settings"],
 ];
-const POD_ROWS: readonly string[] = [
-  "NAME           READY  STATUS   AGE",
-  "api-7d9f5c     1/1    Running  3d",
-  "web-5b8c6d     2/2    Running  3d",
-  "worker-68f4d   0/1    Pending  4m",
+const POD_HEAD: readonly string[] = ["NAME", "READY", "STATUS", "AGE"];
+const POD_ROWS: readonly (readonly [string, string, string, string])[] = [
+  ["api-7d9f5c", "1/1", "Running", "3d"],
+  ["web-5b8c6d", "2/2", "Running", "3d"],
+  ["worker-68f4d", "0/1", "Pending", "4m"],
 ];
 
 function Intro(): JSX.Element {
   return (
-    <aside class="auth-intro" aria-hidden="true">
-      <div class="intro-line">
-        <span class="ps">$</span> k9w --help
-      </div>
-      <div class="out">k9w - k9s for the web. Keyboard-first Kubernetes in your browser.</div>
-      <div class="out intro-gap" />
-      <For each={HELP_ROWS}>
-        {(r) => (
-          <div class="out intro-row">
-            <span class="intro-k">{r[0]}</span>
-            <span>{r[1]}</span>
-          </div>
-        )}
-      </For>
-      <div class="out intro-gap" />
-      <div class="intro-line">
-        <span class="ps">$</span> k9w get pods <span class="out"># example</span>
-      </div>
-      <For each={POD_ROWS}>{(r) => <div class="out intro-pods">{r}</div>}</For>
-      <div class="out intro-gap" />
-      <div class="intro-line">
-        <span class="ps">$</span> <i class="auth-caret" />
+    <aside class="auth-box auth-intro" aria-hidden="true">
+      <header class="auth-bar">
+        <span class="auth-dots">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span class="intro-title">k9w — help</span>
+        <span class="auth-host" />
+      </header>
+      <div class="intro-body">
+        <div class="intro-cmd">
+          <span class="ps">$</span> k9w --help
+        </div>
+        <div class="intro-out">k9w - k9s for the web. Keyboard-first Kubernetes in your browser.</div>
+        <div class="intro-help">
+          <For each={HELP_ROWS}>
+            {(r) => (
+              <>
+                <span class="intro-k">{r[0]}</span>
+                <span class="intro-d">{r[1]}</span>
+              </>
+            )}
+          </For>
+        </div>
+        <div class="intro-cmd">
+          <span class="ps">$</span> k9w get pods <span class="intro-dim"> # example</span>
+        </div>
+        <div class="intro-pods">
+          <For each={POD_HEAD}>{(h) => <span class="intro-th">{h}</span>}</For>
+          <For each={POD_ROWS}>
+            {(r) => (
+              <>
+                <span>{r[0]}</span>
+                <span>{r[1]}</span>
+                <span classList={{ "st-running": r[2] === "Running", "st-pending": r[2] === "Pending" }}>{r[2]}</span>
+                <span>{r[3]}</span>
+              </>
+            )}
+          </For>
+        </div>
+        <div class="intro-cmd">
+          <span class="ps">$</span> <i class="auth-caret" />
+        </div>
       </div>
     </aside>
   );
@@ -99,7 +121,9 @@ function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; 
             <footer class="auth-keys">{props.keys}</footer>
           </Show>
         </section>
-        <Intro />
+        <Show when={!props.wide}>
+          <Intro />
+        </Show>
       </div>
     </div>
   );
@@ -131,7 +155,7 @@ function SwitchAccount(props: { dispatch: Dispatch; user?: string; onError: (m: 
   }
   return (
     <button type="button" class="link switch-account" disabled={busy() || props.disabled} onClick={() => void go()}>
-      {props.user ? `Not ${props.user}? Switch account` : "Not you? Switch account"}
+      Switch account
     </button>
   );
 }

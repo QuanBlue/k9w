@@ -184,7 +184,7 @@ func (s *supervisor) start(ctx context.Context, cur *generation) (*generation, e
 		if cur == nil && i == 0 {
 			out = s.stderr
 		}
-		g, err := s.try(ctx, c.file, cur, out)
+		g, err := s.prepare(ctx, c.file, cur, out)
 		if err != nil {
 			if i == 0 {
 				first = err
@@ -199,6 +199,9 @@ func (s *supervisor) start(ctx context.Context, cur *generation) (*generation, e
 			s.persistRollback(c)
 		}
 		s.flushAudit(g)
+		// Only now can a client reach the generation: the file and the
+		// audit log already tell what happened before it.
+		s.activate(g)
 		return g, nil
 	}
 	return nil, first
@@ -243,7 +246,9 @@ func (s *supervisor) flushAudit(g *generation) {
 	}
 }
 
-func (s *supervisor) try(ctx context.Context, f *settings.File, cur *generation, out io.Writer) (*generation, error) {
+// prepare loads the config, builds the app and gets the listener, but serves
+// nothing yet.
+func (s *supervisor) prepare(ctx context.Context, f *settings.File, cur *generation, out io.Writer) (*generation, error) {
 	args := append(slices.Clone(s.args), f.Overlay()...)
 	cfg, err := config.Load(args, s.getenv, out)
 	if err != nil {
@@ -264,16 +269,20 @@ func (s *supervisor) try(ctx context.Context, f *settings.File, cur *generation,
 		}
 		rl = newRelay(ln)
 	}
-	g := &generation{cfg: cfg, file: f, b: b, relay: rl, errc: make(chan error, 1)}
-	v := rl.view()
-	go func() { g.errc <- b.srv.Serve(v) }()
+	return &generation{cfg: cfg, file: f, b: b, relay: rl, errc: make(chan error, 1)}, nil
+}
+
+// activate starts serving g; from here on the old generation gets no new
+// connections.
+func (s *supervisor) activate(g *generation) {
+	v := g.relay.view()
+	go func() { g.errc <- g.b.srv.Serve(v) }()
 	s.mu.Lock()
 	s.startedAt = s.now()
 	s.mu.Unlock()
-	if b.announce != nil {
-		b.announce(rl.Addr())
+	if g.b.announce != nil {
+		g.b.announce(g.relay.Addr())
 	}
-	return g, nil
 }
 
 // retire drains and releases an old generation after its successor serves.

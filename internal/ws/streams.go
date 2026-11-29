@@ -30,6 +30,7 @@ const (
 type ioStream struct {
 	id     string
 	exec   bool
+	ai     bool // an assistant turn; counts against neither limit
 	ctx    context.Context
 	cancel context.CancelFunc
 

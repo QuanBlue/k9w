@@ -1,6 +1,6 @@
 // Dev mode without --feature-exec: the shell key explains itself and sends nothing.
 import { expect, test } from "@playwright/test";
-import { BASE, command, expectClean, loaded, names, NS, selectRow, title, trackCsp, watch } from "./lib.mjs";
+import { api, BASE, command, expectClean, loaded, names, NS, PREFIX, selectRow, title, trackCsp, watch } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -29,6 +29,41 @@ test("s shows the disabled message and sends no exec", async () => {
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await page.waitForTimeout(500);
   expect(w.sent.filter((s) => s.includes('"op":"exec"'))).toEqual([]);
+});
+
+test("the assistant is off without --feature-ai: no hint, no key, no :ai, and the endpoints refuse", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  expect(await page.locator(".menu .ml").allInnerTexts()).not.toContain("Assistant");
+  await expect(page.locator(".toolbar")).not.toContainText("Assistant");
+  await page.keyboard.press("a");
+  await page.waitForTimeout(300);
+  await expect(page.locator(".ai-dock")).toHaveCount(0);
+  await expect(page.locator("#main-grid")).toBeVisible();
+  await command(page, "ai");
+  await expect(page.locator(".flash")).toContainText("unknown command: ai");
+  await expect(page.locator(".ai-dock")).toHaveCount(0);
+  expect((await api(page, "GET", "/api/me")).body.features.ai).toBeFalsy();
+  const cfg = await api(page, "GET", "/api/ai/config");
+  expect(cfg.status).toBe(403);
+  expect(cfg.body.error.code).toBe("feature_disabled");
+  expect((await api(page, "GET", "/api/ai/conversations")).status).toBe(403);
+  // The socket op is refused too, and no assistant code was fetched.
+  const frame = await page.evaluate(
+    (path) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://${location.host}${path}/ws`);
+        ws.onopen = () => ws.send(JSON.stringify({ op: "ai", id: "9", ai: { conv: "", model: "x/y", kind: "ask", text: "hi" } }));
+        ws.onmessage = (m) => {
+          const f = JSON.parse(m.data);
+          if (f.id === "9") (ws.close(), resolve(f));
+        };
+        ws.onerror = () => reject(new Error("socket error"));
+      }),
+    PREFIX,
+  );
+  expect(frame).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
+  expect(w.requests.some((r) => /assets\/Host-/.test(r))).toBe(false);
 });
 
 test("user guide: :guide, sections, language, and back and forth with the key help", async () => {
@@ -64,5 +99,6 @@ test("user guide: :guide, sections, language, and back and forth with the key he
 });
 
 test("no console errors and no CSP violations", async () => {
-  await expectClean(page, w);
+  // The browser logs the refused assistant endpoints (403) by itself.
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of 403/]);
 });

@@ -212,6 +212,17 @@ Other limits: 2 shells at once per browser tab, and a shell with no input for 15
 
 Run with `--feature-exec` only on clusters you are willing to give that power.
 
+## Enable the AI assistant
+
+Add `--feature-ai` (or `W9S_FEATURE_AI=true`) and `--ai-config PATH` (or `W9S_AI_CONFIG`). The file names the model providers, their models and keys; the README has an Anthropic example and a local OpenAI-compatible one:
+
+```sh
+w9s ai check --ai-config ai.yaml
+w9s serve --kubeconfig ... --users-file ... --external-url http://localhost:8080 --feature-ai --ai-config ai.yaml
+```
+
+`--feature-ai` without `--ai-config`, or a bad file, stops startup. In local mode only users whose groups are in `allowedGroups` (default `w9s:editor` and `w9s:admin`) may use the assistant; a `w9s:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+
 ## Reset and clean up
 
 To start over, stop the server and delete the users file, the keys file and the lock file. Sessions held by browsers stop working, because their key is gone.

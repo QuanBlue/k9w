@@ -69,6 +69,12 @@ good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={w9s:viewer}'
+ai=(--set ai.enabled=true --set ai.existingSecret=w9s-ai-keys
+  --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic'
+  --set 'ai.config.providers[0].apiKeyFile=/etc/w9s/ai/keys/anthropic'
+  --set 'ai.config.providers[0].models[0].id=claude-opus-5-5')
+good ai "${url[@]}" "${ai[@]}"
+good ai-netpol "${url[@]}" "${ai[@]}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24'
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/w9s$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/w9s missing"; fail=1; }
@@ -80,6 +86,12 @@ fi
 grep -q 'resourceNames:' "$out/defaults.yaml" || { echo "FAIL  impersonate ClusterRole has no resourceNames"; fail=1; }
 if grep -q 'name: .*-editor' "$out/viewer-only.yaml"; then
   echo "FAIL  viewer-only: an editor binding was rendered"
+  fail=1
+fi
+
+grep -q 'checksum/ai-config:' "$out/ai.yaml" || { echo "FAIL  ai: checksum annotation missing"; fail=1; }
+if grep -q 'W9S_FEATURE_AI' "$out/defaults.yaml"; then
+  echo "FAIL  defaults: the assistant is on"
   fail=1
 fi
 
@@ -102,6 +114,10 @@ bad unknown-key "additional properties" "${url[@]}" --set foo=bar
 bad ingress-no-tls "TLS is required" "${url[@]}" --set ingress.enabled=true
 bad ingress-http "must be https" --set externalURL=http://localhost:8080 --set ingress.enabled=true --set ingress.tls.secretName=x
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true
+bad ai-no-providers "ai.config.providers" "${url[@]}" --set ai.enabled=true
+bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x
+bad ai-bad-secret-name "existingSecret" "${url[@]}" --set ai.existingSecret=Bad_Name
+bad ai-bad-group "allowedGroups" "${url[@]}" --set 'ai.config.allowedGroups={editor}'
 bad bad-duration "sessionIdleTimeout" "${url[@]}" --set auth.sessionIdleTimeout=30min
 bad trust-all "trustedProxies" "${url[@]}" --set 'trustedProxies={0.0.0.0/0}'
 bad bad-digest "digest" "${url[@]}" --set image.digest=latest

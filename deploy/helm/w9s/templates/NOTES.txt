@@ -20,6 +20,22 @@ WARNING: write actions, shell or Secret reveal are enabled on a shared host.
 No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/" }} to Service
 {{ include "w9s.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
 {{- end }}
+{{- if .Values.ai.enabled }}
+
+AI assistant is ON. Cluster data a user can read (YAML, events, logs, metrics, Helm
+values) is sent to the model providers in ai.config; secret filtering is best effort.
+Check the keys and the connection:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "w9s.fullname" . }} -- w9s ai check
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ai.enabled) }}
+NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
+(and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
+{{- end }}
+{{- if not .Values.ai.existingSecret }}
+ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), or
+use a provider without a key.
+{{- end }}
+{{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
 
 NetworkPolicy: networkPolicy.ingressFrom is empty, so any pod may reach port 8080.

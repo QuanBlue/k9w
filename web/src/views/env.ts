@@ -28,6 +28,8 @@ export interface ViewHandle {
   numHints?: Hint[];
   /** Bound but disabled on this server: left out of the hints, marked in the help. */
   hidden?: readonly Action[];
+  /** The row under the cursor of a list, for the assistant's context chip. */
+  selection?(): { ns: string; name: string } | undefined;
 }
 
 export interface Env {

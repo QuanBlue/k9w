@@ -24,9 +24,15 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.ai.enabled }}
       annotations:
+        {{- if .Values.ai.enabled }}
+        # A changed assistant configuration restarts the pod.
+        checksum/ai-config: {{ include (print $.Template.BasePath "/ai-configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ $fullname }}
@@ -78,6 +84,16 @@ spec:
               value: {{ join "," .Values.trustedProxies | quote }}
             - name: W9S_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
+            {{- if .Values.ai.enabled }}
+            # Also read by `w9s ai check` run with kubectl exec.
+            - name: W9S_FEATURE_AI
+              value: "true"
+            - name: W9S_AI_CONFIG
+              value: /etc/w9s/ai/config.yaml
+            {{- with .Values.ai.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- end }}
             # GOMEMLIMIT is not set: w9s derives 90% of the cgroup memory limit.
           ports:
             - name: http
@@ -102,6 +118,29 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- if .Values.ai.enabled }}
+          volumeMounts:
+            - name: ai-config
+              mountPath: /etc/w9s/ai/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            {{- if .Values.ai.existingSecret }}
+            - name: ai-keys
+              mountPath: /etc/w9s/ai/keys
+              readOnly: true
+            {{- end }}
+          {{- end }}
+      {{- if .Values.ai.enabled }}
+      volumes:
+        - name: ai-config
+          configMap:
+            name: {{ $fullname }}-ai
+        {{- if .Values.ai.existingSecret }}
+        - name: ai-keys
+          secret:
+            secretName: {{ .Values.ai.existingSecret }}
+        {{- end }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -35,7 +35,7 @@ Under 40 MB RAM. Read-only and secure by default. No CDN, no telemetry.
 - **The k9s workflow, in a browser.** Same keys, same muscle memory: `j`/`k`, `/` to filter, `:` for commands. Every action works without a mouse.
 - **Lightweight.** Measured in M0: 5.5 MiB container image, about 15 MB RSS with one viewer, 12.9 KB gzipped initial JS. Targets: idle RSS under 40 MB, image under 25 MB, runs with `requests: 20m CPU / 32Mi`.
 - **Secure by default.** Read-only defaults, nothing sensitive cached or logged, every risky capability opt-in. Kubernetes RBAC decides what a user may do; w9s adds no authorization layer of its own.
-- **Self-contained.** One binary, no database, no CDN assets, no telemetry, no outbound calls except to the Kubernetes API server.
+- **Self-contained.** One binary, no database, no CDN assets, no telemetry, no outbound calls except to the Kubernetes API server (and, only if you turn on the [AI assistant](#ai-assistant), the model provider you configure).
 
 ## Features
 
@@ -89,6 +89,47 @@ make build
 ```
 
 Open the address the server prints (`127.0.0.1:8080`). The server warns that login is skipped: it acts with the identity from your kubeconfig and refuses to bind any other address. To use a different kubeconfig, pass it with `=`: `--dev-kubeconfig=/path/to/config`.
+
+## AI assistant
+
+An assistant that investigates a broken workload for you. Ask "why is this pod failing?" and it reads the object, its events, logs, usage and Helm history through the same identity and permissions you have, explains the cause with the evidence, and may ask you a question. It cannot change anything. A fix is a proposal: a card with the real current state and the exact change, which you confirm (with a TOTP step-up and the same checks as any write) or reject. Details: [ADR 0008](docs/decisions/0008-ai-assistant.md) and [docs/security.md](docs/security.md#ai-assistant).
+
+**Cluster data you can read (YAML, events, logs, metrics, Helm values) is sent to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. It is off by default.
+
+Turn it on with `--feature-ai` (`W9S_FEATURE_AI`) and a configuration file, `--ai-config` (`W9S_AI_CONFIG`). The file holds no key; it names a file or an environment variable that does. Anthropic:
+
+```yaml
+providers:
+  - id: claude
+    type: anthropic
+    apiKeyEnv: ANTHROPIC_API_KEY
+    models:
+      - {id: claude-opus-5-5, label: Claude Opus 5.5}
+      - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
+allowedGroups: [w9s:editor, w9s:admin]   # the default
+```
+
+A local OpenAI-compatible endpoint (Ollama, vLLM, LiteLLM, ...):
+
+```yaml
+providers:
+  - id: local
+    type: openai
+    baseURL: http://ollama.ai.svc:11434/v1
+    allowInsecure: true      # http:// needs this
+    redact: false            # your own model; the secret filter is optional
+    models:
+      - {id: qwen3-coder, label: Qwen (self-hosted)}
+```
+
+```sh
+ANTHROPIC_API_KEY=... ./bin/w9s serve --dev-kubeconfig --feature-ai --ai-config ai.yaml
+./bin/w9s ai check --ai-config ai.yaml   # one tiny request per model; exit 0 when all answer
+```
+
+In a cluster, set the `ai` values of the Helm chart ([docs/deploy.md](docs/deploy.md#ai-assistant)). Cost limits are off by default (`limits.requestsPerMinute`, `limits.tokensPerDay`); set a spending cap at the provider.
+
+Keys: `a` opens the panel in a list, describe, YAML or logs view; `:ai` opens it full screen. `Enter` sends, `Esc` leaves the input, `Ctrl-c` stops, `1`-`4` answer a question, `y` / `n` confirm or reject a proposal, `m` picks the model, `Ctrl-l` starts a new conversation. See [docs/keybindings.md](docs/keybindings.md#assistant-a-ai).
 
 ## Keys
 
@@ -161,6 +202,7 @@ To release, push a semver tag: `git tag v0.1.0 && git push origin v0.1.0`.
 | [docs/keybindings.md](docs/keybindings.md) | Key reference by milestone. |
 | [docs/api.md](docs/api.md) | HTTP and WebSocket contract. |
 | [docs/security.md](docs/security.md) | Security posture (stub until M2). |
+| [docs/deploy.md](docs/deploy.md) | Helm and Kustomize install, values, the AI assistant in a cluster. |
 | [docs/decisions/](docs/decisions/README.md) | Architecture decision records. |
 | [docs/ideas.md](docs/ideas.md) | Parking lot for out-of-scope ideas. |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability. |

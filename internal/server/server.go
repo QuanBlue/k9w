@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/audit"
 	"github.com/QuanBlue/w9s/internal/config"
 	"github.com/QuanBlue/w9s/internal/kube"
@@ -120,6 +121,9 @@ type Options struct {
 	// upgrade request and requires the same identity.
 	WSRecheck         func(*http.Request) error
 	WSRecheckInterval time.Duration
+	// AI is the assistant; nil turns it off. Required when Config.Features.AI
+	// is set, and it needs Audit.
+	AI *ai.Service
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -130,8 +134,12 @@ type Server struct {
 	audit   audit.Auditor
 	log     *slog.Logger
 	version string
-	hosts   map[string]bool
-	csp     string
+	// ai is nil when the assistant is off; proposals is the same service for
+	// the write handlers (an interface, so that tests can replace it).
+	ai        *ai.Service
+	proposals proposals
+	hosts     map[string]bool
+	csp       string
 
 	readyMu   sync.Mutex
 	readyAt   time.Time
@@ -174,16 +182,29 @@ func New(o Options) (*Server, error) {
 	if o.Audit == nil && (!o.Config.Features.ReadOnly || o.Config.Features.SecretReveal) {
 		return nil, errors.New("server: write actions and Secret reveal need an audit log")
 	}
+	if o.Config.Features.AI && o.AI == nil {
+		return nil, errors.New("server: the assistant feature is on but there is no assistant")
+	}
+	if o.AI != nil && o.Audit == nil {
+		return nil, errors.New("server: the assistant needs an audit log")
+	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
 	s := &Server{
 		cfg: o.Config, kube: o.Kube, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
+		ai:       o.AI,
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
 	}
 	s.readyFunc = s.kube.Ready
+	// A nil *ai.Service must stay a nil interface.
+	var assistant ws.Assistant
+	if o.AI != nil {
+		s.proposals = o.AI
+		assistant = o.AI
+	}
 
 	recheck := o.WSRecheck
 	if recheck == nil && !o.Config.Dev {
@@ -216,6 +237,7 @@ func New(o Options) (*Server, error) {
 		ExecIdleTimeout: o.Config.ExecIdleTimeout,
 		Auditor:         o.Auditor,
 		ClientIP:        s.clientIP,
+		AI:              assistant,
 	}
 
 	s.ws = wsh
@@ -229,8 +251,9 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/restart/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opRestart)))
 	s.helmRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
+	s.aiRoutes(mux)
 	if o.AuthHandler != nil {
-		mux.Handle("/api/auth/", noStore(o.AuthHandler))
+		mux.Handle("/api/auth/", noStore(s.dropOnLogout(o.AuthHandler)))
 	}
 	if o.AdminHandler != nil {
 		mux.Handle("/api/admin/", noStore(o.AdminHandler))

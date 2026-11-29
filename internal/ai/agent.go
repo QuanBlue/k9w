@@ -1,0 +1,467 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/kube"
+)
+
+// Texts the model reads as tool results. They are fixed on purpose: the model
+// should be able to rely on their wording.
+const (
+	resCutOff       = "the answer was cut off before this call was complete; try again with a smaller step"
+	resOneAtATime   = "only one question or proposal at a time; wait for the answer"
+	resToolLimit    = "tool-call limit for this turn reached; summarise what you know and what is still unknown"
+	noteToolLimit   = "The assistant reached its limit of tool calls for one question. Ask again to let it continue."
+	noteMaxTokens   = "The answer was cut off at the model's output limit. Ask a narrower question, or ask it to continue."
+	noteRefusal     = "The model declined to answer this request."
+	noteNoClient    = "No Kubernetes client is available for your account."
+	noteNoProvider  = "The model provider is not set up correctly."
+	noteUnexpected  = "The model provider returned an unexpected answer."
+	noteStopped     = "Stopped."
+	proposalReadTTL = 20 * time.Second
+)
+
+// turn is one run of the agent loop for one person.
+type turn struct {
+	s   *Service
+	id  kube.Identity
+	key string
+	ip  netip.Addr
+	em  *emitter
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	c  *conv
+	pc *ProviderConfig
+	mc *ModelConfig
+
+	reader Reader
+	tb     *Toolbox
+	prov   Provider
+
+	usage     Usage
+	toolCalls int  // every tool call of the turn, answered or not
+	limitHit  bool // the model was told the limit was reached
+
+	// partial is the answer text streamed in the model call in progress; a call
+	// that fails after some text was shown keeps it (keepPartial).
+	partialMu sync.Mutex
+	partial   strings.Builder
+
+	acquired bool // holds the identity's running slot
+	finished bool
+}
+
+// run is the turn after begin: the loop, then the closing bookkeeping.
+func (t *turn) run() {
+	t.finish(t.loop())
+}
+
+// finish ends the turn once: it leaves the history valid, frees the running
+// slot, audits the turn and sends the closing event. The slot is freed before
+// the event so that a browser reacting to it can start the next turn at once.
+func (t *turn) finish(end endInfo) {
+	if t.finished {
+		return
+	}
+	t.finished = true
+	s := t.s
+	now := s.now()
+	if t.cancel != nil {
+		defer t.cancel()
+	}
+	if t.acquired {
+		func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			c := t.c
+			if end.Note != "" && end.End != EndQuestion && end.End != EndProposal {
+				c.items = append(c.items, Item{Kind: ItemNote, Text: end.Note})
+			}
+			c.closeLocked()
+			c.running, c.cancel = false, nil
+			c.last = now
+			if s.running[t.key] == c {
+				delete(s.running, t.key)
+			}
+		}()
+
+		o := audit.Success
+		if end.failed {
+			o = audit.Failure
+		}
+		s.record(audit.Event{
+			Time:     now,
+			User:     t.id.Username,
+			SourceIP: t.ip,
+			Action:   audit.AITurn,
+			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
+			Outcome:  o,
+			Detail:   fmt.Sprintf("tools=%d in=%d out=%d", t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
+		})
+	}
+	u := t.usage
+	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code})
+}
+
+// historyCopy is the history to send to the provider.
+func (t *turn) historyCopy() []Message {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return slices.Clone(t.c.history)
+}
+
+// appendMsg appends m to the history; false when that would pass the size cap.
+func (t *turn) appendMsg(m Message, items ...Item) bool {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	if !t.c.appendLocked(m) {
+		return false
+	}
+	t.c.items = append(t.c.items, items...)
+	return true
+}
+
+// noteUsage counts one model call against the daily limit and the conversation.
+func (t *turn) noteUsage(u Usage) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.s.lim.addTokens(t.key, t.s.now(), u.InputTokens+u.OutputTokens)
+	t.c.usage.Add(u)
+}
+
+func (t *turn) addCardSize(card Card) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.c.size += cardSize(card)
+}
+
+func (t *turn) addItem(it Item) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.c.items = append(t.c.items, it)
+}
+
+// loop calls the model until it has an answer, waits for the person, or hits a
+// limit.
+func (t *turn) loop() endInfo {
+	r, err := t.s.opt.Reader(t.id)
+	if err != nil || r == nil {
+		return endInfo{End: EndError, Code: "forbidden", Note: noteNoClient, failed: true}
+	}
+	prov, err := t.s.provider(t.pc)
+	if err != nil {
+		t.s.log.Error("ai provider is not usable", "provider", t.pc.ID)
+		return endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
+	}
+	t.reader, t.prov = r, prov
+	t.tb = NewToolbox(r, t.pc.RedactOn())
+	if t.s.opt.SecretReveal {
+		t.tb.EnableHelmValues(t.auditHelmValues)
+	}
+	tools := ToolDefsWith(t.s.opt.SecretReveal)
+
+	for {
+		if t.ctx.Err() != nil {
+			return endInfo{End: EndStopped, Note: noteStopped}
+		}
+		req := Request{
+			Model:     t.mc.ID,
+			Effort:    t.mc.Effort,
+			System:    SystemPrompt,
+			Tools:     tools,
+			Messages:  t.historyCopy(),
+			MaxTokens: t.mc.MaxTokens,
+		}
+		resp, err := t.complete(req)
+		if err != nil {
+			t.keepPartial()
+			return t.providerEnd(err)
+		}
+		t.usage.Add(resp.Usage)
+		t.noteUsage(resp.Usage)
+
+		m := resp.Message
+		m.Role = RoleAssistant
+		var items []Item
+		if m.Text != "" {
+			items = []Item{{Kind: ItemText, Text: m.Text}}
+		}
+		if !t.appendMsg(m, items...) {
+			return endInfo{End: EndLimit, Note: noteSizeLimit}
+		}
+		switch {
+		case resp.Stop == StopRefusal:
+			return endInfo{End: EndRefusal, Note: noteRefusal}
+		case len(m.ToolCalls) == 0 && resp.Stop == StopMaxTokens:
+			return endInfo{End: EndLimit, Note: noteMaxTokens}
+		case len(m.ToolCalls) == 0:
+			return endInfo{End: EndAnswer}
+		}
+		if end := t.handleCalls(m.ToolCalls, resp.Stop == StopMaxTokens); end != nil {
+			return *end
+		}
+	}
+}
+
+// auditHelmValues writes the audit line of one helm_values read, like the HTTP
+// endpoint does, marked as made through the assistant.
+func (t *turn) auditHelmValues(ns, name string, err error) {
+	o := audit.Success
+	if err != nil {
+		o = audit.Failure
+		if se, ok := kube.AsStatus(err); ok && se.Code == 403 {
+			o = audit.Denied
+		}
+	}
+	t.s.record(audit.Event{
+		Time:      t.s.now(),
+		User:      t.id.Username,
+		SourceIP:  t.ip,
+		Action:    audit.HelmValues,
+		Resource:  kube.HelmGVR.String(),
+		Namespace: ns,
+		Name:      name,
+		Outcome:   o,
+		Detail:    "via=ai",
+	})
+}
+
+// complete is one model call, retried when the provider says it may be and
+// nothing of the answer has been shown yet.
+func (t *turn) complete(req Request) (*Response, error) {
+	for attempt := 0; ; attempt++ {
+		var shown atomic.Bool
+		t.partialMu.Lock()
+		t.partial.Reset()
+		t.partialMu.Unlock()
+		resp, err := t.prov.Complete(t.ctx, req, func(delta string) {
+			shown.Store(true)
+			t.partialMu.Lock()
+			t.partial.WriteString(delta)
+			t.partialMu.Unlock()
+			t.em.send(Event{Ev: EvText, Text: delta})
+		})
+		if err == nil && resp == nil {
+			err = errors.New("ai: provider returned nothing")
+		}
+		if err == nil {
+			return resp, nil
+		}
+		if t.ctx.Err() != nil {
+			return nil, t.ctx.Err()
+		}
+		var pe *ProviderError
+		if !errors.As(err, &pe) || !pe.Retryable || shown.Load() || attempt >= len(retryDelays) {
+			return nil, err
+		}
+		if t.s.sleep(t.ctx, retryDelays[attempt]) != nil {
+			return nil, t.ctx.Err()
+		}
+	}
+}
+
+// keepPartial stores the text the person already saw from a model call that
+// failed or was stopped, as the assistant message that closes the history, so a
+// reload shows what the live view showed. The history stays append-only and
+// valid: it ends with a user message here, and the message has no tool calls.
+func (t *turn) keepPartial() {
+	t.partialMu.Lock()
+	text := t.partial.String()
+	t.partial.Reset()
+	t.partialMu.Unlock()
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	if n := len(t.c.history); n == 0 || t.c.history[n-1].Role != RoleUser {
+		return
+	}
+	t.c.forceLocked(Message{Role: RoleAssistant, Text: text})
+	t.c.items = append(t.c.items, Item{Kind: ItemText, Text: text})
+}
+
+// providerEnd turns a failed model call into the end of the turn.
+func (t *turn) providerEnd(err error) endInfo {
+	if t.ctx.Err() != nil {
+		return endInfo{End: EndStopped, Note: noteStopped}
+	}
+	var pe *ProviderError
+	if errors.As(err, &pe) {
+		t.s.log.Warn("model call failed", "provider", t.pc.ID, "code", pe.Code, "status", pe.Status)
+		return endInfo{End: EndError, Code: "provider", Note: providerNote(pe), failed: true}
+	}
+	t.s.log.Warn("model call failed", "provider", t.pc.ID)
+	return endInfo{End: EndError, Code: "provider", Note: noteUnexpected, failed: true}
+}
+
+// providerNote is a plain sentence from a ProviderError, which is safe to show.
+func providerNote(pe *ProviderError) string {
+	what := strings.ReplaceAll(pe.Code, "_", " ")
+	if what == "" {
+		what = "error"
+	}
+	msg := strings.TrimSpace(pe.Message)
+	if msg == "" {
+		return fmt.Sprintf("The model provider reported a problem (%s).", what)
+	}
+	return fmt.Sprintf("The model provider reported a problem (%s): %s", what, msg)
+}
+
+// handleCalls answers the tool calls of the assistant message just appended.
+// It returns nil when the loop goes on, or how the turn ends.
+func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
+	if t.limitHit {
+		// The model was told to stop calling tools and called some again; the
+		// history is closed with "interrupted" answers by finish.
+		return &endInfo{End: EndLimit, Note: noteToolLimit}
+	}
+	limit := t.s.toolLimit()
+	res := make([]ToolResult, len(calls))
+	var reads, asks, props []int
+	qs := map[int]Question{}
+	acts := map[int]Action{}
+	for i, c := range calls {
+		t.toolCalls++
+		over := t.toolCalls > limit
+		if over {
+			t.limitHit = true
+		}
+		switch {
+		case cutOff:
+			res[i] = errResult(c.ID, resCutOff)
+		case over:
+			res[i] = errResult(c.ID, resToolLimit)
+		case c.Name == ToolAskUser:
+			q, err := ParseQuestion(c)
+			if err != nil {
+				res[i] = errResult(c.ID, "invalid question: "+err.Error())
+				break
+			}
+			qs[i] = q
+			asks = append(asks, i)
+		case c.Name == ToolProposeAction:
+			a, err := ParseAction(c)
+			if err != nil {
+				res[i] = errResult(c.ID, "invalid proposal: "+err.Error())
+				break
+			}
+			acts[i] = a
+			props = append(props, i)
+		default:
+			reads = append(reads, i)
+		}
+	}
+
+	// At most one interactive call waits: the first question, else the first proposal.
+	waiting := -1
+	switch {
+	case len(asks) > 0:
+		waiting = asks[0]
+		asks = asks[1:]
+	case len(props) > 0:
+		waiting = props[0]
+		props = props[1:]
+	}
+	for _, i := range slices.Concat(asks, props) {
+		res[i] = errResult(calls[i].ID, resOneAtATime)
+	}
+
+	t.runReads(calls, reads, res)
+	if t.ctx.Err() != nil {
+		return &endInfo{End: EndStopped, Note: noteStopped}
+	}
+
+	var card Card
+	if waiting >= 0 {
+		if q, ok := qs[waiting]; ok {
+			return t.askQuestion(calls, res, waiting, q)
+		}
+		cctx, cancel := context.WithTimeout(t.ctx, proposalReadTTL)
+		var problem string
+		card, problem = t.s.buildCard(cctx, t.reader, acts[waiting], t.s.now())
+		cancel()
+		if t.ctx.Err() != nil {
+			return &endInfo{End: EndStopped, Note: noteStopped}
+		}
+		if problem != "" {
+			res[waiting] = errResult(calls[waiting].ID, "cannot propose this: "+problem)
+		} else {
+			return t.askProposal(calls, res, waiting, card)
+		}
+	}
+	if !t.appendMsg(Message{Role: RoleUser, ToolResults: res}) {
+		return &endInfo{End: EndLimit, Note: noteSizeLimit}
+	}
+	return nil
+}
+
+// runReads runs the read tools at calls[reads...] at most maxParallelReads at a
+// time. The start events go out first, the final ones in call order once all
+// are done; res gets the results.
+func (t *turn) runReads(calls []ToolCall, reads []int, res []ToolResult) {
+	if len(reads) == 0 {
+		return
+	}
+	for _, i := range reads {
+		ev := t.tb.Describe(calls[i])
+		t.em.send(Event{Ev: EvTool, Tool: &ev})
+	}
+	evs := make([]ToolEvent, len(reads))
+	sem := make(chan struct{}, maxParallelReads)
+	var wg sync.WaitGroup
+	for k, i := range reads {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			res[i], evs[k] = t.tb.Run(t.ctx, calls[i])
+		}()
+	}
+	wg.Wait()
+	for k := range evs {
+		ev := evs[k]
+		t.em.send(Event{Ev: EvTool, Tool: &ev})
+		t.addItem(Item{Kind: ItemTool, Tool: &ev})
+	}
+}
+
+// park stores what the turn waits for. The results of the other calls of the
+// message are kept until the person answers; then they go out together with
+// the answer in one user message.
+func (t *turn) park(p *pending, it Item) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.c.items = append(t.c.items, it)
+	p.itemIdx = len(t.c.items) - 1
+	t.c.pend = p
+}
+
+func (t *turn) askQuestion(calls []ToolCall, res []ToolResult, idx int, q Question) *endInfo {
+	q.Options = slices.Clone(q.Options)
+	t.park(&pending{kind: "question", calls: calls, pre: res, idx: idx, question: q}, Item{Kind: ItemQuestion, Question: &q})
+	t.em.send(Event{Ev: EvQuestion, Question: &q})
+	return &endInfo{End: EndQuestion}
+}
+
+func (t *turn) askProposal(calls []ToolCall, res []ToolResult, idx int, card Card) *endInfo {
+	exp, _ := time.Parse(time.RFC3339, card.Expires)
+	p := &pending{kind: "proposal", calls: calls, pre: res, idx: idx, card: card, expires: exp}
+	shown := card
+	t.addCardSize(card)
+	t.park(p, Item{Kind: ItemProposal, Proposal: &shown})
+	t.em.send(Event{Ev: EvProposal, Proposal: &shown})
+	return &endInfo{End: EndProposal}
+}

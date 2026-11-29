@@ -437,6 +437,49 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name:    "ai needs a config file",
+			args:    []string{"--dev-kubeconfig", "--feature-ai"},
+			wantErr: "--feature-ai requires --ai-config",
+		},
+		{
+			name:    "ai from env needs a config file",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"W9S_FEATURE_AI": "true"},
+			wantErr: "--ai-config",
+		},
+		{
+			name: "ai on with config",
+			args: []string{"--dev-kubeconfig", "--feature-ai", "--ai-config=~/ai.yaml"},
+			env:  map[string]string{"HOME": "/home/x"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.AI || c.AIConfig != "/home/x/ai.yaml" {
+					t.Fatalf("features %+v ai-config %q", c.Features, c.AIConfig)
+				}
+				if got := strings.Join(c.Features.Risky(), "; "); !strings.Contains(got, "AI assistant (--feature-ai)") {
+					t.Fatalf("risky %q", got)
+				}
+			},
+		},
+		{
+			name: "ai from env",
+			args: []string{"--dev-kubeconfig"},
+			env:  map[string]string{"W9S_FEATURE_AI": "true", "W9S_AI_CONFIG": "/etc/w9s/ai.yaml"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.AI || c.AIConfig != "/etc/w9s/ai.yaml" {
+					t.Fatalf("features %+v ai-config %q", c.Features, c.AIConfig)
+				}
+			},
+		},
+		{
+			name: "ai config without the feature is ignored",
+			args: []string{"--dev-kubeconfig", "--ai-config=/etc/w9s/ai.yaml"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features.AI || len(c.Features.Risky()) != 0 {
+					t.Fatalf("features %+v", c.Features)
+				}
+			},
+		},
+		{
 			name:    "port forward from env rejected",
 			args:    []string{"--dev-kubeconfig"},
 			env:     map[string]string{"W9S_FEATURE_PORT_FORWARD": "true"},

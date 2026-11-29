@@ -9,6 +9,7 @@ import {
   parseFrame,
   type ClientMsg,
   type ErrFrame,
+  type AiMsg,
   type ExecMsg,
   type LogsMsg,
   type StatsFrame,
@@ -51,7 +52,7 @@ export interface StreamHandle {
 }
 
 interface Stream {
-  msg: LogsMsg | ExecMsg;
+  msg: LogsMsg | ExecMsg | AiMsg;
   h: StreamHandlers;
   /** Sent on the current socket. */
   live: boolean;
@@ -73,7 +74,7 @@ export function wsURL(loc: { protocol: string; host: string }, base = ""): strin
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws`;
 }
 
-type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id">;
+type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<AiMsg, "id">;
 
 export class WsClient {
   private stateSig = createSignal<ConnState>("closed");
@@ -207,7 +208,7 @@ export class WsClient {
   /** Opens a logs or exec stream. */
   openStream(open: StreamOpen, h: StreamHandlers): StreamHandle {
     const id = String(this.nextId++);
-    const msg = { ...open, id } as LogsMsg | ExecMsg;
+    const msg = { ...open, id } as LogsMsg | ExecMsg | AiMsg;
     const st: Stream = { msg, h, live: false, sent: false };
     this.streams.set(id, st);
     if (this.isOpen()) {
@@ -296,8 +297,9 @@ export class WsClient {
       }
       const st = this.streams.get(f.id);
       if (!st) return; // late frame for a stream we already left
-      if (f.t === "err" || f.t === "exit" || f.t === "end") this.streams.delete(f.id);
-      if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err") st.h.onFrame(f);
+      // A turn of the assistant is one stream: its "done" frame is its last.
+      if (f.t === "err" || f.t === "exit" || f.t === "end" || (f.t === "ai" && f.ev === "done")) this.streams.delete(f.id);
+      if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err" || f.t === "ai") st.h.onFrame(f);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;

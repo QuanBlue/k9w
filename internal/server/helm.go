@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/audit"
 	"github.com/QuanBlue/w9s/internal/config"
 	"github.com/QuanBlue/w9s/internal/kube"
@@ -64,6 +65,7 @@ type helmRun func(w http.ResponseWriter, r *http.Request, c *kube.Client, ns, na
 func (s *Server) helmWrite(action audit.Action, verb string, run helmRun) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := helmAttempt(r, action, verb, writeEnabled, "Helm changes are disabled on this server (read-only)")
+		a.proposal = action == audit.HelmRollback
 		a.run = func(r *http.Request, c *kube.Client, _ *audit.Event) error {
 			return run(w, r, c, r.PathValue("ns"), r.PathValue("name"))
 		}
@@ -213,6 +215,9 @@ func (s *Server) helmRollback(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	}
 	if body.Revision == nil || *body.Revision < 1 || *body.Revision > 1_000_000 {
 		return badRequest("bad_request", "revision must be a positive number")
+	}
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionHelmRollback, GVR: kube.HelmGVR.String(), Namespace: ns, Name: name, Revision: *body.Revision}); err != nil {
+		return err
 	}
 	n, err := c.HelmRollback(r.Context(), ns, name, *body.Revision)
 	if err != nil {

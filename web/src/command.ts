@@ -16,6 +16,8 @@ export type Command =
   | { kind: "users" }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
+  /** The assistant, full screen (only parsed when the server has it on). */
+  | { kind: "ai" }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
   | { kind: "theme"; id?: string; auto?: string[] }
   | { kind: "error"; message: string };
@@ -35,8 +37,13 @@ function nsArg(arg: string): { ns: string } | { error: string } {
   return { ns: arg };
 }
 
+export interface CommandOpts {
+  /** The server has the assistant on: ":ai" exists. Off, it is an ordinary (unknown) word. */
+  ai?: boolean;
+}
+
 /** Returns null for an empty input (the bar just closes). */
-export function parseCommand(input: string, reg: Registry): Command | null {
+export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {}): Command | null {
   const parts = tokens(input);
   if (parts.length === 0) return null;
   const [head, ...args] = parts as [string, ...string[]];
@@ -55,6 +62,7 @@ export function parseCommand(input: string, reg: Registry): Command | null {
   if (cmd === "logout-all") return { kind: "logout", all: true };
   if (cmd === "users" || cmd === "accounts" || cmd === "admin") return { kind: "users" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
+  if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);
@@ -88,7 +96,7 @@ export function parseCommand(input: string, reg: Registry): Command | null {
 }
 
 /** Full-input completions for the text typed so far, best first. */
-export function completions(input: string, reg: Registry, namespaces: readonly string[]): string[] {
+export function completions(input: string, reg: Registry, namespaces: readonly string[], opts: CommandOpts = {}): string[] {
   const lead = input.match(/^\s*/)?.[0] ?? "";
   const body = input.slice(lead.length);
   if (body === "") return [];
@@ -97,7 +105,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     const p = body.toLowerCase();
     const plurals = reg.list.map((r) => r.urlName).sort();
     const others = reg.names().sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
-    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...others])];
+    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...(opts.ai ? ["ai"] : []), ...others])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
   }
   // Second word: namespaces for ":ns" and for namespaced resources.

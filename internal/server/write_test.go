@@ -122,7 +122,11 @@ func newWriteAPI(t *testing.T) *writeAPI {
 		case r.Method == http.MethodGet && name == "db":
 			io.WriteString(w, `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"db","namespace":"default","managedFields":[{"manager":"x"}],"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{}"}},"data":{"pw":"`+fakeSecretB64+`"}}`)
 		case r.Method == http.MethodGet && name == "cm":
-			io.WriteString(w, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm","namespace":"default"}}`)
+			io.WriteString(w, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm","namespace":"default","resourceVersion":"42"}}`)
+		case r.Method == http.MethodGet && name == "gen":
+			io.WriteString(w, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"gen","namespace":"default","resourceVersion":"900","generation":5}}`)
+		case r.Method == http.MethodGet && name == "n1":
+			io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"n1","resourceVersion":"5"}}`)
 		default:
 			status(w, 404, "NotFound", "not found")
 		}
@@ -134,11 +138,16 @@ func newWriteAPI(t *testing.T) *writeAPI {
 type writeAuth struct {
 	stepUp bool
 	noID   bool
+	// id, when set, is who Identify answers with (default: alice, w9s:editor).
+	id *kube.Identity
 }
 
 func (a *writeAuth) Identify(*http.Request) (kube.Identity, error) {
 	if a.noID {
 		return kube.Identity{}, &AuthError{Status: 401, Code: "unauthenticated"}
+	}
+	if a.id != nil {
+		return *a.id, nil
 	}
 	return kube.Identity{Username: "alice", Groups: []string{"w9s:editor"}}, nil
 }
@@ -553,7 +562,7 @@ func TestWriteNeedsAuditor(t *testing.T) {
 func TestMeShowsWriteFeatures(t *testing.T) {
 	e := newWriteEnv(t, false, &writeAuth{stepUp: true}, "--read-only=false", "--feature-secret-reveal")
 	w := e.do("GET", "/api/me", "", false)
-	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false}`) {
+	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false}`) {
 		t.Fatalf("me %s", w.Body)
 	}
 }

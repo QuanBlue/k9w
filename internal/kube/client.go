@@ -27,6 +27,8 @@ type Client struct {
 	base *url.URL
 	// cfg builds the exec transports; it carries the same identity as hc.
 	cfg *rest.Config
+	// readOnly marks a client made by ReadOnly: no writes, no exec.
+	readOnly bool
 
 	// Discovery is cached per client, and clients are per identity.
 	discMu  sync.Mutex

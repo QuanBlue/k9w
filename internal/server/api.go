@@ -64,6 +64,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 			stepUp = t.UTC().Format(time.RFC3339)
 		}
 	}
+	// The assistant is on for this person only when the server has it on and
+	// the account may use it. The copy keeps the shared config as it is.
+	features := s.cfg.Features
+	features.AI = features.AI && s.ai != nil && s.ai.Allowed(id)
 	writeJSON(w, http.StatusOK, struct {
 		Username         string          `json:"username"`
 		Groups           []string        `json:"groups"`
@@ -75,7 +79,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		K8sVersion       string          `json:"k8sVersion"`
 		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
 		BasePath         string          `json:"basePath"`
-	}{id.Username, groups, s.cfg.Features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp, s.cfg.BasePath})
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp, s.cfg.BasePath})
 }
 
 const unknownResource = "the API server does not list this resource"

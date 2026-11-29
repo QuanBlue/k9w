@@ -14,14 +14,17 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/kube"
 )
 
 // Connection limits.
 const (
-	pingInterval   = 30 * time.Second
-	writeTimeout   = 10 * time.Second
-	readLimit      = 64 << 10 // also bounds one stdin frame
+	pingInterval = 30 * time.Second
+	writeTimeout = 10 * time.Second
+	// One message: an assistant turn of ai.MaxTurnBytes plus the envelope
+	// around it (op, id of up to maxIDLen). Also bounds one stdin frame.
+	readLimit      = ai.MaxTurnBytes + 4<<10
 	sendQueueLen   = 512
 	sendQueueBytes = 4 << 20
 	// Log and exec streams wait while the queue is above these marks, which
@@ -79,6 +82,8 @@ type Handler struct {
 	// sockets; an upgrade over a limit answers 429.
 	MaxConnsPerUser int
 	MaxConns        int
+	// AI runs assistant turns (op "ai"). Nil answers the op with 403.
+	AI Assistant
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
@@ -458,6 +463,8 @@ func (c *conn) handle(data []byte) {
 		c.exec(m)
 	case OpResize:
 		c.resize(m)
+	case OpAI:
+		c.ai(m)
 	default:
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "unknown op"))
 	}
@@ -485,7 +492,7 @@ func (c *conn) countsLocked() (subsAndLogs, execs int) {
 	for _, st := range c.streams {
 		if st.exec {
 			execs++
-		} else {
+		} else if !st.ai {
 			subsAndLogs++
 		}
 	}

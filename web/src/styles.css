@@ -197,6 +197,32 @@ body {
   gap: var(--sp-gap);
 }
 
+/* The view and, when open, the assistant's panel beside it. The slot lays its children out
+   as .app does, so a view does not know whether a panel is there. */
+.split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--sp-gap);
+}
+.view-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap);
+}
+.view-slot.view-hidden {
+  display: none;
+}
+/* A narrow window gives the whole page to the panel. */
+@media (max-width: 900px) {
+  .split-panel > .view-slot {
+    display: none;
+  }
+}
+
 /* ---- Header ---- */
 /* Same font and row height as the table, so it reads as one terminal grid: seven rows
    (the info block), key columns of six,

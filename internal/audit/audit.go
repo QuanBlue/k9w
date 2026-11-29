@@ -70,6 +70,11 @@ var (
 	HelmRollback   = Action{"helm_rollback"}
 	HelmUninstall  = Action{"helm_uninstall"}
 	FeatureDenied  = Action{"feature_denied"}
+	// AITurn is one assistant turn (Resource "ai/<provider>/<model>", Detail
+	// with the tool-call and token counts); AIProposal is a decision on a
+	// proposal (the target in Resource, Namespace and Name).
+	AITurn     = Action{"ai_turn"}
+	AIProposal = Action{"ai_proposal"}
 )
 
 // Outcome is the result of an action.
@@ -103,6 +108,10 @@ type Event struct {
 	Namespace string
 	Name      string
 	Outcome   Outcome
+	// Detail is a short note in a fixed form, e.g. "via=ai proposal=1a2b3c" on
+	// a write the assistant proposed, or "tools=4 in=1200 out=300" on an
+	// assistant turn. Never free text from a user or a model.
+	Detail string
 }
 
 // Auditor records events. Implementations must be safe for concurrent use.
@@ -136,6 +145,7 @@ type line struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
 	Outcome   string `json:"outcome"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // Record implements Auditor. Write errors are ignored: an audit sink that is
@@ -161,6 +171,7 @@ func (l *Logger) Record(e Event) {
 		Namespace: clean(e.Namespace, 63, isNameChar),
 		Name:      cleanObjectName(e.Name),
 		Outcome:   e.Outcome.String(),
+		Detail:    clean(e.Detail, 160, isDetailChar),
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -171,6 +182,11 @@ const invalid = "<invalid>"
 
 func isUserChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+}
+
+// isDetailChar allows the characters of "key=value key=value" notes.
+func isDetailChar(c byte) bool {
+	return isNameChar(c) || c == '=' || c == ' ' || c == ','
 }
 
 // isNameChar covers Kubernetes object and resource names, group/version

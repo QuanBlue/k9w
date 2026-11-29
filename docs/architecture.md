@@ -14,9 +14,11 @@ w9s (single Go binary, 1 replica)
    |  local/cluster: impersonates user=w9s:<name>, groups=[w9s:<role>...]
    v
 kube-apiserver  -- Kubernetes RBAC decides everything
+
+w9s --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-w9s is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
+w9s is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://w9s.example.com`, `/a/w9s` for `https://admin.example.com/a/w9s`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
@@ -102,6 +104,40 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 
 **Backpressure.** Each connection has a send queue capped at 512 frames and 4 MiB. Table frames never wait: a client that cannot keep up with them is disconnected ("client too slow"). Log and shell streams are different. When the queue is more than half full by count or above 1 MiB, they pause and stop reading from the API server until the queue drains.
 
+## AI assistant
+
+**Built.** Off unless the server runs with `--feature-ai` and `--ai-config` (YAML). The decision record is [ADR 0008](decisions/0008-ai-assistant.md); the contract is [api.md](api.md) appendix F; the threats are in [security.md](security.md#ai-assistant).
+
+### Packages
+
+| Where | What |
+|---|---|
+| `internal/ai` | The assistant. `types.go` holds the contracts (`Provider`, `Reader`, messages, tools, proposals, cards), `wire.go` the JSON shared with the browser, `config.go` the configuration file. Provider adapters: `anthropic.go` (Messages API) and `openai.go` (Chat Completions), both over `net/http` with the SSE reader in `sse.go`. `tools.go` has the tools, `redact.go` the secret filter, `prompt.go` the system prompt, `agent.go` the loop, `service.go` and `conv.go` the conversations, `limits.go` the limits, `proposal.go` the proposals |
+| `internal/kube/readonly.go` | `Client.ReadOnly()`: the same identity with a transport that refuses everything but `GET` |
+| `internal/ws/ai.go` | The `ai` WebSocket op |
+| `internal/server/ai.go` | `/api/ai/*`, the `X-W9S-AI-Proposal` check in the write handlers, dropping conversations at logout |
+| `internal/app` | Builds the service when `--feature-ai` is on: the read-only client per identity, the audit writer |
+| `cmd/w9s/ai.go` | `w9s ai check` |
+| `web/src/ai/` | The panel and the full-screen view; a separate lazy chunk |
+
+### The loop
+
+One turn is one question (or answer, or decision) and everything the model does until it stops:
+
+1. The browser sends `{"op":"ai","id":..,"ai":{...}}` on the existing socket. The server checks the group, the limits and the message, and appends it to the conversation.
+2. The service calls the provider with the fixed system prompt, the fixed tool list and the whole history. Text comes back as a stream and is forwarded, merged every 50 ms.
+3. If the model asks for read tools, the service runs them (up to 4 at a time) with the user's read-only client, cuts and filters each result, appends all results in one message, and calls the model again. Browser events (`tool`) carry the name and target of each read, never its data.
+4. The turn stops when the model answers (`answer`); calls `ask_user` (`question`, waiting for the person); calls `propose_action` and the server accepts it (`proposal`, waiting for a decision); the person stops it (`stopped`); the provider refuses (`refusal`); the tool-call cap or the size cap is reached (`limit`); or something fails (`error`). The last frame is always `done`.
+5. The answer to a question, or the decision on a proposal, starts the next turn. A proposal that is confirmed is executed by the browser through the normal write endpoint with the header `X-W9S-AI-Proposal`; its result is read from what the write handler recorded and given to the model.
+
+The assistant cannot write: see the code path in ADR 0008 (b). A turn runs in its own goroutine for the connection; dropping the socket or sending `close` cancels it and the provider request.
+
+### Memory
+
+Conversations are in process memory only: at most 3 per identity, 100 per process, 512 KiB each, dropped after 30 minutes idle, and at logout. One running turn per identity. A tool result is at most 64 KiB (200 rows, 100 events, 1000 log lines). History is append-only, so a long conversation ends with a note instead of being trimmed.
+
+Idle memory does not grow when nobody uses the assistant. The service starts with empty maps. A provider adapter is built the first time a model is used. There is no timer or background goroutine: expired conversations are swept when the service is next called, not on a schedule. A log read is taken from the API server with a byte limit and cut to 64 KiB, so a big log is never held whole. The cost of the feature is the code in the binary (two HTTP adapters, no provider SDK, no new module) and the conversations that exist.
+
 ## Frontend rules
 
 - The DOM holds only the visible rows. Tables, describe, YAML and logs are virtualized lists.
@@ -118,26 +154,29 @@ One socket per tab, JSON text frames and binary frames for terminal data. Each c
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
 - The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
-- A ping goes out every 30 seconds. At most 8 subscriptions (logs count) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second).
+- A ping goes out every 30 seconds. At most 8 subscriptions (logs count) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
 
 ## Repository layout
 
 ```
-cmd/w9s/                 main, serve, user subcommand, version
+cmd/w9s/                 main, serve, user subcommand, ai check, version
 internal/
-  app/                   assembles a mode: kube factory, stores, auth, audit, hub, server
+  ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
+                         conversations in memory, proposals, secret filter
+  app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
   auth/                  login, sessions, TOTP, recovery codes, step-up, rate limits, user CLI
   audit/                 audit log writer with a closed vocabulary
   config/                flags, environment, validation
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
-                         objects, describe, logs and exec streams
-  server/                HTTP router, middleware, security headers, static files
+                         objects, describe, logs and exec streams, the read-only client
+  server/                HTTP router, middleware, security headers, static files, /api/ai
   store/                 user and key stores: JSON files (local) and Secrets (in-cluster)
-  ws/                    WebSocket hub, protocol, watch reference counting, log and exec streams
+  ws/                    WebSocket hub, protocol, watch reference counting, log, exec and assistant streams
 web/                     SolidJS app (src/, index.html, vite.config.ts); embedded into the binary
 hack/
-  e2e/                   Playwright tests against kind, in dev, dev without exec, and local mode
+  e2e/                   Playwright tests against kind, in dev, dev without exec, local mode, and the
+                         assistant modes (with a scripted model server)
   metrics-server.sh      install metrics-server on kind, or scale it down and up
 docs/                    api.md, architecture.md, keybindings.md, local-mode.md, security.md, decisions/
 deploy/                  planned: Helm chart, generated Kustomize base, overlays (empty today)
@@ -157,5 +196,6 @@ The Helm chart under `deploy/helm/w9s` will be the single source of truth. The K
 | Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
 | Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
+| Assistant conversations, proposals waiting, token counters | Process memory | No |
 
 This split is why w9s runs as one replica. See [security.md](security.md).

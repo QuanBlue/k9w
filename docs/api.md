@@ -483,3 +483,148 @@ Actions `helm_values`, `helm_rollback` and `helm_uninstall`; resource `helm.w9s.
 namespace and release name as the name. `success`, `failure` and `denied` as in D.2. A
 disabled feature is `feature_denied` with resource `helm.w9s.io/v1/helm/values`,
 `.../rollback` or `.../uninstall`. Values, manifests and notes are never logged.
+
+## Appendix F. AI assistant
+
+Design: `docs/plans/ai-assistant.md`. Off unless the server runs with `--feature-ai`;
+`/api/me` then shows `features.ai: true`. The assistant reads the cluster with the user's
+own identity (never more than the user can read) and cannot write: a change it wants is a
+*proposal* that a person confirms, and the browser then calls the ordinary write endpoint
+(F.4). Go types of every shape below: `internal/ai/types.go` and `internal/ai/wire.go`.
+
+### F.1 WebSocket op `ai`
+
+One message is one turn of a conversation. Client to server:
+
+```jsonc
+{"op":"ai","id":"7","ai":{ /* ClientTurn */ }}
+```
+
+`ClientTurn` fields (strings unless noted; the server checks them):
+
+| Field | Meaning |
+|---|---|
+| `conv` | conversation id; empty starts a new conversation |
+| `model` | `"<provider>/<model>"` (`ref` from `GET /api/ai/config`); required for a new conversation, a different value on a later turn switches the model |
+| `kind` | `ask` (a question or follow-up), `answer` (the answer to a `question` event) or `result` (the decision on a proposal) |
+| `text` | the question (`ask`) or a typed answer (`answer`) |
+| `context` | `{namespace, gvr, name, view}`: what the person is looking at; read with `ask` only; a hint for the model, it grants nothing |
+| `question`, `choice` | with `answer`: the question id, and the index (number) of the chosen option; a typed answer leaves `choice` out |
+| `proposal`, `outcome`, `detail` | with `result`: the proposal id, `done`, `failed` or `rejected`, and the reason or error text. The server trusts `rejected` only; whether a write happened is what the write endpoint recorded |
+
+Limits: the `ai` object is at most 64 KiB and must be a JSON object (`err` 400
+otherwise); `text` at most 8000 characters, `detail` at most 500. The socket read limit is
+68 KiB so that a full 64 KiB payload fits with its envelope.
+
+Server to client: every event of the turn is one text frame `{"id":"7","t":"ai", ...Event}`,
+in order:
+
+```jsonc
+{"id":"7","t":"ai","ev":"conv","conv":"1a2b3c"}                    // first event: the conversation id
+{"id":"7","t":"ai","ev":"text","text":"The pod is "}              // a piece of the answer
+{"id":"7","t":"ai","ev":"tool","tool":{"call":"c1","name":"logs","target":"logs api-7d9/app","state":"start"}}
+{"id":"7","t":"ai","ev":"tool","tool":{"call":"c1","name":"logs","target":"logs api-7d9/app","state":"ok","note":"200 lines"}}
+{"id":"7","t":"ai","ev":"question","question":{"id":"q1","text":"Did you change the image?","options":["yes","no"]}}
+{"id":"7","t":"ai","ev":"proposal","proposal":{ /* Card */ }}
+{"id":"7","t":"ai","ev":"done","end":"answer","usage":{"in":1200,"out":340}}
+```
+
+- `ev` is `conv`, `text`, `tool`, `question`, `proposal` or `done`. `done` is the last
+  event of a turn, also after an error.
+- `tool` events never carry the data that was read. `state` is `start`, `ok` or `error`.
+- `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
+  decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the
+  person; for `error`, `done.code` is a machine name (`rate_limited`, `provider`, `busy`,
+  `bad_request`, `not_found`, `forbidden`).
+- `question.options` holds up to 4 choices; the person may always type instead.
+- `Card` (a proposal checked against the live cluster): `id`, `kind` (`scale`, `restart`,
+  `delete`, `apply`, `helm_rollback`), `gvr`, `namespace`, `name`, `reason`, `risk`, `undo`
+  (the last three are the model's words), `executable` (false when the server would refuse
+  it: read-only server, Secret, missing object) with `blocked` saying why, `typeName` (the
+  person must type the object name to confirm), `replicasFrom`/`replicasTo` (scale),
+  `before`/`after`/`resourceVersion` (apply, as YAML), `revisionFrom`/`revisionTo` (Helm
+  rollback), `impact`, `expires` (RFC 3339).
+- Consecutive `text` events are merged and sent at most every 50 ms; any other event
+  flushes the text before it, so the order is kept.
+- The turn is a stream under the message `id`. `close` (or `unsub`) with that id stops the
+  turn; nothing more is sent for it. Dropping the socket stops it too. A slow browser slows
+  the turn down (backpressure) instead of being dropped.
+- Limits per connection: one running turn. A second `ai` while one runs gets
+  `{"t":"err","code":429,"reason":"busy"}` under its own id. A turn counts against neither
+  the subscription limit nor the exec limit. The `id` of a finished turn may be used again.
+- Without the feature: `{"t":"err","code":403,"reason":"feature_disabled","message":"the assistant is not enabled on this server"}`.
+  A user who may not use the assistant gets a `done` with `end:"error"`, `code:"forbidden"`.
+- Conversations live in server memory only and end with the session (F.5).
+
+### F.2 Endpoints
+
+All need the session and answer with `Cache-Control: no-store`. `{id}` is 1 to 64
+hexadecimal characters; anything else is `404 not_found`.
+
+| Request | Answer |
+|---|---|
+| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact"}],"readOnly":bool,"toolCallsPerTurn":n}`. `readOnly` true means proposals only explain what to do by hand |
+| `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
+| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"}}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
+| `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
+
+Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the
+feature is off or the account may not use it; `404 not_found` for an unknown conversation
+(another user's included).
+
+### F.3 Who may use it
+
+The groups named in the server's AI configuration (default `w9s:editor` and `w9s:admin`);
+dev mode is always allowed. Cluster data goes to the model provider of the chosen model;
+`GET /api/ai/config` lists the providers so the UI can say where.
+
+### F.4 Executing a proposal: `X-W9S-AI-Proposal`
+
+The browser executes a confirmed proposal with the existing write endpoint and the header
+
+```
+X-W9S-AI-Proposal: <proposal id, 1 to 64 hexadecimal characters>
+```
+
+It applies to `PUT /api/object/...` (apply), `DELETE /api/object/...`,
+`POST /api/scale/...`, `POST /api/restart/...` and `POST /api/helm/{ns}/{name}/rollback`.
+On anything else (Secret reveal, Helm values, Helm uninstall), with a malformed value, with
+more than one value, or when the assistant is off, the answer is `400 bad_request`.
+
+The request passes the gates of D.2 first (CSRF, feature flag, step-up, path). Then the
+handler validates the request as always and, just before it writes, the server compares
+what it is about to do (kind, resource, resolved namespace and name, `replicas`, the exact
+YAML body of an apply, the revision of a rollback) with the proposal. A proposal is used
+once, only by the user it was made for, and expires. If it does not match, or is unknown,
+used, expired or not executable, the answer is
+
+```
+409 {"error":{"code":"proposal_mismatch","message":"this request does not match the proposal, or the proposal is no longer valid"}}
+```
+
+and nothing is written. An apply that carries a proposal is also refused when the object
+changed after the card was made: the document (the card's `After`) pins the live
+`metadata.generation` (or `metadata.resourceVersion` for an object without a generation),
+and the server compares it with a fresh read just before it writes. If it differs, or the
+object is gone, the answer is
+
+```
+409 {"error":{"code":"proposal_stale","message":"the object changed after this proposal was made; ask the assistant to look again"}}
+```
+
+audited as `failure`, nothing is written, and the proposal ends as `failed` with that
+message, so the model is told. A request that fails its own validation (`400`) does not use up
+the proposal. Afterwards the outcome (`done`, or `failed` with the error as the client
+sees it; `outcome_unknown` counts as failed) is given to the conversation, so the model
+reads the real result. Requests without the header behave as before.
+
+Audit: the line of the write carries `detail` `via=ai proposal=<first 12 characters>`,
+also when the proposal was refused (`denied`). The assistant itself audits `ai_turn` (user,
+`ai/<provider>/<model>`, tool-call and token counts) and `ai_proposal` (the decision).
+Prompts, answers and tool results are never logged.
+
+### F.5 Sessions
+
+A successful `POST /api/auth/logout` or `/api/auth/logout-all` ends the user's
+conversations and stops their turns. The server also drops idle conversations and keeps a
+bounded number in total.

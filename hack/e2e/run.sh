@@ -2,7 +2,9 @@
 # Browser e2e: the real w9s binary against a kind cluster, in dev mode (with
 # and without --feature-exec, and with the write actions) and in local mode
 # (read-only, and with the write actions). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write ...]   (default: all five)
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-ai|dev-ai-readonly|local-ai ...]
+#   (default: all eight). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+#   provider, on a free port and point a temporary --ai-config at it.
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/w9s; default the root).
@@ -18,7 +20,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-ai dev-ai-readonly local-ai)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -75,9 +77,18 @@ stop_server() {
     server=""
   fi
 }
+fake=""
+stop_fake() {
+  if [ -n "$fake" ]; then
+    kill "$fake" 2>/dev/null || true
+    wait "$fake" 2>/dev/null || true
+    fake=""
+  fi
+}
 cleanup() {
   stop_server
-  rm -rf "$work" # the users file, keys file and server logs
+  stop_fake
+  rm -rf "$work" # the users file, keys file, AI config and server logs
 }
 trap cleanup EXIT
 
@@ -94,6 +105,32 @@ start_server() { # name, args...
   echo "error: server ($name) did not start:" >&2
   cat "$work/$name.log" >&2
   return 1
+}
+
+# The scripted model provider on a free port, and an --ai-config with two models that
+# points at it (no API key). Sets E2E_FAKE_LLM (its base URL) and ai_config.
+ai_config=""
+start_fake() {
+  rm -f "$work/fake.port"
+  FAKE_LLM_PORT=0 FAKE_LLM_PORT_FILE="$work/fake.port" node "$here/fake-llm.mjs" >"$work/fake.log" 2>&1 &
+  fake=$!
+  for _ in $(seq 100); do
+    [ -s "$work/fake.port" ] && break
+    kill -0 "$fake" 2>/dev/null || { echo "error: fake model server did not start:" >&2; cat "$work/fake.log" >&2; return 1; }
+    sleep 0.1
+  done
+  export E2E_FAKE_LLM="http://127.0.0.1:$(cat "$work/fake.port")"
+  ai_config="$work/ai.yaml"
+  cat >"$ai_config" <<AICONF
+providers:
+  - id: fake
+    type: openai
+    baseURL: $E2E_FAKE_LLM/v1
+    allowInsecure: true
+    models:
+      - {id: fake-small, label: "Fake Small"}
+      - {id: fake-large, label: "Fake Large"}
+AICONF
 }
 
 rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$server/status" 2>/dev/null || echo "n/a"; }
@@ -149,6 +186,19 @@ run_mode() {
       add_users "$work/users-write.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal
       ;;
+    dev-ai)
+      start_fake || { result[$mode]=1; return 0; }
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-ai --ai-config "$ai_config"
+      ;;
+    dev-ai-readonly)
+      start_fake || { result[$mode]=1; return 0; }
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --feature-ai --ai-config "$ai_config"
+      ;;
+    local-ai)
+      start_fake || { result[$mode]=1; return 0; }
+      add_users "$work/users-ai.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config"
+      ;;
     *)
       echo "unknown mode $mode" >&2
       return 2
@@ -165,6 +215,7 @@ run_mode() {
     tail -40 "$work/$mode.log"
   fi
   stop_server
+  stop_fake
   result[$mode]=$rc
   return 0
 }

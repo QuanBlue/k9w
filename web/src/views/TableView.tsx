@@ -353,6 +353,10 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       labels: helm() ? { select: "Values", describe: "Notes", yaml: "Manifest", delete: "Uninstall" } : { select: enterLabel() },
       helpTitle: listRes().title,
       act,
+      selection: () => {
+        const r = m.selectedRow();
+        return r ? { ns: r.ns, name: r.name } : undefined;
+      },
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
       hidden: helm() ? helmHidden(env.me.features) : hiddenActions(listRes(), env.me.features),
     });

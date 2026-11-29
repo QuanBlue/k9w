@@ -223,6 +223,27 @@ const en: Section[] = [
     ],
   },
   {
+    id: "assistant",
+    title: "The AI assistant",
+    blocks: [
+      { p: "If your administrator turned it on, `a` opens the assistant next to the current view, and `:ai` opens it full screen. Ask what is wrong: it reads the cluster with your own permissions (YAML, events, logs, metrics) and asks you only what the cluster cannot tell. It never changes anything by itself." },
+      { p: "The line at the top says which provider receives the data and whether the secret filter is on. The filter is best effort. The context chip above the input says what is sent with your question (namespace, resource, the row under the cursor); `x` or a click drops it." },
+      {
+        keys: [
+          ["enter", "Send (`shift-enter` is a new line)"],
+          ["1-4", "Answer a question with an option (input empty)"],
+          ["y n", "Confirm or reject a proposal (input not focused)"],
+          ["ctrl-c", "Stop the answer"],
+          ["m", "Choose the model"],
+          ["z", "Panel or full screen"],
+          ["ctrl-l", "New conversation"],
+          ["esc", "Leave the input, then close"],
+        ],
+      },
+      { p: "When the assistant wants a change it shows a proposal card: the facts and the diff come from the cluster, the reason, risk and undo are the assistant's words. Confirming runs the normal write (with a fresh authenticator code if needed); deleting or rolling back asks for the name. A card expires after ten minutes." },
+    ],
+  },
+  {
     id: "themes",
     title: "Themes",
     blocks: [
@@ -456,6 +477,27 @@ const vi: Section[] = [
         ],
       },
       { p: "Trong lịch sử, `Enter` xem values của một revision và `r` rollback về revision đó sau khi xác nhận. Trong màn hình values, `v` chuyển giữa values bạn đặt và toàn bộ values." },
+    ],
+  },
+  {
+    id: "assistant",
+    title: "Trợ lý AI",
+    blocks: [
+      { p: "Nếu quản trị viên đã bật, `a` mở trợ lý cạnh màn hình hiện tại, và `:ai` mở toàn màn hình. Hãy hỏi chuyện gì đang sai: trợ lý đọc cụm bằng chính quyền của bạn (YAML, events, log, metrics) và chỉ hỏi lại điều cụm không trả lời được. Nó không tự thay đổi gì." },
+      { p: "Dòng trên cùng cho biết nhà cung cấp nào nhận dữ liệu và bộ lọc bí mật đang bật hay tắt. Bộ lọc chỉ là cố gắng tối đa. Chip ngữ cảnh phía trên ô nhập cho biết điều gì được gửi kèm câu hỏi (namespace, resource, dòng đang chọn); `x` hoặc một cú nhấp sẽ bỏ nó." },
+      {
+        keys: [
+          ["enter", "Gửi (`shift-enter` xuống dòng)"],
+          ["1-4", "Trả lời câu hỏi bằng một lựa chọn (ô nhập trống)"],
+          ["y n", "Xác nhận hoặc từ chối đề xuất (khi ô nhập không có focus)"],
+          ["ctrl-c", "Dừng câu trả lời"],
+          ["m", "Chọn model"],
+          ["z", "Panel hoặc toàn màn hình"],
+          ["ctrl-l", "Hội thoại mới"],
+          ["esc", "Rời ô nhập, rồi đóng"],
+        ],
+      },
+      { p: "Khi trợ lý muốn thay đổi gì đó, nó hiện một thẻ đề xuất: dữ kiện và diff lấy từ cụm, còn lý do, rủi ro và cách hoàn tác là lời của trợ lý. Xác nhận sẽ chạy thao tác ghi bình thường (kèm mã xác thực mới nếu cần); xoá hoặc rollback phải gõ tên. Thẻ hết hạn sau mười phút." },
     ],
   },
   {

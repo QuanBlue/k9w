@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setCsrfToken } from "../api";
+import type { StreamFrame } from "../ws/protocol";
+import type { StreamHandlers, WsClient } from "../ws/client";
+import { PROPOSAL_HEADER } from "./propose";
+import { pendingProposal } from "./state";
+import { aiStore, disposeAiStore } from "./store";
+import type { AiEvent, Card } from "./wire";
+
+const card: Card = {
+  id: "prop-1",
+  kind: "apply",
+  gvr: "v1/configmaps",
+  namespace: "default",
+  name: "cm",
+  before: "a: 1\n",
+  after: "a: 2\n",
+  reason: "",
+  risk: "",
+  undo: "",
+  executable: true,
+  typeName: false,
+  expires: new Date(Date.now() + 600_000).toISOString(),
+};
+
+interface Opened {
+  open: { op: string; ai?: { kind: string; proposal?: string; outcome?: string; detail?: string } };
+  h: StreamHandlers;
+}
+
+function fakeWs() {
+  const opened: Opened[] = [];
+  const ws = {
+    openStream(open: Opened["open"], h: StreamHandlers) {
+      opened.push({ open, h });
+      return { close() {} };
+    },
+  } as unknown as WsClient;
+  const emit = (ev: AiEvent) => opened.at(-1)!.h.onFrame({ id: "1", t: "ai", ...ev } as StreamFrame);
+  return { ws, opened, emit };
+}
+
+interface Call {
+  url: string;
+  headers: Record<string, string>;
+  body: string | undefined;
+}
+function fakeFetch(answers: Response[]) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, headers: init.headers as Record<string, string>, body: init.body as string | undefined });
+    return answers.shift() ?? new Response("{}", { status: 200 });
+  });
+  return calls;
+}
+const err = (status: number, code: string, message = code) => new Response(JSON.stringify({ error: { code, message } }), { status });
+
+/** A store with an apply card waiting for the person. */
+function withCard() {
+  const f = fakeWs();
+  const st = aiStore(f.ws);
+  st.ask("change it");
+  f.emit({ ev: "conv", conv: "c1" });
+  f.emit({ ev: "proposal", proposal: card });
+  f.emit({ ev: "done", end: "proposal" });
+  expect(pendingProposal(st.state())?.id).toBe("prop-1");
+  return { ...f, st };
+}
+
+describe("conflict state of a proposal card", () => {
+  beforeEach(() => setCsrfToken("csrf-1"));
+  afterEach(() => {
+    disposeAiStore();
+    setCsrfToken("");
+    vi.unstubAllGlobals();
+  });
+
+  it("an apply_conflict keeps the proposal open: the message is kept, nothing is decided, the model is not told", async () => {
+    const { st, opened } = withCard();
+    const calls = fakeFetch([err(409, "apply_conflict", 'conflict with "kubectl": .data.mode')]);
+    await st.confirm();
+    expect(st.conflicts()).toEqual({ "prop-1": 'conflict with "kubectl": .data.mode' });
+    expect(st.details()).toEqual({});
+    expect(st.executing()).toBe(false);
+    expect(pendingProposal(st.state())?.id).toBe("prop-1");
+    expect(st.state().waiting).toBe("proposal");
+    expect(st.state().running).toBe(false);
+    expect(opened).toHaveLength(1); // no result turn
+    expect(calls).toHaveLength(1);
+  });
+
+  it("force is refused when no conflict was seen: nothing is sent", async () => {
+    const { st, opened } = withCard();
+    const calls = fakeFetch([]);
+    await st.confirm(true);
+    expect(calls).toHaveLength(0);
+    expect(opened).toHaveLength(1);
+    expect(pendingProposal(st.state())).not.toBeNull();
+  });
+
+  it("the forced retry goes with the same proposal, then the outcome is decided and reported", async () => {
+    const { st, opened } = withCard();
+    const calls = fakeFetch([err(409, "apply_conflict", "conflict"), new Response("{}", { status: 200 })]);
+    await st.confirm();
+    await st.confirm(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.url).toBe(calls[0]!.url + "&force=true");
+    expect(calls[1]!.body).toBe(calls[0]!.body);
+    expect(calls[1]!.headers[PROPOSAL_HEADER]).toBe("prop-1");
+    expect(pendingProposal(st.state())).toBeNull();
+    expect(st.state().items.find((i) => i.kind === "proposal")!.outcome).toBe("done");
+    expect(st.state().running).toBe(true);
+    expect(opened).toHaveLength(2);
+    expect(opened[1]!.open.ai).toMatchObject({ kind: "result", proposal: "prop-1", outcome: "done" });
+  });
+
+  it("a second conflict on the forced retry is a plain failure, reported to the model", async () => {
+    const { st, opened } = withCard();
+    fakeFetch([err(409, "apply_conflict", "c1"), err(409, "apply_conflict", "c2")]);
+    await st.confirm();
+    await st.confirm(true);
+    expect(st.state().items.find((i) => i.kind === "proposal")!.outcome).toBe("failed");
+    expect(st.details()["prop-1"]).toContain("c2");
+    expect(st.conflicts()["prop-1"]).toBe("c1"); // not replaced: the card is decided
+    expect(opened[1]!.open.ai).toMatchObject({ kind: "result", outcome: "failed" });
+    expect(opened[1]!.open.ai!.detail).toContain("c2");
+  });
+
+  it("proposal_stale and proposal_mismatch decide the card as failed with the server's text", async () => {
+    for (const [code, text, detail] of [
+      ["proposal_stale", "the object changed after this proposal was made", "the object changed after this proposal was made"],
+      ["proposal_mismatch", "differs", "this proposal is no longer valid"],
+    ] as const) {
+      const { st, opened } = withCard();
+      fakeFetch([err(409, code, text)]);
+      await st.confirm();
+      expect(st.conflicts()).toEqual({});
+      expect(st.state().items.find((i) => i.kind === "proposal")!.outcome).toBe("failed");
+      expect(st.details()["prop-1"]).toBe(detail);
+      expect(opened.at(-1)!.open.ai).toMatchObject({ kind: "result", outcome: "failed", detail });
+      disposeAiStore();
+    }
+  });
+
+  it("a new conversation forgets the conflicts", async () => {
+    const { st } = withCard();
+    fakeFetch([err(409, "apply_conflict", "c")]);
+    await st.confirm();
+    expect(Object.keys(st.conflicts())).toEqual(["prop-1"]);
+    st.newConversation();
+    expect(st.conflicts()).toEqual({});
+    expect(st.state().items).toEqual([]);
+  });
+
+  it("stopping a turn keeps the text that was already shown, then the note", () => {
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.ask("talk");
+    f.emit({ ev: "text", text: "slow0 slow1 " });
+    st.stop();
+    expect(st.state().items.map((i) => [i.kind, i.text])).toEqual([
+      ["user", "talk"],
+      ["text", "slow0 slow1 "],
+      ["note", "Stopped."],
+    ]);
+  });
+});

@@ -101,6 +101,10 @@ second process in the pod. See [Memory](#memory).
 | `features.secretReveal` | `false` | Reveal Secret values (needs a build with reveal) |
 | `features.portForward` | `false` | Not available |
 | `execIdleTimeout` | `15m` | Close a shell without input |
+| `ai.enabled` | `false` | The AI assistant (`W9S_FEATURE_AI`, `W9S_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
+| `ai.config` | `{}` | The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`), stored in a ConfigMap and mounted at `/etc/w9s/ai/config.yaml`. No API keys. Needs at least one provider when `ai.enabled` |
+| `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/w9s/ai/keys/` |
+| `ai.env` | `[]` | Extra container environment variables: a key for `apiKeyEnv`, or `HTTPS_PROXY` |
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
@@ -115,6 +119,7 @@ second process in the pod. See [Memory](#memory).
 | `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source |
 | `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` limits by port only |
 | `networkPolicy.dns.enabled` / `to` | `true` / kube-dns in kube-system | DNS egress |
+| `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
 | `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
@@ -143,6 +148,65 @@ enabled (`features not available in this build`).
 
 Enable write actions, shell or Secret reveal only on a dedicated host, not under a
 shared sub path (next section).
+
+## AI assistant
+
+The assistant reads the cluster with the user's identity, cannot write, and turns a fix into a proposal that a person confirms (ADR [0008](decisions/0008-ai-assistant.md), [security.md](security.md#ai-assistant)). **When it is on, cluster data a user can read is sent to the model provider.** It is off by default, and the chart renders nothing for it unless `ai.enabled=true`.
+
+1. Put each API key in a Secret in the release namespace. Each key of the Secret becomes a file:
+
+   ```sh
+   kubectl -n w9s create secret generic w9s-ai-keys --from-file=anthropic=./anthropic.key
+   ```
+
+2. Describe the providers in `ai.config` and point `apiKeyFile` at the mounted file. A values file:
+
+   ```yaml
+   ai:
+     enabled: true
+     existingSecret: w9s-ai-keys
+     config:
+       providers:
+         - id: claude
+           type: anthropic
+           apiKeyFile: /etc/w9s/ai/keys/anthropic
+           models:
+             - {id: claude-opus-5-5, label: Claude Opus 5.5}
+             - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
+       allowedGroups: [w9s:editor, w9s:admin]
+   networkPolicy:
+     ai:
+       enabled: true
+   ```
+
+   ```sh
+   helm upgrade --install w9s deploy/helm/w9s -n w9s --reuse-values -f ai-values.yaml
+   ```
+
+3. Check the keys and the connection from inside the pod:
+
+   ```sh
+   kubectl -n w9s exec deploy/w9s -- w9s ai check
+   ```
+
+   It sends one tiny request to every model and prints `ok` or `FAIL` with a reason for each. It reads `W9S_AI_CONFIG`, which the chart sets.
+
+What the chart does when `ai.enabled=true`:
+
+- Creates the ConfigMap `<fullname>-ai` (`w9s-ai` for a release called `w9s`) with `ai.config`, mounted read-only at `/etc/w9s/ai/config.yaml`.
+- Mounts `ai.existingSecret` read-only at `/etc/w9s/ai/keys/`, if set.
+- Sets `W9S_FEATURE_AI=true` and `W9S_AI_CONFIG=/etc/w9s/ai/config.yaml`, then your `ai.env`.
+- Adds a checksum of the ConfigMap to the pod annotations (`checksum/ai-config`), so a changed `ai.config` restarts the pod. A changed Secret value does not: run `kubectl -n w9s rollout restart deploy/w9s`.
+- Refuses to render without `ai.config.providers`. The configuration file itself is checked by w9s at start; a bad file, a missing key file or an empty environment variable stops the pod with a message that names the provider and the field, never the key.
+
+Notes:
+
+- **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
+- **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
+- **Who may use it.** `allowedGroups` in the file (default `w9s:editor` and `w9s:admin`, every entry starting with `w9s:`). Groups should also be in `auth.groups`, or nobody has them.
+- **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a TOTP step-up.
+- **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 0 (no limit). Set a spending cap at the provider too.
+- **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 512 KiB, and at most 100 exist; the `192Mi` limit needs no change.
 
 ## Sub paths
 
@@ -255,7 +319,9 @@ The chart renders one NetworkPolicy for the w9s pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- w9s needs nothing else: logs, exec and metrics go through the API server.
+- w9s needs nothing else: logs, exec and metrics go through the API server. The one
+  exception is the AI assistant, which calls the model provider: see
+  [AI assistant](#ai-assistant) for `networkPolicy.ai`.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach w9s,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
@@ -339,7 +405,8 @@ is not charged to the server's container.
 
 - `hack/helm-lint.sh`: `helm lint`, renders with several value sets, input the schema
   and templates must refuse, `kubectl kustomize` of each overlay, and `kubeconform` on
-  all of it. Runs in CI with `make kustomize` and a `git diff` check.
+  all of it, with the assistant on and off (the default render must not change when it is
+  off). Runs in CI with `make kustomize` and a `git diff` check.
 - `hack/kind-install-e2e.sh`: kind cluster `w9s-helm`, metrics-server, Envoy Gateway, a
   test CA and certificate generated at run time, `helm install`, `w9s user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the

@@ -1,0 +1,586 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/kube"
+)
+
+// maxCardYAML bounds the "after" document of an apply card: the apply endpoint
+// takes a body of 1 MiB at most.
+const maxCardYAML = 512 << 10
+
+// A document separator on a line of its own, as the apply endpoint refuses it.
+var reDocSep = regexp.MustCompile(`(?m)^---\s*$`)
+
+// outcomeConflict is the finish outcome that releases a proposal.
+const outcomeConflict = "conflict"
+
+// errNoMatch is what BeginProposal says when the write is not the proposal.
+var errNoMatch = errors.New("ai: the request does not match the proposal")
+
+// errUnknownProposal covers a proposal that does not exist, belongs to someone
+// else, is used, expired or cannot be executed: the caller learns no more.
+var errUnknownProposal = errors.New("ai: unknown or unusable proposal")
+
+// buildCard checks act against the cluster, through r (reads only), and builds
+// the card the person will see. When the action cannot even be shown (the
+// resource type is unknown, a namespace is missing, the Helm revision does not
+// exist) it returns no card and problem says what the model should fix.
+func (s *Service) buildCard(ctx context.Context, r Reader, act Action, now time.Time) (card Card, problem string) {
+	card = Card{
+		ID:        newID(),
+		Kind:      act.Kind,
+		Namespace: act.Namespace,
+		Name:      act.Name,
+		Reason:    act.Reason,
+		Risk:      act.Risk,
+		Undo:      act.Undo,
+		Expires:   now.Add(proposalTTL).UTC().Format(time.RFC3339),
+	}
+	if act.Kind == ActionHelmRollback {
+		card.GVR = kube.HelmGVR.String()
+		problem = s.helmCard(ctx, r, act, &card)
+	} else {
+		problem = s.objectCard(ctx, r, act, &card)
+	}
+	if problem != "" {
+		return Card{}, problem
+	}
+	if card.Blocked == "" && s.opt.ReadOnly {
+		card.Blocked = "this server is read-only; apply the change by hand"
+	}
+	card.Executable = card.Blocked == ""
+	return card, ""
+}
+
+// readBlock explains a failed read in words for the card.
+func readBlock(err error) string {
+	if se, ok := kube.AsStatus(err); ok {
+		switch se.Code {
+		case http.StatusNotFound:
+			return "the object does not exist"
+		case http.StatusForbidden, http.StatusUnauthorized:
+			return "you are not allowed to read this object"
+		}
+	}
+	return "the object could not be read from the cluster"
+}
+
+func (s *Service) helmCard(ctx context.Context, r Reader, act Action, card *Card) string {
+	card.TypeName = true
+	hist, err := r.HelmHistory(ctx, act.Namespace, act.Name)
+	if err != nil {
+		card.Blocked = strings.Replace(readBlock(err), "object", "release", 1)
+		return ""
+	}
+	if len(hist) == 0 {
+		card.Blocked = "the release does not exist"
+		return ""
+	}
+	cur, found := 0, false
+	for _, h := range hist {
+		cur = max(cur, h.Revision)
+		if h.Revision == act.Revision {
+			found = true
+		}
+	}
+	switch {
+	case !found:
+		return fmt.Sprintf("revision %d does not exist; the release is at revision %d (use helm_history)", act.Revision, cur)
+	case act.Revision == cur:
+		return fmt.Sprintf("revision %d is already the current revision", cur)
+	}
+	card.RevisionFrom, card.RevisionTo = cur, act.Revision
+	card.Impact = fmt.Sprintf("rolls the release back from revision %d to revision %d", cur, act.Revision)
+	return ""
+}
+
+func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Card) string {
+	gvr, err := kube.ParseGVR(act.GVR)
+	if err != nil {
+		return "gvr is not valid; use a value from list_kinds"
+	}
+	if gvr.Group == kube.HelmGroup {
+		return "Helm releases are changed with kind helm_rollback"
+	}
+	res, found, err := r.Lookup(ctx, gvr)
+	switch {
+	case err != nil:
+		return "the resource type could not be checked right now; try again"
+	case !found:
+		return "this resource type does not exist in the cluster; use list_kinds"
+	case res.Namespaced && act.Namespace == "":
+		return "this resource is namespaced; give a namespace"
+	}
+	ns := act.Namespace
+	if !res.Namespaced {
+		ns = ""
+	}
+	card.GVR, card.Namespace = gvr.String(), ns
+	live, err := r.GetObject(ctx, gvr, ns, act.Name)
+	if err != nil {
+		card.Blocked = readBlock(err)
+		return ""
+	}
+	switch act.Kind {
+	case ActionScale:
+		scaleCard(act, res, live, card)
+	case ActionRestart:
+		if !kube.Restartable(gvr) {
+			card.Blocked = "only deployments, statefulsets and daemonsets can be restarted"
+		}
+	case ActionDelete:
+		card.TypeName = true
+		card.Impact = deleteImpact(gvr, live)
+	case ActionApply:
+		applyCard(act, gvr, res, live, card)
+	}
+	return ""
+}
+
+func scaleCard(act Action, res kube.APIResource, live kube.Object, card *Card) {
+	spec, _ := live["spec"].(map[string]any)
+	n, ok := intValue(spec["replicas"])
+	switch {
+	case !ok:
+		card.Blocked = "this object cannot be scaled"
+		return
+	case n < 0 || n > 1<<31-1:
+		card.Blocked = "this object cannot be scaled"
+		return
+	}
+	from := int32(n)
+	card.ReplicasFrom = &from
+	card.ReplicasTo = act.Replicas
+	if !res.Scalable {
+		card.Blocked = "this resource type cannot be scaled"
+	}
+}
+
+func intValue(v any) (int64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		n, err := x.Int64()
+		return n, err == nil
+	case float64:
+		return int64(x), x == float64(int64(x))
+	case int:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	}
+	return 0, false
+}
+
+// deleteImpact says in a few words what deleting the object does to others.
+func deleteImpact(gvr kube.GVR, live kube.Object) string {
+	var parts []string
+	if gvr.Group == "apps" {
+		switch gvr.Resource {
+		case "deployments", "statefulsets", "daemonsets":
+			parts = append(parts, "deletes the workload and its pods")
+		}
+	}
+	if note, ok := blastRadius[gvr.String()]; ok {
+		parts = append(parts, note)
+	}
+	meta, _ := live["metadata"].(map[string]any)
+	refs, _ := meta["ownerReferences"].([]any)
+	for _, e := range refs {
+		o, _ := e.(map[string]any)
+		rawKind, _ := o["kind"].(string)
+		rawName, _ := o["name"].(string)
+		// Owner names come from the cluster, which anyone with write access to
+		// the object controls; this text is shown as a fact the server checked.
+		kind := clipRunes(keepNameChars(rawKind), 63)
+		name := clipRunes(keepNameChars(rawName), 253)
+		if kind == "" || name == "" {
+			continue
+		}
+		if ctl, _ := o["controller"].(bool); ctl {
+			parts = append(parts, fmt.Sprintf("owned by %s %s: its controller will create a replacement", kind, name))
+		} else {
+			parts = append(parts, fmt.Sprintf("owned by %s %s", kind, name))
+		}
+		break
+	}
+	return strings.Join(parts, "; ")
+}
+
+// blastRadius is what deleting an object of a kind with a wide reach does,
+// worded by the server.
+var blastRadius = map[string]string{
+	"v1/namespaces": "deletes the namespace and every object in it",
+	"apiextensions.k8s.io/v1/customresourcedefinitions": "deletes the definition and every object of this kind in the cluster",
+	"v1/persistentvolumeclaims":                         "may delete the stored data, depending on the reclaim policy",
+	"v1/persistentvolumes":                              "may delete the stored data, depending on the reclaim policy",
+	"v1/nodes":                                          "removes the node object; its pods are rescheduled or lost",
+}
+
+// keepNameChars drops every character that cannot be in a Kubernetes kind or
+// name (letters, digits, . and - stay).
+func keepNameChars(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// deepCopy copies a decoded object so Sanitize does not change what the
+// Reader returned.
+func deepCopy(o kube.Object) (kube.Object, error) {
+	b, err := json.Marshal(o)
+	if err != nil {
+		return nil, err
+	}
+	var out kube.Object
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// applyCard fills the card of an apply: the object now and the object the model
+// wants, both without server-owned noise, and the proposed one in the form the
+// apply endpoint accepts as is (one document, matching the target, no masked
+// values, no managedFields or status).
+func applyCard(act Action, gvr kube.GVR, res kube.APIResource, live kube.Object, card *Card) {
+	if kube.IsSecret(gvr, live) {
+		card.Blocked = "Secrets cannot be changed by a proposal"
+		return
+	}
+	src := strings.TrimPrefix(strings.TrimSpace(act.YAML), "---")
+	if reDocSep.MatchString(src) {
+		card.Blocked = "the YAML holds more than one document; propose one object"
+		return
+	}
+	j, err := yaml.YAMLToJSON([]byte(src))
+	if err != nil {
+		card.Blocked = "the YAML is not valid"
+		return
+	}
+	var obj kube.Object
+	dec := json.NewDecoder(bytes.NewReader(j))
+	dec.UseNumber()
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		card.Blocked = "the YAML must be one object (a mapping)"
+		return
+	}
+	if kube.IsSecret(gvr, obj) {
+		card.Blocked = "Secrets cannot be changed by a proposal"
+		return
+	}
+	if msg := targetMismatch(obj, live, gvr, res, card.Namespace, act.Name); msg != "" {
+		card.Blocked = msg
+		return
+	}
+	if kube.HasMaskedValue(obj) {
+		card.Blocked = "the YAML holds masked values (********); work from the real values"
+		return
+	}
+	if hasPlaceholder(obj, live) {
+		card.Blocked = "the proposal contains redacted placeholders (" + Redacted + "); the assistant cannot change objects whose values it cannot see"
+		return
+	}
+	meta := obj["metadata"].(map[string]any)
+	delete(meta, "managedFields")
+	delete(obj, "status")
+
+	before, err := deepCopy(live)
+	if err != nil {
+		card.Blocked = "the object could not be read from the cluster"
+		return
+	}
+	kube.Sanitize(gvr, before)
+	delete(before, "status")
+	rv := ""
+	var gen any
+	if lm, ok := before["metadata"].(map[string]any); ok {
+		rv, _ = lm["resourceVersion"].(string)
+		gen = lm["generation"]
+	}
+	// The apply endpoint refuses a proposal whose object changed since the
+	// card was made: it compares generation (or resourceVersion when the live
+	// object has no generation). The model does not get to choose either.
+	if gen != nil {
+		meta["generation"] = gen
+	} else {
+		delete(meta, "generation")
+	}
+	if rv != "" {
+		meta["resourceVersion"] = rv
+	} else {
+		delete(meta, "resourceVersion")
+	}
+	by, err1 := kube.ToYAML(before)
+	ay, err2 := kube.ToYAML(obj)
+	if err1 != nil || err2 != nil {
+		card.Blocked = "the YAML could not be rendered"
+		return
+	}
+	card.Before, card.After, card.ResourceVersion = by, ay, rv
+	switch {
+	case len(ay) > maxCardYAML:
+		card.Blocked = "the YAML is too large"
+	case reDocSep.MatchString(ay):
+		card.Blocked = "the YAML holds more than one document; propose one object"
+	case by == ay:
+		card.Blocked = "no change"
+	}
+}
+
+// hasPlaceholder reports whether some string in proposed holds the redaction
+// placeholder where the live object at the same path does not hold exactly that
+// string. The model saw [REDACTED] in place of real values; writing it back
+// would replace them.
+func hasPlaceholder(proposed, live any) bool {
+	switch p := proposed.(type) {
+	case string:
+		if !strings.Contains(p, Redacted) {
+			return false
+		}
+		l, ok := live.(string)
+		return !ok || l != p
+	case map[string]any:
+		l, _ := live.(map[string]any)
+		for k, v := range p {
+			if hasPlaceholder(v, l[k]) {
+				return true
+			}
+		}
+	case []any:
+		l, _ := live.([]any)
+		for i, v := range p {
+			var lv any
+			if i < len(l) {
+				lv = l[i]
+			}
+			if hasPlaceholder(v, lv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// targetMismatch compares apiVersion, kind, name and namespace of the proposed
+// object with the live one, as the apply endpoint compares them with its path.
+func targetMismatch(obj, live kube.Object, gvr kube.GVR, res kube.APIResource, ns, name string) string {
+	wantAV := gvr.Version
+	if gvr.Group != "" {
+		wantAV = gvr.Group + "/" + gvr.Version
+	}
+	if v, _ := live["apiVersion"].(string); v != "" {
+		wantAV = v
+	}
+	wantKind := res.Kind
+	if v, _ := live["kind"].(string); v != "" {
+		wantKind = v
+	}
+	av, _ := obj["apiVersion"].(string)
+	kind, _ := obj["kind"].(string)
+	meta, _ := obj["metadata"].(map[string]any)
+	if meta == nil {
+		return "the YAML has no metadata"
+	}
+	n, _ := meta["name"].(string)
+	m, isStr := meta["namespace"].(string)
+	if meta["namespace"] != nil && !isStr {
+		return "the YAML does not match the object: namespace is not a string"
+	}
+	if av != wantAV || kind != wantKind || n != name || m != ns {
+		return "the YAML does not match the object: apiVersion, kind, name and namespace must stay as they are"
+	}
+	return ""
+}
+
+// ---- deciding ----
+
+// decision turns what the server recorded and what the browser says into the
+// text the model is told and the outcome shown in the conversation ("done",
+// "failed", "rejected", "expired"). Only "rejected" is believed from the
+// browser; whether a write happened is what the write handler recorded.
+func (p *pending) decision(now time.Time, browser, detail string) (text, outcome string) {
+	switch {
+	case p.used && p.finished && p.execOutcome == OutcomeDone:
+		return "The person confirmed. The action was carried out successfully.", OutcomeDone
+	case p.used && p.finished:
+		d := p.execDetail
+		if d == "" {
+			d = "no detail was given"
+		}
+		return "The person confirmed, but the action failed: " + d, OutcomeFailed
+	case p.used:
+		return "The person confirmed and the server started the action, but it recorded no outcome. Check the cluster before assuming anything.", OutcomeFailed
+	case now.After(p.expires):
+		return "The proposal expired before the person decided.", "expired"
+	case browser == OutcomeRejected:
+		t := "The person declined this proposal."
+		if detail != "" {
+			t += " Reason: " + detail
+		}
+		return t, OutcomeRejected
+	}
+	return "The person confirmed, but the server has no record of the action being carried out. Check the cluster before assuming anything.", OutcomeFailed
+}
+
+// proposalAudit is the audit event of a decision. Its Detail holds only the
+// kind and the start of the id, never text from the model or the person.
+func proposalAudit(c *conv, p *pending, outcome string, now time.Time) audit.Event {
+	o := audit.Denied
+	switch outcome {
+	case OutcomeDone:
+		o = audit.Success
+	case OutcomeFailed:
+		o = audit.Failure
+	}
+	return audit.Event{
+		Time:      now,
+		User:      c.user,
+		Action:    audit.AIProposal,
+		Resource:  p.card.GVR,
+		Namespace: p.card.Namespace,
+		Name:      p.card.Name,
+		Outcome:   o,
+		Detail:    "kind=" + p.card.Kind + " proposal=" + shortID(p.card.ID),
+	}
+}
+
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// ---- BeginProposal ----
+
+// BeginProposal is called by a write handler whose request names a proposal
+// (header X-W9S-AI-Proposal), after its own gates and before it writes. It
+// succeeds only when the proposal exists, belongs to id, has not been used or
+// expired, is executable, and ex describes exactly the action that was
+// proposed; it then marks the proposal used. The handler calls finish once
+// with what happened ("done" or "failed", and a short detail for a failure),
+// which becomes what the model is told. A third outcome, "conflict", is for a
+// write that the cluster refused over a field conflict and changed nothing: it
+// releases the proposal (not used, no outcome recorded), so the person can
+// confirm the same proposal again, with force, or reject it; it still expires
+// on time. Only the first call of a finish function counts. A request that
+// does not match must be refused by the caller, and the proposal stays
+// pending: the person can still reject it.
+func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) (finish func(outcome, detail string), err error) {
+	now := s.now()
+	key := id.Key()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errUnknownProposal
+	}
+	s.sweepLocked(now)
+	var c *conv
+	var p *pending
+	for _, cc := range s.convs {
+		if cc.key != key || cc.pend == nil || cc.pend.kind != "proposal" {
+			continue
+		}
+		// Compare with every proposal of the identity, whatever the first answer.
+		if subtle.ConstantTimeCompare([]byte(cc.pend.card.ID), []byte(proposal)) == 1 {
+			c, p = cc, cc.pend
+		}
+	}
+	if p == nil || p.used || !now.Before(p.expires) || !p.card.Executable {
+		return nil, errUnknownProposal
+	}
+	if !matchesCard(&p.card, ex) {
+		return nil, errNoMatch
+	}
+	p.used = true
+	c.last = now
+	called := false // guarded by s.mu; one attempt answers once
+	return func(outcome, detail string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if called || p.finished {
+			return
+		}
+		called = true
+		if outcome == outcomeConflict {
+			p.used = false
+			c.last = s.now()
+			return
+		}
+		p.finished = true
+		p.execOutcome = OutcomeFailed
+		if outcome == OutcomeDone {
+			p.execOutcome = OutcomeDone
+		}
+		p.execDetail = cleanText(clipRunes(detail, MaxDetailRunes))
+		c.last = s.now()
+	}, nil
+}
+
+// matchesCard reports whether the write described by ex is exactly the one the
+// card shows.
+func matchesCard(c *Card, ex Executed) bool {
+	if ex.Kind != c.Kind || ex.GVR != c.GVR || ex.Namespace != c.Namespace || ex.Name != c.Name {
+		return false
+	}
+	switch c.Kind {
+	case ActionScale:
+		return ex.Replicas != nil && c.ReplicasTo != nil && *ex.Replicas == *c.ReplicasTo
+	case ActionApply:
+		return sameBytes(ex.Body, []byte(c.After)) || bodyIsYAML(ex.Body, c.After)
+	case ActionHelmRollback:
+		return ex.Revision == c.RevisionTo
+	}
+	return true
+}
+
+func sameBytes(a, b []byte) bool {
+	x, y := sha256.Sum256(a), sha256.Sum256(b)
+	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
+}
+
+// bodyIsYAML accepts the JSON envelope of the apply endpoint, {"yaml": "..."},
+// when it holds exactly the proposed document.
+func bodyIsYAML(body []byte, after string) bool {
+	var env struct {
+		YAML string `json:"yaml"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&env) != nil || dec.More() {
+		return false
+	}
+	return sameBytes([]byte(env.YAML), []byte(after))
+}

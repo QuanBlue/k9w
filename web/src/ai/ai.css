@@ -1,0 +1,382 @@
+/* The assistant. Loaded with its lazy chunk, so the first paint never pays for it.
+   Colours are the theme variables only (theme.test.ts keeps literals out of stylesheets). */
+
+.ai-dock {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+/* Docked next to the view: about 40% of the width, never narrower than 44 columns. */
+.ai-dock-panel {
+  flex: 0 0 40%;
+  min-width: 44ch;
+}
+.ai-dock-full {
+  flex: 1;
+}
+/* A narrow window: the panel takes the whole page. */
+@media (max-width: 900px) {
+  .ai-dock-panel {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.ai-frame {
+  min-width: 0;
+}
+.ai-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  outline: none;
+  position: relative;
+}
+
+.ai-status {
+  flex: none;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--sep);
+  padding-bottom: 2px;
+}
+.ai-status b {
+  color: var(--text);
+}
+.ai-status b.ai-on {
+  color: var(--on);
+}
+.ai-status b.ai-off {
+  color: var(--pending);
+}
+.ai-model {
+  font: inherit;
+}
+
+.ai-log {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+.ai-dim {
+  color: var(--dim);
+}
+.ai-empty {
+  padding: 4px 0;
+}
+
+/* user and answer lines */
+.ai-user {
+  color: var(--title);
+  white-space: pre-wrap;
+}
+.ai-prompt {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.ai-answer {
+  color: var(--std);
+}
+
+/* the model's text */
+.ai-md p,
+.ai-md ul,
+.ai-md ol {
+  margin: 0 0 6px;
+}
+.ai-md p {
+  white-space: pre-wrap;
+}
+.ai-md ul,
+.ai-md ol {
+  padding-left: 3ch;
+}
+.ai-md li {
+  white-space: pre-wrap;
+}
+.ai-ic {
+  color: var(--yaml-val);
+  background: var(--sep);
+  padding: 0 3px;
+  font: inherit;
+}
+.ai-code {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--border);
+  background: var(--input-bg);
+  color: var(--yaml-val);
+  white-space: pre;
+  overflow: auto;
+  max-height: 40vh;
+  font: inherit;
+}
+.ai-code code {
+  font: inherit;
+}
+
+/* tool lines: "● read logs api-7d9/app  200 lines" */
+.ai-tool {
+  color: var(--dim);
+  white-space: pre-wrap;
+}
+.ai-tool .ai-dot {
+  color: var(--on);
+}
+.ai-tool-start .ai-dot,
+.ai-working .ai-dot {
+  color: var(--pending);
+  animation: ai-pulse 1s steps(2, start) infinite;
+}
+.ai-tool-error {
+  color: var(--error);
+}
+.ai-tool-error .ai-dot {
+  color: var(--error);
+}
+.ai-link {
+  font: inherit;
+}
+@keyframes ai-pulse {
+  to {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-tool-start .ai-dot,
+  .ai-working .ai-dot {
+    animation: none;
+  }
+}
+
+.ai-note {
+  color: var(--pending);
+}
+
+/* questions */
+.ai-question {
+  border-left: 2px solid var(--menu-num);
+  padding-left: 8px;
+}
+.ai-q {
+  color: var(--text);
+  font-weight: bold;
+  white-space: pre-wrap;
+}
+.ai-opt {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--std);
+  cursor: pointer;
+}
+.ai-opt:hover:not(:disabled),
+.ai-opt:focus-visible {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.ai-opt:hover:not(:disabled) .mk-num {
+  color: var(--cursor-fg);
+}
+.ai-opt:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+/* proposal cards */
+.ai-card {
+  border: 1px solid var(--pending);
+  padding: 4px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-card-done {
+  border-color: var(--border);
+  color: var(--dim);
+}
+.ai-card-blocked {
+  border-color: var(--error);
+}
+.ai-card-title {
+  display: flex;
+  gap: 1ch;
+  align-items: baseline;
+  font-weight: bold;
+}
+.ai-card-kind {
+  color: var(--title);
+}
+.ai-card-target {
+  color: var(--title-hl);
+  font: inherit;
+  font-weight: bold;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-card-state {
+  margin-left: auto;
+  color: var(--counter);
+  font-weight: normal;
+  white-space: nowrap;
+}
+.ai-fact {
+  display: flex;
+  gap: 1ch;
+}
+.ai-fk {
+  flex: none;
+  min-width: 8ch;
+  color: var(--info-label);
+}
+.ai-fv {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-words {
+  border-top: 1px dashed var(--sep);
+  padding-top: 2px;
+}
+.ai-words-h {
+  color: var(--dim);
+  font-style: italic;
+}
+.ai-blocked {
+  color: var(--error);
+}
+.ai-detail {
+  color: var(--dim);
+}
+.ai-detail-err {
+  color: var(--error);
+}
+.ai-diff {
+  margin: 0;
+  max-height: 30vh;
+  overflow: auto;
+  background: var(--input-bg);
+  font: inherit;
+  white-space: pre;
+}
+.ai-diff .dl-add,
+.dl-add {
+  color: var(--mod);
+}
+.ai-diff .dl-del,
+.dl-del {
+  color: var(--error);
+}
+.ai-diff .dl-hunk {
+  color: var(--menu-num);
+}
+.ai-typename {
+  display: flex;
+  gap: 1ch;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.ai-name {
+  flex: 1;
+  min-width: 10ch;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  font: inherit;
+  padding: 0 4px;
+}
+.ai-actions {
+  display: flex;
+  gap: 10px;
+}
+.ai-actions .btn {
+  margin-top: 2px;
+}
+
+/* the one-time notice and the model list */
+.ai-notice {
+  padding: 4px 0;
+}
+.ai-notice p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
+.ai-models {
+  position: absolute;
+  top: calc(var(--row-h) + 2px);
+  left: 0;
+  right: 0;
+  z-index: 3;
+  background: var(--bg);
+  border: 1px solid var(--body);
+  padding: 4px 0;
+}
+
+/* context chip, input, footnote */
+.ai-chip {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 1px solid var(--filter);
+  color: var(--filter);
+  font: inherit;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.ai-chip:hover {
+  background: var(--filter);
+  color: var(--btn-fg);
+}
+.ai-inputrow {
+  flex: none;
+  display: flex;
+  gap: 1ch;
+  align-items: flex-start;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  padding: 2px 6px;
+}
+.ai-inputrow:focus-within {
+  border-color: var(--border-focus);
+}
+.ai-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  line-height: var(--row-h);
+  padding: 0;
+  overflow-y: auto;
+  max-height: 160px;
+}
+.ai-input::placeholder {
+  color: var(--dim);
+}
+.ai-foot {
+  flex: none;
+  min-height: var(--row-h);
+  color: var(--dim);
+}
+.ai-hint {
+  color: var(--pending);
+}

@@ -13,3 +13,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0005](0005-write-actions.md) | Write actions (M3) | Accepted |
 | [0006](0006-w9s-authz-multicluster.md) | w9s authorization, admin accounts and multiple clusters | Proposed |
 | [0007](0007-helm-releases.md) | Helm releases (native, no Helm SDK) | Accepted |
+| [0008](0008-ai-assistant.md) | AI assistant (read-only, proposals confirmed by a person, raw HTTP providers) | Accepted |

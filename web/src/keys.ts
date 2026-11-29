@@ -57,7 +57,20 @@ export type Action =
   | "userPassword"
   | "userReset2fa"
   | "userRevoke"
-  | "userDelete";
+  | "userDelete"
+  | "ai"
+  | "aiSend"
+  | "aiStop"
+  | "aiPick"
+  | "aiYes"
+  | "aiNo"
+  | "aiForce"
+  | "aiNew"
+  | "aiModel"
+  | "aiSize"
+  | "aiChip"
+  | "aiInput"
+  | "aiView";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -78,6 +91,10 @@ export type Action =
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
  * - users: account administration (:users, members of w9s:admin)
+ * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
+ *   when the server has the assistant on
+ * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
+ *   because most of them mean something else while the input has focus
  */
 export type KeyCtx =
   | "global"
@@ -101,7 +118,9 @@ export type KeyCtx =
   | "helm"
   | "helmhist"
   | "hvalues"
-  | "users";
+  | "users"
+  | "assist"
+  | "ai";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -170,6 +189,22 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["t"], action: "userReset2fa", help: "Reset 2FA", ctx: "users", group: "resource", hint: true },
   { keys: ["x"], action: "userRevoke", help: "End sessions", ctx: "users", group: "resource", hint: true },
   { keys: ["C-d"], action: "userDelete", help: "Delete", ctx: "users", group: "resource", hint: true },
+  // assistant: "a" in a view opens (or focuses) the panel; inside it the keys below
+  { keys: ["a"], action: "ai", help: "Assistant", ctx: "assist", group: "general", hint: true },
+  { keys: ["Enter"], action: "aiSend", help: "Send (shift-enter: new line)", ctx: "ai", group: "general", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Leave the input, then close", ctx: "ai", group: "general", hint: true },
+  { keys: ["C-c"], action: "aiStop", help: "Stop the answer", ctx: "ai", group: "general", hint: true },
+  { keys: digits(1, 4), action: "aiPick", help: "Answer with option 1-4 (empty input)", ctx: "ai", group: "resource" },
+  { keys: ["y"], action: "aiYes", help: "Confirm the proposal (input not focused)", ctx: "ai", group: "resource", hint: true },
+  { keys: ["n"], action: "aiNo", help: "Reject the proposal (input not focused)", ctx: "ai", group: "resource", hint: true },
+  { keys: ["f"], action: "aiForce", help: "Force apply after a field conflict (proposal)", ctx: "ai", group: "resource" },
+  { keys: ["C-l"], action: "aiNew", help: "New conversation", ctx: "ai", group: "general", hint: true },
+  { keys: ["m", "C-o"], action: "aiModel", help: "Choose the model", ctx: "ai", group: "general", hint: true },
+  { keys: ["z", "C-e"], action: "aiSize", help: "Panel / full screen", ctx: "ai", group: "general", hint: true },
+  { keys: ["x"], action: "aiChip", help: "Drop the context chip", ctx: "ai", group: "general" },
+  { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
+  { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
+  { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

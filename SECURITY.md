@@ -19,7 +19,7 @@ w9s can read Secrets and open shells in a cluster, so it is designed to be secur
 - Every Kubernetes request made for a user is impersonated as `w9s:<username>` with allowlisted groups, and Kubernetes RBAC decides what each user may do. w9s adds no authorization layer of its own.
 - The shell needs a TOTP verification within the last 15 minutes. Secret values are masked on the server in YAML and describe views.
 - Logins, second-factor events, shell start and end and user-management commands are written to an audit log on standard output.
-- No telemetry and no outbound calls other than to the Kubernetes API server.
+- No telemetry and no outbound calls other than to the Kubernetes API server. The one exception is the AI assistant, which is off unless `--feature-ai` is given; it then sends cluster data the user can read to the model provider named in `--ai-config`.
 
 Modes: dev mode has no login and acts with your kubeconfig identity, so it binds to `127.0.0.1` only and must never be exposed. Local mode (login on a workstation) is for development and testing. In-cluster deployment is not finished: there is no Helm chart or NetworkPolicy, and in-cluster mode has not been run in a real pod. Edit, delete and other write actions, Secret reveal, WebAuthn and OIDC do not exist yet.
 

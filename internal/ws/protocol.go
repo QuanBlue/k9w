@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/kube"
 )
 
@@ -21,6 +22,8 @@ const (
 	OpResize = "resize"
 	OpClose  = "close"
 	OpStats  = "stats"
+	// OpAI runs one turn of the assistant; the payload is field "ai".
+	OpAI = "ai"
 )
 
 // Limits on client input.
@@ -58,6 +61,9 @@ type ClientMsg struct {
 	Command []string `json:"command"`
 	Cols    int      `json:"cols"`
 	Rows    int      `json:"rows"`
+
+	// ai: an ai.ClientTurn, checked by the assistant, not here.
+	AI json.RawMessage `json:"ai"`
 }
 
 // validSelector checks a label or field selector. Its syntax is left to the
@@ -144,6 +150,14 @@ func ParseClientMsg(data []byte) (ClientMsg, error) {
 	}
 	if m.Op == "" {
 		return ClientMsg{}, errors.New("missing op")
+	}
+	if m.Op == OpAI {
+		if len(m.AI) > ai.MaxTurnBytes {
+			return ClientMsg{}, errors.New("ai payload too large")
+		}
+		if t := bytes.TrimSpace(m.AI); len(t) == 0 || t[0] != '{' {
+			return ClientMsg{}, errors.New("ai payload must be a JSON object")
+		}
 	}
 	return m, nil
 }

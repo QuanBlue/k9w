@@ -76,6 +76,30 @@
       }
     },
     "execIdleTimeout": {"$ref": "#/definitions/duration"},
+    "ai": {
+      "description": "The AI assistant. Off by default; when on, cluster data goes to the providers in config.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "config": {
+          "description": "Assistant configuration (--ai-config) without API keys.",
+          "type": "object",
+          "properties": {
+            "providers": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+            "allowedGroups": {"type": "array", "items": {"type": "string", "pattern": "^w9s:.+$"}},
+            "limits": {"type": "object"}
+          },
+          "additionalProperties": false
+        },
+        "existingSecret": {
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+          "maxLength": 253
+        },
+        "env": {"type": "array", "items": {"type": "object", "required": ["name"]}}
+      }
+    },
     "trustedProxies": {"type": "array", "items": {"$ref": "#/definitions/ipOrCidr"}},
     "logLevel": {"enum": ["debug", "info", "warn", "error"]},
     "rbac": {
@@ -151,6 +175,15 @@
           "properties": {
             "enabled": {"type": "boolean"},
             "to": {"type": "array", "items": {"type": "object"}}
+          }
+        },
+        "ai": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "to": {"type": "array", "items": {"type": "object"}},
+            "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
           }
         },
         "extraEgress": {"type": "array", "items": {"type": "object"}}

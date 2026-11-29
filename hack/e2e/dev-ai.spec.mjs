@@ -1,0 +1,681 @@
+// Dev mode with --feature-ai --read-only=false and a scripted model provider
+// (fake-llm.mjs): the whole assistant through a real browser, from the key that opens it to
+// a confirmed write. The model only says what the keyword of the message tells it to
+// (see fake-llm.mjs); what is under test is w9s: the stream, the cards, the keyboard, the
+// proposal header, the restore after a reload. The steps change cluster objects, so this
+// file runs serially.
+import { expect, test } from "@playwright/test";
+import {
+  acceptNotice,
+  apiWith,
+  ask,
+  CONV_KEY,
+  confirmKey,
+  convId,
+  fake,
+  getJson,
+  gotoList,
+  idle,
+  kubectlApplySSA,
+  lastProposal,
+  logText,
+  snapshot,
+  ui,
+} from "./ai-lib.mjs";
+import { api, BASE, command, expectClean, kubectl, kubectlApply, loaded, NS, SECRET_VALUE, serverLog, title, trackCsp, watch, xshot } from "./lib.mjs";
+
+test.describe.configure({ mode: "serial" });
+
+const b64 = (s) => Buffer.from(s).toString("base64");
+const CM = (name, data) => `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ${name}, namespace: ${NS}}\ndata: ${data}\n`;
+
+/** @type {import("@playwright/test").Page} */
+let page;
+let w;
+let U;
+
+test.beforeAll(async ({ browser }) => {
+  kubectl("-n", NS, "delete", "configmap", "ai-apply", "ai-conflict", "ai-delete", "--ignore-not-found");
+  kubectlApplySSA(CM("ai-apply", "{mode: original}")); // owned by the field manager w9s: no conflict
+  kubectlApply(CM("ai-conflict", "{mode: original}")); // owned by kubectl: w9s conflicts
+  kubectlApply(CM("ai-delete", "{a: b}"));
+  kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
+  kubectl("-n", NS, "rollout", "status", "deploy/scaler", "--timeout=120s");
+  await fake.reset();
+  page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
+  w = watch(page);
+  await trackCsp(page);
+  U = ui(page);
+});
+test.afterAll(async () => {
+  kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
+  kubectl("-n", NS, "delete", "configmap", "ai-apply", "ai-conflict", "ai-delete", "--ignore-not-found");
+  await page?.close();
+});
+
+const replicas = () => getJson("-n", NS, "get", "deploy", "scaler").spec.replicas;
+const cmData = (name) => getJson("-n", NS, "get", "cm", name).data;
+const card = () => page.locator(".ai-card").last();
+const cardState = () => card().locator(".ai-card-state");
+const lastText = () => U.md.last();
+const fact = (k) => card().locator(".ai-fact").filter({ has: page.locator(`.ai-fk:text-is("${k}")`) });
+
+/** Opens the panel on the pods list with the cursor on crashy and takes the notice. */
+async function openPanel(resource = "pods", pick = "crashy") {
+  await gotoList(page, resource, pick);
+  await page.keyboard.press("a");
+  await expect(U.dock).toBeVisible();
+  await acceptNotice(page);
+  await expect(U.input).toBeFocused();
+}
+
+/** Reloads the page and opens the panel again (a reload closes it; the conversation stays on the server). */
+async function reopenPanel() {
+  await page.reload();
+  await loaded(page);
+  await page.keyboard.press("a");
+  await expect(U.dock).toBeVisible();
+}
+
+/** A proposal card is on screen and the keyboard is on the panel (not in its input). */
+async function expectCard(kind) {
+  await expect(card()).toBeVisible();
+  await expect(card().locator(".ai-card-kind")).toHaveText(kind);
+  await expect(page.locator(".ai-root")).toBeFocused();
+}
+
+test("a opens the panel; the hint, the data notice and the context chip", async () => {
+  await gotoList(page, "pods", "crashy");
+  expect(await U.hints()).toContain("Assistant");
+  expect(await U.dock.count()).toBe(0);
+  await page.keyboard.press("a");
+  await expect(U.dock).toBeVisible();
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
+  // The first use of a browser session: where the data goes, nothing else is usable yet.
+  const notice = page.locator(".ai-notice");
+  await expect(notice).toContainText("sends cluster data");
+  await expect(notice).toContainText("fake");
+  await expect(U.input).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  await expect(U.input).toBeFocused();
+  await expect(page.locator(".ai-status")).toContainText("data goes to: fake");
+  await expect(page.locator(".ai-status")).toContainText("secret filter: on");
+  await expect(page.locator(".ai-status")).toContainText("Fake Small");
+  // The chip names the row under the cursor.
+  await expect(page.locator(".ai-chip")).toContainText(`context: ${NS}/pods/crashy · table`);
+  // The view next to the panel is still there and keeps its rows.
+  await expect(page.locator("#main-grid")).toBeVisible();
+  // Esc leaves the input, a second Esc closes the panel and gives the grid its keys back.
+  await page.keyboard.press("Escape");
+  await expect(U.input).not.toBeFocused();
+  await expect(U.dock).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(U.dock).toHaveCount(0);
+  await expect(page.locator("#main-grid")).toBeFocused();
+  // a again: the notice is not asked again in this browser session.
+  await page.keyboard.press("a");
+  await expect(U.input).toBeFocused();
+  await expect(page.locator(".ai-notice")).toHaveCount(0);
+});
+
+test("keys typed in the input never reach the app", async () => {
+  await openPanel();
+  const url = page.url();
+  await U.input.click();
+  const text = ":/d?yneEsxLlmzi 123 a";
+  await page.keyboard.type(text);
+  await expect(U.input).toHaveValue(text);
+  await expect(page.locator(".prompt")).toHaveCount(0);
+  await expect(page.locator(".dialog-help")).toHaveCount(0);
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  // Typed digits are text, not the answer to a question that is not there.
+  await expect(U.input).toBeFocused();
+  // Enter on a draft that is only spaces sends nothing.
+  await U.input.fill("   ");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ai-user")).toHaveCount(0);
+  await U.input.fill("");
+});
+
+test("diagnose: tool lines, a question card answered with a digit, the final text; the provider saw real data", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "why does crashy keep crashing? [scenario:diagnose]");
+  await expect(page.locator(".ai-user")).toContainText("why does crashy keep crashing?");
+  // Two reads in parallel, shown as lines that name their target.
+  await expect(U.tools).toHaveCount(2);
+  await expect(U.tools.nth(0)).toContainText(`describe pod ${NS}/crashy`);
+  await expect(U.tools.nth(1)).toContainText("logs crashy/main");
+  await expect(U.tools.nth(0)).toHaveClass(/ai-tool-ok/);
+  await expect(U.tools.nth(1)).toHaveClass(/ai-tool-ok/);
+  await expect(U.tools.nth(0)).toContainText(/\d+ lines/);
+  // The model's text before the calls and its question card.
+  await expect(U.md.first()).toContainText("Let me look at the crashing pod.");
+  const q = page.locator(".ai-question");
+  await expect(q).toContainText("Did you change the image or the command recently?");
+  await expect(q.locator(".ai-opt")).toHaveCount(3);
+  await expect(q.locator(".ai-opt").nth(1)).toContainText("<2> Yes, the command");
+  await expect(U.input).toHaveAttribute("placeholder", /press 1-4/);
+  // The tool line of the describe is a link to the object (it names its namespace).
+  await expect(U.tools.nth(0).locator(".ai-link")).toHaveText(`${NS}/crashy`);
+  // The logs line carries no namespace, so it is not a link (the namespace is not guessed).
+  await expect(U.tools.nth(1).locator(".ai-link")).toHaveCount(0);
+
+  await page.keyboard.press("2");
+  await expect(page.locator(".ai-answer")).toContainText("Yes, the command");
+  await idle(page);
+  await expect(lastText()).toContainText("You chose: Yes, the command.");
+  await expect(page.locator(".ai-md pre.ai-code")).toContainText('command: [sh, -c, "exit 1"]');
+  await expect(page.locator(".ai-md ol li")).toHaveCount(2);
+  // Per turn usage is summed: two model calls then one: 3 x (1000 in, 50 out).
+  await expect(page.locator(".ai-foot")).toContainText("tokens 3000/150");
+
+  const reqs = await fake.requests();
+  expect(reqs.map((r) => r.step)).toEqual([0, 1, 2]);
+  const first = reqs[0].body;
+  expect(first.model).toBe("fake-small");
+  expect(first.stream).toBe(true);
+  expect(first.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(["get_yaml", "logs", "ask_user", "propose_action"]));
+  expect(JSON.stringify(first.messages.at(-1))).toContain(`the table view of v1/pods ${NS}/crashy`); // the context chip
+  // The reads went through the user's own identity and came back as real cluster text.
+  const toolMsgs = reqs[1].body.messages.filter((m) => m.role === "tool").map((m) => m.content);
+  expect(toolMsgs).toHaveLength(2);
+  expect(toolMsgs[0]).toContain("crashy");
+  expect(toolMsgs[1]).toMatch(/run started|about to exit/);
+  const last = reqs[2].body.messages.filter((m) => m.role === "tool").at(-1).content;
+  expect(last).toBe("The person answered: Yes, the command");
+  await xshot(page, "ai-diagnose");
+});
+
+test("tool-line links open the object; the conversation survives that", async () => {
+  await U.tools.nth(0).locator(".ai-link").click();
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
+  await expect(title(page)).toContainText("Describe");
+  // The panel stays docked next to the new view, with the same transcript.
+  await expect(U.dock).toBeVisible();
+  await expect(page.locator(".ai-answer")).toContainText("Yes, the command");
+});
+
+test("reload mid-conversation: the same transcript comes back, a pending question still answers", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "again [scenario:diagnose]");
+  await expect(page.locator(".ai-question")).toBeVisible();
+  await idle(page);
+  const before = await logText(page);
+  const id = await convId(page);
+  expect(id).toMatch(/^[0-9a-f]{32}$/);
+  // The panel is closed after a reload; opening it restores the conversation from the server.
+  await reopenPanel();
+  await expect(page.locator(".ai-question")).toBeVisible();
+  await expect(page.locator(".ai-tool")).toHaveCount(2);
+  expect(await logText(page)).toBe(before);
+  await expect(U.input).toHaveAttribute("placeholder", /press 1-4/);
+  // The restored question works.
+  await page.keyboard.press("1");
+  await idle(page);
+  await expect(lastText()).toContainText("You chose: Yes, the image.");
+  // Restoring after the end shows the same text too.
+  const after = await logText(page);
+  await reopenPanel();
+  await expect(page.locator(".ai-answer")).toBeVisible();
+  expect(await logText(page)).toBe(after);
+  await expect(page.locator(".ai-foot")).toContainText("tokens 3000/150");
+});
+
+test("Ctrl-l starts a new conversation and the old one is gone from the server", async () => {
+  const old = await convId(page);
+  await U.input.click();
+  await page.keyboard.press("Control+l");
+  await expect(page.locator(".ai-user")).toHaveCount(0);
+  await expect(U.input).toBeFocused();
+  expect(await convId(page)).toBeNull();
+  await expect.poll(async () => (await api(page, "GET", `/api/ai/conversations/${old}`)).status).toBe(404);
+  const list = await api(page, "GET", "/api/ai/conversations");
+  expect(list.body.conversations.some((c) => c.id === old)).toBe(false);
+});
+
+test("model picker: m, a digit, the next turn names that model", async () => {
+  await fake.reset();
+  await openPanel();
+  await page.keyboard.press("Escape"); // out of the input, so m is a key
+  await page.keyboard.press("m");
+  const list = page.locator(".ai-models");
+  await expect(list).toBeVisible();
+  await expect(list.locator("[role=option]")).toHaveCount(2);
+  await expect(list).toContainText("Fake Large");
+  await page.keyboard.press("2");
+  await expect(list).toHaveCount(0);
+  await expect(page.locator(".ai-status")).toContainText("Fake Large");
+  await expect(U.input).toBeFocused();
+  await ask(page, "hi [scenario:plain]");
+  await idle(page);
+  await expect(lastText()).toContainText("Plain answer.");
+  expect((await fake.requests()).at(-1).body.model).toBe("fake-large");
+  // Remembered by this browser, so a later conversation starts on it.
+  expect(await page.evaluate(() => localStorage.getItem("w9s.ai.model"))).toBe("fake/fake-large");
+  await reopenPanel();
+  await expect(page.locator(".ai-status")).toContainText("Fake Large");
+  // Back to the small one for the rest.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("m");
+  await page.keyboard.press("1");
+  await expect(page.locator(".ai-status")).toContainText("Fake Small");
+});
+
+test(":ai is the full-screen view; z toggles panel and full; the conversation is the same", async () => {
+  await openPanel();
+  await ask(page, "full [scenario:plain:one]");
+  await idle(page);
+  await expect(lastText()).toContainText("Plain answer: one.");
+  const panelText = await logText(page);
+  await page.keyboard.press("Escape"); // out of the input
+  await page.keyboard.press("z");
+  await expect(page.locator(".ai-dock-full")).toBeVisible();
+  await expect(page.locator(".view-slot")).toBeHidden();
+  expect(await logText(page)).toBe(panelText);
+  await xshot(page, "ai-full");
+  await page.keyboard.press("z");
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
+  await expect(page.locator("#main-grid")).toBeVisible();
+  expect(await logText(page)).toBe(panelText);
+  // Esc closes the panel; :ai opens the same conversation full screen.
+  await page.keyboard.press("Escape");
+  await expect(U.dock).toHaveCount(0);
+  await command(page, "ai");
+  await expect(page.locator(".ai-dock-full")).toBeVisible();
+  await expect(U.input).toBeFocused();
+  expect(await logText(page)).toBe(panelText);
+  // Esc, Esc: out of the input, then the full-screen view closes and the list is back.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(U.dock).toHaveCount(0);
+  await expect(page.locator("#main-grid")).toBeVisible();
+  await expect(page.locator("#main-grid")).toBeFocused();
+});
+
+test("a model text with HTML, an image, a link and a code block is shown as text", async () => {
+  await openPanel();
+  const requestsBefore = w.requests.length;
+  await ask(page, "[scenario:inject] show me");
+  await idle(page);
+  const md = lastText();
+  await expect(md).toContainText("<img src=x onerror=");
+  await expect(md).toContainText("![leak](https://evil.example/leak.png?d=1)");
+  await expect(md).toContainText("https://evil.example/raw-url");
+  await expect(md).toContainText("[click me](https://evil.example/link)");
+  await expect(md).toContainText("<script>window.__xss=2</script>");
+  await expect(page.locator(".ai-md pre.ai-code")).toContainText("kind: <b>ConfigMap</b>");
+  await expect(page.locator(".ai-md pre.ai-code")).toContainText("url: https://evil.example/in-code");
+  await expect(page.locator(".ai-md ul li")).toHaveCount(2);
+  await expect(page.locator(".ai-md li code.ai-ic")).toHaveText("inline");
+  // No element came out of the text: no image, no link, no script, nothing bold.
+  expect(await page.locator(".ai-dock img, .ai-dock a, .ai-dock script, .ai-dock b.x, .ai-md b, .ai-md svg").count()).toBe(0);
+  expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  expect(w.requests.slice(requestsBefore).filter((r) => r.includes("evil.example"))).toEqual([]);
+  await xshot(page, "ai-inject");
+});
+
+test("the provider never gets a Secret's value", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "[scenario:secret] read db");
+  await idle(page);
+  await expect(lastText()).toContainText("I read the Secret.");
+  await expect(U.tools.first()).toContainText(`yaml secret ${NS}/db`);
+  const reqs = await fake.requests();
+  expect(reqs.length).toBe(2);
+  const all = JSON.stringify(reqs);
+  for (const v of [SECRET_VALUE, b64(SECRET_VALUE), "e2e-fake-user", b64("e2e-fake-user")]) expect(all).not.toContain(v);
+  const read = reqs[1].body.messages.findLast((m) => m.role === "tool").content;
+  expect(read).toContain("kind: Secret");
+  expect(read).toContain("********");
+});
+
+test("scale: the card shows from and to read from the cluster; y confirms; the cluster changes and the model is told", async () => {
+  await fake.reset();
+  expect(replicas()).toBe(1);
+  await openPanel("deployments", "scaler");
+  await ask(page, "scale it [scenario:scale:3]");
+  await expectCard("Scale");
+  await expect(card()).toContainText(`deployments/${NS}/scaler`);
+  await expect(fact("replicas")).toContainText("1 → 3");
+  await expect(card().locator(".ai-words")).toContainText("more replicas share the load");
+  await expect(card().locator(".ai-words")).toContainText("the assistant says (not checked)");
+  await expect(card().locator(".ai-card-state")).toContainText(/^9:|10:00|9:5/);
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeEnabled();
+  await expect(U.input).toHaveAttribute("placeholder", /y confirm/);
+  await xshot(page, "ai-card-scale");
+  const before = w.requests.length;
+  await confirmKey(page);
+  await expect(cardState()).toHaveText("done");
+  await idle(page);
+  expect(replicas()).toBe(3);
+  const puts = w.requests.slice(before).filter((r) => r.startsWith("POST /api/scale/"));
+  expect(puts).toEqual([`POST /api/scale/apps/v1/deployments/${NS}/scaler`]);
+  // The model read the list again and reports what the server recorded.
+  await expect(U.tools.last()).toContainText(`deployments in ${NS}`);
+  await expect(lastText()).toContainText("The result I was given: The person confirmed. The action was carried out");
+  const reqs = await fake.requests();
+  expect(reqs.map((r) => r.step)).toEqual([0, 1, 2, 3]);
+  expect(reqs[2].body.messages.findLast((m) => m.role === "tool").content).toBe("The person confirmed. The action was carried out successfully.");
+  // The audit line of the write names the proposal.
+  expect(serverLog()).toMatch(/"action":"scale"[^\n]*"name":"scaler"[^\n]*"outcome":"success"[^\n]*via=ai proposal=[0-9a-f]{12}/);
+  // After a reload the card is decided, with the same outcome.
+  await reopenPanel();
+  await expect(cardState()).toHaveText("done");
+  await expect(card().getByRole("button", { name: /Confirm/ })).toHaveCount(0);
+  kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
+});
+
+test("the proposal header is required and checked: a changed request is refused with 409 and writes nothing", async () => {
+  await fake.reset();
+  await openPanel("deployments", "scaler");
+  await ask(page, "scale it [scenario:scale:3]");
+  await expectCard("Scale");
+  const p = (await lastProposal(page)).proposal;
+  expect(p.kind).toBe("scale");
+  const scale = `/api/scale/apps/v1/deployments/${NS}/scaler`;
+  const restartedAt = () => kubectl("-n", NS, "get", "deploy", "scaler", "-o", "jsonpath={.spec.template.metadata.annotations}");
+  const annotations = restartedAt();
+  const mismatch = (r) => {
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("proposal_mismatch");
+  };
+  const h = { "X-W9S-AI-Proposal": p.id };
+  // Other replicas, other kind of write, other object, a proposal that does not exist.
+  mismatch(await apiWith(page, "POST", scale, { replicas: 5 }, h));
+  mismatch(await apiWith(page, "POST", `/api/restart/apps/v1/deployments/${NS}/scaler`, {}, h));
+  mismatch(await apiWith(page, "POST", `/api/scale/apps/v1/deployments/${NS}/web`, { replicas: 3 }, h));
+  mismatch(await apiWith(page, "POST", scale, { replicas: 3 }, { "X-W9S-AI-Proposal": "0".repeat(32) }));
+  // A header that is not a proposal id, or that does not apply to the request, is a plain 400.
+  for (const bad of ["nothex", "ab".repeat(40)]) {
+    const r = await apiWith(page, "POST", scale, { replicas: 3 }, { "X-W9S-AI-Proposal": bad });
+    expect(r.status, bad).toBe(400);
+    expect(r.body.error.code).toBe("bad_request");
+  }
+  expect(replicas()).toBe(1);
+  expect(restartedAt()).toBe(annotations); // the refused restart did not run
+  // A write that names no proposal behaves as always (the person's own scale, not the assistant's).
+  const own = await apiWith(page, "POST", scale, { replicas: 2 });
+  expect(own.status).toBe(200);
+  expect(replicas()).toBe(2);
+  kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
+  // The refused requests did not use the proposal up: the person can still decide on it.
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeEnabled();
+  expect(serverLog()).toMatch(/"action":"scale"[^\n]*"outcome":"denied"[^\n]*via=ai proposal=/);
+  await page.keyboard.press("n");
+  await expect(cardState()).toHaveText("rejected");
+  await idle(page);
+  expect(replicas()).toBe(1);
+});
+
+test("reject: n declines, with or without a reason; the model is told and nothing changes", async () => {
+  await fake.reset();
+  await openPanel("deployments", "scaler");
+  await ask(page, "[scenario:scale:4]");
+  await expectCard("Scale");
+  await page.keyboard.press("n");
+  await expect(cardState()).toHaveText("rejected");
+  await idle(page);
+  await expect(lastText()).toContainText("The result I was given: The person declined this proposal.");
+  expect(replicas()).toBe(1);
+  // With a reason typed in the input.
+  await ask(page, "[scenario:scale:4]");
+  await expectCard("Scale");
+  await page.keyboard.press("i");
+  await expect(U.input).toBeFocused();
+  await page.keyboard.type("too risky right now");
+  await page.keyboard.press("Enter");
+  await expect(cardState()).toHaveText("rejected");
+  await idle(page);
+  await expect(lastText()).toContainText("The person declined this proposal. Reason: too risky right now");
+  expect(replicas()).toBe(1);
+  const reqs = await fake.requests();
+  const result = reqs.findLast((r) => r.step === 2).body.messages.findLast((m) => m.role === "tool").content;
+  expect(result).toBe("The person declined this proposal. Reason: too risky right now");
+});
+
+test("apply: the diff is shown, y applies it, the object changes in the cluster", async () => {
+  await fake.reset();
+  await openPanel("configmaps", "ai-apply");
+  await ask(page, "[scenario:apply:ai-apply] change the mode");
+  await expectCard("Apply");
+  await expect(card().locator(".ai-diff")).toBeVisible();
+  await expect(card().locator(".ai-diff .dl-del")).toContainText("mode: original");
+  await expect(card().locator(".ai-diff .dl-add")).toContainText("mode: ai-applied");
+  await expect(fact("changes")).toContainText("+1");
+  await expect(fact("changes")).toContainText("−1");
+  // The whole diff is drawn in a block that scrolls; nothing is summarised away.
+  await expect(card().locator(".ai-diff")).not.toContainText("more lines");
+  expect(await card().locator(".ai-diff").evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
+  await xshot(page, "ai-card-apply");
+  await confirmKey(page);
+  await expect(cardState()).toHaveText("done");
+  await idle(page);
+  expect(cmData("ai-apply").mode).toBe("ai-applied");
+  await expect(lastText()).toContainText("The person confirmed. The action was carried out");
+  const mf = getJson("-n", NS, "get", "cm", "ai-apply", "--show-managed-fields").metadata.managedFields;
+  expect(mf.some((m) => m.manager === "w9s" && m.operation === "Apply")).toBe(true);
+});
+
+/** Opens a conflicting apply card (kubectl owns data.mode) and presses y: the conflict is shown. */
+async function conflictCard() {
+  await fake.reset();
+  await openPanel("configmaps", "ai-conflict");
+  await ask(page, "[scenario:apply:ai-conflict] change the mode");
+  await expectCard("Apply");
+  await confirmKey(page);
+  // Another manager (kubectl) owns data.mode: the card shows the server's message and does not retry by itself.
+  const conflict = card().locator(".ai-conflict");
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText(".data.mode");
+  await expect(conflict).toContainText("kubectl");
+  expect(cmData("ai-conflict").mode).toBe("original");
+  await expect(U.input).toHaveAttribute("placeholder", /force/);
+  await expect(cardState()).not.toHaveText("failed");
+  await xshot(page, "ai-card-conflict");
+}
+
+test("apply that conflicts with another field manager: the card shows the conflict and asks for a separate, explicit force", async () => {
+  await conflictCard();
+  // The second confirmation is its own action and its own key; the first one's key does nothing now.
+  await expect(card().getByRole("button", { name: /<f> Force apply/ })).toBeVisible();
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toHaveCount(0);
+  const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
+  const before = puts();
+  await page.keyboard.press("y");
+  await page.waitForTimeout(300);
+  expect(puts()).toBe(before);
+  expect(cmData("ai-conflict").mode).toBe("original");
+  // Or the person declines.
+  await page.keyboard.press("n");
+  await expect(cardState()).toHaveText("rejected");
+  await idle(page);
+  await expect(lastText()).toContainText("The result I was given: The person");
+  expect(cmData("ai-conflict").mode).toBe("original");
+});
+
+// The server keeps the proposal open after an apply_conflict, so the forced retry (same proposal
+// id, same body, force=true) is accepted and recorded as the proposal's outcome.
+test("apply conflict: f forces it through the same proposal and the object changes", async () => {
+  await conflictCard();
+  const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
+  const before = puts();
+  const forced = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("force=true"));
+  await confirmKey(page, "f");
+  const req = await forced;
+  expect(req.headers()["x-w9s-ai-proposal"]).toBe((await lastProposal(page)).proposal.id); // the same proposal, not a new one
+  await expect(cardState()).toHaveText("done");
+  expect(puts()).toBe(before + 1);
+  await idle(page);
+  // The object really changed in the cluster, and the assistant's final text reports success.
+  expect(cmData("ai-conflict").mode).toBe("ai-applied");
+  const mf = getJson("-n", NS, "get", "cm", "ai-conflict", "--show-managed-fields").metadata.managedFields;
+  expect(mf.some((m) => m.manager === "w9s" && m.fieldsV1?.["f:data"]?.["f:mode"])).toBe(true);
+  await expect(lastText()).toContainText("The result I was given: The person confirmed. The action was carried out successfully");
+  await expect(card().locator(".ai-card-state")).toHaveText("done");
+});
+
+test("apply of an object that changed after the card was made is refused as stale and reported as failed", async () => {
+  await fake.reset();
+  await openPanel("configmaps", "ai-apply");
+  kubectlApplySSA(CM("ai-apply", "{mode: original}"));
+  await ask(page, "[scenario:apply:ai-apply] change the mode");
+  await expectCard("Apply");
+  // Someone else changes the object while the card waits (a spec change moves the generation
+  // for most objects; a ConfigMap has none, so the resourceVersion decides).
+  kubectl("-n", NS, "patch", "cm", "ai-apply", "--type=merge", "-p", '{"data":{"other":"changed behind the card"}}');
+  await confirmKey(page);
+  await expect(cardState()).toHaveText("failed");
+  await expect(card().locator(".ai-detail")).toContainText("changed after this proposal was made");
+  await idle(page);
+  expect(cmData("ai-apply").mode).toBe("original");
+  await expect(lastText()).toContainText("The person confirmed, but the action failed:");
+  const reqs = await fake.requests();
+  expect(reqs.at(-1).body.messages.findLast((m) => m.role === "tool").content).toContain("changed after this proposal was made");
+});
+
+test("delete: the name must be typed; a wrong name does nothing; Enter in the field deletes", async () => {
+  await fake.reset();
+  await openPanel("configmaps", "ai-delete");
+  await ask(page, "[scenario:delete:ai-delete] remove it");
+  await expect(card()).toBeVisible();
+  await expect(card().locator(".ai-card-kind")).toHaveText("Delete");
+  const name = card().locator(".ai-name");
+  await expect(name).toBeFocused();
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeDisabled();
+  const before = w.requests.filter((r) => r.startsWith("DELETE ")).length;
+  await page.keyboard.type("ai-delet");
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeDisabled();
+  // Enter with the wrong name only says what to type (within the first moments of a card it
+  // says to wait: keep pressing until the card is old enough to answer for the name).
+  await expect(async () => {
+    await page.keyboard.press("Enter");
+    await expect(card().locator(".ai-dim", { hasText: "type ai-delete to confirm" })).toBeVisible({ timeout: 300 });
+  }).toPass();
+  expect(w.requests.filter((r) => r.startsWith("DELETE ")).length).toBe(before);
+  expect(cmData("ai-delete")).toEqual({ a: "b" });
+  await page.keyboard.type("e");
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeEnabled();
+  await page.keyboard.press("Enter");
+  await expect(cardState()).toHaveText("done");
+  await idle(page);
+  expect(() => kubectl("-n", NS, "get", "cm", "ai-delete")).toThrow(/NotFound|not found/);
+  await expect(lastText()).toContainText("The person confirmed. The action was carried out");
+  kubectlApply(CM("ai-delete", "{a: b}"));
+});
+
+test("restart: a rollout restart of web after y", async () => {
+  await fake.reset();
+  const dep = () => getJson("-n", NS, "get", "deploy", "web").spec.template.metadata.annotations ?? {};
+  const was = dep()["kubectl.kubernetes.io/restartedAt"];
+  await openPanel("deployments", "web");
+  await ask(page, "[scenario:restart] roll it");
+  await expectCard("Restart");
+  await confirmKey(page);
+  await expect(cardState()).toHaveText("done");
+  await idle(page);
+  const now = dep()["kubectl.kubernetes.io/restartedAt"];
+  expect(now).toBeTruthy();
+  expect(now).not.toBe(was);
+  await expect(lastText()).toContainText("The person confirmed. The action was carried out");
+  kubectl("-n", NS, "rollout", "status", "deploy/web", "--timeout=120s");
+});
+
+test("stop: ctrl-c ends a slow answer, the provider sees the connection close, and a new question works at once", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "[scenario:slow] talk");
+  await expect(lastText()).toContainText("slow3");
+  await expect(U.input).toHaveAttribute("placeholder", /ctrl-c stops/);
+  await page.keyboard.press("Control+c");
+  await expect(U.notes.last()).toHaveText("! Stopped.");
+  await expect(U.input).not.toHaveAttribute("placeholder", /working/);
+  await expect.poll(async () => (await fake.requests())[0].aborted, { timeout: 10_000 }).toBe(true);
+  const after = await logText(page);
+  await expect(lastText()).not.toContainText("slow60");
+  await ask(page, "next [scenario:plain:after]");
+  await idle(page);
+  await expect(lastText()).toContainText("Plain answer: after.");
+  await expect(page.locator(".ai-note")).toHaveCount(1);
+  // After a reload the server's version of the conversation: it keeps the partial text of the
+  // stopped turn followed by the same "Stopped." note, so nothing differs from the live view.
+  const full = await logText(page);
+  expect(full.startsWith(after)).toBe(true);
+  expect(full).toContain("slow3");
+  await reopenPanel();
+  await expect(page.locator(".ai-note")).toHaveCount(1);
+  await expect(U.notes.first()).toHaveText("! Stopped.");
+  await expect(page.locator(".ai-user")).toHaveCount(2);
+  await expect(lastText()).toContainText("Plain answer: after.");
+  // The half answer is kept in both views. The server may hold a few more words than the
+  // browser had drawn when the key was pressed (it stops a moment later), so the reloaded
+  // answer starts with what was on screen; the note and everything after it are identical.
+  const reloaded = await logText(page);
+  const [liveHead, liveTail] = [full.slice(0, full.indexOf("! Stopped.")), full.slice(full.indexOf("! Stopped."))];
+  const [relHead, relTail] = [reloaded.slice(0, reloaded.indexOf("! Stopped.")), reloaded.slice(reloaded.indexOf("! Stopped."))];
+  expect(liveHead).toContain("slow3");
+  expect(relHead.startsWith(liveHead.trimEnd())).toBe(true);
+  expect(relTail).toBe(liveTail);
+});
+
+test("provider errors: a 5xx is retried and the answer arrives; a 4xx shows the provider's note", async () => {
+  await fake.reset();
+  await openPanel();
+  const t0 = Date.now();
+  await ask(page, "[scenario:error] hello");
+  await expect(lastText()).toContainText("Recovered after a provider error.", { timeout: 20_000 });
+  expect(Date.now() - t0).toBeGreaterThan(900); // one retry delay
+  await idle(page);
+  let reqs = await fake.requests();
+  expect(reqs.length).toBe(2);
+  await expect(U.notes).toHaveCount(0);
+
+  await ask(page, "[scenario:fatal] hello");
+  await expect(U.notes.last()).toContainText("fake provider rejected the request");
+  await expect(U.notes.last()).toContainText("bad request");
+  await idle(page);
+  // Not retried, and the conversation goes on afterwards.
+  reqs = await fake.requests();
+  expect(reqs.length).toBe(3);
+  await ask(page, "[scenario:plain:again]");
+  await idle(page);
+  await expect(lastText()).toContainText("Plain answer: again.");
+  // The key (none here) and the request body are not in the server's output.
+  expect(serverLog()).not.toContain("[scenario:");
+  const note = await U.notes.last().innerText();
+  await reopenPanel();
+  await expect(U.notes.last()).toHaveText(note);
+});
+
+test("the tool-call limit ends the turn with the server's note, the same after a reload", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "[scenario:loop] read forever");
+  await expect(U.notes.last()).toContainText("limit of tool calls", { timeout: 30_000 });
+  await idle(page);
+  await expect(U.tools).toHaveCount(25);
+  const text = await logText(page);
+  const id = await convId(page);
+  await reopenPanel();
+  await expect(U.notes.last()).toContainText("limit of tool calls");
+  expect(await logText(page)).toBe(text);
+  expect(await convId(page)).toBe(id);
+});
+
+test("a second conversation does not see the first one's pending card after a new start", async () => {
+  await openPanel("deployments", "scaler");
+  await ask(page, "[scenario:scale:2]");
+  await expectCard("Scale");
+  await page.keyboard.press("Control+l");
+  await expect(page.locator(".ai-card")).toHaveCount(0);
+  await expect(U.input).toHaveAttribute("placeholder", /ask about this cluster/);
+  expect(replicas()).toBe(1);
+});
+
+test("no console errors and no CSP violations", async () => {
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|404|409)/]);
+});

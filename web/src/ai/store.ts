@@ -1,0 +1,249 @@
+// The conversation outside any view: one per browser tab, shared by the panel and the
+// full-screen view, so toggling between them (or closing and opening again) loses nothing.
+// It wraps the pure reducer in a signal, owns the turn stream, and talks to the server.
+
+import { createRoot, createSignal, type Accessor } from "solid-js";
+import { ApiError, errorText } from "../api";
+import type { StreamFrame } from "../ws/protocol";
+import type { StreamHandle, WsClient } from "../ws/client";
+import { deleteConversation, getAiInfo, getConversation } from "./api";
+import { cut, execute } from "./propose";
+import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
+import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
+
+const MODEL_KEY = "w9s.ai.model";
+const CONV_KEY = "w9s.ai.conv";
+const NOTICE_KEY = "w9s.ai.notice";
+
+function store(kind: "local" | "session"): Storage | null {
+  try {
+    return kind === "local" ? localStorage : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export interface Store {
+  state: Accessor<ConvState>;
+  /** undefined: not loaded yet; null: this account may not use the assistant. */
+  info: Accessor<AiInfo | null | undefined>;
+  loadError: Accessor<string>;
+  model: Accessor<ModelInfo | undefined>;
+  /** The one-time notice about where cluster data goes was accepted in this browser session. */
+  noticeAccepted: Accessor<boolean>;
+  /** A proposal's write request is in flight. */
+  executing: Accessor<boolean>;
+  /** Why a proposal failed, by card id (the server's items carry no detail). */
+  details: Accessor<Record<string, string>>;
+  /** Field conflicts of apply cards, by card id: the server's message. The card then waits for a force. */
+  conflicts: Accessor<Record<string, string>>;
+  load(): Promise<void>;
+  acceptNotice(): void;
+  setModel(ref: string): void;
+  ask(text: string, context?: ViewContext): void;
+  answer(text: string, choice?: number): void;
+  /** force: the second confirmation of an apply that conflicted with another field manager. */
+  confirm(force?: boolean): Promise<void>;
+  reject(reason?: string): void;
+  stop(): void;
+  newConversation(): void;
+  dispose(): void;
+}
+
+function create(ws: WsClient): Store {
+  const [state, setState] = createSignal<ConvState>(emptyConv());
+  const [info, setInfo] = createSignal<AiInfo | null | undefined>(undefined);
+  const [loadError, setLoadError] = createSignal("");
+  const [noticeAccepted, setNoticeAccepted] = createSignal(store("session")?.getItem(NOTICE_KEY) === "1");
+  const [executing, setExecuting] = createSignal(false);
+  const [details, setDetails] = createSignal<Record<string, string>>({});
+  const [conflicts, setConflicts] = createSignal<Record<string, string>>({});
+  let handle: StreamHandle | undefined;
+  let alive = true;
+
+  const dispatch = (a: Act) => setState((s) => reduce(s, a));
+  const model = () => info()?.models.find((m) => m.ref === state().model);
+
+  function remember(conv: string) {
+    try {
+      if (conv) store("session")?.setItem(CONV_KEY, conv);
+      else store("session")?.removeItem(CONV_KEY);
+    } catch {
+      // storage full or blocked: the conversation just does not survive a reload
+    }
+  }
+
+  /** A turn that was running when the socket dropped is gone on the server: read the conversation again. */
+  async function resync() {
+    const id = state().conv;
+    if (!id) return;
+    try {
+      const snap = await getConversation(id);
+      if (alive && state().conv === id && !handle) dispatch({ type: "restore", snap: { ...snap, running: false } });
+    } catch (e) {
+      if (alive && e instanceof ApiError && e.status === 404) {
+        dispatch({ type: "reset" });
+        remember("");
+      }
+    }
+  }
+
+  function onFrame(f: StreamFrame) {
+    if (!alive) return;
+    if (f.t === "ai") {
+      dispatch({ type: "event", ev: f });
+      if (f.ev === "conv" && f.conv) remember(f.conv);
+      if (f.ev === "done") handle = undefined;
+    } else if (f.t === "err") {
+      handle = undefined;
+      dispatch({ type: "failed", note: f.reason === "disconnected" ? "connection lost: the answer was cut off" : f.message || `error ${f.code}` });
+      if (f.reason === "disconnected") void resync();
+    }
+  }
+
+  function turn(t: Omit<ClientTurn, "conv" | "model">) {
+    const s = state();
+    handle = ws.openStream({ op: "ai", ai: { ...t, conv: s.conv, model: s.model } }, { onFrame });
+  }
+
+  function pickModel(models: ModelInfo[]): string {
+    const saved = store("local")?.getItem(MODEL_KEY);
+    return models.find((m) => m.ref === saved)?.ref ?? models[0]?.ref ?? "";
+  }
+
+  async function doLoad() {
+    setLoadError("");
+    try {
+      const i = await getAiInfo();
+      if (!alive) return;
+      setInfo(i);
+      if (!i) return;
+      if (!state().model || !i.models.some((m) => m.ref === state().model)) dispatch({ type: "model", model: pickModel(i.models) });
+      // A reload keeps the conversation on the server: take it back.
+      const id = store("session")?.getItem(CONV_KEY);
+      if (id && !state().conv) {
+        try {
+          const snap = await getConversation(id);
+          if (alive && !state().conv) dispatch({ type: "restore", snap: { ...snap, running: false, model: i.models.some((m) => m.ref === snap.model) ? snap.model : state().model } });
+        } catch {
+          remember("");
+        }
+      }
+    } catch (e) {
+      if (alive) setLoadError(errorText(e));
+      loading = undefined; // the next open tries again
+    }
+  }
+
+  let loading: Promise<void> | undefined;
+
+  const self: Store = {
+    state,
+    info,
+    loadError,
+    model,
+    noticeAccepted,
+    executing,
+    details,
+    conflicts,
+    load() {
+      // One request however many views ask.
+      return (loading ??= doLoad());
+    },
+    acceptNotice() {
+      try {
+        store("session")?.setItem(NOTICE_KEY, "1");
+      } catch {
+        // asked again next time
+      }
+      setNoticeAccepted(true);
+    },
+    setModel(ref) {
+      dispatch({ type: "model", model: ref });
+      try {
+        store("local")?.setItem(MODEL_KEY, ref);
+      } catch {
+        // not remembered
+      }
+    },
+    ask(text, context) {
+      if (state().running || !text.trim()) return;
+      dispatch({ type: "asked", text });
+      turn({ kind: "ask", text, context });
+    },
+    answer(text, choice) {
+      const q = pendingQuestion(state());
+      if (!q || state().running) return;
+      const shown = choice !== undefined ? (q.options[choice] ?? String(choice + 1)) : text;
+      dispatch({ type: "answered", text: shown });
+      turn(choice !== undefined ? { kind: "answer", text: "", question: q.id, choice } : { kind: "answer", text, question: q.id });
+    },
+    async confirm(force = false) {
+      const card = pendingProposal(state());
+      if (!card || executing() || state().running) return;
+      if (force && !conflicts()[card.id]) return; // nothing to force
+      setExecuting(true);
+      const r = await execute(card, force);
+      if (!alive) return;
+      setExecuting(false);
+      if (r.conflict !== undefined) {
+        // Not decided: the person sees what the other manager owns and may force it.
+        setConflicts((c) => ({ ...c, [card.id]: r.conflict! }));
+        return;
+      }
+      if (r.detail) setDetails((d) => ({ ...d, [card.id]: r.detail }));
+      dispatch({ type: "decided", outcome: r.outcome, detail: r.detail });
+      turn({ kind: "result", text: "", proposal: card.id, outcome: r.outcome, detail: r.detail });
+    },
+    reject(reason = "") {
+      const card = pendingProposal(state());
+      if (!card || executing() || state().running) return;
+      const detail = cut(reason.trim());
+      if (detail) setDetails((d) => ({ ...d, [card.id]: detail }));
+      dispatch({ type: "decided", outcome: "rejected", detail });
+      turn({ kind: "result", text: "", proposal: card.id, outcome: "rejected", detail });
+    },
+    stop() {
+      if (!state().running) return;
+      handle?.close();
+      handle = undefined;
+      dispatch({ type: "stopped" });
+    },
+    newConversation() {
+      handle?.close();
+      handle = undefined;
+      const old = state().conv;
+      if (old) void deleteConversation(old).catch(() => {});
+      remember("");
+      setDetails({});
+      setConflicts({});
+      dispatch({ type: "reset" });
+    },
+    dispose() {
+      alive = false;
+      handle?.close();
+      handle = undefined;
+      remember("");
+    },
+  };
+  return self;
+}
+
+let current: { store: Store; ws: WsClient; dispose: () => void } | undefined;
+
+/** The shared conversation store of this tab (made on first use). */
+export function aiStore(ws: WsClient): Store {
+  if (current && current.ws === ws) return current.store;
+  current?.dispose();
+  createRoot((dispose) => {
+    const s = create(ws);
+    current = { store: s, ws, dispose: () => (s.dispose(), dispose()) };
+  });
+  return current!.store;
+}
+
+/** Forgets the conversation (sign-out): the next account must not see it. */
+export function disposeAiStore() {
+  current?.dispose();
+  current = undefined;
+}

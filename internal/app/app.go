@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/audit"
 	"github.com/QuanBlue/w9s/internal/auth"
 	"github.com/QuanBlue/w9s/internal/config"
@@ -43,6 +44,11 @@ type Deps struct {
 	Now             func() time.Time
 	PasswordParams  auth.PasswordParams
 	RecheckInterval time.Duration
+
+	// For tests of the assistant: a configuration instead of the file named
+	// by Config.AIConfig, and a model provider instead of the real adapters.
+	AIConfig   *ai.Config
+	AIProvider func(*ai.ProviderConfig) (ai.Provider, error)
 }
 
 // App is an assembled server.
@@ -57,10 +63,16 @@ type App struct {
 	NoUsers bool
 
 	hub *ws.Hub
+	ai  *ai.Service // nil unless the assistant is on
 }
 
-// Close stops the watches.
-func (a *App) Close() { a.hub.Close() }
+// Close stops the assistant's turns and the watches.
+func (a *App) Close() {
+	if a.ai != nil {
+		a.ai.Close()
+	}
+	a.hub.Close()
+}
 
 // startupTimeout bounds reading the stores at start.
 const startupTimeout = 30 * time.Second
@@ -119,15 +131,62 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 	}
+	if cfg.Features.AI {
+		svc, err := newAssistant(cfg, d, factory, opts.Audit, log, now)
+		if err != nil {
+			return nil, err
+		}
+		a.ai = svc
+		opts.AI = svc
+	}
 	a.hub = ws.NewHub(ws.ClientSource(factory), ws.HubOptions{Logger: log})
 	opts.Hub = a.hub
 	srv, err := server.New(opts)
 	if err != nil {
-		a.hub.Close()
+		a.Close()
 		return nil, err
 	}
 	a.Server = srv
 	return a, nil
+}
+
+// newAssistant builds the assistant from its configuration. The assistant
+// reads the cluster only through the read-only view of the user's own client.
+// A configuration error stops the start; it names the file, never a key.
+func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Auditor, log *slog.Logger, now func() time.Time) (*ai.Service, error) {
+	ac := d.AIConfig
+	if ac == nil {
+		var err error
+		if ac, err = ai.LoadConfig(cfg.AIConfig, os.Getenv); err != nil {
+			return nil, fmt.Errorf("assistant configuration %s: %w", cfg.AIConfig, err)
+		}
+	}
+	svc, err := ai.NewService(ai.Options{
+		Config: ac,
+		Reader: func(id kube.Identity) (ai.Reader, error) {
+			c, err := factory.For(id)
+			if err != nil {
+				return nil, err
+			}
+			return c.ReadOnly(), nil
+		},
+		ReadOnly:     cfg.Features.ReadOnly,
+		SecretReveal: cfg.Features.SecretReveal,
+		Audit:        al,
+		Logger:       log,
+		Now:          now,
+		NewProvider:  d.AIProvider,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assistant: %w", err)
+	}
+	ids, models := make([]string, 0, len(ac.Providers)), 0
+	for _, p := range ac.Providers {
+		ids = append(ids, p.ID)
+		models += len(p.Models)
+	}
+	log.Info("assistant enabled: cluster data the user can read goes to these model providers", "providers", ids, "models", models)
+	return svc, nil
 }
 
 func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {

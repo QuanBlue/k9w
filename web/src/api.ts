@@ -9,6 +9,8 @@ export interface Features {
   exec: boolean;
   secretReveal: boolean;
   portForward: boolean;
+  /** The assistant (:ai) is on for this account. Absent on older servers: off. */
+  ai?: boolean;
 }
 
 export interface Me {
@@ -86,6 +88,8 @@ interface ReqOpts {
   auth?: boolean;
   /** Sent by the page on its own, not by the user: it must not slide the idle timeout. */
   background?: boolean;
+  /** Extra request headers (X-W9S-AI-Proposal). */
+  headers?: Record<string, string>;
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -113,7 +117,7 @@ async function refreshSession(background?: boolean): Promise<boolean> {
 // A step-up, here or in another tab, replaces the session. A request that
 // crossed it is refused before it does anything (401, or 403 for the old CSRF
 // token), so it is repeated once with the new session.
-async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
+export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const own = path === STEPUP_PATH;
   if (rotating && !own) await rotating;
   try {
@@ -140,7 +144,7 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
 
 async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const method = o.method ?? "GET";
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", ...o.headers };
   if (o.background) headers["X-W9s-Background"] = "1";
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
@@ -209,13 +213,14 @@ export const getDescribe = (path: string) => request<{ text: string }>(`/api/des
 /** Secret with real values (needs secretReveal and a step-up). Kept by the caller's view only. */
 export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/object/${path}?format=yaml&reveal=true`);
 export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
-export const applyYaml = (path: string, yaml: string, force = false) =>
-  request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml } });
-export const deleteObject = (path: string, kill = false) =>
-  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {} });
-export const scaleObject = (path: string, replicas: number) =>
-  request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas } });
-export const restartObject = (path: string) => request<{ restartedAt: string }>(`/api/restart/${path}`, { method: "POST", body: {} });
+export const applyYaml = (path: string, yaml: string, force = false, headers?: Record<string, string>) =>
+  request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml }, headers });
+export const deleteObject = (path: string, kill = false, headers?: Record<string, string>) =>
+  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {}, headers });
+export const scaleObject = (path: string, replicas: number, headers?: Record<string, string>) =>
+  request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas }, headers });
+export const restartObject = (path: string, headers?: Record<string, string>) =>
+  request<{ restartedAt: string }>(`/api/restart/${path}`, { method: "POST", body: {}, headers });
 
 // ---- Helm (appendix E) ----
 
@@ -240,8 +245,8 @@ export const getHelmNotes = (ns: string, name: string, rev?: number) =>
 /** Values in clear: needs secretReveal and a step-up. Kept by the caller's view only. */
 export const getHelmValues = (ns: string, name: string, o: { rev?: number; all?: boolean } = {}) =>
   request<{ yaml: string; revision: number; all: boolean }>(`${helmBase(ns, name)}/values?${[revQuery(o.rev), o.all ? "all=true" : ""].filter(Boolean).join("&")}`);
-export const rollbackHelm = (ns: string, name: string, revision: number) =>
-  request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision } });
+export const rollbackHelm = (ns: string, name: string, revision: number, headers?: Record<string, string>) =>
+  request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision }, headers });
 export const uninstallHelm = (ns: string, name: string) => request<object>(helmBase(ns, name), { method: "DELETE", body: {} });
 
 // ---- auth (B.2) ----

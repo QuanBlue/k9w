@@ -23,6 +23,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/QuanBlue/w9s/internal/ai"
 	"github.com/QuanBlue/w9s/internal/audit"
 	"github.com/QuanBlue/w9s/internal/config"
 	"github.com/QuanBlue/w9s/internal/kube"
@@ -129,6 +130,9 @@ type attempt struct {
 	enabled func(config.Features) bool
 	// disabledMsg is the 403 text when the feature is off.
 	disabledMsg string
+	// proposal is true when the action may carry the header X-W9S-AI-Proposal
+	// (apply, delete, scale, restart, Helm rollback). On others it is a 400.
+	proposal bool
 	// run does the work with the user's client. It may refine ev (the
 	// namespace of a scoped resource) and answers on w; an error is answered
 	// and audited by gate.
@@ -139,7 +143,7 @@ type attempt struct {
 func (s *Server) write(op writeOp) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gvr, ns, name, perr := pathTarget(r.PathValue("group"), r.PathValue("version"), r.PathValue("resource"), r.PathValue("ns"), r.PathValue("name"))
-		a := attempt{ev: audit.Event{Action: op.action}, perr: perr, verb: op.verb, enabled: op.enabled, disabledMsg: "editing is disabled on this server (read-only)"}
+		a := attempt{ev: audit.Event{Action: op.action}, perr: perr, verb: op.verb, enabled: op.enabled, disabledMsg: "editing is disabled on this server (read-only)", proposal: op.action != audit.SecretReveal}
 		if op.action == audit.SecretReveal {
 			a.disabledMsg = "revealing Secrets is disabled on this server"
 		}
@@ -195,8 +199,24 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 			return
 		}
 	}
+	// A request that names an assistant proposal is checked against it by the
+	// handler, after its own validation and before it writes (claimProposal).
+	ps, err := s.proposalFromRequest(r, a, id)
+	if err != nil {
+		var rf *refusal
+		errors.As(err, &rf)
+		finish(rf.outcome)
+		writeError(w, rf.status, rf.code, rf.msg)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 	defer cancel()
+	if ps != nil {
+		ev.Detail = proposalDetail(ps.proposal)
+		ctx = context.WithValue(ctx, proposalKey{}, ps)
+		// A panic after the proposal was taken must not leave it unanswered.
+		defer ps.report("failed", "internal error")
+	}
 	r = r.WithContext(ctx)
 	c, err := s.kube.For(id)
 	if err != nil {
@@ -206,6 +226,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		return
 	}
 	if err = a.run(r, c, &ev); err == nil {
+		ps.report("done", "")
 		finish(audit.Success)
 		return
 	}
@@ -213,10 +234,17 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	switch {
 	case errors.As(err, &rf):
 		ev.Outcome = rf.outcome
+		if rf.code == "apply_conflict" {
+			// Nothing was written: the proposal stays open for a forced retry.
+			ps.report("conflict", rf.msg)
+		} else {
+			ps.report("failed", rf.msg)
+		}
 		writeError(w, rf.status, rf.code, rf.msg)
 	case errors.Is(err, kube.ErrOutcomeUnknown):
 		ev.Outcome = audit.Unknown
 		s.log.Warn("write outcome unknown", "err", err)
+		ps.report("failed", "outcome unknown: the change may or may not have been applied")
 		writeError(w, http.StatusGatewayTimeout, "outcome_unknown",
 			"no clear answer from the Kubernetes API server; the change may or may not have been applied, check the object before retrying")
 	default:
@@ -224,6 +252,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		if se, ok := kube.AsStatus(err); ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized) {
 			ev.Outcome = audit.Denied
 		}
+		ps.report("failed", clientMessage(err))
 		s.kubeError(w, err)
 	}
 	s.record(ev)
@@ -437,11 +466,22 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	// Server-side apply refuses managedFields; resourceVersion would turn
 	// every status update in between into a conflict. Field ownership
 	// still catches changes made by others.
+	submitted := meta["generation"]
+	submittedRV := meta["resourceVersion"]
 	delete(meta, "managedFields")
 	delete(meta, "resourceVersion")
 	payload, err := json.Marshal(obj)
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
+	}
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionApply, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name}); err != nil {
+		return err
+	}
+	// The proposal is claimed first so that a stale refusal ends it as failed
+	// (the gate reports the refusal's message), through the one path every
+	// refusal takes. Nothing has been written yet.
+	if err := checkProposalFresh(r, c, t, submitted, submittedRV); err != nil {
+		return err
 	}
 	ctx, cancel := mutationContext(r)
 	defer cancel()
@@ -514,6 +554,9 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	case grace != nil && (*grace < 0 || *grace > maxGrace):
 		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
 	}
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name}); err != nil {
+		return err
+	}
 	ctx, cancel := mutationContext(r)
 	defer cancel()
 	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace); err != nil {
@@ -536,9 +579,13 @@ func (s *Server) scaleObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if !t.res.Scalable {
 		return badRequest("not_scalable", t.gvr.Resource+" have no scale subresource")
 	}
+	replicas := int32(*body.Replicas)
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionScale, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Replicas: &replicas}); err != nil {
+		return err
+	}
 	ctx, cancel := mutationContext(r)
 	defer cancel()
-	n, err := c.Scale(ctx, t.gvr, t.ns, t.name, int32(*body.Replicas))
+	n, err := c.Scale(ctx, t.gvr, t.ns, t.name, replicas)
 	if err != nil {
 		return err
 	}
@@ -552,6 +599,9 @@ func (s *Server) restartObject(w http.ResponseWriter, r *http.Request, c *kube.C
 	}
 	if !kube.Restartable(t.gvr) {
 		return badRequest("not_restartable", "only deployments, statefulsets and daemonsets can be restarted")
+	}
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionRestart, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name}); err != nil {
+		return err
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	ctx, cancel := mutationContext(r)

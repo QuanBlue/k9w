@@ -30,6 +30,9 @@ type Features struct {
 	Exec         bool `json:"exec"`
 	SecretReveal bool `json:"secretReveal"`
 	PortForward  bool `json:"portForward"`
+	// AI is the assistant. It sends cluster data the user can read to a model
+	// provider, so it is off by default and needs Config.AIConfig.
+	AI bool `json:"ai"`
 }
 
 // DefaultFeatures returns the safe defaults from spec section 10.
@@ -81,6 +84,9 @@ type Config struct {
 	Context string
 	// UsersFile is the file-backed user store (local mode only).
 	UsersFile string
+	// AIConfig is the assistant configuration file (--ai-config). It is read
+	// later by the app, not here. Ignored unless Features.AI is on.
+	AIConfig string
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
@@ -205,6 +211,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		logLevel    = fs.String("log-level", env("W9S_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env W9S_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("W9S_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env W9S_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("W9S_USERS_FILE", ""), "local mode: file-backed user store (env W9S_USERS_FILE)")
+		aiConfig    = fs.String("ai-config", env("W9S_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai (env W9S_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("W9S_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env W9S_TRUSTED_PROXIES)")
 		groups      = fs.String("groups", env("W9S_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env W9S_GROUPS)")
 		dev         devKubeconfig
@@ -223,6 +230,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		return nil, err
 	}
 	if f.PortForward, err = envBool("W9S_FEATURE_PORT_FORWARD", f.PortForward); err != nil {
+		return nil, err
+	}
+	if f.AI, err = envBool("W9S_FEATURE_AI", f.AI); err != nil {
 		return nil, err
 	}
 	require2FA, err := envBool("W9S_REQUIRE_2FA", true)
@@ -245,6 +255,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env W9S_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env W9S_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env W9S_FEATURE_PORT_FORWARD)")
+	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model provider in --ai-config (env W9S_FEATURE_AI)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env W9S_REQUIRE_2FA)")
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env W9S_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env W9S_SESSION_ABSOLUTE_TIMEOUT)")
@@ -261,6 +272,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		Listen:           *listen,
 		Context:          *kubeCtx,
 		UsersFile:        expandHome(*usersFile, getenv),
+		AIConfig:         expandHome(*aiConfig, getenv),
 		Require2FA:       require2FA,
 		SessionIdle:      idle,
 		SessionMax:       absolute,
@@ -380,6 +392,9 @@ func (c *Config) Validate() error {
 	if c.MaxSubscriptions < 1 || c.MaxExecSessions < 1 {
 		return errors.New("connection limits must be at least 1")
 	}
+	if c.Features.AI && c.AIConfig == "" {
+		return errors.New("--feature-ai requires --ai-config")
+	}
 	return validateFeatures(c.Features)
 }
 
@@ -403,6 +418,9 @@ func (f Features) Risky() []string {
 	}
 	if f.SecretReveal {
 		on = append(on, "secret reveal (--feature-secret-reveal)")
+	}
+	if f.AI {
+		on = append(on, "AI assistant (--feature-ai): sends cluster data to a model provider")
 	}
 	return on
 }

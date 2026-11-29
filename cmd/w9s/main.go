@@ -34,7 +34,8 @@ const usage = `w9s - k9s for the browser
 Usage:
   w9s serve [flags]          run the web server (see 'w9s serve -h')
   w9s user <command> [...]   manage local accounts (see 'w9s user -h')
-  w9s version                print version information
+  w9s ai check [flags]       test the AI assistant providers (see 'w9s ai -h')
+  w9s version              print version information
 `
 
 func main() {
@@ -51,6 +52,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return serve(args[1:], stdout, stderr)
 	case "user":
 		return userCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
+	case "ai":
+		return aiCommand(args[1:], stdout, stderr, os.Getenv)
 	case "version":
 		fmt.Fprintf(stdout, "w9s %s (commit %s, built %s)\n", version, commit, date)
 		return 0

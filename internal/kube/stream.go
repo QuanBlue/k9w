@@ -81,6 +81,9 @@ func (f sizeQueue) Next() *remotecommand.TerminalSize {
 // protocol with SPDY as fallback. It returns the exit code when the process
 // ended (err == nil), or an error (a *StatusError when the API server refused).
 func (c *Client) Exec(ctx context.Context, ns, pod string, o ExecOptions) (int, error) {
+	if c.readOnly || c.cfg == nil {
+		return -1, ErrReadOnly
+	}
 	u := c.base.JoinPath("api", "v1", "namespaces", ns, "pods", pod, "exec")
 	q := url.Values{"command": o.Command, "stdin": {"true"}, "stdout": {"true"}, "tty": {"true"}}
 	if o.Container != "" {

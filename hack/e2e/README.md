@@ -1,7 +1,7 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/w9s` binary in Chromium against a
-kind cluster, in five server modes:
+kind cluster, in eight server modes:
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -10,11 +10,16 @@ kind cluster, in five server modes:
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`      |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
+| `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs` |
+| `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
+| `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+
+The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, and that the conversation ends with the session.
 
 ## Run
 
 ```sh
-make e2e                                   # build, then all five modes
+make e2e                                   # build, then all eight modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
 ```
@@ -45,6 +50,10 @@ and every spec runs under it; default the root). `run.sh` exports
 `E2E_SERVER_LOG` (the mode's server output) for the audit checks. Failure traces go to
 `hack/e2e/test-results/<mode>/` (git-ignored).
 
+## The fake model server
+
+`fake-llm.mjs` stands in for a model provider in the `ai` modes. It speaks the OpenAI-compatible streaming API (`POST /v1/chat/completions`, server-sent events, `tool_calls` deltas, a usage chunk, `[DONE]`), has no dependencies and listens on `127.0.0.1` only. It is scripted, not smart: the last user message holds a keyword such as `[scenario:diagnose]` or `[scenario:scale:3]`, and the number of assistant messages after it says which step of the script comes next. `run.sh` starts it on a free port, writes an `--ai-config` that points a provider `fake` (models `fake-small` and `fake-large`, no key) at it, and stops it after the mode. Specs read what it received through `GET /_requests` and reset it with `POST /_reset`. No test calls a real provider.
+
 The `local` project takes about 3.5 minutes: it waits the real 60 s keep-alive
 interval and the server's 60 s WebSocket session re-check, since neither has a
 flag to shorten it.
@@ -57,6 +66,20 @@ flag to shorten it.
 - Chromium for Playwright: `npx playwright install chromium`, plus
   `npx playwright install-deps chromium` (needs sudo, as Playwright documents)
   on hosts missing the system libraries.
+
+Without sudo, fetch the few missing libraries into your home directory and point the
+loader at them (Ubuntu 24.04; `ldd` on the Chromium binary shows which ones are missing):
+
+```sh
+d=~/.cache/w9s-e2e-libs; mkdir -p "$d/debs" "$d/root"; cd "$d/debs"
+apt-get download libnspr4 libnss3 libasound2t64      # downloading needs no root
+for f in *.deb; do dpkg -x "$f" "$d/root"; done      # unpacks into $d/root, nothing is installed
+export LD_LIBRARY_PATH=~/.cache/w9s-e2e-libs/root/usr/lib/x86_64-linux-gnu
+hack/e2e/run.sh dev-ai
+```
+
+`LD_LIBRARY_PATH` must be set in the environment of `run.sh` (Playwright's Chromium
+inherits it). Nothing outside `~/.cache/w9s-e2e-libs` is touched.
 
 ## metrics-server
 

@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+import { emptyConv, MAX_SHOWN, pendingProposal, pendingQuestion, reduce, shownItems, type Act, type ConvState } from "./state";
+import type { AiEvent, Card, Item, Snapshot } from "./wire";
+
+const play = (s: ConvState, ...acts: Act[]) => acts.reduce(reduce, s);
+const ev = (e: AiEvent): Act => ({ type: "event", ev: e });
+
+const card: Card = {
+  id: "p1",
+  kind: "scale",
+  gvr: "apps/v1/deployments",
+  namespace: "default",
+  name: "web",
+  reason: "r",
+  risk: "k",
+  undo: "u",
+  executable: true,
+  typeName: false,
+  replicasFrom: 1,
+  replicasTo: 3,
+  expires: "2026-11-29T10:10:00Z",
+};
+
+const tool = (state: "start" | "ok" | "error", note?: string) => ({ call: "c1", name: "logs", target: "logs web-0/app", state, ...(note ? { note } : {}) });
+
+/** A whole turn as the server plays it: question first, then (after the answer) a proposal. */
+const turn1: Act[] = [
+  { type: "asked", text: "why does web-0 restart?" },
+  ev({ ev: "conv", conv: "c-1" }),
+  ev({ ev: "text", text: "Looking" }),
+  ev({ ev: "text", text: " at the logs." }),
+  ev({ ev: "tool", tool: tool("start") }),
+  ev({ ev: "tool", tool: tool("ok", "200 lines") }),
+  ev({ ev: "text", text: "It is OOMKilled." }),
+  ev({ ev: "question", question: { id: "q1", text: "Was memory changed?", options: ["yes", "no"] } }),
+  ev({ ev: "done", end: "question", usage: { in: 100, out: 20 } }),
+];
+const turn2: Act[] = [
+  { type: "answered", text: "no" },
+  ev({ ev: "proposal", proposal: card }),
+  ev({ ev: "done", end: "proposal", usage: { in: 50, out: 10 } }),
+];
+
+describe("conversation reducer", () => {
+  it("builds a transcript from a scripted turn", () => {
+    let s = play(emptyConv("claude/opus"), ...turn1);
+    expect(s.conv).toBe("c-1");
+    expect(s.running).toBe(false);
+    expect(s.waiting).toBe("question");
+    expect(s.items.map((i) => i.kind)).toEqual(["user", "text", "tool", "text", "question"]);
+    // deltas merged into one item, the tool replaced in place
+    expect(s.items[1]).toEqual({ kind: "text", text: "Looking at the logs." });
+    expect(s.items[2]!.tool).toEqual(tool("ok", "200 lines"));
+    expect(pendingQuestion(s)?.id).toBe("q1");
+    expect(s.usage).toEqual({ in: 100, out: 20 });
+
+    s = play(s, ...turn2);
+    expect(s.waiting).toBe("proposal");
+    expect(pendingQuestion(s)).toBeNull();
+    expect(pendingProposal(s)?.id).toBe("p1");
+    expect(s.items.map((i) => i.kind).slice(-3)).toEqual(["question", "answer", "proposal"]);
+    expect(s.usage).toEqual({ in: 150, out: 30 });
+
+    s = play(s, { type: "decided", outcome: "done" });
+    expect(s.running).toBe(true);
+    expect(s.waiting).toBe("");
+    expect(pendingProposal(s)).toBeNull();
+    expect(s.items.at(-1)).toEqual({ kind: "proposal", proposal: card, outcome: "done" });
+
+    s = play(s, ev({ ev: "text", text: "Scaled." }), ev({ ev: "done", end: "answer", usage: { in: 10, out: 5 } }));
+    expect(s.running).toBe(false);
+    expect(s.items.at(-1)).toEqual({ kind: "text", text: "Scaled." });
+    expect(s.items.filter((i) => i.kind === "note")).toEqual([]);
+  });
+
+  it("a read that fails replaces its start line with the error", () => {
+    const s = play(emptyConv(), { type: "asked", text: "x" }, ev({ ev: "tool", tool: tool("start") }), ev({ ev: "tool", tool: tool("error", "forbidden") }));
+    expect(s.items.filter((i) => i.kind === "tool")).toHaveLength(1);
+    expect(s.items.at(-1)!.tool).toMatchObject({ state: "error", note: "forbidden" });
+  });
+
+  it("text after a tool starts a new item; a second tool call stays separate", () => {
+    const s = play(
+      emptyConv(),
+      ev({ ev: "text", text: "a" }),
+      ev({ ev: "tool", tool: { ...tool("ok"), call: "x" } }),
+      ev({ ev: "text", text: "b" }),
+      ev({ ev: "tool", tool: { ...tool("start"), call: "y" } }),
+    );
+    expect(s.items.map((i) => i.kind)).toEqual(["text", "tool", "text", "tool"]);
+  });
+
+  it.each([
+    ["limit", "limit reached"],
+    ["refusal", "declined"],
+    ["stopped", "Stopped."],
+    ["error", "provider"],
+  ] as const)("done with end %s adds a note and clears waiting", (end, text) => {
+    const s = play(emptyConv(), { type: "asked", text: "x" }, ev({ ev: "tool", tool: tool("start") }), ev({ ev: "done", end }));
+    expect(s.running).toBe(false);
+    expect(s.waiting).toBe("");
+    expect(s.items.at(-1)!.kind).toBe("note");
+    expect(s.items.at(-1)!.text).toContain(text);
+    // a read that never finished is not left spinning
+    expect(s.items.find((i) => i.kind === "tool")!.tool!.state).toBe("error");
+  });
+
+  it("the note of the server wins over the default", () => {
+    const s = play(emptyConv(), ev({ ev: "done", end: "error", note: "provider said: overloaded", code: "provider" }));
+    expect(s.items.at(-1)).toEqual({ kind: "note", text: "provider said: overloaded" });
+  });
+
+  it("done with end answer adds no note", () => {
+    const s = play(emptyConv(), ev({ ev: "text", text: "hi" }), ev({ ev: "done", end: "answer" }));
+    expect(s.items).toHaveLength(1);
+  });
+
+  it("a broken stream ends the turn with a note; stop does too", () => {
+    const f = play(emptyConv(), { type: "asked", text: "x" }, { type: "failed", note: "connection lost" });
+    expect(f.running).toBe(false);
+    expect(f.items.at(-1)).toEqual({ kind: "note", text: "connection lost" });
+    const st = play(emptyConv(), { type: "asked", text: "x" }, { type: "stopped" });
+    expect(st.running).toBe(false);
+    expect(st.items.at(-1)!.kind).toBe("note");
+  });
+
+  it("a snapshot restores what the live events built", () => {
+    const live = play(emptyConv("claude/opus"), ...turn1, ...turn2, { type: "decided", outcome: "rejected", detail: "no thanks" });
+    const done = play(live, ev({ ev: "text", text: "OK, leaving it." }), ev({ ev: "done", end: "answer" }));
+    // what the server stores for the same conversation
+    const items: Item[] = [
+      { kind: "user", text: "why does web-0 restart?" },
+      { kind: "text", text: "Looking at the logs." },
+      { kind: "tool", tool: tool("ok", "200 lines") },
+      { kind: "text", text: "It is OOMKilled." },
+      { kind: "question", question: { id: "q1", text: "Was memory changed?", options: ["yes", "no"] } },
+      { kind: "answer", text: "no" },
+      { kind: "proposal", proposal: card, outcome: "rejected" },
+      { kind: "text", text: "OK, leaving it." },
+    ];
+    const snap: Snapshot = { id: "c-1", model: "claude/opus", items, waiting: "", running: false, usage: { in: 150, out: 30 } };
+    expect(reduce(emptyConv(), { type: "restore", snap })).toEqual(done);
+  });
+
+  it("restoring a conversation that waits shows the pending question and proposal", () => {
+    const q = reduce(emptyConv(), {
+      type: "restore",
+      snap: { id: "c", model: "m", items: [{ kind: "question", question: { id: "q", text: "t", options: [] } }], waiting: "question", running: false, usage: { in: 0, out: 0 } },
+    });
+    expect(pendingQuestion(q)?.id).toBe("q");
+    const p = reduce(emptyConv(), {
+      type: "restore",
+      snap: { id: "c", model: "m", items: [{ kind: "proposal", proposal: card }], waiting: "proposal", running: false, usage: { in: 0, out: 0 } },
+    });
+    expect(pendingProposal(p)?.id).toBe("p1");
+  });
+
+  it("a decided proposal is no longer pending even if waiting says so", () => {
+    const s = reduce(emptyConv(), {
+      type: "restore",
+      snap: { id: "c", model: "m", items: [{ kind: "proposal", proposal: card, outcome: "expired" }], waiting: "proposal", running: false, usage: { in: 0, out: 0 } },
+    });
+    expect(pendingProposal(s)).toBeNull();
+  });
+
+  it("reset keeps the model, model changes the next turn's model", () => {
+    const s = play(emptyConv("a/b"), ...turn1, { type: "reset" });
+    expect(s).toEqual(emptyConv("a/b"));
+    expect(play(s, { type: "model", model: "c/d" }).model).toBe("c/d");
+  });
+
+  it("draws at most MAX_SHOWN items and says how many it hides", () => {
+    expect(shownItems(new Array(10))).toEqual({ hidden: 0, from: 0 });
+    expect(shownItems(new Array(MAX_SHOWN + 25))).toEqual({ hidden: 25, from: 25 });
+  });
+});

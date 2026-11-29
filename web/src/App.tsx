@@ -14,10 +14,10 @@ import { crumbsFor } from "./crumbs";
 import { drillsToPods, enterAction } from "./drill";
 import { favourites, useNamespace } from "./favs";
 import { finishStepUp } from "./auth/stepup";
-import { bindingFor, bindingsFor, isTypingTarget } from "./keys";
+import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
-import { ALL_NS, CLUSTER_NS, formatRoute, type Router } from "./router";
+import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./router";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
 import { ThemePicker } from "./components/ThemePicker";
@@ -30,10 +30,16 @@ import { HelmHistory } from "./views/HelmHistory";
 import { USERS_RES, UsersView } from "./views/UsersView";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
+import type { ViewContext } from "./ai/wire";
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
 const Guide = lazy(() => import("./guide/Guide"));
 const GUIDE_SEEN = "w9s.guide.seen";
+// The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
+const AiHost = lazy(() => import("./ai/Host"));
+type AiMode = "off" | "panel" | "full";
+/** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
+const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users");
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -70,6 +76,12 @@ export function App(props: AppProps): JSX.Element {
   const [pwOpen, setPwOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [fullScreen, setFullScreen] = createSignal(false);
+  // The assistant: closed, docked next to the view, or the whole page.
+  const [aiMode, setAiMode] = createSignal<AiMode>("off");
+  const [aiFocused, setAiFocused] = createSignal(false);
+  let aiLoaded = false;
+  // The server sends features.ai only to accounts that may use the assistant.
+  const aiOn = () => !!props.me.features.ai;
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -80,6 +92,10 @@ export function App(props: AppProps): JSX.Element {
     saveHistory(usageHistory());
   });
   onCleanup(stopStats);
+  // Signing out ends the conversation with the session: the next account must not see it.
+  onCleanup(() => {
+    if (aiLoaded) void import("./ai/store").then((m) => m.disposeAiStore());
+  });
   const [flash, setFlashSig] = createSignal<Flash | null>(null);
   const [nsNames, setNsNames] = createSignal<string[]>([]);
   const [lastNs, setLastNs] = createSignal(route().ns === CLUSTER_NS ? "default" : route().ns);
@@ -210,6 +226,43 @@ export function App(props: AppProps): JSX.Element {
     setFlash("top level: Esc has nothing to go back to. Open a view with :<resource>, or use the browser Back button", "warn");
   }
 
+  // ---- the assistant ----
+
+  /** What the keys act on: the assistant while it has the keyboard, else the view. */
+  const aiView: ViewHandle = { ctxs: ["global", "nav", "ai"], helpTitle: "Assistant", act: () => {} };
+  const active = (): ViewHandle | null => (aiMode() === "full" || (aiMode() === "panel" && aiFocused()) ? aiView : view());
+
+  function openAi(mode: "panel" | "full") {
+    aiLoaded = true;
+    setAiMode(mode);
+  }
+  function closeAi() {
+    setAiMode("off");
+    setAiFocused(false);
+    focusView();
+  }
+  function focusAi() {
+    document.querySelector<HTMLElement>(".ai-input, .ai-root")?.focus({ preventScroll: true });
+  }
+  /** The "a" key from a view: open the panel, or move the keyboard into it. */
+  function assistKey() {
+    if (!aiOn()) return;
+    if (aiMode() === "off") openAi("panel");
+    else focusAi();
+  }
+  // A jump from the full-screen view needs the view to be visible: dock the panel.
+  createEffect(on(route, () => aiMode() === "full" && setAiMode("panel"), { defer: true }));
+
+  /** What the context chip sends: where the person is, and the row under the cursor. */
+  const aiContext = createMemo<ViewContext | null>(() => {
+    const r = route();
+    const res = reg()?.byUrlName(r.resource);
+    if (!res) return null;
+    const sel = r.name === undefined ? view()?.selection?.() : undefined;
+    const ns = r.ns === CLUSTER_NS ? "" : r.ns === ALL_NS ? (sel?.ns ?? "") : r.ns;
+    return { namespace: ns, gvr: res.gvr, name: r.name ?? sel?.name ?? "", view: r.view ?? "table" };
+  });
+
   async function doLogout(all: boolean) {
     if (props.me.mode !== "local") {
       setFlash("dev mode has no login, so there is nothing to sign out of", "warn");
@@ -235,9 +288,12 @@ export function App(props: AppProps): JSX.Element {
   function runCommand(text: string) {
     const rg = reg();
     if (!rg) return;
-    const c = parseCommand(text, rg);
+    const c = parseCommand(text, rg, { ai: aiOn() });
     if (!c) return;
     switch (c.kind) {
+      case "ai":
+        openAi("full");
+        return;
       case "resource": {
         const ns = !c.res.namespaced ? CLUSTER_NS : c.ns !== undefined ? (c.ns === "" ? ALL_NS : c.ns) : lastNs();
         router.navigate({ ns, resource: c.res.urlName });
@@ -350,7 +406,7 @@ export function App(props: AppProps): JSX.Element {
       }
       return;
     }
-    const v = view();
+    const v = active();
     if (helpOpen()) {
       if (e.key === "Escape" || e.key === "?" || e.key === "q") {
         e.preventDefault();
@@ -364,9 +420,12 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     if (!v) return;
-    const b = bindingFor(e, v.ctxs);
+    const b = bindingFor(e, ctxs());
     if (!b) return;
+    // The assistant reads its own keys (they mean other things while its input has focus).
+    if (b.ctx === "ai" || (v === aiView && b.ctx === "nav")) return;
     e.preventDefault();
+    if (b.action === "ai") return assistKey();
     if (b.action === "command") return openPrompt(":");
     if (b.action === "help") return setHelpOpen(true);
     if (b.action === "filter" && v.filter) return openPrompt("/");
@@ -386,13 +445,17 @@ export function App(props: AppProps): JSX.Element {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey: ctrl, shiftKey: shift || (k.length === 1 && k !== k.toLowerCase()), bubbles: true, cancelable: true }));
   }
 
-  const ctxs = () => view()?.ctxs ?? [];
+  const ctxs = (): readonly KeyCtx[] => {
+    const v = active();
+    const base = v?.ctxs ?? [];
+    return v === view() && aiOn() && canAssist(base) ? [...base, "assist"] : base;
+  };
   const nsHints = createMemo<Hint[]>(() => {
     if (!ctxs().includes("nsKeys")) return [];
     const cur = route().ns;
     return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, press: String(i), active: (ns === "" ? ALL_NS : ns) === cur }));
   });
-  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), view()?.labels, view()?.hidden));
+  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, active()?.hidden));
 
   const connText = () => {
     const s = ws.state();
@@ -404,14 +467,14 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={view()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
+        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames()) : []) : undefined}
+              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn() }) : []) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -426,6 +489,8 @@ export function App(props: AppProps): JSX.Element {
             />
           )}
         </Show>
+        <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
+        <div class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
         <Show when={formatRoute(route()) + "|" + spec().kind} keyed>
           {(_key) => (
             <Switch>
@@ -467,6 +532,26 @@ export function App(props: AppProps): JSX.Element {
             </Switch>
           )}
         </Show>
+        </div>
+        <Show when={aiMode() !== "off" && aiOn()}>
+          <Suspense fallback={<div class="ai-dock ai-dock-panel" role="status">Loading the assistant…</div>}>
+            <AiHost
+              ws={ws}
+              mode={aiMode() as "panel" | "full"}
+              context={aiContext}
+              reg={reg}
+              open={(r: Route) => router.navigate(r, { child: true })}
+              onClose={closeAi}
+              onToggleSize={() => setAiMode((m) => (m === "full" ? "panel" : "full"))}
+              onFocusView={() => {
+                setAiFocused(false);
+                focusView();
+              }}
+              onFocusChange={setAiFocused}
+            />
+          </Suspense>
+        </Show>
+        </div>
         <footer class="footer">
           <div class="footer-row">
             <Toolbar
@@ -475,6 +560,7 @@ export function App(props: AppProps): JSX.Element {
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
               onUsers={isAdmin(props.me) ? () => runCommand("users") : undefined}
+              onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
             <nav class="crumbs" aria-label="Breadcrumbs">
               <For each={crumbsFor(router.loc())}>
@@ -554,10 +640,10 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={helpOpen()}>
           <Help
-            title={view()?.helpTitle ?? ""}
+            title={active()?.helpTitle ?? ""}
             bindings={bindingsFor(ctxs())}
-            labels={view()?.labels}
-            hidden={view()?.hidden}
+            labels={active()?.labels}
+            hidden={active()?.hidden}
             onGuide={() => {
               setHelpOpen(false);
               setGuideOpen(true);
@@ -591,8 +677,9 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onUsers?: () => void }): JSX.Element {
-  const items: { label: string; title: string; run: () => void; on?: () => boolean }[] = [
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onUsers?: () => void; onAi?: () => void }): JSX.Element {
+  // A function: the Assistant button goes away when the server says this account may not use it.
+  const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
@@ -600,10 +687,11 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     { label: "Guide", title: "User guide: how to use w9s (:guide)", run: () => props.onGuide() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
     ...(props.onUsers ? [{ label: "Users", title: "Manage the accounts (:users)", run: props.onUsers }] : []),
+    ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a, or :ai for full screen)", run: props.onAi }] : []),
   ];
   return (
     <nav class="toolbar" aria-label="Toolbar">
-      <For each={items}>
+      <For each={items()}>
         {(it) => (
           <button
             type="button"

@@ -1,5 +1,7 @@
 // Wire types for the /ws protocol (docs/api.md section 7, Appendix A.2 and B.4).
 
+import type { AiEvent, ClientTurn } from "../ai/wire";
+
 export interface Col {
   name: string;
   priority: number;
@@ -69,7 +71,14 @@ export interface StatsMsg {
   id: string;
 }
 
-export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg | StatsMsg;
+/** One turn of the assistant (docs/plans/ai-assistant.md 2.5); the stream ends with an "ai" frame whose ev is "done". */
+export interface AiMsg {
+  op: "ai";
+  id: string;
+  ai: ClientTurn;
+}
+
+export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg | StatsMsg | AiMsg;
 
 export interface ColsFrame {
   id: string;
@@ -126,9 +135,12 @@ export interface StatsFrame {
   reason?: string;
 }
 
+/** A piece of an assistant turn (ev text, tool, question, proposal) or its end (ev done). */
+export type AiFrame = { id: string; t: "ai" } & AiEvent;
+
 export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame;
-export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame;
-export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame;
+export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame;
+export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame;
 
 /** Parses a text frame. Returns null for anything unknown or malformed. */
 export function parseFrame(text: string): ServerFrame | null {
@@ -170,6 +182,8 @@ export function parseFrame(text: string): ServerFrame | null {
     }
     case "exit":
       return { id: f.id, t: "exit", code: typeof f.code === "number" ? f.code : -1 };
+    case "ai":
+      return typeof f.ev === "string" ? (f as unknown as AiFrame) : null;
     default:
       return null;
   }

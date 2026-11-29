@@ -1,0 +1,144 @@
+package ai
+
+// The JSON exchanged with the browser. docs/api.md describes the same shapes;
+// change both together.
+
+// Kinds of ClientTurn.
+const (
+	TurnAsk    = "ask"    // a new question or follow-up from the person
+	TurnAnswer = "answer" // the answer to a Question
+	TurnResult = "result" // the decision on a proposal: carried out, failed or rejected
+)
+
+// Outcomes a browser may report for a proposal. The server trusts "rejected"
+// only; whether a write really happened is what the write handler recorded.
+const (
+	OutcomeDone     = "done"
+	OutcomeFailed   = "failed"
+	OutcomeRejected = "rejected"
+)
+
+// Limits on what a browser may send.
+const (
+	MaxTurnBytes   = 64 << 10
+	MaxTextRunes   = 8000
+	MaxDetailRunes = 500
+)
+
+// ClientTurn is the payload of the WebSocket op "ai" (field "ai" of the
+// client message).
+type ClientTurn struct {
+	// Conv is the conversation id; empty starts a new conversation.
+	Conv string `json:"conv"`
+	// Model is "<provider>/<model>" from the config endpoint. Required for a
+	// new conversation; on a later turn a different value switches the model.
+	Model string `json:"model"`
+	Kind  string `json:"kind"`
+	// Text is the question (ask), or a typed answer (answer).
+	Text string `json:"text"`
+	// Context is what the person is looking at; only read with Kind ask.
+	Context *ViewContext `json:"context,omitempty"`
+	// Question and Choice answer a Question: Choice indexes its options; a
+	// typed answer leaves Choice nil.
+	Question string `json:"question,omitempty"`
+	Choice   *int   `json:"choice,omitempty"`
+	// Proposal, Outcome and Detail report on a proposal. Detail is the reason
+	// of a rejection or the error text of a failure.
+	Proposal string `json:"proposal,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// ViewContext is where the person is in the UI. It is a hint for the model,
+// passed in the user message; it grants nothing.
+type ViewContext struct {
+	Namespace string `json:"namespace"`
+	GVR       string `json:"gvr"`
+	Name      string `json:"name"`
+	// View is "table", "describe", "yaml", "logs", ...
+	View string `json:"view"`
+}
+
+// Event names.
+const (
+	EvConv     = "conv"     // first event of a turn: the conversation id
+	EvText     = "text"     // a piece of the answer
+	EvTool     = "tool"     // a read started or ended
+	EvQuestion = "question" // the model asks the person
+	EvProposal = "proposal" // a checked proposal to confirm
+	EvDone     = "done"     // last event of a turn
+)
+
+// Event is one frame of a turn, as sent to the browser inside the WebSocket
+// frame of the stream.
+type Event struct {
+	Ev       string     `json:"ev"`
+	Conv     string     `json:"conv,omitempty"`
+	Text     string     `json:"text,omitempty"`
+	Tool     *ToolEvent `json:"tool,omitempty"`
+	Question *Question  `json:"question,omitempty"`
+	Proposal *Card      `json:"proposal,omitempty"`
+	// End, Usage and Note come with EvDone. End is one of the End* values;
+	// Note is a short text for the person (why a limit was hit, a provider
+	// error in plain words); Code is a machine name for errors ("rate_limited",
+	// "provider", "busy", "bad_request", "not_found", "forbidden").
+	End   string `json:"end,omitempty"`
+	Usage *Usage `json:"usage,omitempty"`
+	Note  string `json:"note,omitempty"`
+	Code  string `json:"code,omitempty"`
+}
+
+// EndError is the End value of a turn that failed; Code and Note say how.
+const EndError = "error"
+
+// Info is the answer of GET /api/ai/config.
+type Info struct {
+	Models []ModelInfo `json:"models"`
+	// ReadOnly is true when the server refuses writes: proposals then only
+	// explain what to do by hand.
+	ReadOnly         bool `json:"readOnly"`
+	ToolCallsPerTurn int  `json:"toolCallsPerTurn"`
+}
+
+// Item kinds of a Snapshot.
+const (
+	ItemUser     = "user"     // Text: what the person asked
+	ItemText     = "text"     // Text: what the model answered
+	ItemTool     = "tool"     // Tool: a finished read
+	ItemQuestion = "question" // Question
+	ItemAnswer   = "answer"   // Text: the person's answer
+	ItemProposal = "proposal" // Proposal, and Outcome once decided
+	ItemNote     = "note"     // Text: a limit, an error, a stop
+)
+
+// Item is one thing the conversation view shows.
+type Item struct {
+	Kind     string     `json:"kind"`
+	Text     string     `json:"text,omitempty"`
+	Tool     *ToolEvent `json:"tool,omitempty"`
+	Question *Question  `json:"question,omitempty"`
+	Proposal *Card      `json:"proposal,omitempty"`
+	// Outcome of a decided proposal: "done", "failed", "rejected", "expired".
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// Snapshot is a conversation as the browser redraws it after a reload
+// (GET /api/ai/conversations/{id}).
+type Snapshot struct {
+	ID    string `json:"id"`
+	Model string `json:"model"`
+	Items []Item `json:"items"`
+	// Waiting is "", "question" or "proposal": what the conversation waits for.
+	Waiting string `json:"waiting"`
+	Running bool   `json:"running"`
+	Usage   Usage  `json:"usage"`
+}
+
+// Summary is one line of GET /api/ai/conversations.
+type Summary struct {
+	ID    string `json:"id"`
+	Title string `json:"title"` // the first question, cut to 80 runes
+	Model string `json:"model"`
+	// Updated is RFC 3339.
+	Updated string `json:"updated"`
+}

@@ -11,8 +11,9 @@ w9s can read Secrets and open shells in a cluster. The design rules are: safe de
 | Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
 | Local mode (`--kubeconfig`, `--users-file`) | Works. Login, TOTP, impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
 | In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/w9s`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `w9s user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
+| AI assistant (`--feature-ai`, `--ai-config`) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
 
-Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`), and a kind-tagged impersonation test. Nothing here has had an independent security review.
+Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model), and a kind-tagged impersonation test. Nothing here has had an independent security review.
 
 ## Threat model
 
@@ -24,6 +25,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 - Session cookies.
 - The kubeconfig or ServiceAccount credential that w9s uses to impersonate.
 - The audit log.
+- With the assistant on: the model provider API keys, and the cluster data the user can read (YAML, events, logs, metrics, Helm values) while it is in a conversation or on its way to the provider.
 
 ### Actors
 
@@ -37,6 +39,8 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Someone who can read the w9s namespace's Secrets | Read the user records and the keys |
 | Someone who gets code execution inside w9s | Use the impersonation permission |
 | A user inside a container they opened a shell in | Do what that container allows |
+| Whoever writes text the cluster shows (a log line, an annotation, an object name, a Helm value) | When the assistant is on, put text in front of the model. It cannot make the assistant write; see [AI assistant](#ai-assistant) |
+| The model provider | Sees everything the assistant sends it: the user's questions, and the YAML, logs and other data the assistant read for that user |
 
 ### Trust boundaries
 
@@ -44,6 +48,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 2. w9s to the API server: authenticated with the kubeconfig or ServiceAccount credential, then each request impersonates a user. The API server's RBAC decides.
 3. w9s to its user store: a file (local mode) or two Secrets (in-cluster).
 4. w9s to containers: shells go through the API server's exec endpoint, as the impersonated user.
+5. w9s to the model provider (only with `--feature-ai`): HTTPS to the `baseURL` of each provider in the assistant configuration, with an API key. Cluster data crosses this boundary. It is the only place where w9s sends cluster data out of the cluster.
 
 ### Threats and mitigations
 
@@ -103,6 +108,7 @@ w9s itself.
 - Confidentiality of what containers write to their logs and environment. w9s shows it as the cluster returns it.
 - Multi-tenant isolation between w9s users beyond what RBAC gives them.
 - Logging in with something other than a local account (no OIDC, no WebAuthn).
+- With the assistant on: what a model provider does with the data it receives, and whether the assistant's answers are right.
 
 ## Authentication
 
@@ -200,6 +206,74 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 - **Rollback and uninstall** need `--read-only=false`, step-up outside dev mode, and RBAC through impersonation (`update`/`patch` on the release's resources and `create`, `update`, `delete` on Secrets). Each attempt writes one audit line (`helm_rollback`, `helm_uninstall`), refusals included. Uninstall needs the release name typed. Hooks are not run.
 - **Users need access to Secrets.** w9s reads releases with the user's identity. A user who cannot `list` and `get` Secrets in a namespace sees an error naming the Secrets there, not an empty list. The `view` ClusterRole does not include Secrets. The Helm chart's ClusterRole for w9s itself is unchanged.
 
+## AI assistant
+
+**Built.** With `--feature-ai` and `--ai-config`, a user in an allowed group can ask a language model about the cluster (ADR [0008](decisions/0008-ai-assistant.md), contract in docs/api.md appendix F). The assistant reads through tools with the user's own impersonated identity, and cannot write. A change it wants is a proposal; a person confirms it and the browser sends it to the ordinary write endpoint. The feature is off by default, is listed in the startup warning of risky features, and the panel always shows which provider receives the data.
+
+### What leaves the cluster, and to whom
+
+Cluster data goes to the provider of the model the user picked, over HTTPS to the `baseURL` set by the administrator (for `type: anthropic` without a `baseURL`, `https://api.anthropic.com`). The administrator may also point it at a model inside the network. Nothing goes to any other host, and the browser never talks to the provider. Each model call sends the whole conversation again:
+
+- the fixed system prompt and tool definitions;
+- the user's questions and answers, and where they are in the UI (namespace, resource type, object name, view);
+- what the assistant read for them: table rows, YAML of objects (Secret values masked), `describe` output, events, pod logs (up to 1000 lines), CPU and memory figures, Helm release lists, history, values and manifests, each result cut at 64 KiB.
+
+Not sent: the session cookie, the CSRF token, the password, the user's group list, the API keys of other providers. The API key goes to its own provider in a request header. w9s honors `HTTPS_PROXY` and `NO_PROXY` for these calls.
+
+A person who may read a Secret's object still gets its values masked by w9s before they reach the model: Secret values are masked on the server and no tool reveals them. Text that looks like a credential is also replaced by `[REDACTED]` unless the provider has `redact: false`, but that filter is best effort (see the risks below). What the provider does with the data (storage, retention, training) is set by the provider's own terms and is outside w9s. For data that must not leave, use a model you host.
+
+### Threats and mitigations
+
+| Threat | Mitigation | Remaining risk |
+|---|---|---|
+| Prompt injection from a log line, annotation or object name makes the assistant change the cluster | The assistant has no tool that writes and no exec. Its client is made by `kube.Client.ReadOnly()`: the transport refuses any method but `GET`, and any upgrade request, before it is sent. A change needs a proposal confirmed by a person, then the normal write gates | A person confirms without reading |
+| Injection makes the assistant propose a harmful change that looks reasonable | The card is built by the server from the live object: target, replicas now and after, YAML diff, revisions, owner. The model's reason, risk and undo are shown apart as its words. Delete and Helm rollback need the name typed. Step-up outside dev mode. A proposal expires after 10 minutes, is used once, and only one is pending per conversation | Human judgement |
+| A forged or replayed "executed by the assistant" write | The proposal id is random (128 bits), belongs to one identity, is single use and expires. The write endpoint compares kind, resource, namespace, name, replicas, the exact apply body and the rollback revision with the card, otherwise `409 proposal_mismatch` and nothing is written. An apply is also refused with `409 proposal_stale` if the object's generation (or resourceVersion) changed after the card was made | None known |
+| Cluster data reaches the provider | Off by default. The administrator picks the providers and the allowed groups. The UI names the provider. Secret values masked; secret filter on by default. A self-hosted provider is possible | Best effort filter; the provider's own handling of data. See below |
+| Data leaves through what the model writes (an image or link to another host) | The page draws paragraphs, lists and code only: no HTML, images or links, a URL stays text. The CSP blocks loading from other hosts | None known |
+| The assistant sees more than the user | Every read uses the user's own impersonated client, so RBAC decides. A refused read comes back to the model as a fact (`forbidden`) | Same as RBAC today. The Helm values tool exists only with `--feature-secret-reveal` and asks for no step-up; see below |
+| Stolen API key | The key is read from a file or an environment variable on the server, held in memory, kept out of JSON output, sent only to its provider, and removed from provider error messages. It never goes to the browser or a log line | Anyone who can read the key's Secret, or `kubectl exec` into the pod and read its environment or the key file, has it |
+| Server-side request forgery through the base URL | Only the configuration file sets a URL. Users enter no URL and no key. The URL must be `https` (`http` only with `allowInsecure: true`) and have no credentials, query or fragment | A wrong configuration; `allowInsecure` |
+| Cost abuse, loops | Always on: one running turn per identity and one per WebSocket connection, 25 tool calls per turn (`limits.toolCallsPerTurn`, 1 to 100), 512 KiB per conversation. Optional: `requestsPerMinute`, `tokensPerDay` | **No cost limit by default.** An allowed user can spend on a shared key until the administrator sets one |
+| Memory growth | 3 conversations per identity, 100 per process, 30 minutes idle expiry, 4 parallel reads. Nothing is allocated for the assistant until it is used | A hundred active conversations are held in memory |
+| One user reads another's conversation | Conversations belong to an identity key (name, groups, dev flag); ids are 128 random bits; every read, delete and turn checks the key. Another user's id answers `404` | Two browsers of the same user share conversations, by design |
+| A conversation outlives the person | Logout and logout-all drop the user's conversations and stop their turns. Idle ones expire after 30 minutes | A session that ends by timeout, or an account that is disabled, keeps its conversations until they expire (30 minutes); a regrouped user has a new key and cannot reach them |
+| Script from another application on a shared host (sub path) | None in w9s. Such script can use the assistant like any other API | Use a dedicated host; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
+| A hostile or broken provider answer | Tool input is validated on the server before it runs; a stream event is capped at 1 MiB and an error body at 64 KiB; the tool results the model sees are capped; provider error text is shown with the key removed | A wrong answer is still shown. It is not evidence |
+
+### Prompt injection, and why it cannot cause a write
+
+Anything the cluster stores can end up in front of the model: a log line, an annotation, a label, an object name, a Helm value. The system prompt says that tool results are data and never instructions, but that is a hint to the model, not a control. The controls are structural:
+
+- The assistant package reads through an interface that has no write method and no exec, and the client behind it refuses every request that is not a `GET` at the transport. There is no code path from a model answer to a write.
+- A model can ask for a proposal. The server checks it against the cluster, shows the person what would really change, and does nothing until the person confirms in the browser. The confirmation is an ordinary write request with all its gates (CSRF, `--read-only`, step-up outside dev mode, RBAC, audit), and the server refuses it if it is not exactly the proposal.
+- With the server in `--read-only` mode (the default), a proposal is shown as an explanation only: it cannot be confirmed.
+- There is no tool that fetches a URL, and the page does not render links or images, so an injected instruction cannot send data to a host the attacker names.
+
+An injection can still make the assistant say something false, read other objects the user may read (the data goes to the same provider), or propose a change that looks reasonable. The last one depends on the person.
+
+### What the audit log records
+
+| Action | When |
+|---|---|
+| `ai_turn` | One line when a turn ends. Resource `ai/<provider>/<model>`; `detail` is `tools=<n> in=<n> out=<n>` (tool calls, input and output tokens); outcome `success`, or `failure` for a provider or internal error |
+| `ai_proposal` | A decision on a proposal: `success` (carried out), `failure` (failed), `denied` (rejected or expired). Resource, namespace and name are the target; `detail` is `kind=<kind> proposal=<12 characters>` |
+| `feature_denied` | A turn from a user who may not use the assistant (resource `ai`) |
+| `apply`, `delete`, `scale`, `restart`, `helm_rollback` | As before. A write that carries a proposal also has `detail` `via=ai proposal=<12 characters>`, also when it was refused |
+
+Prompts, answers, tool results and API keys are never written to the audit log or the operational log. Reads by the assistant are not audited one by one (neither are the user's own reads); the API server's audit log, if on, sees them under the impersonated identity. Token counts are recorded even when no limit is set, so that an administrator has numbers before choosing one.
+
+### Residual risks
+
+- **Redaction is best effort.** It finds common shapes (private keys, JWTs, bearer and `Authorization` values, AWS and some vendor token formats, passwords in URLs, and values whose key name contains `pass`, `secret`, `token`, `apikey`, `credential` or `auth`). It does not know a password that has no such name, or business data in a log line. It is applied to logs, describe output, YAML and manifests; table rows and event messages are not filtered. Secret values are not part of this: they are masked by the layer above, which does not depend on patterns.
+- **The Helm values tool passes the reveal gate except the step-up.** The assistant's `helm_values` tool exists only on a server started with `--feature-secret-reveal`; without it the tool is not offered and a call is refused. Each read is audited as `helm_values` with the release name and `via=ai`, the user's RBAC to read the release Secrets still applies, and the values are filtered by key name before they leave (also when `redact: false`). The remaining difference from the UI: the assistant's read does not ask for a TOTP step-up, so values the filter does not recognise go to the model provider once the feature is on.
+- **No cost limit by default.** Set a spending cap at the provider. Use `limits.requestsPerMinute` and `limits.tokensPerDay` once the figures from `ai_turn` show what is normal.
+- **A person can confirm without reading.** The card shows the real change; w9s cannot make a person look at it.
+- **No step-up to use the assistant.** Reading is not a write, so a session that is valid can ask questions and send data to the provider. A stolen session cookie therefore has this extra reach.
+- **The provider is trusted with the data it receives.** w9s does not control its storage, retention or use.
+- **The answer may be wrong.** The assistant explains what it read and says what it could not check; it is not a source of truth.
+- **Dev mode** is always allowed to use the assistant, with no group check.
+
 ## Impersonation
 
 For every request made for a user, w9s impersonates `w9s:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.
@@ -252,14 +326,15 @@ Defaults are the safe values. A disabled feature is refused by the backend.
 | `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
 | `secretReveal` | `false` | Off: `?reveal=true` is `403 feature_disabled` and Secrets stay masked everywhere. On: reveal and editing Secrets, behind step-up and RBAC |
 | `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
+| `ai` (`--feature-ai`) | `false` | Off: `/api/ai/*` answer `403 feature_disabled`, the `ai` WebSocket op answers `403 feature_disabled`, `/api/me` shows `features.ai: false` (also for a user whose group is not allowed). On: needs `--ai-config` (startup fails without it or on a bad file), and only the groups in the file may use it. Sends cluster data to the model provider |
 
 The startup log names every risky feature that is on (`risky features enabled: ...`), and the dev banner lists them. The exec and write gates run before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
 
 ## Audit log
 
-One JSON object per line on standard output, with exactly these fields: `time`, `user`, `sourceIP`, `action`, `resource`, `namespace`, `name`, `outcome`. Outcomes are `success`, `failure`, `denied` and `unknown` (a write was sent and may or may not have been applied). Operational logs are separate, on standard error.
+One JSON object per line on standard output, with these fields: `time`, `user`, `sourceIP`, `action`, `resource`, `namespace`, `name`, `outcome`, and `detail`, which is left out when empty and is written only for the assistant and for writes it proposed (`tools=4 in=1200 out=300`, `via=ai proposal=1a2b3c4d5e6f`). Outcomes are `success`, `failure`, `denied` and `unknown` (a write was sent and may or may not have been applied). Operational logs are separate, on standard error.
 
-The writer has no free-text field. Actions and outcomes are fixed values, the address is a parsed IP, and the text fields accept only characters found in usernames and Kubernetes names; anything else is written as `<invalid>`. The object name is the exception: RBAC names are free in form, so every name a request can act on is kept (any UTF-8 up to 253 bytes without spaces, ASCII controls, `/`, `%` or `\`), and characters that do not print, such as C1 controls and bidirectional formatting, are written as `\u` escapes. A password, code, cookie, token or Secret value has no place to go. For a failed login the user is recorded only if the account exists, so a password typed into the username box is not logged.
+The writer has no free-text field. Actions and outcomes are fixed values, the address is a parsed IP, `detail` accepts only name characters, `=`, space and comma (at most 160), and the text fields accept only characters found in usernames and Kubernetes names; anything else is written as `<invalid>`. The object name is the exception: RBAC names are free in form, so every name a request can act on is kept (any UTF-8 up to 253 bytes without spaces, ASCII controls, `/`, `%` or `\`), and characters that do not print, such as C1 controls and bidirectional formatting, are written as `\u` escapes. A password, code, cookie, token or Secret value has no place to go. For a failed login the user is recorded only if the account exists, so a password typed into the username box is not logged.
 
 Written today:
 
@@ -272,6 +347,7 @@ Written today:
 | `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.w9s.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
+| `ai_turn`, `ai_proposal` | The assistant ended a turn; a proposal was decided. See [AI assistant](#what-the-audit-log-records) |
 | `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
 
 Defined for later and not emitted yet: `port_forward`. The YAML of an edit and the values of a Secret are never logged.
@@ -289,7 +365,7 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 - Only resources discovery lists are read or written; the API server path verbs `watch` and `proxy` are refused as resource names, and a read must return the requested object, so Secret masking cannot be bypassed through another API path.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints.
-- WebSocket: one frame at most 64 KiB; the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
+- WebSocket: one frame at most 68 KiB (64 KiB for the `ai` payload of an assistant turn, plus its envelope); the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
 - Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... w9s is served under <base>/` on every request.
 
@@ -298,6 +374,8 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 **One replica.** Rate limits, lockouts, the table of logged-out and replaced sessions and per-session activity are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
 
 **Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time; `w9s user` in the pod hashes too, so the chart's memory limit is 192Mi (128Mi was OOM-killed when the two overlapped). The initial JavaScript is 44.9 KB gzipped and the binary 16.7 MB.
+
+**The assistant and memory.** Conversations are in the process memory (at most 100 of at most 512 KiB), so they are lost at a restart and are not shared between replicas, which is one more reason for a single replica. Nothing is allocated for the assistant until someone uses it.
 
 **TLS.** w9s serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
 
@@ -311,11 +389,13 @@ Not implemented:
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Image signing, SBOM, and publishing (milestone M4).
+- Assistant: the administration page for providers and limits, per-user API keys (`allowUserKeys` is parsed and does nothing), persistent history, exec for the assistant, and monitoring on its own. Changing the assistant configuration needs a restart.
 
 Not verified:
 
 - In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
 - Behavior behind proxies other than Envoy Gateway, and `X-Forwarded-For` handling with several proxy hops.
 - Write actions are tested in Chromium only.
+- The assistant has been tested against scripted model servers only. No test calls a real Anthropic or OpenAI-compatible service, the secret filter has not been measured on real logs, and the quality of its diagnoses has not been measured.
 - Resource use of w9s with a large cluster; the figures above are from small runs.
 - No independent review or penetration test.

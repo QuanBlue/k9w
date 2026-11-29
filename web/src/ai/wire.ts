@@ -1,0 +1,131 @@
+// Wire types of the assistant (internal/ai/wire.go and types.go). Types only: this file
+// has no runtime code, so the main bundle can import it for free.
+
+export interface ViewContext {
+  namespace: string;
+  gvr: string;
+  name: string;
+  /** "table", "describe", "yaml", "logs", ... */
+  view: string;
+}
+
+export type TurnKind = "ask" | "answer" | "result";
+export type Outcome = "done" | "failed" | "rejected";
+
+/** The payload of the WebSocket op "ai". */
+export interface ClientTurn {
+  conv: string;
+  model: string;
+  kind: TurnKind;
+  text: string;
+  context?: ViewContext;
+  question?: string;
+  choice?: number;
+  proposal?: string;
+  outcome?: Outcome;
+  detail?: string;
+}
+
+export interface Usage {
+  in: number;
+  out: number;
+}
+
+export interface Question {
+  id: string;
+  text: string;
+  options: string[];
+}
+
+export type ActionKind = "scale" | "restart" | "delete" | "apply" | "helm_rollback";
+
+export interface Card {
+  id: string;
+  kind: ActionKind;
+  gvr: string;
+  namespace: string;
+  name: string;
+  reason: string;
+  risk: string;
+  undo: string;
+  executable: boolean;
+  blocked?: string;
+  typeName: boolean;
+  replicasFrom?: number;
+  replicasTo?: number;
+  before?: string;
+  after?: string;
+  resourceVersion?: string;
+  revisionFrom?: number;
+  revisionTo?: number;
+  impact?: string;
+  /** RFC 3339. */
+  expires: string;
+}
+
+export interface ToolEvent {
+  call: string;
+  name: string;
+  target: string;
+  state: "start" | "ok" | "error";
+  note?: string;
+}
+
+export type End = "answer" | "question" | "proposal" | "limit" | "refusal" | "stopped" | "error";
+
+/** A frame of a turn, as the server sends it (minus the stream id and t). */
+export interface AiEvent {
+  ev: "conv" | "text" | "tool" | "question" | "proposal" | "done";
+  conv?: string;
+  text?: string;
+  tool?: ToolEvent;
+  question?: Question;
+  proposal?: Card;
+  end?: End;
+  usage?: Usage;
+  note?: string;
+  code?: string;
+}
+
+export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note";
+export type ItemOutcome = Outcome | "expired";
+
+export interface Item {
+  kind: ItemKind;
+  text?: string;
+  tool?: ToolEvent;
+  question?: Question;
+  proposal?: Card;
+  outcome?: ItemOutcome;
+}
+
+export type Waiting = "" | "question" | "proposal";
+
+export interface Snapshot {
+  id: string;
+  model: string;
+  items: Item[];
+  waiting: Waiting;
+  running: boolean;
+  usage: Usage;
+}
+
+export interface ModelInfo {
+  ref: string;
+  label: string;
+  provider: string;
+  redact: boolean;
+}
+
+export interface AiInfo {
+  models: ModelInfo[];
+  readOnly: boolean;
+  toolCallsPerTurn: number;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  model: string;
+  updated: string;
+}

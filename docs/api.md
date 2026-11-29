@@ -135,7 +135,9 @@ See `docs/decisions/0002-m1-m3-contract.md`.
 ```jsonc
 {"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
  "mode":"dev" | "local",          // dev = no login; local = login with local accounts (also in-cluster)
- "cluster":"kind-k9w-dev",        // kubeconfig context when started from a kubeconfig, "in-cluster" otherwise
+ "cluster":"kind-k9w-dev",        // display name of the cluster the request is for: the kubeconfig context
+                                  // ("in-cluster" otherwise) for the primary one, see Appendix G
+ "clusterId":"default",           // id of that cluster (Appendix G)
  "version":"v0.1.0",              // k9w version
  "k8sVersion":"v1.34.0",
  "stepUpValidUntil":"2026-01-01T00:00:00Z"}   // absent when no recent step-up; absent in dev
@@ -859,3 +861,143 @@ if it has `allowUserKeys`), the shared key stored on the web, the key the `--ai-
 gives to the provider with the same id, none. Without a key only a provider of type `openai`
 (for example Ollama) works; the models of an `anthropic` provider without a key are listed
 with `unavailable: true`. A turn on the user's own key is limited by `ownKeyLimits`.
+
+## Appendix G. Several clusters
+
+k9w serves its **primary cluster** (the kubeconfig or ServiceAccount it was started with, id
+`default`, display name the context or `in-cluster`) and any number of **remote clusters** an admin
+adds in the console. k9w connects to each directly with the credentials the admin gave (no agent).
+On every cluster it acts as the signed-in user, exactly as on the primary one: impersonating
+`k9w:<user>` and the user's k9w groups, so the cluster's own RBAC decides. The credentials need the
+`impersonate` verb on `users` and `groups` there (the connection test checks it).
+
+### G.1 The cluster selector
+
+Every cluster-scoped request names its cluster with the query parameter `cluster=<id>` or the header
+`X-K9w-Cluster: <id>` (the query parameter is the one for `/ws`, since a browser cannot set headers
+on a WebSocket). Neither: `default`. Both, with different values: `400 bad_request`.
+
+This applies to `/api/me`, `/api/namespaces`, `/api/resources`, `/api/object/...` (GET, PUT, DELETE
+and `?reveal`), `/api/describe/...`, `/api/scale/...`, `/api/restart/...`, `/api/helm/...` and `/ws`.
+It does not apply to `/api/clusters`, `/api/auth/...`, `/api/admin/...` and `/api/ai/...` (the
+assistant's own endpoints; its WebSocket turns read the cluster of their socket, below).
+
+A cluster that does not exist, and one the user's groups may not see, answer the same:
+
+```
+404 {"error":{"code":"unknown_cluster","message":"unknown cluster"}}
+```
+
+(the error body has the shape of every other error, A.1). The check runs before anything else: a
+write to a hidden cluster is refused with `404` and nothing is sent to it. The feature gates
+(`--read-only`, `--feature-exec`, secret reveal), the TOTP step-up and the audit apply to a remote
+cluster exactly as to the primary one. A write on a remote cluster has `cluster=<id>` in the
+audit `detail` (after `via=ai proposal=...` if there is one); so has `exec_start` and `exec_end`.
+
+A WebSocket is bound to one cluster, the one in its URL (`/ws?cluster=prod`): every watch, log
+stream, exec and assistant turn on it is for that cluster, and the browser opens another socket to
+switch. The socket closes (at the next session re-check, 60 s) if the cluster is removed or the user
+loses the group that grants it. The assistant reads the cluster of the socket it runs on.
+
+`/api/me` answers `cluster` (display name) and `clusterId` of the selected cluster, and `k8sVersion`
+of that cluster.
+
+### G.2 `GET /api/clusters`
+
+Any signed-in user (in dev mode too, where only the primary cluster exists).
+The clusters the user may see: the primary one, then the stored ones that have no `allowedGroups`
+or one of the user's groups (members of `k9w:admin` see all).
+
+```jsonc
+{"clusters":[
+  {"id":"default","displayName":"kind-k9w-dev","server":"https://127.0.0.1:6443","primary":true,"status":"ok","version":"v1.34.0"},
+  {"id":"prod","displayName":"Production","server":"https://k8s.example.com:6443","primary":false,"status":"unreachable"}
+]}
+```
+
+`status` is `ok`, `unreachable` or `unknown` (not checked yet). It is the result of a cached health
+check (`/readyz` with k9w's own credentials, at most every 30 s per cluster, in the background), not
+a live call per request. `version` is the API server version when known. No credential, CA or
+auth detail is in it.
+
+### G.3 Admin API
+
+`k9w:admin` only, the guard of Appendix B.6: `403 admin_required` for others. `POST`, `PUT` and
+`DELETE` need `X-CSRF-Token` and a TOTP step-up (`401 stepup_required`); the two `test` requests
+need the CSRF token but no step-up. Bodies are at most 512 KiB. **A credential goes in and never
+comes out**: no answer, no audit line and no log line carries a token, key, kubeconfig or CA.
+
+| Request | Answer |
+|---|---|
+| `GET /api/admin/clusters` | `{"clusters":[AdminCluster...],"writable":true,"storeProblem":"..."}`: the primary cluster first (`primary:true`), then the stored ones by id. `storeProblem` only when `writable` is false |
+| `POST /api/admin/clusters` | body below: `201 {"cluster":AdminCluster}` |
+| `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
+| `DELETE /api/admin/clusters/{id}` | `204` |
+| `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
+| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster |
+
+```jsonc
+// Request body of POST and PUT (unknown fields are refused: 400 bad_request)
+{"id":"prod",                    // add only: a DNS label (a-z, 0-9, '-'), at most 40 characters, not "default"; unique
+ "displayName":"Production",     // default: the id; at most 64 characters
+ // credentials: a kubeconfig ...
+ "kubeconfig":"apiVersion: v1\n...", "context":"prod-admin",   // context: default the file's current-context
+ // ... or the pieces
+ "server":"https://k8s.example.com:6443", "caData":"-----BEGIN CERTIFICATE-----...",
+ "token":"...",                  // or:
+ "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
+ "allowedGroups":["k9w:ops"],    // empty or absent: every group. PUT: absent keeps, [] clears
+ "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
+ "force":false}                  // save even if the connection test fails
+
+// AdminCluster (no secret in it)
+{"id":"prod","displayName":"Production","server":"https://k8s.example.com:6443","primary":false,
+ "status":"ok","version":"v1.34.0",
+ "authKind":"token",             // "token" or "clientCert"
+ "fromKubeconfig":true,
+ "caFingerprint":"sha256:ab12...",   // of the first CA certificate, "" without a CA
+ "insecure":false,
+ "allowedGroups":["k9w:ops"],
+ "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}
+
+// TestResult
+{"ok":true,                      // /version answered with these credentials
+ "version":"v1.34.0",
+ "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate users and groups
+ "warnings":[],                  // e.g. cannot impersonate, no CA given, unverified connection
+ "error":"..."}                  // only when ok is false; never contains a credential
+```
+
+**Rules.** `https` only: an `http://` server, and a kubeconfig cluster with
+`insecure-skip-tls-verify`, are refused unless `insecure` is true. From a kubeconfig k9w takes the
+chosen context's cluster and user and keeps nothing else. It **refuses** a user with an `exec` or
+`auth-provider` plugin (they would run commands on the k9w host), basic auth, `as` (impersonation),
+`tokenFile`, or certificate and key given as file paths (use `*-data`), and a cluster with
+`proxy-url`. Give either `kubeconfig` or the pieces, not both. On `PUT`, a credential field that is
+absent keeps the stored value; a `token` replaces a client certificate and the other way round; a
+`kubeconfig` replaces everything; `server` and a new credential are tested again first. `PUT`
+cannot change the `id`.
+
+**Add and update test first.** Unless `force` is true, the connection must work (`ok`); otherwise
+`502 cluster_unreachable` with the test: `{"error":{"code":"cluster_unreachable","message":"..."},"test":TestResult}`.
+A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved, with the warning:
+its users get `403` from that cluster until the credentials are granted `impersonate`.
+
+Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
+unknown_cluster`, `409 store_conflict`, `501 clusters_unavailable` (nowhere to store; the message
+says why, as `storeProblem` does), `503 unavailable`.
+
+**Audit.** `cluster_add`, `cluster_update` and `cluster_remove`, with the admin as the user,
+`resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is
+logged too). `detail` on success: `auth=token groups=2` and ` force=true`.
+
+**Storage.** The secret part (server, CA, token or client key) is sealed with AES-256-GCM
+(`store.Seal`) under the same key as the TOTP secrets (`totp-key` of the keys blob), with the id,
+server and insecure flag as additional data, so an entry copied to another id, or with another server
+swapped in to collect the token, does not open. Local mode: `clusters.json` next to the users file
+(mode `0600`, atomic writes, lock, compare-and-swap, as `users.json` and `ai.json`). In cluster: the
+Secret `k9w-clusters`, created empty by the chart with `helm.sh/resource-policy: keep` and
+`get`/`update` by name, never created by the server. A store that is missing or unreadable does not
+stop the start: the page is read-only (`writable:false`, `storeProblem`), and writes answer `501
+clusters_unavailable`. An entry that does not parse or decrypt (the keys were replaced, the file was
+edited) is skipped with one warning naming the entry, never its content.

@@ -130,6 +130,28 @@ metadata:
     helm.sh/resource-policy: keep
 type: Opaque
 ---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# k9w-ai holds what the admin console saves for the assistant (configuration and
+# encrypted API keys); it stays empty unless an admin uses that page.
+# k9w-clusters holds the remote clusters an admin adds in the console (credentials
+# sealed); it stays empty unless an admin uses that page.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-clusters
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
 # Source: k9w/templates/rbac.yaml
 # Impersonation only. Kubernetes cannot restrict user names by prefix; the code adds
 # "k9w:" to every user name. Groups are limited to the allowlist. No serviceaccounts,
@@ -237,7 +259,7 @@ subjects:
     name: "k9w:viewer"
 ---
 # Source: k9w/templates/rbac.yaml
-# The three Secrets, by name. create cannot be limited by name, so the chart creates them.
+# The four Secrets, by name. create cannot be limited by name, so the chart creates them.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -252,7 +274,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [k9w-users, k9w-keys, k9w-ai]
+    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters]
     verbs: [get, update]
 ---
 # Source: k9w/templates/rbac.yaml

@@ -104,6 +104,12 @@ func (s *Service) AdminAction(h func(w http.ResponseWriter, r *http.Request, ses
 	return s.adminWith(adminMode{write: true, maxBody: maxAuthBody}, h)
 }
 
+// AdminActionBody is AdminAction for a request body of up to maxBody bytes
+// (a kubeconfig).
+func (s *Service) AdminActionBody(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, maxBody: maxBody}, h)
+}
+
 // adminMode is what adminCheck requires besides the admin group.
 type adminMode struct {
 	write, stepUp bool

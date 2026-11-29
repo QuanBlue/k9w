@@ -36,7 +36,7 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 
-Install one release per namespace: the Secret names `k9w-users`, `k9w-keys` and `k9w-ai` are fixed
+Install one release per namespace: the Secret names `k9w-users`, `k9w-keys`, `k9w-ai` and `k9w-clusters` (the remote clusters added in the admin console) are fixed
 in the binary. Cluster-scoped objects carry the namespace and release name
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -92,12 +93,15 @@ func (*DevAuth) StepUp(*http.Request) (time.Time, bool) { return time.Time{}, fa
 // Options for New.
 type Options struct {
 	Config *config.Config
-	Kube   *kube.Factory
-	Auth   Authenticator
-	Hub    *ws.Hub
-	Static fs.FS
-	Built  bool
-	Logger *slog.Logger
+	// Kube is the primary cluster ("default").
+	Kube *kube.Factory
+	// Clusters resolves the cluster a request names. Nil: only the primary one.
+	Clusters *clusters.Registry
+	Auth     Authenticator
+	Hub      *ws.Hub
+	Static   fs.FS
+	Built    bool
+	Logger   *slog.Logger
 	// Version is the k9w version reported by /api/me.
 	Version string
 	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
@@ -131,12 +135,15 @@ type Options struct {
 
 // Server holds the HTTP handler and its dependencies.
 type Server struct {
-	cfg     *config.Config
-	kube    *kube.Factory
-	auth    Authenticator
-	audit   audit.Auditor
-	log     *slog.Logger
-	version string
+	cfg  *config.Config
+	kube *kube.Factory
+	// clusters picks the factory of the cluster a request names; kube is its
+	// primary one, used for readiness.
+	clusters *clusters.Registry
+	auth     Authenticator
+	audit    audit.Auditor
+	log      *slog.Logger
+	version  string
 	// ai is nil when the assistant is off; proposals is the same service for
 	// the write handlers (an interface, so that tests can replace it).
 	ai        *ai.Service
@@ -195,8 +202,11 @@ func New(o Options) (*Server, error) {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
+	if o.Clusters == nil {
+		o.Clusters = clusters.New(o.Kube, nil, clusters.Options{})
+	}
 	s := &Server{
-		cfg: o.Config, kube: o.Kube, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
+		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:       o.AI,
 		aiKeys:   o.AIKeys,
 		hosts:    allowedHosts(o.Config),
@@ -214,7 +224,7 @@ func New(o Options) (*Server, error) {
 	recheck := o.WSRecheck
 	if recheck == nil && !o.Config.Dev {
 		recheck = func(r *http.Request) error {
-			id, err := o.Auth.Identify(r)
+			id, err := s.identifyScoped(r)
 			if err != nil {
 				return err
 			}
@@ -224,10 +234,28 @@ func New(o Options) (*Server, error) {
 			return nil
 		}
 	}
+	// A cluster that was removed, or that the user's groups may no longer see,
+	// ends the socket at the next check.
+	baseRecheck := recheck
+	recheck = func(r *http.Request) error {
+		if baseRecheck != nil {
+			if err := baseRecheck(r); err != nil {
+				return err
+			}
+		}
+		id, err := s.identifyScoped(r)
+		if err != nil {
+			return err
+		}
+		if _, err := s.clusters.FactoryFor(id); err != nil {
+			return errors.New("cluster no longer available")
+		}
+		return nil
+	}
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions,
-		Identify: o.Auth.Identify, Logger: o.Logger,
-		Streams:     ws.ClientStreams(o.Kube),
+		Identify: s.identifyScoped, Logger: o.Logger,
+		Streams:     ws.ClusterStreams(s.clusters.FactoryFor),
 		ExecEnabled: o.Config.Features.Exec,
 		Dev:         o.Config.Dev,
 		StepUp: func(r *http.Request) error {
@@ -249,6 +277,7 @@ func New(o Options) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.api(s.handleMe))
+	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
@@ -295,7 +324,12 @@ type identityKey struct{}
 // context, so the default re-check can require the same identity later.
 func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, err := s.auth.Identify(r); err == nil {
+		id, err := s.identifyScoped(r)
+		if err == nil {
+			if _, err := s.clusters.FactoryFor(id); err != nil {
+				writeError(w, http.StatusNotFound, "unknown_cluster", "unknown cluster")
+				return
+			}
 			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id.Key()))
 		}
 		next.ServeHTTP(w, r)

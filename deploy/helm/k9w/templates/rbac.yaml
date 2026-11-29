@@ -58,7 +58,7 @@ subjects:
     name: {{ $fullname }}
     namespace: {{ .Release.Namespace }}
 ---
-# The three Secrets, by name. create cannot be limited by name, so the chart creates them.
+# The four Secrets, by name. create cannot be limited by name, so the chart creates them.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -69,7 +69,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [k9w-users, k9w-keys, k9w-ai]
+    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters]
     verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

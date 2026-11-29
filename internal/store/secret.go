@@ -25,6 +25,10 @@ const (
 	// encrypted API keys. Unlike the other two it is optional: without it the
 	// assistant runs from its file configuration only.
 	AISecretName = "k9w-ai"
+	// ClustersSecretName holds the remote clusters an admin added on the web,
+	// with their credentials sealed. Like k9w-ai it is created empty by the
+	// Helm chart and only filled by the server.
+	ClustersSecretName = "k9w-clusters"
 )
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
@@ -133,6 +137,21 @@ func InClusterAIBackend(namespace string) (*SecretBackend, error) {
 		}
 	}
 	return NewSecretBackend(cfg, namespace, AISecretName)
+}
+
+// InClusterClustersBackend returns the backend of Secret k9w-clusters for a
+// pod, like InClusterAIBackend. It does not check that the Secret exists.
+func InClusterClustersBackend(namespace string) (*SecretBackend, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		if namespace, err = InClusterNamespace(); err != nil {
+			return nil, err
+		}
+	}
+	return NewSecretBackend(cfg, namespace, ClustersSecretName)
 }
 
 // secretObject holds the fields we read and write. Metadata is kept raw so a

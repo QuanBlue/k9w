@@ -44,6 +44,12 @@ func DefaultAIFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "ai.json")
 }
 
+// DefaultClustersFile returns the clusters store that goes with a users file:
+// "clusters.json" in the same directory.
+func DefaultClustersFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "clusters.json")
+}
+
 type fileFormat struct {
 	Version uint64            `json:"version"`
 	Data    map[string][]byte `json:"data"`

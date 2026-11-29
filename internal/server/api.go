@@ -15,13 +15,18 @@ import (
 
 type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
 
-// api wraps a GET API handler: authentication, timeout, no caching.
+// api wraps a GET API handler: authentication, the cluster the request names
+// (see scoped), timeout, no caching.
 func (s *Server) api(h apiHandler) http.Handler {
 	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id, err := s.auth.Identify(r)
 		if err != nil {
 			writeAuthError(w, err)
+			return
+		}
+		r, id, ok := s.scoped(w, r, id)
+		if !ok {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -54,7 +59,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		mode = "dev"
 	}
 	// The API server version is public information; a failure leaves it empty.
-	k8s, err := s.kube.ServerVersion(r.Context())
+	sc := requestScope(r)
+	k8s, err := sc.factory.ServerVersion(r.Context())
 	if err != nil {
 		s.log.Debug("server version", "err", err)
 	}
@@ -79,7 +85,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		K8sVersion       string          `json:"k8sVersion"`
 		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
 		BasePath         string          `json:"basePath"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, s.kube.Cluster(), s.version, k8s, stepUp, s.cfg.BasePath})
+		ClusterID        string          `json:"clusterId"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID})
 }
 
 const unknownResource = "the API server does not list this resource"
@@ -129,7 +136,7 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 		writeError(w, http.StatusBadRequest, "bad_request", "format must be json or yaml")
 		return
 	}
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -157,7 +164,7 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 }
 
 func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -174,7 +181,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -190,7 +197,7 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kub
 }
 
 func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	c, ok := s.client(w, id)
+	c, ok := s.client(w, r, id)
 	if !ok {
 		return
 	}
@@ -205,8 +212,9 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube
 	writeJSON(w, http.StatusOK, map[string]any{"resources": rs})
 }
 
-func (s *Server) client(w http.ResponseWriter, id kube.Identity) (*kube.Client, bool) {
-	c, err := s.kube.For(id)
+// client returns the client of id on the cluster of r.
+func (s *Server) client(w http.ResponseWriter, r *http.Request, id kube.Identity) (*kube.Client, bool) {
+	c, err := requestScope(r).factory.For(id)
 	if err != nil {
 		s.log.Warn("no client for identity", "err", err)
 		writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")

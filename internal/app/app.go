@@ -20,6 +20,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/server"
@@ -56,6 +57,12 @@ type Deps struct {
 	// AIBackend replaces the assistant settings store (ai.json, Secret
 	// k9w-ai). With UsersBackend set and AIBackend nil, an in-memory one.
 	AIBackend store.Backend
+	// ClustersBackend replaces the store of remote clusters (clusters.json,
+	// Secret k9w-clusters). With UsersBackend set and ClustersBackend nil, an
+	// in-memory one.
+	ClustersBackend store.Backend
+	// ClusterTest replaces the connection test of the clusters API, for tests.
+	ClusterTest func(context.Context, clusters.Credentials) clusters.TestResult
 
 	// Supervisor runs the app and restarts it with new settings (local mode).
 	// Nil: the settings routes answer 501.
@@ -72,6 +79,8 @@ type Deps struct {
 type App struct {
 	Server  *server.Server
 	Factory *kube.Factory
+	// Clusters holds the primary cluster (Factory) and the remote ones.
+	Clusters *clusters.Registry
 	// Auth is nil in dev mode.
 	Auth *auth.Service
 	// UsersFile and KeysFile are set in local mode.
@@ -129,7 +138,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
-	a := &App{Factory: factory}
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest})
+	a := &App{Factory: factory, Clusters: reg}
 	auditOut := d.Audit
 	auditPath := ""
 	if cfg.UsersFile != "" {
@@ -154,7 +164,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	opts := server.Options{
-		Config: cfg, Kube: factory, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
+		Config: cfg, Kube: factory, Clusters: reg, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
 		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
@@ -164,7 +174,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return fail(err)
 	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, factory, opts.Audit, log, now, aiFile)
+		svc, err := newAssistant(cfg, d, reg, opts.Audit, log, now, aiFile)
 		if err != nil {
 			return fail(err)
 		}
@@ -229,6 +239,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				},
 			}).mount(adm)
 		}
+		(&clustersAPI{
+			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
+			problem: a.setupClusters(ctx, cfg, d, reg, svc.GroupPolicy(), log),
+		}).mount(adm)
 		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now)
 		(&aiAdminAPI{admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		if a.ai != nil {
@@ -238,7 +252,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 	}
-	a.hub = ws.NewHub(ws.ClientSource(factory), ws.HubOptions{Logger: log})
+	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{Logger: log})
 	opts.Hub = a.hub
 	srv, err := server.New(opts)
 	if err != nil {
@@ -275,7 +289,7 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config) (*ai.Service, error) {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
@@ -283,7 +297,12 @@ func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Au
 	svc, err := ai.NewService(ai.Options{
 		Config: ac,
 		Reader: func(id kube.Identity) (ai.Reader, error) {
-			c, err := factory.For(id)
+			// The cluster the user is on (id.Cluster) is the one it reads.
+			f, err := reg.FactoryFor(id)
+			if err != nil {
+				return nil, err
+			}
+			c, err := f.For(id)
 			if err != nil {
 				return nil, err
 			}

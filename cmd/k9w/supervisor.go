@@ -67,7 +67,7 @@ type supervisor struct {
 }
 
 func newSupervisor(args []string, getenv func(string) string, stderr io.Writer, log *slog.Logger, st *settings.Store, build buildFunc) *supervisor {
-	return &supervisor{
+	s := &supervisor{
 		args: args, getenv: getenv, stderr: stderr, log: log, store: st, build: build,
 		listen:         func(a string) (net.Listener, error) { return net.Listen("tcp", a) },
 		now:            time.Now,
@@ -75,6 +75,25 @@ func newSupervisor(args []string, getenv func(string) string, stderr io.Writer, 
 		exitTimeout:    10 * time.Second,
 		restartc:       make(chan string, 1),
 	}
+	if st != nil {
+		st.OnIntegrity = s.integrityEvent
+	}
+	return s
+}
+
+// integrityEvent logs and queues (for the audit log of the next app) what the
+// settings store found in the file: its first signing, or a failed MAC.
+func (s *supervisor) integrityEvent(migrated bool) {
+	ev := audit.Event{Action: audit.IntegrityViolation, Resource: "settings", Outcome: audit.Denied}
+	if migrated {
+		ev = audit.Event{Action: audit.IntegrityMigrated, Resource: "settings", Outcome: audit.Success}
+		s.log.Warn("integrity migration: the settings file was signed for the first time", "file", s.store.Path())
+	} else {
+		s.log.Error("integrity violation: the settings file was changed outside k9w; it is ignored and moved aside", "file", s.store.Path())
+	}
+	s.mu.Lock()
+	s.queued = append(s.queued, ev)
+	s.mu.Unlock()
 }
 
 // app.Supervisor.

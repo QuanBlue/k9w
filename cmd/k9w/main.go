@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/app"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/settings"
+	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/web"
 	"k8s.io/klog/v2"
 )
@@ -75,7 +77,7 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	sup := newSupervisor(args, os.Getenv, stderr, log, settingsStore(args, os.Getenv), nil)
+	sup := newSupervisor(args, os.Getenv, stderr, log, signedSettings(settingsStore(args, os.Getenv), args, os.Getenv, log), nil)
 	sup.build = func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error) {
 		return buildApp(ctx, cfg, sup, stdout, stderr)
 	}
@@ -98,6 +100,31 @@ func settingsStore(args []string, getenv func(string) string) *settings.Store {
 		return nil
 	}
 	return settings.NewStore(settings.Path(uf))
+}
+
+// signedSettings makes st sign and verify settings.json with the integrity key
+// in the keys file next to the users file (created here if missing, as the app
+// would). If the keys cannot be read, the settings are not used at all: they
+// can only loosen the flags, so ignoring them is the safe side, and the app
+// reports the keys problem when it starts.
+func signedSettings(st *settings.Store, args []string, getenv func(string) string, log *slog.Logger) *settings.Store {
+	if st == nil {
+		return nil
+	}
+	uf, ok := flagValue(args, "users-file")
+	if !ok {
+		uf = getenv("K9W_USERS_FILE")
+	}
+	uf = config.ExpandHome(uf, getenv)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	keys, err := store.LoadOrCreateKeys(ctx, store.NewFileBackend(store.DefaultKeysFile(uf)))
+	if err != nil {
+		log.Error("cannot read the integrity key; the settings file is not used", "err", err)
+		return nil
+	}
+	st.SetIntegrity(keys.Integrity, keys.IntegrityPending)
+	return st
 }
 
 // flagValue finds the last value of a flag in args, in any spelling the flag

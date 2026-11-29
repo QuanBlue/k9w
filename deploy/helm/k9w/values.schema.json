@@ -25,6 +25,7 @@
       "pattern": "^[^\\s,]+$",
       "not": {"pattern": "^(?i)system:"}
     },
+    "namespace": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
     "port": {"type": "integer", "minimum": 1, "maximum": 65535}
   },
   "properties": {
@@ -114,9 +115,12 @@
           "type": "object",
           "propertyNames": {"$ref": "#/definitions/group"},
           "additionalProperties": {"type": "string", "minLength": 1}
-        }
+        },
+        "namespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
+        "editorClusterWide": {"type": "boolean"}
       }
     },
+    "protectedNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,

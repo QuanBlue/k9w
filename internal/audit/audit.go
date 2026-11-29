@@ -75,6 +75,14 @@ var (
 	SettingsChange   = Action{"settings_change"}
 	SettingsConfirm  = Action{"settings_confirm"}
 	SettingsRollback = Action{"settings_rollback"}
+	// ProtectedNamespaceDenied is a request refused because it targets a
+	// protected namespace and the user is not in k9w:admin. IntegrityMigrated
+	// is the one-time signing of stored records that had no MAC;
+	// IntegrityViolation is a stored record whose MAC does not verify (Name is
+	// the record, Resource the store).
+	ProtectedNamespaceDenied = Action{"protected_namespace_denied"}
+	IntegrityMigrated        = Action{"integrity_migrated"}
+	IntegrityViolation       = Action{"integrity_violation"}
 	// AITurn is one assistant turn (Resource "ai/<provider>/<model>", Detail
 	// with the tool-call and token counts); AIProposal is a decision on a
 	// proposal (the target in Resource, Namespace and Name).
@@ -98,7 +106,8 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete}
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete,
+		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

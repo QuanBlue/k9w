@@ -326,6 +326,40 @@ reports the groups `[k9w:viewer system:authenticated]`. Anything bound to `syste
 
 Consequence of the first point: if someone gets code execution in k9w, the credential it holds can impersonate any user name, including names that RBAC binds directly as `User` subjects. Groups stay limited to the allowlist. Do not grant significant rights to user subjects whose names someone could impersonate, and keep the k9w credential well protected.
 
+## Protecting k9w from its own users
+
+Threat: k9w impersonates people with their k9w groups, so whatever those groups are bound to in Kubernetes, a k9w user gets. If `k9w:editor` were bound to the built-in `edit` role cluster-wide (the old chart default), an editor would have `edit` in k9w's own namespace too, and could read Secret `k9w-keys` (session signing key, TOTP key: forge a session or decrypt TOTP secrets), update Secret `k9w-users` to put themselves in `k9w:admin`, read `k9w-ai` (provider API keys), or edit k9w's Deployment and exec into its pod. The same holds in local mode for anyone who can write the files next to the users file. Three layers close this.
+
+### 1. Protected namespaces, enforced in k9w
+
+`--protected-namespaces` (env `K9W_PROTECTED_NAMESPACES`, comma list; flag only, not an admin setting). Default in-cluster: k9w's own namespace (`POD_NAMESPACE`, else the ServiceAccount namespace file; the chart sets it and always adds the release namespace). Default in local and dev mode: none. `-` turns the in-cluster default off.
+
+For anyone not in `k9w:admin` (the dev identity counts as admin), a request that targets a protected namespace is refused with `403 namespace_protected` and the message `namespace <ns> is protected: k9w:admin only`, before it reaches Kubernetes:
+
+- every object route (read, describe, apply, delete, scale, restart, Secret reveal), including the Namespace object itself;
+- Helm routes (history, manifest, notes, values, rollback, uninstall);
+- WebSocket subscriptions, log streams and exec;
+- the assistant's reads (list, get, describe, logs, Helm). Its proposals fail at their live read.
+
+Reads are covered, so a non-admin cannot even list Secrets or ConfigMaps there. In all-namespaces lists and watches the rows of protected namespaces are dropped, and the namespace list does not contain them (decision: hidden rather than shown greyed out, so the name of k9w's namespace is not advertised). The error body keeps the API's usual shape `{"error":{"code":"namespace_protected","message":"..."}}`.
+
+While protection is on (at least one protected namespace), non-admins also cannot write RBAC objects at all (`roles`, `rolebindings`, `clusterroles`, `clusterrolebindings`), because a binding is how one escalates into a protected namespace. This is deliberate and blunter than parsing subjects: `edit` cannot write them anyway, so only a custom role is affected. Every refusal writes an audit line `protected_namespace_denied` (resource, namespace, name; outcome `denied`).
+
+### 2. Least-privilege chart RBAC
+
+The chart no longer binds `edit` or `view` as they are. The names `view` and `edit` in `rbac.defaultBindings` mean two ClusterRoles the chart creates: `<release>-view` (aggregates the built-in `view`, no Secrets) and `<release>-edit` (the built-in `edit` without Secrets, `serviceaccounts/token` and impersonation; exec stays, `features.exec` is its gate). Defaults: `k9w:viewer` cluster-wide `view`; `k9w:editor` `<release>-edit` through RoleBindings in each `rbac.namespaces` entry (never the release namespace: the template fails if it is listed) plus cluster-wide `view`; `k9w:admin` `cluster-admin`. `rbac.editorClusterWide=true` binds `<release>-edit` cluster-wide instead (still no Secrets; layer 1 covers the release namespace). Consequence: editors cannot read or edit Secrets anywhere by default, so the Secret reveal feature is effectively admin-only unless you bind more yourself.
+
+### 3. Integrity MAC on stored records
+
+Base64 in `users.json`, `settings.json` or a Secret is not protection: anyone who can write it could change a user's groups. A new key `integrity-key` (HMAC-SHA256, 32 random bytes, in `users.keys.json` or Secret `k9w-keys`, created on first start) signs every user record (field `mac`, bound to the username) and `settings.json` (field `mac`, which includes the stored `groups`). The primitive is `internal/integrity` (`Sign`, `Verify` over canonical JSON), reusable for other stored records such as the cluster credentials of multi-cluster.
+
+- Valid MAC: the record loads.
+- Invalid MAC, or none after the migration: the record is tampered. A user is returned disabled and without groups (cannot log in, sessions end); `Update` refuses it so it is never re-signed; the admin deletes and recreates the account. A tampered `settings.json` is ignored and moved to `settings.json.failed`. Each case logs an error and writes the audit action `integrity_violation` (once per distinct content). The server never crashes on it.
+- Migration: the first start with a newly created key accepts unsigned records, signs them once (audit `integrity_migrated`, a warning in the log) and then records `integrity-migrated` in the keys blob. From then on unsigned records are refused. An upgrade is transparent; going back to an older k9w afterwards writes unsigned records that the new version would refuse (delete `integrity-migrated` from the keys blob to run the migration again).
+- The `k9w user` CLI reads the keys too, so it signs what it writes (in a pod it needs `get` on `k9w-keys`, which the chart grants).
+
+Limits: whoever can write the keys blob as well as the users blob can forge both; the key only separates "can write users/settings" from "can write the keys". Not covered yet: the assistant store (`k9w-ai`, `ai.json`).
+
 ## Secret masking
 
 For `v1` Secrets, the object endpoint and the describe endpoint replace every value in `data` and `stringData` with `********` and remove the `kubectl.kubernetes.io/last-applied-configuration` annotation. This happens on the server, so the values are never sent to the browser. `metadata.managedFields` is removed from every object. Lists use the API server's table columns and ask for object metadata only, so list rows carry no Secret data. k9w keeps no copy of any object.
@@ -369,6 +403,8 @@ Written today:
 | `logout`, `logout_all` | Successful logout |
 | `exec_start`, `exec_end` | A shell opens and closes, with outcomes such as `started`, `exited`, `idle_timeout`, `disconnected` |
 | `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
+| `protected_namespace_denied` | A non-admin asked for a protected namespace, or wrote an RBAC object while protection is on |
+| `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal` | The assistant ended a turn; a proposal was decided. See [AI assistant](#what-the-audit-log-records) |

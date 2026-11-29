@@ -1,0 +1,140 @@
+// Package protect keeps k9w's own namespace (and any other namespace named in
+// --protected-namespaces) out of reach of everyone but k9w:admin.
+//
+// Why: k9w impersonates the signed-in user with their k9w groups. A
+// ClusterRoleBinding of the built-in "edit" role to k9w:editor would give an
+// editor the Secrets of k9w itself (session signing key, TOTP key, user
+// records). The chart no longer does that, but a cluster admin may bind roles
+// wider than the chart does, so k9w refuses the request itself: whatever
+// Kubernetes RBAC would allow, a non-admin gets 403 for anything in a
+// protected namespace, reads included.
+//
+// The policy is pure: it decides, the callers (HTTP handlers, WebSocket ops,
+// the assistant's reader) answer and audit.
+package protect
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// AdminGroup is the only group that may reach a protected namespace.
+const AdminGroup = "k9w:admin"
+
+// rbacGroup holds the roles and bindings that could grant access.
+const rbacGroup = "rbac.authorization.k8s.io"
+
+var rbacResources = []string{"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
+
+// Policy is the set of protected namespaces. The zero value and nil protect
+// nothing.
+type Policy struct {
+	list []string
+}
+
+// New returns a policy for the namespaces; empty names are ignored.
+func New(namespaces []string) *Policy {
+	p := &Policy{}
+	for _, ns := range namespaces {
+		if ns = strings.TrimSpace(ns); ns != "" && !slices.Contains(p.list, ns) {
+			p.list = append(p.list, ns)
+		}
+	}
+	return p
+}
+
+// Enabled reports whether any namespace is protected.
+func (p *Policy) Enabled() bool { return p != nil && len(p.list) > 0 }
+
+// Namespaces returns the protected namespaces.
+func (p *Policy) Namespaces() []string {
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(p.list)
+}
+
+// IsProtected reports whether ns is protected, whoever asks.
+func (p *Policy) IsProtected(ns string) bool {
+	return p != nil && ns != "" && slices.Contains(p.list, ns)
+}
+
+// IsAdmin reports whether id may reach protected namespaces. The dev
+// identity (the local kubeconfig user, no accounts) counts as admin.
+func IsAdmin(id kube.Identity) bool {
+	return id.Dev || slices.Contains(id.Groups, AdminGroup)
+}
+
+// Message is the answer to a request for protected namespace ns.
+func Message(ns string) string {
+	return "namespace " + ns + " is protected: " + AdminGroup + " only"
+}
+
+// RBACMessage is the answer to a write on RBAC objects.
+func RBACMessage() string {
+	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+}
+
+// Denied reports whether id must not reach ns, and the message to answer.
+func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
+	if p.IsProtected(ns) && !IsAdmin(id) {
+		return Message(ns), true
+	}
+	return "", false
+}
+
+// Target decides a request on one object. ns is the namespace (empty for a
+// cluster-scoped object), write says whether the request changes the cluster.
+// It returns the message to answer with, or "" when the request may go on.
+//
+//   - anything in a protected namespace is refused to non-admins, reads too;
+//   - the Namespace object of a protected namespace is refused likewise;
+//   - roles, rolebindings, clusterroles and clusterrolebindings cannot be
+//     written by non-admins while protection is on: with them a user could
+//     bind themselves to a role in the protected namespace.
+func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write bool) string {
+	if !p.Enabled() || IsAdmin(id) {
+		return ""
+	}
+	if p.IsProtected(ns) {
+		return Message(ns)
+	}
+	if gvr.Group == "" && gvr.Resource == "namespaces" && p.IsProtected(name) {
+		return Message(name)
+	}
+	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
+		return RBACMessage()
+	}
+	return ""
+}
+
+// Visible filters a namespace list for id: non-admins do not see protected
+// namespaces at all (the alternative, listing them greyed out, would still
+// tell an attacker where k9w runs).
+func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
+	if !p.Enabled() || IsAdmin(id) {
+		return namespaces
+	}
+	out := make([]string, 0, len(namespaces))
+	for _, ns := range namespaces {
+		if !p.IsProtected(ns) {
+			out = append(out, ns)
+		}
+	}
+	return out
+}
+
+// Hidden returns the row filter of a Table watch of gvr for id: it reports
+// whether the row (namespace and name) is in a protected namespace, or is the
+// Namespace object of one. It returns nil when nothing is hidden from id.
+func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bool {
+	if !p.Enabled() || IsAdmin(id) {
+		return nil
+	}
+	if gvr.Group == "" && gvr.Resource == "namespaces" {
+		return func(_, name string) bool { return p.IsProtected(name) }
+	}
+	return func(ns, _ string) bool { return p.IsProtected(ns) }
+}

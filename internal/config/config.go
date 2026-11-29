@@ -90,9 +90,13 @@ type Config struct {
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
-	Require2FA     bool
-	SessionIdle    time.Duration
-	SessionMax     time.Duration
+	// ProtectedNamespaces are namespaces only k9w:admin may reach through
+	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
+	// own namespace; in dev and local mode it is empty.
+	ProtectedNamespaces []string
+	Require2FA          bool
+	SessionIdle         time.Duration
+	SessionMax          time.Duration
 	// Groups is the impersonation group allowlist.
 	Groups []string
 
@@ -221,6 +225,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
+		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
 	)
@@ -326,6 +331,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
 		return nil, fmt.Errorf("--groups: %w", err)
+	}
+	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
+		return nil, fmt.Errorf("--protected-namespaces: %w", err)
 	}
 
 	if c.Dev {
@@ -506,6 +514,66 @@ func ParseGroups(s string) ([]string, error) {
 		return nil, errors.New("empty")
 	}
 	return out, nil
+}
+
+// serviceAccountNamespaceFile is where a pod finds its own namespace.
+var serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+// OwnNamespace returns the namespace k9w runs in: POD_NAMESPACE, else the
+// ServiceAccount namespace file. It is empty outside a pod.
+func OwnNamespace(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("POD_NAMESPACE")); v != "" {
+		return v
+	}
+	b, err := os.ReadFile(serviceAccountNamespaceFile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// ProtectedNamespaces parses the --protected-namespaces list. An empty value
+// in-cluster means k9w's own namespace; "-" means none.
+func ProtectedNamespaces(list string, mode Mode, getenv func(string) string) ([]string, error) {
+	list = strings.TrimSpace(list)
+	if list == "-" {
+		return nil, nil
+	}
+	if list == "" {
+		if mode != ModeInCluster {
+			return nil, nil
+		}
+		if ns := OwnNamespace(getenv); ns != "" {
+			return []string{ns}, nil
+		}
+		return nil, nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ns := range strings.Split(list, ",") {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		if len(ns) > 63 || !validDNSLabel(ns) {
+			return nil, fmt.Errorf("invalid namespace %q", ns)
+		}
+		if !seen[ns] {
+			seen[ns] = true
+			out = append(out, ns)
+		}
+	}
+	return out, nil
+}
+
+func validDNSLabel(s string) bool {
+	for i, r := range s {
+		ok := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-'
+		if !ok || (r == '-' && (i == 0 || i == len(s)-1)) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // ValidateDevListen enforces that dev mode binds 127.0.0.1 only.

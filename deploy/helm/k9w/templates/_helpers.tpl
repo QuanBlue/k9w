@@ -86,3 +86,24 @@ root). Fails with a clear message on bad input.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+rbac.namespaces must not list the release namespace: it holds k9w's own Secrets
+(session and TOTP keys, user records), which editors must never be able to
+touch. Also refuses duplicates.
+*/}}
+{{- define "k9w.checkRBAC" -}}
+{{- range .Values.rbac.namespaces -}}
+{{- if eq . $.Release.Namespace -}}
+{{- fail (printf "rbac.namespaces: %q is the release namespace; k9w's own Secrets live there and editors must not be bound in it (list the namespaces editors may change, or set rbac.editorClusterWide)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len .Values.rbac.namespaces) (len (uniq .Values.rbac.namespaces)) -}}
+{{- fail "rbac.namespaces: duplicate namespace" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Namespaces only k9w:admin may reach through k9w: the release namespace and protectedNamespaces. */}}
+{{- define "k9w.protectedNamespaces" -}}
+{{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}
+{{- end -}}

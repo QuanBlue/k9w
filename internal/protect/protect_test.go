@@ -1,0 +1,126 @@
+package protect
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+var (
+	editor = kube.Identity{Username: "e", Groups: []string{"k9w:editor"}}
+	admin  = kube.Identity{Username: "a", Groups: []string{"k9w:admin"}}
+	pods   = kube.GVR{Version: "v1", Resource: "pods"}
+	nsGVR  = kube.GVR{Version: "v1", Resource: "namespaces"}
+	crb    = kube.GVR{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}
+)
+
+func TestTarget(t *testing.T) {
+	p := New([]string{"k9w"})
+	for _, tt := range []struct {
+		id    kube.Identity
+		gvr   kube.GVR
+		ns    string
+		name  string
+		write bool
+		deny  bool
+	}{
+		{editor, pods, "k9w", "x", false, true},
+		{editor, pods, "default", "x", true, false},
+		{editor, nsGVR, "", "k9w", false, true},
+		{editor, nsGVR, "", "default", false, false},
+		{editor, crb, "", "x", true, true},
+		{editor, crb, "", "x", false, false},
+		{admin, pods, "k9w", "x", true, false},
+		{admin, crb, "", "x", true, false},
+		{kube.DevIdentity(), pods, "k9w", "x", true, false},
+	} {
+		if got := p.Target(tt.id, tt.gvr, tt.ns, tt.name, tt.write) != ""; got != tt.deny {
+			t.Errorf("%+v: denied=%v", tt, got)
+		}
+	}
+	if (*Policy)(nil).Target(editor, pods, "k9w", "x", true) != "" || New(nil).Enabled() {
+		t.Error("an empty policy protects something")
+	}
+}
+
+func TestVisibleAndHidden(t *testing.T) {
+	p := New([]string{"k9w"})
+	if got := p.Visible(editor, []string{"a", "k9w", "b"}); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatal(got)
+	}
+	if got := p.Visible(admin, []string{"a", "k9w"}); len(got) != 2 {
+		t.Fatal(got)
+	}
+	if h := p.Hidden(editor, pods); !h("k9w", "x") || h("default", "x") {
+		t.Fatal("pods filter")
+	}
+	if h := p.Hidden(editor, nsGVR); !h("", "k9w") || h("", "default") {
+		t.Fatal("namespaces filter")
+	}
+	if p.Hidden(admin, pods) != nil {
+		t.Fatal("admin filter")
+	}
+}
+
+type stubReader struct {
+	ai.Reader
+	calls []string
+}
+
+func (s *stubReader) ListTable(_ context.Context, _ kube.GVR, ns string, _ kube.Selectors, _ string) (*kube.Table, error) {
+	s.calls = append(s.calls, "list "+ns)
+	t := &kube.Table{}
+	for _, n := range []string{"default", "k9w"} {
+		var r kube.Row
+		r.Object.Metadata.Namespace, r.Object.Metadata.Name = n, "p"
+		t.Rows = append(t.Rows, r)
+	}
+	return t, nil
+}
+
+func (s *stubReader) GetObject(_ context.Context, _ kube.GVR, ns, name string) (kube.Object, error) {
+	s.calls = append(s.calls, "get "+ns)
+	return kube.Object{}, nil
+}
+
+func (s *stubReader) HelmGet(_ context.Context, ns, _ string, _ int) (*kube.HelmRelease, error) {
+	s.calls = append(s.calls, "helm "+ns)
+	return nil, nil
+}
+
+func TestGuardReader(t *testing.T) {
+	p := New([]string{"k9w"})
+	st := &stubReader{}
+	r := p.GuardReader(editor, st)
+	ctx := context.Background()
+
+	for name, err := range map[string]error{
+		"get":  func() error { _, err := r.GetObject(ctx, pods, "k9w", "x"); return err }(),
+		"list": func() error { _, err := r.ListTable(ctx, pods, "k9w", kube.Selectors{}, ""); return err }(),
+		"helm": func() error { _, err := r.HelmGet(ctx, "k9w", "x", 0); return err }(),
+	} {
+		se, ok := kube.AsStatus(err)
+		if !ok || se.Code != http.StatusForbidden {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(st.calls) != 0 {
+		t.Fatalf("reached the cluster: %v", st.calls)
+	}
+	// An all-namespaces list drops the protected rows.
+	tbl, err := r.ListTable(ctx, pods, "", kube.Selectors{}, "")
+	if err != nil || len(tbl.Rows) != 1 || tbl.Rows[0].Meta().Namespace != "default" {
+		t.Fatalf("%v %+v", err, tbl)
+	}
+	// Other namespaces and admins pass.
+	if _, err := r.GetObject(ctx, pods, "default", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.GuardReader(admin, st); got != ai.Reader(st) {
+		t.Fatal("admin reader is wrapped")
+	}
+}

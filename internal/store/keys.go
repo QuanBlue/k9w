@@ -18,6 +18,9 @@ const (
 	keySessionPrevious = "session-key-previous"
 	keyCSRF            = "csrf-key"
 	keyAI              = "ai-key"
+	keyIntegrity       = "integrity-key"
+	// keyMigrated says the one-time signing of the stored records is done.
+	keyMigrated = "integrity-migrated"
 )
 
 // Keys are the application secrets.
@@ -33,6 +36,14 @@ type Keys struct {
 	// AI encrypts the assistant API keys stored on the web (AES-256-GCM).
 	// Deleting it makes every stored key unreadable; they then count as unset.
 	AI []byte
+	// Integrity is the HMAC-SHA256 key that signs stored records (users,
+	// settings). It is created on the first start after an upgrade.
+	Integrity []byte
+	// IntegrityPending is true until the one-time signing of the records that
+	// existed before the key (MigrateIntegrity) has finished: until then
+	// records without a MAC are accepted and signed, afterwards they are
+	// refused as tampered.
+	IntegrityPending bool
 }
 
 // LoadOrCreateKeys reads the keys, generating any that are missing or empty.
@@ -55,7 +66,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 			data = map[string][]byte{}
 		}
 		changed := false
-		for _, k := range []string{keyTOTP, keySession, keyCSRF, keyAI} {
+		for _, k := range []string{keyTOTP, keySession, keyCSRF, keyAI, keyIntegrity} {
 			v := data[k]
 			if len(v) == 0 {
 				nk := make([]byte, KeySize)
@@ -82,7 +93,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 				return nil, err
 			}
 		}
-		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], AI: data[keyAI], Session: [][]byte{data[keySession]}}
+		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], AI: data[keyAI], Integrity: data[keyIntegrity], IntegrityPending: len(data[keyMigrated]) == 0, Session: [][]byte{data[keySession]}}
 		if v := data[keySessionPrevious]; len(v) == KeySize {
 			k.Session = append(k.Session, v)
 		}

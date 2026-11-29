@@ -173,6 +173,7 @@ type Hub struct {
 	mu      sync.Mutex
 	watches map[watchKey]*watch
 	stats   map[string]*statsPoll // by identity key
+	hidden  func(kube.Identity, kube.GVR) func(ns, name string) bool
 }
 
 type watchKey struct {
@@ -224,7 +225,7 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 		if !h.makeRoomLocked(k.identity) {
 			return ErrTooManyWatches
 		}
-		w = newWatch(h, k, src)
+		w = newWatch(h, k, src, h.hideFor(id, gvr))
 		h.watches[k] = w
 	}
 	w.mu.Lock()
@@ -377,10 +378,11 @@ type watch struct {
 	key    watchKey
 	src    Source
 	cancel context.CancelFunc
-	ns     string        // effective namespace; owned by the fetch goroutine
-	ext    int           // extPods, extNodes or extNone
-	flay   *layout       // owned by the fetch goroutine
-	listed chan struct{} // closed when the first list completes
+	ns     string                     // effective namespace; owned by the fetch goroutine
+	hide   func(ns, name string) bool // rows this identity must not see; nil shows all
+	ext    int                        // extPods, extNodes or extNone
+	flay   *layout                    // owned by the fetch goroutine
+	listed chan struct{}              // closed when the first list completes
 	once   sync.Once
 
 	mu        sync.Mutex
@@ -397,10 +399,10 @@ type watch struct {
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
 }
 
-func newWatch(h *Hub, k watchKey, src Source) *watch {
+func newWatch(h *Hub, k watchKey, src Source, hide func(ns, name string) bool) *watch {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &watch{
-		hub: h, key: k, src: src, cancel: cancel,
+		hub: h, key: k, src: src, cancel: cancel, hide: hide,
 		ext:     extKind(k.gvr, src),
 		listed:  make(chan struct{}),
 		subs:    map[*Sub]struct{}{},
@@ -456,6 +458,7 @@ func (w *watch) run(ctx context.Context) {
 }
 
 func (w *watch) apply(m msg) {
+	m.rows = w.visible(m.rows)
 	if m.event != "" {
 		for _, e := range m.rows {
 			if e.uid == "" {
@@ -802,4 +805,36 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// SetHidden installs the row filter for protected namespaces. For every
+// watch the hub opens, f(id, gvr) returns the function that says which rows
+// (by namespace and name) id must not see, or nil to show all. A watch is
+// keyed by identity, so the answer holds for every subscriber of that watch.
+func (h *Hub) SetHidden(f func(id kube.Identity, gvr kube.GVR) func(ns, name string) bool) {
+	h.mu.Lock()
+	h.hidden = f
+	h.mu.Unlock()
+}
+
+// hideFor returns the row filter for a new watch. h.mu is held.
+func (h *Hub) hideFor(id kube.Identity, gvr kube.GVR) func(ns, name string) bool {
+	if h.hidden == nil {
+		return nil
+	}
+	return h.hidden(id, gvr)
+}
+
+// visible drops the rows the watch's identity must not see.
+func (w *watch) visible(rows []entry) []entry {
+	if w.hide == nil {
+		return rows
+	}
+	out := rows[:0:0]
+	for _, e := range rows {
+		if !w.hide(e.ns, e.name) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

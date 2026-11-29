@@ -147,7 +147,7 @@ func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(ub), kube: fk, base: base}
+	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: signedUsers(t, a, ub), kube: fk, base: base}
 }
 
 func (e *env) addUser(name string, groups ...string) {
@@ -989,4 +989,17 @@ func TestWriteFeatureDisabledLocal(t *testing.T) {
 			t.Errorf("audit lacks %s\n%s", want, lines)
 		}
 	}
+}
+
+// signedUsers is a user store like the CLI's: it signs what it writes with the
+// integrity key of the running app.
+func signedUsers(t *testing.T, a *App, b store.Backend) *store.UserStore {
+	t.Helper()
+	k := *a.keys
+	k.IntegrityPending = false
+	u, err := store.NewUserStoreWithKeys(b, &k, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

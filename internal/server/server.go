@@ -20,6 +20,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
 
@@ -142,6 +143,7 @@ type Server struct {
 	ai        *ai.Service
 	proposals proposals
 	aiKeys    AIKeys
+	protect   *protect.Policy
 	hosts     map[string]bool
 	csp       string
 
@@ -199,6 +201,7 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, kube: o.Kube, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:       o.AI,
 		aiKeys:   o.AIKeys,
+		protect:  protect.New(o.Config.ProtectedNamespaces),
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
@@ -245,6 +248,10 @@ func New(o Options) (*Server, error) {
 		AI:              assistant,
 	}
 
+	if s.protect.Enabled() {
+		wsh.Protect = s.wsProtect
+		o.Hub.SetHidden(s.protect.Hidden)
+	}
 	s.ws = wsh
 
 	mux := http.NewServeMux()

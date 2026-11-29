@@ -130,6 +130,63 @@ metadata:
     helm.sh/resource-policy: keep
 type: Opaque
 ---
+# Source: k9w/templates/rbac-bindings.yaml
+# What "view" grants (Secrets excluded by the built-in role), kept up to date by
+# the control plane through the aggregation labels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k9w-k9w-view
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules: []
+---
+# Source: k9w/templates/rbac-bindings.yaml
+# The built-in "edit" without Secrets. Exec stays: features.exec has its own gate.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k9w-k9w-edit
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [""]
+    resources: [configmaps, endpoints, persistentvolumeclaims, persistentvolumeclaims/status, replicationcontrollers, replicationcontrollers/scale, serviceaccounts, services, services/proxy]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, deployments/rollback, deployments/scale, replicasets, replicasets/scale, statefulsets, statefulsets/scale]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [extensions, networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, delete, deletecollection, patch, update]
+---
 # Source: k9w/templates/rbac.yaml
 # Impersonation only. Kubernetes cannot restrict user names by prefix; the code adds
 # "k9w:" to every user name. Groups are limited to the allowlist. No serviceaccounts,
@@ -156,27 +213,7 @@ rules:
       - k9w:editor
       - k9w:admin
 ---
-# Source: k9w/templates/rbac.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: k9w-k9w-impersonate
-  labels:
-    app.kubernetes.io/name: k9w
-    app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
-    app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: k9w-k9w-impersonate
-subjects:
-  - kind: ServiceAccount
-    name: k9w
-    namespace: k9w
----
-# Source: k9w/templates/rbac.yaml
+# Source: k9w/templates/rbac-bindings.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -196,11 +233,12 @@ subjects:
     kind: Group
     name: "k9w:admin"
 ---
-# Source: k9w/templates/rbac.yaml
+# Source: k9w/templates/rbac-bindings.yaml
+# Editors can still read everywhere (Secrets excluded).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: k9w-k9w-editor
+  name: k9w-k9w-editor-view
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
@@ -210,13 +248,13 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: edit
+  name: k9w-k9w-view
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: "k9w:editor"
 ---
-# Source: k9w/templates/rbac.yaml
+# Source: k9w/templates/rbac-bindings.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -230,11 +268,31 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: view
+  name: k9w-k9w-view
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: "k9w:viewer"
+---
+# Source: k9w/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k9w-k9w-impersonate
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k9w-k9w-impersonate
+subjects:
+  - kind: ServiceAccount
+    name: k9w
+    namespace: k9w
 ---
 # Source: k9w/templates/rbac.yaml
 # The three Secrets, by name. create cannot be limited by name, so the chart creates them.
@@ -347,6 +405,13 @@ spec:
           imagePullPolicy: IfNotPresent
           args: [serve]
           env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # Only k9w:admin reaches these through k9w, whatever RBAC allows.
+            - name: K9W_PROTECTED_NAMESPACES
+              value: "k9w"
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL

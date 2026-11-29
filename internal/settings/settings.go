@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/integrity"
 )
 
 // Version is the file format version.
@@ -149,6 +150,9 @@ type File struct {
 	Version int               `json:"version"`
 	Values  map[string]string `json:"values"`
 	Pending *Pending          `json:"pending,omitempty"`
+	// MAC is the HMAC of the rest of the file (see Store.SetIntegrity). It is
+	// written by a Store with integrity on and cleared when it reads.
+	MAC string `json:"mac,omitempty"`
 }
 
 // Path returns where the settings file lives for a users file.
@@ -235,21 +239,30 @@ func OverlayOf(values map[string]string) []string {
 
 // Load reads and checks the file at path. A missing file is an empty file.
 func Load(path string) (*File, error) {
+	f, _, err := loadFile(path)
+	if f != nil {
+		f.MAC = ""
+	}
+	return f, err
+}
+
+// loadFile is Load that also says whether the file exists; the MAC is kept.
+func loadFile(path string) (*File, bool, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &File{Version: Version, Values: map[string]string{}}, nil
+		return &File{Version: Version, Values: map[string]string{}}, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var f File
 	if err := dec.Decode(&f); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}
 	if dec.More() {
-		return nil, fmt.Errorf("%s: trailing data", path)
+		return nil, true, fmt.Errorf("%s: trailing data", path)
 	}
 	if f.Values == nil {
 		f.Values = map[string]string{}
@@ -258,15 +271,21 @@ func Load(path string) (*File, error) {
 		f.Pending.Previous = map[string]string{}
 	}
 	if err := f.Validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}
-	return &f, nil
+	return &f, true, nil
 }
 
 // Save writes the file atomically with mode 0600: a temporary file in the same
 // directory, synced, then renamed. A file with no values and no pending change
 // is removed instead.
-func Save(path string, f *File) error {
+func Save(path string, f *File) error { return save(path, f, nil) }
+
+// settingsDomain binds the MAC to this kind of record.
+const settingsDomain = "settings"
+
+// save is Save; with a key it also signs the file.
+func save(path string, f *File, key []byte) error {
 	if len(f.Values) == 0 && f.Pending == nil {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -276,6 +295,13 @@ func Save(path string, f *File) error {
 	c := f.Clone()
 	if err := c.Validate(); err != nil {
 		return err
+	}
+	if key != nil {
+		mac, err := integrity.Sign(key, settingsDomain, c)
+		if err != nil {
+			return err
+		}
+		c.MAC = mac
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
@@ -318,10 +344,33 @@ func Save(path string, f *File) error {
 type Store struct {
 	path string
 	mu   sync.Mutex
+
+	// Integrity (SetIntegrity): key signs what Save writes and verifies what
+	// Load reads; migrating accepts one unsigned file, the first one read.
+	key       []byte
+	migrating bool
+	// OnIntegrity, if set, is told about a file that failed the check
+	// (migrated false) or was signed for the first time (migrated true).
+	// It must not block.
+	OnIntegrity func(migrated bool)
 }
+
+// ErrIntegrity is returned by Load when the file's MAC is missing or wrong:
+// the file was changed outside k9w.
+var ErrIntegrity = errors.New("settings: integrity check failed")
 
 // NewStore returns a Store for the file at path.
 func NewStore(path string) *Store { return &Store{path: path} }
+
+// SetIntegrity makes the store sign the file with key (HMAC-SHA256) and refuse
+// a file whose MAC is missing or wrong. With migrating set, the first file
+// read without a MAC is accepted and signed (the upgrade from a version that
+// did not sign). Call it before the store is used.
+func (s *Store) SetIntegrity(key []byte, migrating bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.key, s.migrating = key, migrating
+}
 
 // Path returns the file path.
 func (s *Store) Path() string { return s.path }
@@ -330,7 +379,42 @@ func (s *Store) Path() string { return s.path }
 func (s *Store) Load() (*File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Load(s.path)
+	return s.load()
+}
+
+// load reads and verifies the file; s.mu is held.
+func (s *Store) load() (*File, error) {
+	f, existed, err := loadFile(s.path)
+	if err != nil || s.key == nil {
+		if f != nil {
+			f.MAC = ""
+		}
+		return f, err
+	}
+	migrating := s.migrating
+	s.migrating = false // only the first read may accept an unsigned file
+	if !existed {
+		return f, nil
+	}
+	sig := f.MAC
+	f.MAC = ""
+	err = integrity.Verify(s.key, settingsDomain, f.Clone(), sig)
+	switch {
+	case err == nil:
+		return f, nil
+	case errors.Is(err, integrity.ErrMissing) && migrating:
+		if err := save(s.path, f, s.key); err != nil {
+			return nil, err
+		}
+		if s.OnIntegrity != nil {
+			s.OnIntegrity(true)
+		}
+		return f, nil
+	}
+	if s.OnIntegrity != nil {
+		s.OnIntegrity(false)
+	}
+	return nil, fmt.Errorf("%s: %w", s.path, ErrIntegrity)
 }
 
 // Update loads the file, calls fn, and saves the result unless fn returns an
@@ -338,14 +422,14 @@ func (s *Store) Load() (*File, error) {
 func (s *Store) Update(fn func(*File) error) (*File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, err := Load(s.path)
+	f, err := s.load()
 	if err != nil {
 		return nil, err
 	}
 	if err := fn(f); err != nil {
 		return nil, err
 	}
-	if err := Save(s.path, f); err != nil {
+	if err := save(s.path, f, s.key); err != nil {
 		return nil, err
 	}
 	return f, nil

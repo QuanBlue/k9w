@@ -74,7 +74,7 @@ func newAILocalEnv(t *testing.T) (*env, string, *syncBuffer) {
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	e := &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(store.NewFileBackend(usersFile)), kube: fk}
+	e := &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: signedUsers(t, a, store.NewFileBackend(usersFile)), kube: fk}
 	return e, dir, logs
 }
 
@@ -286,7 +286,7 @@ func TestAIStoreMissingDoesNotStopTheStart(t *testing.T) {
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	e := &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: &syncBuffer{}, users: store.NewUserStore(ub), kube: fk}
+	e := &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: &syncBuffer{}, users: signedUsers(t, a, ub), kube: fk}
 
 	c := adminClient(t, e)
 	r := c.do("GET", "/api/admin/ai", "")

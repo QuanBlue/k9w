@@ -69,6 +69,8 @@ good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
+good rbac-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set 'protectedNamespaces={vault}'
+good rbac-cluster-wide "${url[@]}" --set rbac.editorClusterWide=true
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic'
   --set 'ai.config.providers[0].apiKeyFile=/etc/k9w/ai/keys/anthropic'
@@ -91,6 +93,39 @@ if grep -q 'name: .*-editor' "$out/viewer-only.yaml"; then
   echo "FAIL  viewer-only: an editor binding was rendered"
   fail=1
 fi
+
+# Least-privilege RBAC: neither the built-in "edit" nor a Secret reaches an
+# editor by default, and the release namespace is protected inside k9w.
+for f in defaults rbac-namespaces rbac-cluster-wide; do
+  if grep -qE '^  name: (edit|view)$' "$out/$f.yaml"; then
+    echo "FAIL  $f: the built-in edit or view role is bound"
+    fail=1
+  fi
+  # The only rule naming Secrets is k9w's own Role (get and update, by name).
+  if [ "$(grep -cE 'resources: .*secrets' "$out/$f.yaml")" != 1 ]; then
+    echo "FAIL  $f: a role other than k9w's own Secrets Role grants Secrets"
+    fail=1
+  fi
+  grep -q 'name: POD_NAMESPACE' "$out/$f.yaml" || { echo "FAIL  $f: POD_NAMESPACE missing"; fail=1; }
+  grep -q 'name: K9W_PROTECTED_NAMESPACES' "$out/$f.yaml" || { echo "FAIL  $f: K9W_PROTECTED_NAMESPACES missing"; fail=1; }
+done
+# By default editors get no write binding at all, only the cluster-wide view.
+if grep -q 'kind: RoleBinding' "$out/defaults.yaml" && grep -B2 -A12 'kind: RoleBinding' "$out/defaults.yaml" | grep -q -- '-edit$'; then
+  echo "FAIL  defaults: an edit RoleBinding was rendered"
+  fail=1
+fi
+grep -q 'name: k9w-k9w-editor-view' "$out/defaults.yaml" || { echo "FAIL  defaults: editors have no cluster-wide view"; fail=1; }
+# rbac.namespaces=[a,b]: one RoleBinding of the edit role in each, none in the release namespace.
+for n in a b; do
+  grep -A3 'kind: RoleBinding' "$out/rbac-namespaces.yaml" | grep -q "namespace: $n$" || { echo "FAIL  rbac-namespaces: no RoleBinding in $n"; fail=1; }
+done
+if [ "$(grep -c '^kind: RoleBinding$' "$out/rbac-namespaces.yaml")" != 3 ]; then
+  echo "FAIL  rbac-namespaces: expected the secrets RoleBinding plus one per namespace"
+  fail=1
+fi
+grep -q 'K9W_PROTECTED_NAMESPACES' -A1 "$out/rbac-namespaces.yaml" && grep -A1 'K9W_PROTECTED_NAMESPACES' "$out/rbac-namespaces.yaml" | grep -q 'value: "k9w,vault"' || { echo "FAIL  rbac-namespaces: protected namespaces are not k9w,vault"; fail=1; }
+# editorClusterWide: a ClusterRoleBinding of the edit role and no RoleBinding for editors.
+grep -A14 'name: k9w-k9w-editor$' "$out/rbac-cluster-wide.yaml" | grep -q 'name: k9w-k9w-edit$' || { echo "FAIL  rbac-cluster-wide: editors are not bound cluster-wide"; fail=1; }
 
 grep -q 'checksum/ai-config:' "$out/ai.yaml" || { echo "FAIL  ai: checksum annotation missing"; fail=1; }
 if grep -q 'K9W_FEATURE_AI' "$out/defaults.yaml"; then
@@ -131,6 +166,9 @@ bad system-group-case "groups" "${url[@]}" --set 'auth.groups={SYSTEM:masters}'
 bad comma-group "groups" "${url[@]}" --set 'auth.groups[0]=a\,b'
 bad empty-groups "groups" "${url[@]}" --set 'auth.groups=null'
 bad system-binding "system:masters" "${url[@]}" --set 'rbac.defaultBindings.system:masters=cluster-admin'
+bad rbac-release-namespace "is the release namespace" "${url[@]}" --set 'rbac.namespaces={a,k9w}'
+bad rbac-bad-namespace "namespaces" "${url[@]}" --set 'rbac.namespaces={Bad_NS}'
+bad rbac-duplicate-namespace "duplicate namespace" --skip-schema-validation "${url[@]}" --set 'rbac.namespaces={a,a}'
 bad replicas "replicas" "${url[@]}" --set replicas=2
 bad unknown-key "additional properties" "${url[@]}" --set foo=bar
 bad ingress-no-tls "TLS is required" "${url[@]}" --set ingress.enabled=true

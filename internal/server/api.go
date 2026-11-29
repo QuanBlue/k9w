@@ -24,6 +24,9 @@ func (s *Server) api(h apiHandler) http.Handler {
 			writeAuthError(w, err)
 			return
 		}
+		if s.denyPath(w, r, id) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 		defer cancel()
 		h(w, r.WithContext(ctx), id)
@@ -186,6 +189,8 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kub
 	if ns == nil {
 		ns = []string{}
 	}
+	// Non-admins do not see protected namespaces at all.
+	ns = s.visibleNamespaces(id, ns)
 	writeJSON(w, http.StatusOK, map[string]any{"namespaces": ns})
 }
 

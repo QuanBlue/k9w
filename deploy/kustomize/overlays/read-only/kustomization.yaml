@@ -16,7 +16,7 @@ patches:
       apiVersion: rbac.authorization.k8s.io/v1
       kind: ClusterRoleBinding
       metadata:
-        name: k9w-k9w-editor
+        name: k9w-k9w-editor-view
   - patch: |-
       $patch: delete
       apiVersion: rbac.authorization.k8s.io/v1

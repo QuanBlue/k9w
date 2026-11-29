@@ -72,13 +72,32 @@ trustedProxies: []
 logLevel: info
 
 rbac:
-  # Bind the allowlisted groups to built-in ClusterRoles (see defaultBindings).
+  # Bind the allowlisted groups to ClusterRoles (see defaultBindings).
   createDefaultBindings: true
   # group -> ClusterRole. Only groups also listed in auth.groups are bound.
+  # Least privilege: the names "view" and "edit" mean the chart's own
+  # <release>-view (the built-in view, no Secrets) and <release>-edit (the
+  # built-in edit WITHOUT Secrets). Any other name is bound as it is.
+  #   k9w:viewer -> cluster-wide view
+  #   k9w:editor -> edit in each of rbac.namespaces, plus cluster-wide view
+  #   k9w:admin  -> cluster-admin
   defaultBindings:
     k9w:viewer: view
     k9w:editor: edit
     k9w:admin: cluster-admin
+  # Namespaces where the editor group gets the (Secret-less) edit role through a
+  # RoleBinding. Empty: editors can read everywhere but change nothing. Must not
+  # list the release namespace: it holds k9w's own Secrets.
+  namespaces: []
+  # Bind the edit role cluster-wide instead of in rbac.namespaces. Still no
+  # Secrets, and k9w itself refuses non-admins in the release namespace (see
+  # protectedNamespaces), but every other namespace becomes editable.
+  editorClusterWide: false
+
+# Namespaces, besides the release namespace (always protected), that only the
+# k9w:admin group may reach through k9w: no reads, writes, logs, exec or Helm for
+# anyone else, and they are hidden from the namespace list.
+protectedNamespaces: []
 
 serviceAccount:
   annotations: {}

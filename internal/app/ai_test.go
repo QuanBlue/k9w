@@ -72,7 +72,7 @@ func newAIApp(t *testing.T, extra ...string) *env {
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(ub), kube: fk}
+	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: signedUsers(t, a, ub), kube: fk}
 }
 
 // TestAIEndToEnd runs a turn through the real login, WebSocket and server:

@@ -60,6 +60,13 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: [serve]
           env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # Only k9w:admin reaches these through k9w, whatever RBAC allows.
+            - name: K9W_PROTECTED_NAMESPACES
+              value: {{ include "k9w.protectedNamespaces" . | quote }}
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL

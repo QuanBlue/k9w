@@ -47,6 +47,10 @@ type User struct {
 	RecoveryCodeHashes []string `json:"recoveryCodeHashes"`
 	SessionEpoch       uint64   `json:"sessionEpoch"`
 	Disabled           bool     `json:"disabled"`
+	// MAC is the HMAC-SHA256 of the record under the integrity key. It is set
+	// when the record is written and cleared when it is read; code outside
+	// the store never sees it.
+	MAC string `json:"mac,omitempty"`
 }
 
 // TOTP is the second-factor state of a user.
@@ -114,6 +118,8 @@ const maxRetries = 10
 // UserStore implements Users on a Backend, one key per user.
 type UserStore struct {
 	b Backend
+	// in is nil for a store without integrity checks (tests, tools).
+	in *userIntegrity
 }
 
 // NewUserStore returns a Users backed by b.
@@ -121,25 +127,23 @@ func NewUserStore(b Backend) *UserStore { return &UserStore{b: b} }
 
 var _ Users = (*UserStore)(nil)
 
-func decodeUser(name string, raw []byte) (User, error) {
-	var u User
-	if err := json.Unmarshal(raw, &u); err != nil {
-		return User{}, fmt.Errorf("%w: user %q: %v", ErrCorrupt, name, err)
-	}
-	if u.Username != name {
-		// A record stored under another key would let one user's data stand
-		// in for another's.
-		return User{}, fmt.Errorf("%w: user %q: record carries a different username", ErrCorrupt, name)
-	}
-	return u, nil
+// decodeUser reads a record. With integrity on, a record whose MAC is wrong
+// (or missing outside the migration) is returned disabled and without groups,
+// so that it cannot log in; see integrity.go.
+func (s *UserStore) decodeUser(name string, raw []byte) (User, error) {
+	u, _, err := s.decode(name, raw)
+	return u, err
 }
 
-func encodeUser(u User) ([]byte, error) {
+func (s *UserStore) encodeUser(u User) ([]byte, error) {
 	if u.Groups == nil {
 		u.Groups = []string{}
 	}
 	if u.RecoveryCodeHashes == nil {
 		u.RecoveryCodeHashes = []string{}
+	}
+	if err := s.signUser(&u); err != nil {
+		return nil, err
 	}
 	return json.Marshal(u)
 }
@@ -157,7 +161,7 @@ func (s *UserStore) Get(ctx context.Context, name string) (User, error) {
 	if !ok {
 		return User{}, ErrNotFound
 	}
-	return decodeUser(name, raw)
+	return s.decodeUser(name, raw)
 }
 
 // List implements Users.
@@ -168,7 +172,7 @@ func (s *UserStore) List(ctx context.Context) ([]User, error) {
 	}
 	out := make([]User, 0, len(snap.Data))
 	for name, raw := range snap.Data {
-		u, err := decodeUser(name, raw)
+		u, err := s.decodeUser(name, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -215,7 +219,7 @@ func (s *UserStore) Create(ctx context.Context, u User) error {
 		return err
 	}
 	u.ID = rand.Text()
-	raw, err := encodeUser(u)
+	raw, err := s.encodeUser(u)
 	if err != nil {
 		return err
 	}
@@ -239,9 +243,14 @@ func (s *UserStore) Update(ctx context.Context, name string, fn func(*User) erro
 		if !ok {
 			return ErrNotFound
 		}
-		u, err := decodeUser(name, raw)
+		u, bad, err := s.decode(name, raw)
 		if err != nil {
 			return err
+		}
+		if bad {
+			// Never sign a record that failed verification: that would
+			// turn the tampered content into a valid one.
+			return fmt.Errorf("%w: user %q", ErrIntegrity, name)
 		}
 		if err := fn(&u); err != nil {
 			return err
@@ -249,7 +258,7 @@ func (s *UserStore) Update(ctx context.Context, name string, fn func(*User) erro
 		if u.Username != name {
 			return errors.New("store: update must not rename a user")
 		}
-		enc, err := encodeUser(u)
+		enc, err := s.encodeUser(u)
 		if err != nil {
 			return err
 		}

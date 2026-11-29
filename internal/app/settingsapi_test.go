@@ -88,7 +88,7 @@ func newSettingsEnvRBAC(t *testing.T, withSup bool, check func(context.Context, 
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: store.NewUserStore(ub), kube: fk}, sup
+	return &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: signedUsers(t, a, ub), kube: fk}, sup
 }
 
 func adminClient(t *testing.T, e *env) *client {

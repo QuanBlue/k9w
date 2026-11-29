@@ -1,0 +1,140 @@
+{{- if .Values.rbac.createDefaultBindings }}
+{{- include "k9w.checkRBAC" . -}}
+{{- $fullname := include "k9w.fullname" . -}}
+{{- $cluster := include "k9w.clusterName" . -}}
+{{- /*
+Least privilege. k9w impersonates people with their k9w groups, so whatever a
+group is bound to, k9w's users get. The built-in "edit" role includes Secrets;
+bound cluster-wide it would let an editor read k9w's own Secrets (session and
+TOTP keys) and edit the user records. So the role names "view" and "edit" in
+rbac.defaultBindings are replaced by two chart-managed ClusterRoles:
+  <cluster>-view  aggregates the built-in "view" (no Secrets)
+  <cluster>-edit  the built-in "edit" without Secrets, serviceaccounts/token
+                  and impersonation
+Editors get <cluster>-edit only through RoleBindings in rbac.namespaces (never
+the release namespace), plus read access everywhere through <cluster>-view; with
+rbac.editorClusterWide the edit role is bound cluster-wide instead.
+*/ -}}
+---
+# What "view" grants (Secrets excluded by the built-in role), kept up to date by
+# the control plane through the aggregation labels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-view
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules: []
+---
+# The built-in "edit" without Secrets. Exec stays: features.exec has its own gate.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-edit
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [""]
+    resources: [configmaps, endpoints, persistentvolumeclaims, persistentvolumeclaims/status, replicationcontrollers, replicationcontrollers/scale, serviceaccounts, services, services/proxy]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, deployments/rollback, deployments/scale, replicasets, replicasets/scale, statefulsets, statefulsets/scale]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [extensions, networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, delete, deletecollection, patch, update]
+{{- range $group, $role := .Values.rbac.defaultBindings }}
+{{- if has $group $.Values.auth.groups }}
+{{- $name := printf "%s-%s" $cluster ($group | trimPrefix "k9w:" | replace ":" "-") }}
+{{- if eq $role "edit" }}
+{{- if $.Values.rbac.editorClusterWide }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- else }}
+{{- range $ns := $.Values.rbac.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-{{ $group | trimPrefix "k9w:" | replace ":" "-" }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- end }}
+{{- end }}
+---
+# Editors can still read everywhere (Secrets excluded).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-view
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- else }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ if eq $role "view" }}{{ $cluster }}-view{{ else }}{{ $role }}{{ end }}
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -108,7 +108,10 @@ second process in the pod. See [Memory](#memory).
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
-| `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound |
+| `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
+| `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
+| `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
+| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); the release namespace is always protected |
 | `serviceAccount.annotations` | `{}` | |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |

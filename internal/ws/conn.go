@@ -84,6 +84,10 @@ type Handler struct {
 	MaxConns        int
 	// AI runs assistant turns (op "ai"). Nil answers the op with 403.
 	AI Assistant
+	// Protect is asked before a subscription, log stream or shell in a
+	// namespace. It returns a message when id must not reach ns (and audits
+	// the refusal); the op then answers 403 namespace_protected. Nil allows all.
+	Protect func(id kube.Identity, ip, op, ns string) string
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
@@ -401,6 +405,20 @@ func (c *conn) rechecker(ctx context.Context) {
 	}
 }
 
+// protected answers an op that targets a protected namespace with 403 and
+// reports true. op is "sub", "logs" or "exec".
+func (c *conn) protected(m ClientMsg, op string) bool {
+	if c.h == nil || c.h.Protect == nil || m.NS == "" {
+		return false
+	}
+	msg := c.h.Protect(c.id, c.clientIP(), op, m.NS)
+	if msg == "" {
+		return false
+	}
+	c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "namespace_protected", msg))
+	return true
+}
+
 // enqueue queues a text frame without blocking.
 func (c *conn) enqueue(f []byte) { c.enqueueFrame(outFrame{b: f}) }
 
@@ -513,6 +531,9 @@ func (c *conn) sub(m ClientMsg) {
 	}
 	if !validSelector(m.LabelSelector) || !validSelector(m.FieldSelector) {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "invalid or too long selector"))
+		return
+	}
+	if c.protected(m, "sub") {
 		return
 	}
 

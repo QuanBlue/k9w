@@ -1,0 +1,118 @@
+package protect
+
+import (
+	"context"
+	"io"
+	"net/http"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// GuardReader wraps the assistant's cluster view for id, so that the assistant
+// cannot read what id may not: a protected namespace is refused with 403 and
+// rows of protected namespaces are dropped from all-namespace lists. It
+// returns r itself when nothing is protected from id.
+func (p *Policy) GuardReader(id kube.Identity, r ai.Reader) ai.Reader {
+	if !p.Enabled() || IsAdmin(id) {
+		return r
+	}
+	return &guardedReader{Reader: r, p: p, id: id}
+}
+
+type guardedReader struct {
+	ai.Reader
+	p  *Policy
+	id kube.Identity
+}
+
+func forbidden(msg string) error {
+	return &kube.StatusError{Code: http.StatusForbidden, Reason: "Forbidden", Message: msg}
+}
+
+func (g *guardedReader) deny(ns string) error {
+	if msg, denied := g.p.Denied(g.id, ns); denied {
+		return forbidden(msg)
+	}
+	return nil
+}
+
+func (g *guardedReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, err
+	}
+	t, err := g.Reader.ListTable(ctx, gvr, ns, sel, cont)
+	if err != nil || t == nil {
+		return t, err
+	}
+	if hide := g.p.Hidden(g.id, gvr); hide != nil {
+		rows := t.Rows[:0:0]
+		for _, row := range t.Rows {
+			m := row.Meta()
+			if !hide(m.Namespace, m.Name) {
+				rows = append(rows, row)
+			}
+		}
+		t.Rows = rows
+	}
+	return t, nil
+}
+
+func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name string) (kube.Object, error) {
+	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
+		return nil, forbidden(msg)
+	}
+	return g.Reader.GetObject(ctx, gvr, ns, name)
+}
+
+func (g *guardedReader) Describe(ctx context.Context, gvr kube.GVR, ns, name string) (string, error) {
+	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
+		return "", forbidden(msg)
+	}
+	return g.Reader.Describe(ctx, gvr, ns, name)
+}
+
+func (g *guardedReader) Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, err
+	}
+	return g.Reader.Logs(ctx, ns, pod, o)
+}
+
+func (g *guardedReader) PodMetrics(ctx context.Context, ns string, sel kube.Selectors) (map[string]kube.Usage, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, err
+	}
+	return g.Reader.PodMetrics(ctx, ns, sel)
+}
+
+func (g *guardedReader) HelmReleases(ctx context.Context, ns string) ([]kube.HelmInfo, string, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, "", err
+	}
+	rels, rv, err := g.Reader.HelmReleases(ctx, ns)
+	if err != nil {
+		return rels, rv, err
+	}
+	out := rels[:0:0]
+	for _, h := range rels {
+		if !g.p.IsProtected(h.Namespace) {
+			out = append(out, h)
+		}
+	}
+	return out, rv, nil
+}
+
+func (g *guardedReader) HelmHistory(ctx context.Context, ns, name string) ([]kube.HelmInfo, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, err
+	}
+	return g.Reader.HelmHistory(ctx, ns, name)
+}
+
+func (g *guardedReader) HelmGet(ctx context.Context, ns, name string, revision int) (*kube.HelmRelease, error) {
+	if err := g.deny(ns); err != nil {
+		return nil, err
+	}
+	return g.Reader.HelmGet(ctx, ns, name, revision)
+}

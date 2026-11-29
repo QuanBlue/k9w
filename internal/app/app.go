@@ -22,6 +22,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -287,7 +288,8 @@ func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Au
 			if err != nil {
 				return nil, err
 			}
-			return c.ReadOnly(), nil
+			// Namespace protection holds for the assistant too.
+			return protect.New(cfg.ProtectedNamespaces).GuardReader(id, c.ReadOnly()), nil
 		},
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
@@ -363,17 +365,43 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al
 	defer cancel()
 	// Read the users once now, so a missing Secret, a bad file mode or a
 	// corrupt record stops the start instead of failing every login.
-	users := store.NewUserStore(ub)
+	if _, err := ub.Load(ctx); err != nil {
+		return nil, fmt.Errorf("reading users: %w", err)
+	}
+	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	if err != nil {
+		return nil, fmt.Errorf("loading keys: %w", err)
+	}
+	// Records carry an HMAC under keys.Integrity. A record that fails the
+	// check cannot log in; it is audited once and the server keeps running.
+	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
+		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (delete and recreate it)", "user", name)
+		al.Record(audit.Event{Action: audit.IntegrityViolation, Resource: "users", Name: name, Outcome: audit.Denied})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("integrity key: %w", err)
+	}
+	if keys.IntegrityPending {
+		// First start with an integrity key: sign what exists, once.
+		n, err := users.MigrateIntegrity(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("signing the user records: %w", err)
+		}
+		if err := users.FinishIntegrityMigration(ctx, kb); err != nil {
+			return nil, fmt.Errorf("recording the end of the integrity migration: %w", err)
+		}
+		// A new install has nothing to sign and nothing to report.
+		if n > 0 {
+			log.Warn("integrity migration: stored user records were signed for the first time; from now on a record changed outside k9w is refused", "records", n)
+			al.Record(audit.Event{Action: audit.IntegrityMigrated, Resource: "users", Outcome: audit.Success, Detail: fmt.Sprintf("records=%d", n)})
+		}
+	}
 	list, err := users.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading users: %w", err)
 	}
 	a.NoUsers = len(list) == 0
 	a.users = users
-	keys, err := store.LoadOrCreateKeys(ctx, kb)
-	if err != nil {
-		return nil, fmt.Errorf("loading keys: %w", err)
-	}
 	a.keys = keys
 	return auth.New(auth.Options{
 		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, log: log},

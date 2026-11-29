@@ -151,6 +151,9 @@ func (c *conn) logs(m ClientMsg) {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, msg))
 		return
 	}
+	if c.protected(m, "logs") {
+		return
+	}
 	if (m.TailLines != nil && *m.TailLines < 0) || m.SinceSeconds < 0 {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "tailLines and sinceSeconds must not be negative"))
 		return
@@ -345,6 +348,11 @@ func (c *conn) exec(m ClientMsg) {
 	}
 	if msg := validTarget(m); msg != "" {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, msg))
+		return
+	}
+	if c.protected(m, "exec") {
+		ev.Outcome = "denied: namespace_protected"
+		c.audit(ev)
 		return
 	}
 	if !validCommand(m.Command) {

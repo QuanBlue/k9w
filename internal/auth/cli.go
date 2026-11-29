@@ -160,14 +160,24 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 }
 
 func openUsers(usersFile string) (store.Users, error) {
+	var ub, kb store.Backend
 	if usersFile != "" {
-		return store.NewUserStore(store.NewFileBackend(usersFile)), nil
+		ub, kb = store.NewFileBackend(usersFile), store.NewFileBackend(store.DefaultKeysFile(usersFile))
+	} else {
+		var err error
+		if ub, kb, err = store.InClusterBackends(""); err != nil {
+			return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+		}
 	}
-	ub, _, err := store.InClusterBackends("")
+	// The records are signed with the integrity key, so the CLI needs the keys
+	// too; a record it wrote without a MAC would be refused by the server.
+	keys, err := store.LoadOrCreateKeys(context.Background(), kb)
 	if err != nil {
-		return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+		return nil, fmt.Errorf("reading the keys: %w", err)
 	}
-	return store.NewUserStore(ub), nil
+	return store.NewUserStoreWithKeys(ub, keys, func(name string) {
+		fmt.Fprintf(os.Stderr, "k9w user: the record of %q fails its integrity check (changed outside k9w)\n", name)
+	})
 }
 
 type cli struct {

@@ -1,4 +1,4 @@
-// Cluster pulse for the header: per metric, the current value with an htop meter, and a
+// Cluster pulse for the header: per metric, the current value with a meter, and a
 // btop-style dot graph of the history.
 //
 // The chart scales its y axis to the data, so a quiet cluster (10-13%) still
@@ -54,12 +54,6 @@ export function dots(samples: readonly (number | null)[], cols: number, rows: nu
     out.push(known(v) ? { n: 1 + Math.round(((clamp(v) - lo) / Math.max(1, hi - lo)) * (rows - 1)), v } : { n: 0, v: null });
   }
   return { cols: out, lo, hi };
-}
-
-/** An htop meter `width` characters wide: "|" per lit cell; any load lights at least one. */
-export function meter(v: number | null, width: number): { lit: string; rest: string } {
-  const n = v === null || !Number.isFinite(v) ? 0 : Math.min(width, Math.max(v > 0 ? 1 : 0, Math.round((clamp(v) / 100) * width)));
-  return { lit: "|".repeat(n), rest: " ".repeat(width - n) };
 }
 
 export interface Summary {

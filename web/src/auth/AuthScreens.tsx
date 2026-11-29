@@ -24,15 +24,34 @@ function useRateLimit() {
   };
 }
 
-function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean }): JSX.Element {
+/** The auth screens are one terminal window: a title bar, the logo, the screen, a key line. */
+function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; keys?: JSX.Element }): JSX.Element {
   return (
     <div class="auth">
-      <Logo class="auth-logo" />
       <section class="auth-box" classList={{ wide: !!props.wide }} aria-labelledby="auth-title">
-        <h1 class="auth-title" id="auth-title">
-          {props.title}
-        </h1>
-        {props.children}
+        <header class="auth-bar">
+          <span class="auth-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <h1 class="auth-title" id="auth-title">
+            {props.title}
+          </h1>
+          <span class="auth-host" aria-hidden="true">
+            {location.host}
+          </span>
+        </header>
+        <div class="auth-body">
+          <Logo class="auth-logo" />
+          <p class="auth-tag" aria-hidden="true">
+            keyboard-first Kubernetes, in your browser
+          </p>
+          {props.children}
+        </div>
+        <Show when={props.keys}>
+          <footer class="auth-keys">{props.keys}</footer>
+        </Show>
       </section>
     </div>
   );
@@ -86,19 +105,29 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
   }
 
   return (
-    <AuthBox title="Sign in to w9s">
+    <AuthBox
+      title="Sign in to w9s"
+      keys={
+        <>
+          <span>
+            <kbd>&lt;tab&gt;</kbd> next field · <kbd>&lt;enter&gt;</kbd> sign in
+          </span>
+          <span class="auth-2fa">two-factor (TOTP) required</span>
+        </>
+      }
+    >
       <Show when={props.notice}>
         <p class="auth-notice" role="status">
           {props.notice}
         </p>
       </Show>
-      <form class="auth-form" onSubmit={submit} autocomplete="on">
-        <label for="login-user">Username</label>
+      <form class="auth-form auth-prompt" onSubmit={submit} autocomplete="on">
+        <label for="login-user">login:</label>
         <input ref={user} id="login-user" name="username" autocomplete="username" autocapitalize="off" spellcheck={false} required />
-        <label for="login-pass">Password</label>
+        <label for="login-pass">password:</label>
         <input ref={pass} id="login-pass" name="password" type="password" autocomplete="current-password" required />
         <ErrLine text={err()} wait={rl.wait()} />
-        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+        <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "Signing in…" : "<Sign in>"}
         </button>
       </form>

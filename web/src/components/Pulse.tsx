@@ -1,19 +1,18 @@
-// The header's middle: CPU and memory of the whole cluster, three rows each, drawn
-// the way a terminal monitor would (htop meter, btop dot graph):
+// The header's middle, next to the logo: CPU and memory of the whole cluster, two rows
+// each, drawn the way a terminal monitor would (htop meter, btop dot graph):
 //
-//   CPU         12%  ⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀  18%
-//   [||         ]    ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
-//   avg 12% max 13%  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿   7%
+//   CPU[|||||||||          12%]  ⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀  18%
+//      avg 12% max 13%           ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿   7%
 //
-// The dots are drawn (the bundled font has no braille), on a grid of two dots per
-// character and four per row. One sample per stats frame (15 s), newest on the right.
+// The meter's bars and the dots are drawn (the bundled font has no braille, and "|"
+// leaves wide gaps): two dots per character, four per row. One sample per stats frame
+// (15 s), newest on the right.
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { dots, levelOf, meter, summary, type Level } from "./pulse";
+import { dots, levelOf, summary, type Level } from "./pulse";
 
 const MIN_WIDTH = 360; // px; narrower than this, the charts say nothing
-const METER = 13; // cells inside the brackets
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
@@ -48,7 +47,7 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
   });
   const s = () => summary(props.samples);
   const level = () => (s().now === null ? "na" : levelOf(s().now!));
-  const m = () => meter(s().now, METER);
+  const fill = () => Math.min(100, Math.max(0, s().now ?? 0));
   const g = createMemo(() => {
     const { w, h, ch, row } = size();
     if (w === 0 || ch === 0) return undefined;
@@ -61,13 +60,14 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
   return (
     <figure class={`pulse-metric pl-${level()}`} aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
       <figcaption class="pulse-side">
-        <div class="pulse-row">
-          <span class="pulse-name">{props.name}</span>
-          <span class="pulse-now">{pct(s().now)}</span>
-        </div>
         <div class="pulse-row pulse-meter">
-          [<span class="pulse-lit">{m().lit}</span>
-          {m().rest}]
+          <span class="pulse-name">{props.name}</span>[
+          <span class="pulse-track">
+            {/* Any load shows at least one bar. */}
+            <span class="pulse-fill" style={{ width: fill() > 0 ? `max(3px, ${fill()}%)` : "0" }} />
+            <span class="pulse-now">{pct(s().now)}</span>
+          </span>
+          ]
         </div>
         <div class="pulse-row pulse-stat">
           avg {pct(s().avg)} max {pct(s().max)}

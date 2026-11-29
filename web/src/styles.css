@@ -316,12 +316,13 @@ body {
   user-select: none;
   background: none;
 }
-/* Cluster pulse (Pulse.tsx): CPU and MEM, value and area chart, between the key hints and the logo. */
+/* Cluster pulse (Pulse.tsx): CPU and MEM, meter and dot graph, against the logo. */
 .pulse {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
+  margin-right: 3ch;
   height: calc(var(--row-h) * 6);
   overflow: hidden;
   position: relative;
@@ -329,14 +330,17 @@ body {
 }
 .pulse-stack {
   flex: 1 1 auto;
-  max-width: 110ch;
+  max-width: 78ch;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  row-gap: var(--row-h);
 }
 .pulse-metric {
   margin: 0;
-  height: calc(var(--row-h) * 3);
+  height: calc(var(--row-h) * 2);
   display: flex;
-  gap: 1.5ch;
+  gap: 2ch;
 }
 .pl-ok {
   --pl: var(--on);
@@ -352,43 +356,59 @@ body {
 }
 .pulse-side {
   flex: none;
-  width: 17ch;
+  width: 26ch;
 }
 .pulse-row {
   height: var(--row-h);
   line-height: var(--row-h);
   white-space: pre;
   overflow: hidden;
+}
+/* htop meter: CPU[||||||||       12%] */
+.pulse-meter {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  color: var(--text);
+  font-weight: bold;
 }
 .pulse-name {
+  width: 3ch;
   color: var(--title);
-  font-weight: bold;
+}
+.pulse-track {
+  flex: 1;
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+/* Tight bars, as "|" looks in a terminal font: 2px bar, 1px gap. */
+.pulse-fill {
+  position: absolute;
+  left: 1px;
+  top: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 2px);
+  background: repeating-linear-gradient(90deg, var(--pl) 0 2px, transparent 2px 3px);
+  transition: width 0.4s ease;
 }
 .pulse-now {
+  position: relative; /* over the bars, as htop prints it */
   color: var(--pl);
-  font-weight: bold;
+  padding-left: 0.5ch;
+  background: var(--bg);
 }
 .pulse-stat {
+  padding-left: 4ch;
   color: var(--dim);
-}
-/* htop meter: [|||      ] */
-.pulse-meter {
-  display: block; /* not flex: the empty cells are spaces and must keep their width */
-  color: var(--dim);
-}
-.pulse-lit {
-  color: var(--pl);
-  font-weight: bold;
 }
 /* btop-style dot graph, coloured per sample by the same thresholds as the values. */
 .pulse-plot {
   flex: 1 1 auto;
   min-width: 0;
   position: relative;
-  margin: 3px 0; /* the CPU and MEM graphs do not touch */
+  margin: 2px 0;
   line-height: var(--row-h);
 }
 .pulse-plot svg {
@@ -927,11 +947,12 @@ body {
   color: var(--completed);
 }
 
-/* Theme picker: no scrim, so the preview shows on the whole app; centred, so it never sits
-   across the frame's border. */
+/* Theme picker: no scrim, so the preview shows on the whole app; centred across, at the
+   top of the frame's body, so it never sits across the frame's border. */
 .overlay.overlay-clear {
   background: none;
-  padding-top: calc(var(--row-h) * 9 + var(--sp-page)); /* below the header and the frame title */
+  align-items: flex-start;
+  padding-top: calc(var(--row-h) * 9 + var(--sp-page)); /* just below the header and the frame title */
 }
 .theme-picker {
   min-width: 440px;
@@ -1212,38 +1233,132 @@ button.link:hover {
 }
 
 /* ---- Auth screens ---- */
+/* A terminal window on a faint dot grid. */
 .auth {
   min-height: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 24px;
   padding: calc(var(--sp-page) * 2);
-}
-.auth-logo {
-  margin: 0;
+  background:
+    radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--title) 9%, transparent), transparent 60%),
+    radial-gradient(circle, color-mix(in srgb, var(--dim) 22%, transparent) 1px, transparent 1.5px) 0 0 / 22px 22px;
 }
 .auth-box {
+  width: min(520px, 100%);
+  background: var(--bg);
   border: 1px solid var(--body);
-  padding: 20px 26px 20px;
-  width: min(460px, 100%);
-  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--body) 12%, transparent),
+    0 18px 60px color-mix(in srgb, var(--title) 14%, transparent);
 }
 .auth-box.wide {
-  width: min(740px, 100%);
+  width: min(760px, 100%);
+}
+.auth-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: calc(var(--row-h) + 12px);
+  padding: 0 12px;
+  background: color-mix(in srgb, var(--body) 14%, var(--bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--body) 45%, transparent);
+}
+.auth-dots {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.auth-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--error);
+}
+.auth-dots i:nth-child(2) {
+  background: var(--pending);
+}
+.auth-dots i:nth-child(3) {
+  background: var(--on);
 }
 .auth-title {
-  position: absolute;
-  top: calc(var(--row-h) / -2);
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 1;
   margin: 0;
-  padding: 0 8px;
-  background: var(--bg);
+  text-align: center;
   color: var(--title);
   font-size: inherit;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.auth-host {
+  flex: none;
+  color: var(--dim);
+  min-width: 34px; /* balances the dots so the title stays centred */
+  text-align: right;
+}
+.auth-body {
+  padding: 22px 28px 18px;
+}
+.auth-logo {
+  width: fit-content;
+  margin: 0 auto;
+}
+.auth-tag {
+  margin: 6px 0 18px;
+  text-align: center;
+  color: var(--dim);
+}
+.auth-keys {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--body) 30%, transparent);
+  color: var(--dim);
+}
+.auth-keys kbd {
+  font: inherit;
+  color: var(--menu-key);
+  font-weight: bold;
+}
+.auth-2fa {
+  color: var(--on);
+}
+/* Login as a shell prompt: "login:" and "password:" left of their fields. */
+.auth-form.auth-prompt {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  column-gap: 1ch;
+  row-gap: 8px;
+}
+.auth-form.auth-prompt label {
+  margin: 0;
+  color: var(--prompt);
+}
+.auth-form.auth-prompt > :not(label):not(input) {
+  grid-column: 1 / -1;
+}
+.auth-form.auth-prompt input:not([type="checkbox"]) {
+  border-width: 0 0 1px;
+  background: color-mix(in srgb, var(--input-bg) 70%, transparent);
+  caret-color: var(--title);
+}
+.btn.btn-primary {
+  background: var(--title);
+  color: var(--btn-fg);
+  height: 30px;
+}
+.btn.btn-primary:hover:not(:disabled),
+.btn.btn-primary:focus-visible {
+  background: color-mix(in srgb, var(--title) 80%, var(--text));
+}
+.btn.btn-primary:disabled {
+  background: none;
 }
 .auth-form {
   display: flex;

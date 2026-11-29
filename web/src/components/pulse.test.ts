@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dots, levelOf, loadHistory, meter, push, saveHistory, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, push, saveHistory, summary, yRange } from "./pulse";
 
 describe("pulse chart", () => {
   it("scales the y axis to the data, at least 10 points", () => {
@@ -21,13 +21,6 @@ describe("pulse chart", () => {
     expect(dots([], 2, 4).cols).toEqual([{ n: 0, v: null }, { n: 0, v: null }]);
   });
 
-  it("draws an htop meter, one cell lit for any load", () => {
-    expect(meter(50, 10)).toEqual({ lit: "|||||", rest: "     " });
-    expect(meter(1, 10)).toEqual({ lit: "|", rest: "         " });
-    expect(meter(0, 4)).toEqual({ lit: "", rest: "    " });
-    expect(meter(null, 4)).toEqual({ lit: "", rest: "    " });
-    expect(meter(150, 4)).toEqual({ lit: "||||", rest: "" });
-  });
 });
 
 describe("pulse summary and history", () => {

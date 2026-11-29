@@ -5,6 +5,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,8 +13,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +68,9 @@ type Deps struct {
 	ClustersBackend store.Backend
 	// ClusterTest replaces the connection test of the clusters API, for tests.
 	ClusterTest func(context.Context, clusters.Credentials) clusters.TestResult
+	// ClusterRateLimit is how many calls a minute one admin may make that
+	// connect to a cluster (test, add, update); 0 is 10.
+	ClusterRateLimit int
 
 	// Supervisor runs the app and restarts it with new settings (local mode).
 	// Nil: the settings routes answer 501.
@@ -94,6 +101,7 @@ type App struct {
 	users     *store.UserStore
 	keys      *store.Keys
 	hub       *ws.Hub
+	monCancel context.CancelFunc
 	ai        *ai.Service // nil unless the assistant is on
 	aiAdmin   *ai.Admin   // nil in dev mode
 	auditFile *audit.File
@@ -101,6 +109,9 @@ type App struct {
 
 // Close stops the assistant's turns and the watches, and closes the audit file.
 func (a *App) Close() {
+	if a.monCancel != nil {
+		a.monCancel()
+	}
 	if a.ai != nil {
 		a.ai.Close()
 	}
@@ -139,7 +150,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest})
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: clusterNetPolicy(cfg, factory, os.Getenv)})
 	a := &App{Factory: factory, Clusters: reg}
 	auditOut := d.Audit
 	auditPath := ""
@@ -242,6 +253,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		(&clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
+			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			problem: a.setupClusters(ctx, cfg, d, reg, svc.GroupPolicy(), log),
 		}).mount(adm)
 		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now)
@@ -262,7 +274,48 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.Server = srv
 	a.Audit = opts.Audit
+	// A removed cluster, or one whose credentials changed, ends what is open on it.
+	reg.OnGone(srv.CloseCluster)
+	reg.OnStateChange(func(id string, up bool) {
+		act, out := audit.ClusterDown, audit.Failure
+		if up {
+			act, out = audit.ClusterUp, audit.Success
+		}
+		opts.Audit.Record(audit.Event{Action: act, Resource: "clusters", Name: id, Outcome: out})
+	})
 	return a, nil
+}
+
+// StartMonitor starts the polling of every cluster (internal/clusters
+// monitor) until ctx ends or the app is closed. New does not start it: a test
+// app has no cluster to poll.
+func (a *App) StartMonitor(ctx context.Context) {
+	ctx, a.monCancel = context.WithCancel(ctx)
+	a.Clusters.StartMonitor(ctx)
+}
+
+// clusterNetPolicy is the network policy of remote clusters (SSRF protection,
+// docs/security.md): link-local and unspecified addresses are always refused;
+// loopback is allowed outside a cluster (a kind cluster listens there); in a
+// cluster, loopback and k9w's own API server are refused. The flags add allowed
+// and denied ranges.
+func clusterNetPolicy(cfg *config.Config, primary *kube.Factory, getenv func(string) string) *clusters.NetPolicy {
+	p := &clusters.NetPolicy{
+		Allow: cfg.ClusterAllowCIDRs, Deny: cfg.ClusterDenyCIDRs,
+		AllowLoopback: cfg.Mode != config.ModeInCluster,
+	}
+	if cfg.Mode == config.ModeInCluster {
+		add := func(host string) {
+			if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+				p.Own = append(p.Own, ip)
+			}
+		}
+		add(getenv("KUBERNETES_SERVICE_HOST"))
+		if u, err := url.Parse(primary.Host()); err == nil {
+			add(u.Hostname())
+		}
+	}
+	return p
 }
 
 // loadAIFile reads the --ai-config file, nil when there is none. With the

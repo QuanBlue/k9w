@@ -99,6 +99,19 @@ rbac:
 # anyone else, and they are hidden from the namespace list.
 protectedNamespaces: []
 
+# Remote clusters an admin adds in the admin console (section Clusters). k9w checks the
+# address of an API server when the cluster is saved and again on every connection (so a
+# name that later resolves elsewhere is caught). Always refused: link-local addresses (the
+# cloud metadata service 169.254.169.254) and the unspecified ones. In a cluster, loopback
+# and k9w's own API server are refused too. Feeds K9W_CLUSTER_ALLOW_CIDRS and
+# K9W_CLUSTER_DENY_CIDRS (also read by `k9w cluster`).
+clusters:
+  # CIDRs a remote API server may be in even where the default refuses it (for example the
+  # service address of this cluster, when you want to add it as a remote one).
+  allowCidrs: []
+  # CIDRs a remote API server must not be in (for example your own node or pod network).
+  denyCidrs: []
+
 serviceAccount:
   annotations: {}
 
@@ -159,6 +172,14 @@ networkPolicy:
     # provider's published ranges here if you have them.
     to: []
     ports: [443]
+  # Egress to the API servers of remote clusters (admin console, section Clusters). The
+  # policy otherwise lets the pod reach the API server and DNS only, so without an entry
+  # here a remote cluster cannot be reached. One rule per entry: the API servers' CIDRs and
+  # their TCP ports, e.g.
+  #   - cidrs: [203.0.113.10/32, 198.51.100.0/24]
+  #     ports: [6443]
+  # `ports` defaults to [443, 6443].
+  egressToClusters: []
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
 

@@ -12,9 +12,10 @@ import (
 // stats subscriber of that identity. Like a watch it lingers after the last
 // subscriber leaves; it does not poll while nobody listens.
 type statsPoll struct {
-	key    string
-	ms     MetricsSource // nil: the source cannot read metrics
-	cancel context.CancelFunc
+	key     string
+	cluster string        // the cluster of the identity
+	ms      MetricsSource // nil: the source cannot read metrics
+	cancel  context.CancelFunc
 
 	// Guarded by Hub.mu.
 	subs      map[*Sub]struct{}
@@ -38,7 +39,7 @@ func (h *Hub) SubscribeStats(id kube.Identity, s *Sub) error {
 	if st == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		ms, _ := src.(MetricsSource)
-		st = &statsPoll{key: k, ms: ms, cancel: cancel, subs: map[*Sub]struct{}{}}
+		st = &statsPoll{key: k, cluster: id.Cluster, ms: ms, cancel: cancel, subs: map[*Sub]struct{}{}}
 		h.stats[k] = st
 		go h.runStats(ctx, st)
 	}

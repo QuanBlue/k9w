@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -38,6 +39,8 @@ type Info struct {
 // AdminInfo is what an admin sees of a cluster. There is no credential in it.
 type AdminInfo struct {
 	Info
+	// Health is the latest monitor snapshot (docs/api.md, appendix G).
+	Health
 	AuthKind       string    `json:"authKind"`
 	FromKubeconfig bool      `json:"fromKubeconfig"`
 	CAFingerprint  string    `json:"caFingerprint"`
@@ -62,6 +65,19 @@ type Options struct {
 	ProbeTimeout time.Duration
 	// Test replaces the connection test, for tests.
 	Test func(context.Context, Credentials) TestResult
+	// Net decides which addresses a remote cluster may be dialed at. Nil is the
+	// strictest policy (no loopback); the app passes the one its mode and flags
+	// make.
+	Net *NetPolicy
+	// MonitorInterval is the time between two checks of StartMonitor (60 s)
+	// and MonitorMaxBackoff the longest wait after failures (5 min).
+	MonitorInterval   time.Duration
+	MonitorMaxBackoff time.Duration
+	// OnState is told once when a cluster goes down or comes back.
+	OnState StateChange
+	// NoBackgroundChecks stops listing clusters from starting health checks
+	// (the CLI, which does not wait for them).
+	NoBackgroundChecks bool
 }
 
 type entry struct {
@@ -75,6 +91,10 @@ type entry struct {
 	version   string
 	checkedAt time.Time
 	checking  bool
+	health    Health
+
+	// stop ends the monitor of this entry; guarded by Registry.wmu.
+	stop context.CancelFunc
 }
 
 func (e *entry) display() string {
@@ -99,6 +119,10 @@ type Registry struct {
 	primary *entry
 
 	wmu sync.Mutex // one change at a time
+
+	monCtx     context.Context // set by StartMonitor; guarded by wmu
+	monitoring atomic.Bool
+	onGone     func(id string) // guarded by wmu
 
 	mu      sync.RWMutex
 	entries map[string]*entry
@@ -128,6 +152,15 @@ func New(primary *kube.Factory, st *Store, o Options) *Registry {
 	if o.UserAgent == "" {
 		o.UserAgent = "k9w"
 	}
+	if o.Net == nil {
+		o.Net = &NetPolicy{}
+	}
+	if o.MonitorInterval == 0 {
+		o.MonitorInterval = 60 * time.Second
+	}
+	if o.MonitorMaxBackoff == 0 {
+		o.MonitorMaxBackoff = 5 * time.Minute
+	}
 	r := &Registry{opt: o, store: st, entries: map[string]*entry{}}
 	r.primary = &entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}
 	return r
@@ -142,6 +175,23 @@ func (r *Registry) Configure(st *Store, groups kube.GroupSource) {
 	if groups != nil {
 		r.opt.Groups = groups
 	}
+}
+
+// OnGone sets the function called, with the cluster id, after a cluster was
+// removed or its credentials were replaced: everything still open on it (watches,
+// log streams, shells) must end. It runs without the registry's locks held.
+func (r *Registry) OnGone(fn func(id string)) {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.onGone = fn
+}
+
+// OnStateChange sets the function called once when a cluster goes down or
+// comes back (see StateChange). Call it before StartMonitor.
+func (r *Registry) OnStateChange(fn StateChange) {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.opt.OnState = fn
 }
 
 // Writable reports whether clusters can be added.
@@ -190,7 +240,7 @@ func (r *Registry) groupSource() kube.GroupSource {
 
 // build makes the impersonating factory of a stored cluster.
 func (r *Registry) build(c Stored) (*kube.Factory, error) {
-	cfg := restConfig(c.Creds, r.opt.UserAgent)
+	cfg := restConfig(c.Creds, r.opt.UserAgent, r.opt.Net)
 	cfg.Timeout = 0 // watches, logs and exec are long-lived
 	src := r.groupSource()
 	f, err := kube.NewImpersonatingFactory(cfg, c.DisplayName, slices.Clone(src.Allowed()), 0)
@@ -286,6 +336,15 @@ func (r *Registry) Admin() []AdminInfo {
 	return out
 }
 
+// Stored lists the clusters an admin added, without the primary one.
+func (r *Registry) Stored() []AdminInfo {
+	var out []AdminInfo
+	for _, e := range r.sorted() {
+		out = append(out, r.adminInfo(e))
+	}
+	return out
+}
+
 // AdminGet returns one cluster, ErrUnknown if there is none.
 func (r *Registry) AdminGet(id string) (AdminInfo, error) {
 	e := r.lookup(id)
@@ -297,6 +356,9 @@ func (r *Registry) AdminGet(id string) (AdminInfo, error) {
 
 func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a := AdminInfo{Info: r.info(e, true), AllowedGroups: []string{}}
+	e.mu.Lock()
+	a.Health = e.health
+	e.mu.Unlock()
 	if e.primary {
 		return a
 	}
@@ -315,6 +377,9 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 // refreshIfStale starts a health check in the background when the cached one
 // is older than the TTL and none is running.
 func (r *Registry) refreshIfStale(e *entry) {
+	if r.monitoring.Load() || r.opt.NoBackgroundChecks {
+		return // the monitor keeps the snapshot fresh
+	}
 	e.mu.Lock()
 	if e.checking || (!e.checkedAt.IsZero() && time.Since(e.checkedAt) < r.opt.HealthTTL) {
 		e.mu.Unlock()
@@ -322,21 +387,7 @@ func (r *Registry) refreshIfStale(e *entry) {
 	}
 	e.checking = true
 	e.mu.Unlock()
-	go r.check(e)
-}
-
-func (r *Registry) check(e *entry) {
-	ctx, cancel := context.WithTimeout(context.Background(), r.opt.ProbeTimeout)
-	defer cancel()
-	status, version := StatusOK, ""
-	if err := e.factory.Ready(ctx); err != nil {
-		status = StatusUnreachable
-	} else if v, err := e.factory.ServerVersion(ctx); err == nil {
-		version = v
-	}
-	e.mu.Lock()
-	e.status, e.version, e.checkedAt, e.checking = status, version, time.Now(), false
-	e.mu.Unlock()
+	go r.probe(e)
 }
 
 // Test connects with the credentials a spec resolves to. With id set, the
@@ -354,14 +405,27 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 	if err != nil {
 		return TestResult{}, err
 	}
+	if err := r.checkServer(ctx, c); err != nil {
+		return TestResult{}, err
+	}
 	return r.test(ctx, c), nil
+}
+
+// checkServer refuses a server whose host is an address k9w must not connect
+// to (the answer names the field). A name is resolved here as well, but only
+// the dialer's check is final: see NetPolicy.
+func (r *Registry) checkServer(ctx context.Context, c Credentials) error {
+	if err := r.opt.Net.CheckServer(ctx, c.Server); err != nil {
+		return invalid("server", "%v", err)
+	}
+	return nil
 }
 
 func (r *Registry) test(ctx context.Context, c Credentials) TestResult {
 	if r.opt.Test != nil {
 		return r.opt.Test(ctx, c)
 	}
-	return testCredentials(ctx, c, r.opt.UserAgent)
+	return testCredentials(ctx, c, r.opt.UserAgent, r.opt.Net)
 }
 
 // Add stores a new cluster. Unless force is set, the cluster must answer a
@@ -387,6 +451,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
+	if err := r.checkServer(ctx, creds); err != nil {
+		return AdminInfo{}, err
+	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	if r.lookup(spec.ID) != nil {
@@ -408,6 +475,7 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	r.mu.Lock()
 	r.entries[st.ID] = e
 	r.mu.Unlock()
+	r.startEntry(e)
 	return r.adminInfo(e), nil
 }
 
@@ -444,6 +512,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	}
 	changed := creds != st.Creds
 	if changed {
+		if err := r.checkServer(ctx, creds); err != nil {
+			return AdminInfo{}, err
+		}
 		if err := r.mustPass(ctx, creds, force); err != nil {
 			return AdminInfo{}, err
 		}
@@ -461,6 +532,12 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	r.mu.Lock()
 	r.entries[id] = e
 	r.mu.Unlock()
+	stopEntry(old)
+	r.startEntry(e)
+	if changed {
+		// The old credentials are gone: what is open with them ends.
+		r.gone(id)
+	}
 	return r.adminInfo(e), nil
 }
 
@@ -478,9 +555,21 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	r.mu.Lock()
+	old := r.entries[id]
 	delete(r.entries, id)
 	r.mu.Unlock()
+	stopEntry(old)
+	r.gone(id)
 	return nil
+}
+
+// gone tells the OnGone function, in a goroutine of its own so that no lock
+// of the registry is held while sockets are closed.
+func (r *Registry) gone(id string) {
+	if r.onGone != nil {
+		fn := r.onGone
+		go fn(id)
+	}
 }
 
 // UnreachableError is returned by Add and Update when the test failed and

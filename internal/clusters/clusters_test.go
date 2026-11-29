@@ -86,6 +86,10 @@ func newRegistry(t *testing.T, b store.Backend, o Options) (*Registry, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if o.Net == nil {
+		// The fake clusters of the tests listen on 127.0.0.1.
+		o.Net = &NetPolicy{AllowLoopback: true}
+	}
 	r := New(newPrimary(t), st, o)
 	return r, st
 }
@@ -311,7 +315,13 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	if _, err := cl.Namespaces(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last := remote.requests()[len(remote.requests())-1]
+	// The last request for namespaces: the health check may be reading nodes meanwhile.
+	last := ""
+	for _, q := range remote.requests() {
+		if strings.Contains(q, "/api/v1/namespaces") {
+			last = q
+		}
+	}
 	if !strings.Contains(last, "as k9w:alice k9w:ops") || !strings.Contains(last, "auth=Bearer tkn-1") {
 		t.Fatalf("request on the remote: %s", last)
 	}

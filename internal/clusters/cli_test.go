@@ -1,0 +1,182 @@
+package clusters
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+func kubeconfigFile(t *testing.T, dir, server, ca, token string) string {
+	t.Helper()
+	cluster := "server: " + server
+	if ca != "" {
+		cluster += "\n    certificate-authority-data: " + base64.StdEncoding.EncodeToString([]byte(ca))
+	}
+	p := filepath.Join(dir, "kc-"+strings.NewReplacer("/", "_", ":", "_").Replace(server)+".yaml")
+	kc := "apiVersion: v1\nkind: Config\ncurrent-context: c1\nclusters:\n- name: k\n  cluster:\n    " + cluster +
+		"\nusers:\n- name: u\n  user:\n    token: " + token + "\ncontexts:\n- name: c1\n  context: {cluster: k, user: u}\n"
+	if err := os.WriteFile(p, []byte(kc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type cliRun struct {
+	code           int
+	stdout, stderr string
+}
+
+func runCLI(t *testing.T, usersFile string, args ...string) cliRun {
+	t.Helper()
+	var out, errb bytes.Buffer
+	args = append(args, "--users-file", usersFile)
+	code := RunCommand(context.Background(), args, &out, &errb, CLIDeps{Now: func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }})
+	return cliRun{code, out.String(), errb.String()}
+}
+
+func TestCLIAddListTestDelete(t *testing.T) {
+	remote := newFakeAPI(t, true)
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+	kc := kubeconfigFile(t, dir, remote.srv.URL, remote.ca(), "cli-secret-token")
+
+	r := runCLI(t, uf, "add", "--id", "prod", "--name", "Production", "--kubeconfig", kc, "--groups", "k9w:editor,k9w:admin")
+	if r.code != 0 || !strings.Contains(r.stdout, "cluster prod added") {
+		t.Fatalf("add: %+v", r)
+	}
+	// An audit line on stderr, the way `k9w user` writes them: the id, no credential, no URL.
+	if !strings.Contains(r.stderr, `"action":"cluster_add"`) || !strings.Contains(r.stderr, `"name":"prod"`) || !strings.Contains(r.stderr, `"outcome":"success"`) ||
+		strings.Contains(r.stderr, "cli-secret-token") || strings.Contains(r.stderr, remote.srv.URL) {
+		t.Fatalf("audit: %s", r.stderr)
+	}
+	// The key is created next to the users file, and the credential is sealed in the clusters file.
+	keys, _ := os.Stat(store.DefaultKeysFile(uf))
+	cf := store.DefaultClustersFile(uf)
+	raw, err := os.ReadFile(cf)
+	if keys == nil || err != nil || strings.Contains(string(raw), "cli-secret-token") {
+		t.Fatalf("keys %v, clusters file %v: %s", keys, err, raw)
+	}
+	if st, _ := os.Stat(cf); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+
+	// Another process (a new run) sees it, and so does the server's registry.
+	r = runCLI(t, uf, "list")
+	if r.code != 0 || !strings.Contains(r.stdout, "prod") || !strings.Contains(r.stdout, "Production") || !strings.Contains(r.stdout, remote.srv.URL) ||
+		!strings.Contains(r.stdout, "k9w:admin,k9w:editor") || strings.Contains(r.stdout, "cli-secret-token") {
+		t.Fatalf("list: %+v", r)
+	}
+	reg, err := openRegistry(context.Background(), uf, CLIDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.Stored(); len(got) != 1 || got[0].ID != "prod" || got[0].AuthKind != AuthToken || !got[0].FromKubeconfig {
+		t.Fatalf("%+v", got)
+	}
+
+	r = runCLI(t, uf, "test", "prod")
+	if r.code != 0 || !strings.Contains(r.stdout, "ok, version v1.33.2") || !strings.Contains(r.stdout, "can impersonate users and groups: yes") {
+		t.Fatalf("test: %+v", r)
+	}
+	if r = runCLI(t, uf, "test", "--kubeconfig", kc); r.code != 0 || !strings.Contains(r.stdout, "ok, version") {
+		t.Fatalf("test of a kubeconfig: %+v", r)
+	}
+	if r = runCLI(t, uf, "test", "nope"); r.code != 1 || !strings.Contains(r.stderr, `"nope" does not exist`) {
+		t.Fatalf("%+v", r)
+	}
+
+	// The same id twice, and the failure is audited.
+	r = runCLI(t, uf, "add", "--id", "prod", "--kubeconfig", kc)
+	if r.code != 1 || !strings.Contains(r.stderr, "already exists") || !strings.Contains(r.stderr, `"outcome":"failure"`) {
+		t.Fatalf("duplicate: %+v", r)
+	}
+
+	r = runCLI(t, uf, "delete", "prod")
+	if r.code != 0 || !strings.Contains(r.stdout, "deleted") || !strings.Contains(r.stderr, `"action":"cluster_remove"`) {
+		t.Fatalf("delete: %+v", r)
+	}
+	if r = runCLI(t, uf, "delete", "prod"); r.code != 1 || !strings.Contains(r.stderr, "does not exist") {
+		t.Fatalf("delete again: %+v", r)
+	}
+	if r = runCLI(t, uf, "list"); r.code != 0 || strings.Contains(r.stdout, "prod") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestCLIRefusesWhatTheWebRefuses(t *testing.T) {
+	remote := newFakeAPI(t, true)
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+
+	// Unreachable: refused, unless forced.
+	down := kubeconfigFile(t, dir, "https://127.0.0.1:1", "", "t")
+	r := runCLI(t, uf, "add", "--id", "down", "--kubeconfig", down)
+	if r.code != 1 || !strings.Contains(r.stderr, "--force") {
+		t.Fatalf("%+v", r)
+	}
+	if r = runCLI(t, uf, "add", "--id", "down", "--kubeconfig", down, "--force"); r.code != 0 || !strings.Contains(r.stdout, "without a connection test") {
+		t.Fatalf("%+v", r)
+	}
+	// SSRF: the metadata service, even forced.
+	meta := kubeconfigFile(t, dir, "https://169.254.169.254", "", "t")
+	if r = runCLI(t, uf, "add", "--id", "meta", "--kubeconfig", meta, "--force"); r.code != 1 || !strings.Contains(r.stderr, "SSRF") {
+		t.Fatalf("%+v", r)
+	}
+	// An exec plugin, and a file reference.
+	exec := filepath.Join(dir, "exec.yaml")
+	os.WriteFile(exec, []byte("apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters:\n- name: k\n  cluster: {server: \"https://x.example.com\"}\nusers:\n- name: u\n  user:\n    exec: {command: aws, apiVersion: client.authentication.k8s.io/v1}\ncontexts:\n- name: c\n  context: {cluster: k, user: u}\n"), 0o600)
+	if r = runCLI(t, uf, "add", "--id", "ex", "--kubeconfig", exec, "--force"); r.code != 1 || !strings.Contains(r.stderr, "exec plugin") {
+		t.Fatalf("%+v", r)
+	}
+	// Bad id, missing file, missing flags.
+	good := kubeconfigFile(t, dir, remote.srv.URL, remote.ca(), "t")
+	for _, args := range [][]string{
+		{"add", "--id", "Bad_ID", "--kubeconfig", good},
+		{"add", "--id", "default", "--kubeconfig", good},
+		{"add", "--id", "x", "--kubeconfig", filepath.Join(dir, "missing.yaml")},
+		{"add", "--kubeconfig", good},
+		{"add", "--id", "x"},
+	} {
+		if r = runCLI(t, uf, args...); r.code != 1 {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	// --insecure and --groups are validated by the same code as the API.
+	if r = runCLI(t, uf, "add", "--id", "g", "--kubeconfig", good, "--groups", "bad group"); r.code != 1 || !strings.Contains(r.stderr, "allowedGroups") {
+		t.Fatalf("%+v", r)
+	}
+	// Only what was accepted was stored.
+	if r = runCLI(t, uf, "list"); !strings.Contains(r.stdout, "down") || strings.Contains(r.stdout, "meta") || strings.Contains(r.stdout, " ex ") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestCLIUsage(t *testing.T) {
+	uf := filepath.Join(t.TempDir(), "users.json")
+	if r := runCLI(t, uf, "--help"); r.code != 0 || !strings.Contains(r.stdout, "k9w cluster") {
+		t.Fatalf("%+v", r)
+	}
+	for _, args := range [][]string{
+		{}, {"frobnicate"}, {"delete"}, {"delete", "a", "b"}, {"list", "extra"}, {"add", "--bogus"}, {"add", "--id"}, {"test"}, {"add", "--insecure=maybe"},
+	} {
+		if r := runCLI(t, uf, args...); r.code != 2 {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	// A users file called clusters.json would be overwritten by the clusters.
+	if r := runCLI(t, filepath.Join(t.TempDir(), "clusters.json"), "list"); r.code != 1 || !strings.Contains(r.stderr, "clusters.json") {
+		t.Fatalf("%+v", r)
+	}
+	// Not in a cluster and no users file.
+	var out, errb bytes.Buffer
+	if code := RunCommand(context.Background(), []string{"list"}, &out, &errb, CLIDeps{}); code != 1 || !strings.Contains(errb.String(), "--users-file") {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+}

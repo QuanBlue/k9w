@@ -984,6 +984,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `DELETE /api/admin/clusters/{id}` | `204` |
 | `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster |
+| `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
+| `GET /api/admin/clusters/{id}/rbac.yaml` | the same, with the stored cluster's `allowedGroups` (and the cluster id in a comment); `404 unknown_cluster` |
 
 ```jsonc
 // Request body of POST and PUT (unknown fields are refused: 400 bad_request)
@@ -1007,7 +1009,13 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "caFingerprint":"sha256:ab12...",   // of the first CA certificate, "" without a CA
  "insecure":false,
  "allowedGroups":["k9w:ops"],
- "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}
+ "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+ // the monitor's last snapshot (G.4); absent until the first check, and never in /api/clusters
+ "nodesReady":1,"nodesTotal":1,  // absent when the nodes cannot be listed
+ "cpuPct":12,"memPct":41,        // percent of allocatable; absent without metrics-server
+ "latencyMs":35,                 // of the last /readyz probe
+ "lastError":"...","lastErrorAt":"2026-01-01T00:00:00Z",  // the last failure, kept after the cluster recovers
+ "checkedAt":"2026-01-01T00:00:00Z"}
 
 // TestResult
 {"ok":true,                      // /version answered with these credentials
@@ -1033,10 +1041,35 @@ A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved
 its users get `403` from that cluster until the credentials are granted `impersonate`.
 
 Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
-unknown_cluster`, `409 store_conflict`, `501 clusters_unavailable` (nowhere to store; the message
-says why, as `storeProblem` does), `503 unavailable`.
+unknown_cluster`, `409 store_conflict`, `429 rate_limited` (below), `501 clusters_unavailable`
+(nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
 
-**Audit.** `cluster_add`, `cluster_update` and `cluster_remove`, with the admin as the user,
+**Addresses that are refused (SSRF).** A server address is checked when the cluster is added or
+changed, and again every time k9w opens a connection to it (so a name that later resolves to
+another address is caught). Always refused: link-local addresses (the cloud metadata service
+`169.254.169.254`, `fe80::/10`) and the unspecified ones (`0.0.0.0`, `::`). Also refused unless
+allowed: loopback and, when k9w runs in a cluster, its own API server's address. `--cluster-deny-cidrs`
+(`K9W_CLUSTER_DENY_CIDRS`) adds ranges to refuse; `--cluster-allow-cidrs` (`K9W_CLUSTER_ALLOW_CIDRS`)
+lets a range through the default refusals (never link-local or unspecified). The refusal is
+`400 invalid_cluster` with a message ending `(SSRF protection)`, on a test it is `ok:false` with the same
+text. A stored cluster whose address is refused later is shown as `unreachable` with that error.
+
+**Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
+requests, which make k9w dial an address an admin chose, share one budget of 10 per minute per
+administrator (a sliding window). The eleventh gets `429 {"error":{"code":"rate_limited","message":"..."}}`
+with a `Retry-After` header in seconds. Deleting and listing are not counted.
+
+**RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
+the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the
+binding to use another one), the `ClusterRole` `k9w-impersonator` (`impersonate` on `users`, and on `groups`
+limited by `resourceNames` to the groups k9w may send: the stored cluster's `allowedGroups`, or for the
+generic one the built-in ones; plus `get`/`list` of `nodes` and `metrics.k8s.io` nodes for the monitor), its
+`ClusterRoleBinding`, and default bindings of the built-in groups to the `view` role and a `k9w-edit` role
+without Secrets. A comment block says how to make a token and read the CA. It holds no credential.
+Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
+`RBAC YAML` in the Add dialog), with copy and download.
+
+**Audit.** `cluster_add`, `cluster_update` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
 `resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is
 logged too). `detail` on success: `auth=token groups=2` and ` force=true`.
 
@@ -1050,3 +1083,20 @@ Secret `k9w-clusters`, created empty by the chart with `helm.sh/resource-policy:
 stop the start: the page is read-only (`writable:false`, `storeProblem`), and writes answer `501
 clusters_unavailable`. An entry that does not parse or decrypt (the keys were replaced, the file was
 edited) is skipped with one warning naming the entry, never its content.
+
+### G.4 Monitoring
+
+k9w checks every cluster, stored or primary, in the background: `/readyz` with the cluster's own
+credential (a read-only client; it never impersonates for this), then the nodes (`GET /api/v1/nodes`)
+and node metrics when it may read them. The snapshot (`nodesReady`, `nodesTotal`, `cpuPct`,
+`memPct`, `latencyMs`, `lastError`, `lastErrorAt`, `checkedAt` in `AdminCluster`) is in the admin list
+only; regular users still see `status` and `version`. The poll is every 60 s; a cluster that fails is
+checked at growing intervals (60 s, 2 min, ... at most 5 min) until it answers. A change of
+`status` between `ok` and `unreachable` writes the audit action `cluster_down` or `cluster_up`
+(resource `clusters`, name the id, `detail` the error or the downtime), once per change.
+
+**Deleting or re-credentialling a cluster** (`DELETE`, or a `PUT` that changes the server or a
+credential) ends what was open on it: its watches, log streams and exec sessions. Each stream gets
+`{"t":"err","code":404,"reason":"unknown_cluster","message":"..."}` and the exec session is closed;
+the browser then shows the same "Unknown cluster" page as for a `404 unknown_cluster`. A `PUT` that
+changes only the name or the groups leaves them open (the next session check applies the groups).

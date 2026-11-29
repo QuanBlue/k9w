@@ -3,6 +3,7 @@
 // decide for themselves (see StreamHandlers.onReconnect).
 
 import { createSignal, type Accessor } from "solid-js";
+import { reportClusterGone } from "../api";
 import {
   decodeBinary,
   encodeBinary,
@@ -297,6 +298,7 @@ export class WsClient {
       }
       const f = parseFrame(ev.data);
       if (!f) return;
+      if (f.t === "err" && f.reason === "unknown_cluster") reportClusterGone();
       if (f.id === "") {
         if (f.t === "err") this.setLastError(`${f.code} ${f.message}`);
         return;

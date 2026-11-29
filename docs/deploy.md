@@ -96,6 +96,8 @@ second process in the pod. See [Memory](#memory).
 | `auth.sessionIdleTimeout` | `30m` | Go duration |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 30 days |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
+| `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed |
+| `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart (needs a build with write actions) |
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values (needs a build with reveal) |
@@ -329,6 +331,14 @@ The chart renders one NetworkPolicy for the k9w pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
+- **Remote clusters** (admin console, Clusters): the API servers an admin adds are not reachable
+  until you allow them, one entry per rule, with their CIDRs and TCP ports (default 443 and 6443):
+
+  ```sh
+  helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+    --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32}' \
+    --set 'networkPolicy.egressToClusters[0].ports={6443}'
+  ```
 - k9w needs nothing else: logs, exec and metrics go through the API server. The one
   exception is the AI assistant, which calls the model provider: see
   [AI assistant](#ai-assistant) for `networkPolicy.ai`.

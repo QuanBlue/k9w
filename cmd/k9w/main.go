@@ -34,6 +34,7 @@ const usage = `k9w - k9s for the browser
 Usage:
   k9w serve [flags]          run the web server (see 'k9w serve -h')
   k9w user <command> [...]   manage local accounts (see 'k9w user -h')
+  k9w cluster <cmd> [...]    manage remote clusters (see 'k9w cluster -h')
   k9w settings show|reset    show or remove the settings saved in the admin console
                              (see 'k9w settings -h'; 'k9w serve --ignore-settings' skips them)
   k9w ai check [flags]       test the AI assistant providers (see 'k9w ai -h')
@@ -54,6 +55,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return serve(args[1:], stdout, stderr)
 	case "user":
 		return userCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
+	case "cluster":
+		return clusterCommand(args[1:], stdout, stderr, os.Getenv, procContainerLog)
 	case "settings":
 		return settingsCommand(args[1:], stdout, stderr, os.Getenv)
 	case "ai":
@@ -177,6 +180,8 @@ func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, 
 		return nil, err
 	}
 	hs := a.Server.HTTPServer(ctx)
+	// Poll the clusters (health, nodes, CPU and memory) while this generation runs.
+	a.StartMonitor(ctx)
 	return &built{
 		srv:   hs,
 		stop:  func(c context.Context) error { return a.Server.Shutdown(c, hs) },

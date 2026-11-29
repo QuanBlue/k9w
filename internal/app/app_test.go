@@ -127,6 +127,11 @@ type env struct {
 
 func newEnv(t *testing.T, extra ...string) *env { return newEnvBase(t, "", extra...) }
 
+// envClusterLimit is the cluster rate limit of the test apps: high, because
+// the tests call the clusters API far more than 10 times a minute. The test of
+// the limit itself sets it back to 0 (the default) before it builds an app.
+var envClusterLimit = 1000
+
 // newEnvBase serves under a base path ("" or "/a/k9w").
 func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	t.Helper()
@@ -149,6 +154,7 @@ func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	a, err := New(context.Background(), cfg, Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), ClusterTest: fakeClusterTest,
 		Audit: ab, Now: clk.Now, PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
+		ClusterRateLimit: envClusterLimit,
 	})
 	if err != nil {
 		t.Fatal(err)

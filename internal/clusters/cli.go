@@ -1,0 +1,385 @@
+package clusters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// CLIDeps are the dependencies of RunCommand. All fields are optional.
+type CLIDeps struct {
+	// Registry, when set, is used as is (tests). Otherwise --users-file selects
+	// the file store (clusters.json next to the users file, sealed with the key
+	// in users.keys.json), and without it the in-cluster Secrets are used.
+	Registry *Registry
+	// Auditor receives one event per change. Default: JSON lines on stderr.
+	Auditor audit.Auditor
+	// Groups is the impersonation allowlist (K9W_GROUPS, as for the server);
+	// nil is the default groups.
+	Groups []string
+	// Allow and Deny are the --cluster-allow-cidrs and --cluster-deny-cidrs of
+	// the server; Own is k9w's own cluster address when it runs in a cluster.
+	Allow, Deny []netip.Prefix
+	Own         []netip.Addr
+	// Now is the clock for audit events.
+	Now func() time.Time
+}
+
+const clusterUsage = `usage: k9w cluster <command> [--users-file PATH] ...
+
+commands:
+  list                                       list the clusters added on the web or here
+  add --id ID --kubeconfig FILE [--context C] [--name NAME] [--groups a,b]
+      [--insecure] [--force]                 add a cluster; it is tested first (--force skips the test)
+  delete <id>                                delete a cluster
+  test <id>                                  test the connection of a stored cluster
+  test --kubeconfig FILE [--context C] [--insecure]
+                                             test a kubeconfig without saving it
+
+The kubeconfig is checked as on the web: no exec plugin, no file reference, no
+proxy. Its credentials are sealed with the key in the keys file next to the
+users file. --groups limits the cluster to those k9w groups (default: all);
+--insecure accepts an http server or insecure-skip-tls-verify.
+Without --users-file the Secrets of the pod's namespace (k9w-clusters, k9w-keys) are used.
+A running k9w reads the clusters when it starts: restart it to pick up a change made here.
+`
+
+type cliArgs struct {
+	cmd, id, name, kubeconfig, context, usersFile string
+	groups                                        *[]string
+	insecure, force                               bool
+}
+
+func parseArgs(args []string) (cliArgs, error) {
+	var a cliArgs
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			pos = append(pos, arg)
+			continue
+		}
+		key, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		switch key {
+		case "h", "help":
+			return a, errHelp
+		case "insecure", "force":
+			if hasVal {
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return a, fmt.Errorf("flag --%s: %q is not true or false", key, val)
+				}
+				if key == "insecure" {
+					a.insecure = b
+				} else {
+					a.force = b
+				}
+			} else if key == "insecure" {
+				a.insecure = true
+			} else {
+				a.force = true
+			}
+			continue
+		case "id", "name", "kubeconfig", "context", "groups", "users-file":
+		default:
+			return a, fmt.Errorf("unknown flag %s", arg)
+		}
+		if !hasVal {
+			if i+1 >= len(args) {
+				return a, fmt.Errorf("flag --%s needs a value", key)
+			}
+			i++
+			val = args[i]
+		}
+		switch key {
+		case "id":
+			a.id = val
+		case "name":
+			a.name = val
+		case "kubeconfig":
+			a.kubeconfig = val
+		case "context":
+			a.context = val
+		case "users-file":
+			if val == "" {
+				return a, errors.New("flag --users-file needs a non-empty path")
+			}
+			a.usersFile = val
+		case "groups":
+			gs := []string{}
+			for _, g := range strings.Split(val, ",") {
+				if g = strings.TrimSpace(g); g != "" {
+					gs = append(gs, g)
+				}
+			}
+			a.groups = &gs
+		}
+	}
+	if len(pos) == 0 {
+		return a, errors.New("missing command")
+	}
+	a.cmd = pos[0]
+	want := 0
+	if a.cmd == "delete" {
+		want = 1
+	}
+	if a.cmd == "test" && a.kubeconfig == "" {
+		want = 1
+	}
+	if len(pos)-1 != want {
+		return a, fmt.Errorf("%s: wrong number of arguments", a.cmd)
+	}
+	if want == 1 {
+		a.id = pos[1]
+	}
+	return a, nil
+}
+
+var errHelp = errors.New("help")
+
+// RunCommand implements `k9w cluster ...`. args are the arguments after
+// "cluster". It returns the process exit code: 0 success, 1 failure, 2 usage
+// error. Credentials are never printed.
+func RunCommand(ctx context.Context, args []string, stdout, stderr io.Writer, deps CLIDeps) int {
+	a, err := parseArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(stdout, clusterUsage)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "k9w cluster: %v\n\n%s", err, clusterUsage)
+		return 2
+	}
+	switch a.cmd {
+	case "list", "add", "delete", "test":
+	default:
+		fmt.Fprintf(stderr, "k9w cluster: unknown command %q\n\n%s", a.cmd, clusterUsage)
+		return 2
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.Auditor == nil {
+		deps.Auditor = audit.New(stderr)
+	}
+	c := &cli{ctx: ctx, deps: deps, stdout: stdout, stderr: stderr}
+	if c.reg = deps.Registry; c.reg == nil {
+		if c.reg, err = openRegistry(ctx, a.usersFile, deps); err != nil {
+			fmt.Fprintf(stderr, "k9w cluster: %v\n", err)
+			return 1
+		}
+	}
+	if err := c.run(a); err != nil {
+		fmt.Fprintf(stderr, "k9w cluster %s: %v\n", a.cmd, err)
+		return 1
+	}
+	return 0
+}
+
+// openRegistry opens the stores of the mode and loads the clusters in them.
+func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registry, error) {
+	var cb, kb store.Backend
+	local := usersFile != ""
+	if local {
+		cb = store.NewFileBackend(store.DefaultClustersFile(usersFile))
+		kb = store.NewFileBackend(store.DefaultKeysFile(usersFile))
+		if store.DefaultClustersFile(usersFile) == usersFile {
+			return nil, errors.New("the users file is named clusters.json; rename it to keep the clusters apart")
+		}
+	} else {
+		_, k, err := store.InClusterBackends("")
+		if err != nil {
+			return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+		}
+		c, err := store.InClusterClustersBackend("")
+		if err != nil {
+			return nil, err
+		}
+		cb, kb = c, k
+	}
+	// The same key as the server seals the credentials with.
+	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	if err != nil {
+		return nil, fmt.Errorf("reading the keys: %w", err)
+	}
+	st, err := NewStore(cb, keys.TOTP, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		return nil, err
+	}
+	groups := deps.Groups
+	if len(groups) == 0 {
+		groups = kube.DefaultGroups
+	}
+	// Local: a kind cluster listens on 127.0.0.1. In a cluster: no loopback.
+	policy := &NetPolicy{Allow: deps.Allow, Deny: deps.Deny, AllowLoopback: local, Own: deps.Own}
+	r := New(nil, st, Options{Groups: StaticGroups(groups), Net: policy, NoBackgroundChecks: true, UserAgent: "k9w-cli"})
+	if err := r.Load(ctx); err != nil {
+		return nil, fmt.Errorf("reading the clusters: %w", err)
+	}
+	return r, nil
+}
+
+type cli struct {
+	ctx            context.Context
+	reg            *Registry
+	deps           CLIDeps
+	stdout, stderr io.Writer
+}
+
+func (c *cli) run(a cliArgs) error {
+	switch a.cmd {
+	case "list":
+		return c.list()
+	case "add":
+		return c.record(audit.ClusterAdd, a.id, c.add(a))
+	case "delete":
+		return c.record(audit.ClusterRemove, a.id, c.delete(a))
+	}
+	return c.test(a)
+}
+
+// record audits a change, like `k9w user`: no user (whoever ran the command is
+// in the Kubernetes audit log of the exec), the id, no credential.
+func (c *cli) record(act audit.Action, id string, err error) error {
+	o := audit.Success
+	if err != nil {
+		o = audit.Failure
+	}
+	if ValidID(id) != nil {
+		id = ""
+	}
+	c.deps.Auditor.Record(audit.Event{Time: c.deps.Now(), Action: act, Resource: "clusters", Name: id, Outcome: o})
+	return err
+}
+
+func (c *cli) list() error {
+	w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tNAME\tSERVER\tAUTH\tGROUPS\tUPDATED")
+	for _, a := range c.reg.Stored() {
+		groups := "all"
+		if len(a.AllowedGroups) > 0 {
+			groups = strings.Join(a.AllowedGroups, ",")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.DisplayName, a.Server, a.AuthKind, groups, a.UpdatedAt.Format(time.RFC3339))
+	}
+	return w.Flush()
+}
+
+func readKubeconfig(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxKubeconfigBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxKubeconfigBytes {
+		return "", fmt.Errorf("%s is larger than %d bytes", path, maxKubeconfigBytes)
+	}
+	return string(b), nil
+}
+
+func (a cliArgs) spec() (Spec, error) {
+	kc, err := readKubeconfig(a.kubeconfig)
+	if err != nil {
+		return Spec{}, err
+	}
+	s := Spec{ID: a.id, DisplayName: a.name, Kubeconfig: kc, Context: a.context, AllowedGroups: a.groups}
+	if a.insecure {
+		t := true
+		s.Insecure = &t
+	}
+	return s, nil
+}
+
+func (c *cli) add(a cliArgs) error {
+	if a.id == "" {
+		return errors.New("--id is required")
+	}
+	if a.kubeconfig == "" {
+		return errors.New("--kubeconfig is required")
+	}
+	spec, err := a.spec()
+	if err != nil {
+		return err
+	}
+	info, err := c.reg.Add(c.ctx, spec, a.force)
+	var unr *UnreachableError
+	if errors.As(err, &unr) {
+		return fmt.Errorf("%v; fix the credentials, or use --force to save the cluster anyway", unr)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "cluster %s added (%s, %s)\n", info.ID, info.Server, info.AuthKind)
+	if a.force {
+		fmt.Fprintln(c.stdout, "saved without a connection test (--force)")
+	}
+	c.warnRestart()
+	return nil
+}
+
+func (c *cli) warnRestart() {
+	fmt.Fprintln(c.stdout, "a running k9w reads the clusters at its start: restart it to use the change")
+}
+
+func (c *cli) delete(a cliArgs) error {
+	if err := c.reg.Remove(c.ctx, a.id); err != nil {
+		if errors.Is(err, ErrUnknown) {
+			return fmt.Errorf("cluster %q does not exist", a.id)
+		}
+		return err
+	}
+	fmt.Fprintf(c.stdout, "cluster %s deleted\n", a.id)
+	c.warnRestart()
+	return nil
+}
+
+func (c *cli) test(a cliArgs) error {
+	var spec Spec
+	id := a.id
+	if a.kubeconfig != "" {
+		s, err := a.spec()
+		if err != nil {
+			return err
+		}
+		spec, id = s, ""
+	}
+	res, err := c.reg.Test(c.ctx, id, spec)
+	if errors.Is(err, ErrUnknown) {
+		return fmt.Errorf("cluster %q does not exist", a.id)
+	}
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return fmt.Errorf("the cluster did not answer: %s", res.Error)
+	}
+	imp := "yes"
+	if !res.CanImpersonate {
+		imp = "NO"
+	}
+	fmt.Fprintf(c.stdout, "ok, version %s, can impersonate users and groups: %s\n", res.Version, imp)
+	for _, w := range res.Warnings {
+		fmt.Fprintf(c.stdout, "warning: %s\n", w)
+	}
+	return nil
+}

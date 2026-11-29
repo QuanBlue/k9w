@@ -37,6 +37,8 @@ export function ClusterDialog(props: {
   /** Saves; null when it is done (the caller closes the dialog). */
   onSave: (f: ClusterForm, force: boolean) => Promise<SaveFailure | null>;
   onCancel: () => void;
+  /** Opens the RBAC manifest to apply on the cluster. */
+  onRbac?: () => void;
 }): JSX.Element {
   const edit = !!props.cluster;
   const [f, setF] = createSignal<ClusterForm>(props.cluster ? formOf(props.cluster) : emptyForm());
@@ -421,6 +423,11 @@ export function ClusterDialog(props: {
           <Show when={unreachable()}>
             <button type="button" class="btn btn-danger" disabled={!!busy()} onClick={() => void save(true)}>
               &lt;Save anyway&gt;
+            </button>
+          </Show>
+          <Show when={props.onRbac}>
+            <button type="button" class="btn" title="The ClusterRole to apply on the cluster first" onClick={() => props.onRbac!()}>
+              &lt;RBAC YAML&gt;
             </button>
           </Show>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>

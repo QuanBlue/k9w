@@ -996,13 +996,40 @@ test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, 
   await expect(page.locator("#side-clusters")).toHaveClass(/active/);
   await expect(title(page)).toContainText("Clusters");
   await loaded(page, 1);
-  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*AUTH.*STATUS.*VERSION.*GROUPS.*UPDATED/);
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
   const bar = page.getByRole("toolbar", { name: "Clusters actions" });
-  for (const b of [/Add cluster/, /Edit/, /Test/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
+  for (const b of [/Add cluster/, /Edit/, /Test/, /RBAC YAML/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
   await expect(bar.getByRole("button", { name: /Edit/ })).toBeDisabled(); // the primary cluster cannot be edited
   await page.keyboard.press("e");
   await expect(flash()).toContainText("primary cluster");
+
+  // RBAC YAML: the key opens a terminal-style dialog with the manifest; it can be copied.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.keyboard.press("y");
+  await expect(dialog()).toContainText("RBAC YAML");
+  await expect(dialog().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
+  await expect(dialog().locator(".rbac-yaml")).toContainText("impersonate");
+  await dialog().getByRole("button", { name: "<Copy>" }).click();
+  await expect(flash()).toContainText("copied the RBAC manifest");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("kind: ClusterRole");
+  await page.screenshot({ path: "/tmp/clusters-rbac.png" });
+  await dialog().getByRole("button", { name: "<Close>" }).click();
+  await expect(dialog()).toHaveCount(0);
+
+  // Add: a server in the cloud metadata range is refused before anything is dialled.
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.fill("#cl-id", "ssrf");
+  await dialog().getByText("token", { exact: true }).click();
+  await page.fill("#cl-server", "https://169.254.169.254");
+  await page.fill("#cl-token", "x");
+  await dialog().getByRole("button", { name: "<Test>" }).click();
+  await expect(dialog()).toContainText(/SSRF protection/, { timeout: 15_000 });
+  await dialog().getByRole("button", { name: "<RBAC YAML>" }).click(); // the manifest opens over the form
+  await expect(dialog().last().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
+  await dialog().last().getByRole("button", { name: "<Close>" }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
 
   // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
   await bar.getByRole("button", { name: /Add cluster/ }).click();
@@ -1033,13 +1060,20 @@ test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, 
   await expect(dialog()).toHaveCount(0);
   await expect(row(page, id)).toHaveCount(1);
   await expect(row(page, id)).toContainText("Same kind");
+  await page.keyboard.press("w"); // wide: AUTH and UPDATED
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/SERVER.*AUTH.*STATUS.*GROUPS.*UPDATED.*LAST ERROR/);
   await expect(row(page, id)).toContainText("kubeconfig (cert)");
   await expect(row(page, id)).toContainText("k9w:admin,k9w:viewer");
+  await page.keyboard.press("w");
   await expect(row(page, id)).toContainText("https://127.0.0.1");
   await row(page, id).click();
   await bar.getByRole("button", { name: /Refresh/ }).click();
   await expect(row(page, id)).toContainText("ok", { timeout: 20_000 });
+  // The monitor's snapshot: the kind cluster has one node, ready.
+  await expect(row(page, id).getByRole("gridcell", { name: "1/1", exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, id).getByRole("gridcell", { name: /^\d+ms$/ })).toBeVisible();
   await page.screenshot({ path: "/tmp/clusters-admin.png" });
+  await page.screenshot({ path: "/tmp/clusters-monitor.png" });
 
   // Test again from the table (the key and the button), and an edit leaves the credentials empty.
   await bar.getByRole("button", { name: /Test/ }).click();

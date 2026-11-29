@@ -94,6 +94,11 @@ export function setClusterGoneHandler(fn: ((id: string) => void) | undefined) {
   onClusterGone = fn;
 }
 
+/** A WebSocket err frame said the cluster of the open view is gone (unknown_cluster): the same banner as a 404 does. */
+export function reportClusterGone(id: string = currentCluster()) {
+  onClusterGone?.(id);
+}
+
 interface ReqOpts {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -473,6 +478,15 @@ export interface AdminCluster extends ClusterInfo {
   allowedGroups?: string[];
   createdAt?: string;
   updatedAt?: string;
+  // The monitor's last snapshot (absent until the first check).
+  nodesReady?: number;
+  nodesTotal?: number;
+  cpuPct?: number;
+  memPct?: number;
+  latencyMs?: number;
+  lastError?: string;
+  lastErrorAt?: string;
+  checkedAt?: string;
 }
 
 /** The body of an add (POST) or update (PUT); on PUT every field is optional and an absent credential is kept. */
@@ -515,4 +529,17 @@ export const testStoredCluster = (id: string, body: ClusterBody = {}) => request
 export function failedTest(e: unknown): ClusterTest | undefined {
   if (!(e instanceof ApiError) || e.code !== "cluster_unreachable") return undefined;
   return (e.detail as { test?: ClusterTest } | undefined)?.test;
+}
+
+/** The ClusterRole manifest k9w needs on a cluster: of a stored one, or the generic one (no id). */
+export async function getClusterRbacYaml(id?: string): Promise<string> {
+  const path = id ? `${clusterPath(id)}/rbac.yaml` : "/api/admin/clusters/rbac.yaml";
+  let res: Response;
+  try {
+    res = await fetch(withBase(path), { credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new ApiError(0, "network", "server unreachable");
+  }
+  if (!res.ok) throw new ApiError(res.status, String(res.status), res.statusText || `HTTP ${res.status}`);
+  return res.text();
 }

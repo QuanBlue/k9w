@@ -440,6 +440,12 @@ spec:
             # Only k9w:admin reaches these through k9w, whatever RBAC allows.
             - name: K9W_PROTECTED_NAMESPACES
               value: "k9w"
+            # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
+            # read by `k9w cluster`.
+            - name: K9W_CLUSTER_ALLOW_CIDRS
+              value: ""
+            - name: K9W_CLUSTER_DENY_CIDRS
+              value: ""
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL

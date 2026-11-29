@@ -2823,3 +2823,34 @@ button.link:hover {
 .cl-test-warn {
   color: var(--pending);
 }
+
+/* Clusters: the full last error of the selected row, and the RBAC manifest dialog. */
+.cl-lasterr {
+  flex: none;
+  padding: 2px 0 4px;
+  color: var(--error);
+  overflow-wrap: anywhere;
+  max-height: calc(var(--row-h) * 3);
+  overflow-y: auto;
+}
+.dialog-confirm:has(.rbac) {
+  width: min(820px, 100%);
+}
+.rbac {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.rbac-yaml {
+  margin: 0;
+  padding: 8px 10px;
+  flex: 0 1 auto;
+  min-height: calc(var(--row-h) * 6);
+  max-height: calc(100vh - var(--row-h) * 14);
+  overflow: auto;
+  background: color-mix(in srgb, var(--sep) 50%, transparent);
+  border: 1px solid var(--border);
+  white-space: pre;
+  user-select: text;
+}

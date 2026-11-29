@@ -1,5 +1,5 @@
 /* Named themes: each block sets every colour variable of styles.css (theme.test.ts checks
-   that, and the contrast). k9s and w9s Light are the light-dark() pairs in styles.css.
+   that, and the contrast). k9s and k9w Light are the light-dark() pairs in styles.css.
    Values are the upstream palettes; a value that missed WCAG AA is lifted the least
    amount in OKLCH lightness, with the original in a comment. */
 

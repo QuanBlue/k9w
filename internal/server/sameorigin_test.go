@@ -7,7 +7,7 @@ import (
 
 func TestAPIRefusesCrossOriginRequests(t *testing.T) {
 	const host, origin = "127.0.0.1:8080", "http://127.0.0.1:8080"
-	for _, base := range []string{"", "/a/w9s"} {
+	for _, base := range []string{"", "/a/k9w"} {
 		s := newBaseServer(t, origin+base)
 		for _, c := range []struct {
 			name, method, path string

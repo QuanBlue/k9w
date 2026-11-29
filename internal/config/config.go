@@ -1,4 +1,4 @@
-// Package config loads and validates the w9s server configuration.
+// Package config loads and validates the k9w server configuration.
 package config
 
 import (
@@ -40,7 +40,7 @@ func DefaultFeatures() Features {
 	return Features{ReadOnly: true}
 }
 
-// Mode is how w9s reaches the cluster and authenticates users.
+// Mode is how k9w reaches the cluster and authenticates users.
 type Mode string
 
 // Modes.
@@ -62,17 +62,17 @@ const (
 )
 
 // DefaultGroups is the default impersonation group allowlist.
-var DefaultGroups = []string{"w9s:viewer", "w9s:editor", "w9s:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
 
 // Config is the validated server configuration.
 type Config struct {
 	Mode   Mode
 	Listen string
-	// ExternalURL is the URL browsers use to reach w9s. Its origin is what the
+	// ExternalURL is the URL browsers use to reach k9w. Its origin is what the
 	// WebSocket Origin check compares against.
 	ExternalURL *url.URL
 	// BasePath is the path of the external URL without a trailing slash:
-	// "" at the root, else "/a/w9s" (docs/api.md D.1).
+	// "" at the root, else "/a/k9w" (docs/api.md D.1).
 	BasePath string
 
 	// Dev is Mode == ModeDev, kept for callers.
@@ -106,6 +106,14 @@ type Config struct {
 	ExecIdleTimeout time.Duration
 
 	LogLevel slog.Level
+
+	// IgnoreSettings is --ignore-settings: do not apply settings.json (local
+	// mode). Load itself ignores it; the supervisor in cmd/k9w acts on it.
+	IgnoreSettings bool
+	// Sources says where each flag's value came from: "default", "env" or
+	// "flag". Usage is the help text of each flag.
+	Sources map[string]string
+	Usage   map[string]string
 }
 
 // Origin returns the serialized origin of the external URL, as a browser
@@ -205,61 +213,62 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 
 	var (
-		listen      = fs.String("listen", env("W9S_LISTEN", DefaultListen), "address to listen on (env W9S_LISTEN)")
-		externalURL = fs.String("external-url", env("W9S_EXTERNAL_URL", ""), "URL browsers use to reach w9s, with an optional base path (https://admin.example.com/w9s); required outside dev mode (env W9S_EXTERNAL_URL)")
+		listen      = fs.String("listen", env("K9W_LISTEN", DefaultListen), "address to listen on (env K9W_LISTEN)")
+		externalURL = fs.String("external-url", env("K9W_EXTERNAL_URL", ""), "URL browsers use to reach k9w, with an optional base path (https://admin.example.com/k9w); required outside dev mode (env K9W_EXTERNAL_URL)")
 		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
-		logLevel    = fs.String("log-level", env("W9S_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env W9S_LOG_LEVEL)")
-		kubeconfig  = fs.String("kubeconfig", env("W9S_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env W9S_KUBECONFIG)")
-		usersFile   = fs.String("users-file", env("W9S_USERS_FILE", ""), "local mode: file-backed user store (env W9S_USERS_FILE)")
-		aiConfig    = fs.String("ai-config", env("W9S_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai (env W9S_AI_CONFIG)")
-		proxies     = fs.String("trusted-proxies", env("W9S_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env W9S_TRUSTED_PROXIES)")
-		groups      = fs.String("groups", env("W9S_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env W9S_GROUPS)")
+		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
+		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
+		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
+		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai (env K9W_AI_CONFIG)")
+		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
+		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
 	)
+	ignoreSettings := fs.Bool("ignore-settings", false, "local mode: do not apply settings.json (the settings changed in the admin console) next to the users file; 'k9w settings reset' removes it")
 	fs.Var(&dev, "dev-kubeconfig", "dev mode: use a local kubeconfig (optional =path, else $KUBECONFIG, else ~/.kube/config); binds 127.0.0.1 only and skips login")
 
 	f := DefaultFeatures()
 	var err error
-	if f.ReadOnly, err = envBool("W9S_READ_ONLY", f.ReadOnly); err != nil {
+	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
-	if f.Exec, err = envBool("W9S_FEATURE_EXEC", f.Exec); err != nil {
+	if f.Exec, err = envBool("K9W_FEATURE_EXEC", f.Exec); err != nil {
 		return nil, err
 	}
-	if f.SecretReveal, err = envBool("W9S_FEATURE_SECRET_REVEAL", f.SecretReveal); err != nil {
+	if f.SecretReveal, err = envBool("K9W_FEATURE_SECRET_REVEAL", f.SecretReveal); err != nil {
 		return nil, err
 	}
-	if f.PortForward, err = envBool("W9S_FEATURE_PORT_FORWARD", f.PortForward); err != nil {
+	if f.PortForward, err = envBool("K9W_FEATURE_PORT_FORWARD", f.PortForward); err != nil {
 		return nil, err
 	}
-	if f.AI, err = envBool("W9S_FEATURE_AI", f.AI); err != nil {
+	if f.AI, err = envBool("K9W_FEATURE_AI", f.AI); err != nil {
 		return nil, err
 	}
-	require2FA, err := envBool("W9S_REQUIRE_2FA", true)
+	require2FA, err := envBool("K9W_REQUIRE_2FA", true)
 	if err != nil {
 		return nil, err
 	}
-	idle, err := envDur("W9S_SESSION_IDLE_TIMEOUT", DefaultSessionIdle)
+	idle, err := envDur("K9W_SESSION_IDLE_TIMEOUT", DefaultSessionIdle)
 	if err != nil {
 		return nil, err
 	}
-	absolute, err := envDur("W9S_SESSION_ABSOLUTE_TIMEOUT", DefaultSessionAbsolute)
+	absolute, err := envDur("K9W_SESSION_ABSOLUTE_TIMEOUT", DefaultSessionAbsolute)
 	if err != nil {
 		return nil, err
 	}
-	execIdle, err := envDur("W9S_EXEC_IDLE_TIMEOUT", DefaultExecIdle)
+	execIdle, err := envDur("K9W_EXEC_IDLE_TIMEOUT", DefaultExecIdle)
 	if err != nil {
 		return nil, err
 	}
-	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a TOTP step-up outside dev mode (env W9S_READ_ONLY)")
-	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env W9S_FEATURE_EXEC)")
-	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env W9S_FEATURE_SECRET_REVEAL)")
-	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env W9S_FEATURE_PORT_FORWARD)")
-	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model provider in --ai-config (env W9S_FEATURE_AI)")
-	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env W9S_REQUIRE_2FA)")
-	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env W9S_SESSION_IDLE_TIMEOUT)")
-	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env W9S_SESSION_ABSOLUTE_TIMEOUT)")
-	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env W9S_EXEC_IDLE_TIMEOUT)")
+	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a TOTP step-up outside dev mode (env K9W_READ_ONLY)")
+	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env K9W_FEATURE_EXEC)")
+	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
+	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env K9W_FEATURE_PORT_FORWARD)")
+	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model provider in --ai-config (env K9W_FEATURE_AI)")
+	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env K9W_REQUIRE_2FA)")
+	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env K9W_SESSION_IDLE_TIMEOUT)")
+	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
+	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -271,8 +280,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	c := &Config{
 		Listen:           *listen,
 		Context:          *kubeCtx,
-		UsersFile:        expandHome(*usersFile, getenv),
-		AIConfig:         expandHome(*aiConfig, getenv),
+		UsersFile:        ExpandHome(*usersFile, getenv),
+		AIConfig:         ExpandHome(*aiConfig, getenv),
 		Require2FA:       require2FA,
 		SessionIdle:      idle,
 		SessionMax:       absolute,
@@ -280,14 +289,29 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		Features:         f,
 		MaxSubscriptions: 8,
 		MaxExecSessions:  2,
+		IgnoreSettings:   *ignoreSettings,
+		Sources:          map[string]string{},
+		Usage:            map[string]string{},
 	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	fs.VisitAll(func(f *flag.Flag) {
+		c.Usage[f.Name] = f.Usage
+		c.Sources[f.Name] = "default"
+		switch {
+		case visited[f.Name]:
+			c.Sources[f.Name] = "flag"
+		case f.Name != "context" && f.Name != "dev-kubeconfig" && getenv("K9W_"+strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))) != "":
+			c.Sources[f.Name] = "env"
+		}
+	})
 	switch {
 	case dev.set && *kubeconfig != "":
 		return nil, errors.New("--dev-kubeconfig and --kubeconfig exclude each other")
 	case dev.set:
-		c.Mode, c.Kubeconfig = ModeDev, expandHome(dev.path, getenv)
+		c.Mode, c.Kubeconfig = ModeDev, ExpandHome(dev.path, getenv)
 	case *kubeconfig != "":
-		c.Mode, c.Kubeconfig = ModeLocal, expandHome(*kubeconfig, getenv)
+		c.Mode, c.Kubeconfig = ModeLocal, ExpandHome(*kubeconfig, getenv)
 	case getenv("KUBERNETES_SERVICE_HOST") != "" && getenv("KUBERNETES_SERVICE_PORT") != "":
 		c.Mode = ModeInCluster
 	default:
@@ -502,7 +526,7 @@ const MaxBasePath = 128
 
 // ParseExternalURL parses and checks an external URL: scheme http or https,
 // a host, an optional base path (see ValidBasePath), and no query, fragment
-// or credentials. The returned URL's Path is the base path: "" or "/a/w9s".
+// or credentials. The returned URL's Path is the base path: "" or "/a/k9w".
 func ParseExternalURL(s string) (*url.URL, error) {
 	if strings.ContainsAny(s, "?#") {
 		return nil, fmt.Errorf("%q: must not have a query or fragment", s)
@@ -578,7 +602,8 @@ func isLoopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func expandHome(p string, getenv func(string) string) string {
+// ExpandHome replaces a leading ~ with the home directory.
+func ExpandHome(p string, getenv func(string) string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home := getenv("HOME")
 		if home == "" {

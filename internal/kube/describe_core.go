@@ -58,7 +58,7 @@ func base64Len(s string) int {
 }
 
 // secret shows only the size of each value. kubectl prints a service
-// account token in clear; w9s does not.
+// account token in clear; k9w does not.
 func (d *describer) secret() {
 	d.w(level0, "Name:\t%s\n", d.name())
 	d.w(level0, "Namespace:\t%s\n", d.namespace())
@@ -975,7 +975,7 @@ func (d *describer) limitRangeSpec(lr Object, prefix string) {
 				set[k] = true
 			}
 		}
-		// kubectl walks a map here, in random order; w9s sorts.
+		// kubectl walks a map here, in random order; k9w sorts.
 		for _, k := range sortedKeys(set) {
 			v := make([]string, len(parts))
 			for i, p := range parts {

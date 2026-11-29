@@ -1,5 +1,6 @@
 // Parser and autocomplete for the ":" command bar.
 
+import { SECTIONS, parseSection, type AdminSection } from "./admin";
 import { isNamespace } from "./names";
 import type { Registry, ResourceInfo } from "./resources";
 import { THEMES, themeById, themeId } from "./themes";
@@ -12,8 +13,8 @@ export type Command =
   | { kind: "guide" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
-  /** Account administration (members of w9s:admin). */
-  | { kind: "users" }
+  /** The admin console (members of k9w:admin), opened at a section. */
+  | { kind: "admin"; section: AdminSection }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
   /** The assistant, full screen (only parsed when the server has it on). */
@@ -23,7 +24,7 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "passwd"];
+const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "passwd"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -60,7 +61,14 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
   if (cmd === "logout") return { kind: "logout", all: false };
   if (cmd === "logout-all") return { kind: "logout", all: true };
-  if (cmd === "users" || cmd === "accounts" || cmd === "admin") return { kind: "users" };
+  if (cmd === "admin") {
+    if (args.length === 0) return { kind: "admin", section: "users" };
+    const section = args.length === 1 ? parseSection(args[0]) : null;
+    return section ? { kind: "admin", section } : { kind: "error", message: `usage: :admin [${SECTIONS.map((s) => s.id).join("|")}]` };
+  }
+  if (cmd === "users" || cmd === "accounts") return { kind: "admin", section: "users" };
+  if (cmd === "audit") return { kind: "admin", section: "audit" };
+  if (cmd === "settings") return { kind: "admin", section: "security" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (cmd === "theme") {
@@ -77,7 +85,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     return { kind: "theme", id, auto: auto as string[] };
   }
   if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
-    return { kind: "error", message: "context switching is not available: one w9s serves one cluster" };
+    return { kind: "error", message: "context switching is not available: one k9w serves one cluster" };
   }
 
   const r = reg.resolve(cmd);
@@ -115,6 +123,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   const prefix = lead + body.slice(0, body.length - rest.length);
   const p = rest.toLowerCase();
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
+  if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   const isNs = head === "ns" || head === "namespace" || head === "namespaces";
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];

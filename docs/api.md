@@ -1,4 +1,4 @@
-# w9s API contract
+# k9w API contract
 
 > Sections 6 and 7 of the kickoff prompt, verbatim. This file is the contract between
 > backend and frontend. Do not change behaviour without updating this file in the same commit.
@@ -23,7 +23,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/namespaces` | namespace names the user can list |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
-| PUT | `/api/object/...` | apply edited YAML (server-side apply, field manager `w9s`) |
+| PUT | `/api/object/...` | apply edited YAML (server-side apply, field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
 | POST | `/api/restart/...` | rollout restart (patch the pod-template annotation) |
@@ -133,10 +133,10 @@ See `docs/decisions/0002-m1-m3-contract.md`.
 ### B.1 `/api/me`
 
 ```jsonc
-{"username":"quan","groups":["w9s:admin"],"features":{...},"csrfToken":"...",
+{"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
  "mode":"dev" | "local",          // dev = no login; local = login with local accounts (also in-cluster)
- "cluster":"kind-w9s-dev",        // kubeconfig context when started from a kubeconfig, "in-cluster" otherwise
- "version":"v0.1.0",              // w9s version
+ "cluster":"kind-k9w-dev",        // kubeconfig context when started from a kubeconfig, "in-cluster" otherwise
+ "version":"v0.1.0",              // k9w version
  "k8sVersion":"v1.34.0",
  "stepUpValidUntil":"2026-01-01T00:00:00Z"}   // absent when no recent step-up; absent in dev
 ```
@@ -216,7 +216,7 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 
 - **Activity.** Only HTTP requests carrying the session cookie count as activity for the
   idle timeout; WebSocket traffic and the `/ws` upgrade do not, and neither does a request
-  with the header `X-W9s-Background` (any value). The client sets it on what it sends by
+  with the header `X-K9w-Background` (any value). The client sets it on what it sends by
   itself: `/api/me` before a reconnect, and the containers view's re-reads after a watch
   change. The header only withholds the extension; it grants nothing. While the user is active (keyboard or pointer
   input, terminal typing included) the client sends `GET /api/me` at most once per minute.
@@ -254,7 +254,7 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 
 ### B.6 Account administration
 
-Local mode only. Every route needs a full session whose groups contain `w9s:admin`
+Local mode only. Every route needs a full session whose groups contain `k9w:admin`
 (else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
 `Content-Type: application/json` when there is a body, and a TOTP verification within the
 last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
@@ -276,7 +276,69 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
 hash, a TOTP secret or a recovery code. Two admins demoting each other at the same instant
-could both succeed; the CLI (`w9s user`) still works then.
+could both succeed; the CLI (`k9w user`) still works then.
+
+### B.7 Server settings
+
+Local mode only, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
+JSON body and a TOTP step-up within 5 minutes). The settings are an overlay of the `serve`
+flags, saved in `settings.json` next to the users file (mode 0600): at start its values
+are appended to the serve arguments as `--key=value`, so they win over the command line and
+the environment, and `config.Load` validates them. Without a supervisor (a server started
+with `--ignore-settings`) every route answers `501 settings_unavailable`.
+
+Editable keys (anything else is `400 unknown_setting`):
+
+| group | keys |
+|---|---|
+| features | `read-only`, `feature-exec`, `feature-secret-reveal` |
+| sessions | `require-2fa`, `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
+| access | `groups` |
+| network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/admin/settings` | | `{settings: [{key, group, value, default, source, confirm, kind, help}], pending, file, restartedAt}` |
+| PUT | `/api/admin/settings` | `{values: {key: "value" or null}}` | `202 {restarting: true, confirmBy: RFC3339 or null, url}` |
+| POST | `/api/admin/settings/confirm` | none | `200 {}` |
+
+- `value` is the effective value as a string (lists comma-joined, durations in Go format).
+  `default` is the value with no flag, environment variable or web value. `source` is
+  `default`, `env`, `flag` or `web`. `kind` is `bool`, `duration`, `string` or `list`.
+  `help` is the flag's usage text. `pending` is `null` or `{deadline, keys, secondsLeft}`.
+- `null` removes the web value, so the flag, the environment or the default applies again.
+- PUT checks the new values with `config.Load(original arguments + overlay)`:
+  `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
+  no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
+  `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
+  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound;
+  `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
+  `ServerVersion` call within 5 s; `409 change_pending` while an earlier change awaits
+  confirmation.
+- On success the file is written atomically, `settings_change` is audited (name = the
+  changed keys, comma-joined), and k9w restarts inside the process: the new app is built
+  first, the listening socket is reused when the address is unchanged, and the old server
+  drains for up to 5 s. Sessions survive, since keys and users live in the stores.
+- A change to a key that needs a confirmation also saves `pending` (the previous values and a
+  deadline 60 s away). The admin reaches the server at `url` (the new external URL if it
+  changed) and calls `POST /api/admin/settings/confirm`: `settings_confirm` is audited,
+  or `409 nothing_pending` if none is pending. Without a confirmation, the previous values
+  come back at the deadline and k9w restarts (`settings_rollback`). The same happens at start
+  if the deadline has passed; if it has not, the timer is re-armed.
+- If the restart with the new values fails (building the app, or binding the address), k9w
+  goes back to the previous values at once (`settings_rollback`); if nothing starts, the
+  running server stays and the file is made to match it. A `settings.json` that cannot be
+  read at start is moved to `settings.json.failed` and k9w starts without it.
+
+### B.8 Audit log
+
+Local mode only, admin group, read only. The log is also kept in `audit.jsonl` next to the
+users file (rotated to `audit.jsonl.1` above 10 MiB).
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome}], more}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
 ## Appendix C. Resource usage (metrics)
 
@@ -351,9 +413,9 @@ See `docs/decisions/0004-base-path.md` and `docs/decisions/0005-write-actions.md
 
 ### D.1 Serving under a sub path
 
-- The external URL may carry a path: `https://w9s.a.com`, `https://admin.a.com/w9s`,
-  `https://admin.a.com/a/w9s`. The **base path** is that path without a trailing slash;
-  `""` when w9s owns the whole host. Allowed: absolute, segments of `[A-Za-z0-9._~-]`,
+- The external URL may carry a path: `https://k9w.a.com`, `https://admin.a.com/k9w`,
+  `https://admin.a.com/a/k9w`. The **base path** is that path without a trailing slash;
+  `""` when k9w owns the whole host. Allowed: absolute, segments of `[A-Za-z0-9._~-]`,
   no `.`/`..` segments, no query or fragment, at most 128 characters.
 - Every route lives under the base path: `<base>/api/...`, `<base>/ws`, `<base>/healthz`,
   `<base>/readyz`, `<base>/assets/...`, and the SPA under `<base>/` (deep links such as
@@ -363,12 +425,12 @@ See `docs/decisions/0004-base-path.md` and `docs/decisions/0005-write-actions.md
 - The reverse proxy forwards the path **unchanged** (no prefix stripping, no rewrite).
 - `index.html` is served with `<base href="<base>/">` set by the server; built assets use
   relative URLs, so one binary and one image work under any base path chosen at deploy time.
-- Session cookie: `__Host-w9s; Path=/` when the base path is `""`; otherwise
-  `__Secure-w9s; Path=<base>` (a `__Host-` cookie must have `Path=/`). Always `Secure`,
-  `HttpOnly`, `SameSite=Strict`, no `Domain`. Two w9s instances on one host therefore use
+- Session cookie: `__Host-k9w; Path=/` when the base path is `""`; otherwise
+  `__Secure-k9w; Path=<base>` (a `__Host-` cookie must have `Path=/`). Always `Secure`,
+  `HttpOnly`, `SameSite=Strict`, no `Domain`. Two k9w instances on one host therefore use
   distinct cookies.
 - The `Origin` check is unchanged: scheme, host and port of the external URL.
-- `/api/me` adds `"basePath": "/a/w9s"` (or `""`).
+- `/api/me` adds `"basePath": "/a/k9w"` (or `""`).
 
 ### D.2 Write actions (milestone M3)
 
@@ -377,7 +439,7 @@ dev mode a TOTP step-up within 15 minutes (`401 stepup_required`). A disabled fe
 `403 feature_disabled`. Kubernetes RBAC still decides; its errors pass through. Every
 attempt, allowed or refused, writes one audit line.
 
-Once a write is sent to the API server, w9s waits for the answer (up to 30 s) even if the
+Once a write is sent to the API server, k9w waits for the answer (up to 30 s) even if the
 client disconnects or the server is shutting down, and audits what the API server said. If
 there is no clear answer (timeout, lost connection, or a 502 or 504) the response is
 `504 outcome_unknown` and the audit outcome is `unknown`: the change may or may not have
@@ -392,7 +454,7 @@ been applied.
 | Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
 | Reveal a Secret | `GET /api/object/_/v1/secrets/{ns}/{name}?format=yaml&reveal=true` | `secretReveal=true` |
 
-- **Edit** uses server-side apply with field manager `w9s`. The name, namespace, kind and
+- **Edit** uses server-side apply with field manager `k9w`. The name, namespace, kind and
   apiVersion in the YAML must match the path (`400 mismatch`). A field-ownership conflict
   is `409 apply_conflict` with the conflicting fields in `message`; the client may retry
   with `?force=true` after the user confirms. Success returns the new object as in B.3.
@@ -441,7 +503,7 @@ A virtual resource, in `GET /api/resources` and in the WebSocket protocol like a
 
 | Field | Value |
 |---|---|
-| `group`, `version`, `resource`, `kind` | `helm.w9s.io`, `v1`, `helm`, `Helm` |
+| `group`, `version`, `resource`, `kind` | `helm.k9w.io`, `v1`, `helm`, `Helm` |
 | `shortNames` | `chart`, `charts` (the command bar also takes `helm`) |
 | `namespaced` | `true` (namespace `_all` lists every namespace) |
 | `verbs` | `get list watch delete` |
@@ -479,9 +541,9 @@ latest (`404 not_found` when it does not exist).
 
 ### E.3 Audit
 
-Actions `helm_values`, `helm_rollback` and `helm_uninstall`; resource `helm.w9s.io/v1/helm`,
+Actions `helm_values`, `helm_rollback` and `helm_uninstall`; resource `helm.k9w.io/v1/helm`,
 namespace and release name as the name. `success`, `failure` and `denied` as in D.2. A
-disabled feature is `feature_denied` with resource `helm.w9s.io/v1/helm/values`,
+disabled feature is `feature_denied` with resource `helm.k9w.io/v1/helm/values`,
 `.../rollback` or `.../uninstall`. Values, manifests and notes are never logged.
 
 ## Appendix F. AI assistant
@@ -574,16 +636,16 @@ feature is off or the account may not use it; `404 not_found` for an unknown con
 
 ### F.3 Who may use it
 
-The groups named in the server's AI configuration (default `w9s:editor` and `w9s:admin`);
+The groups named in the server's AI configuration (default `k9w:editor` and `k9w:admin`);
 dev mode is always allowed. Cluster data goes to the model provider of the chosen model;
 `GET /api/ai/config` lists the providers so the UI can say where.
 
-### F.4 Executing a proposal: `X-W9S-AI-Proposal`
+### F.4 Executing a proposal: `X-K9w-AI-Proposal`
 
 The browser executes a confirmed proposal with the existing write endpoint and the header
 
 ```
-X-W9S-AI-Proposal: <proposal id, 1 to 64 hexadecimal characters>
+X-K9w-AI-Proposal: <proposal id, 1 to 64 hexadecimal characters>
 ```
 
 It applies to `PUT /api/object/...` (apply), `DELETE /api/object/...`,

@@ -98,6 +98,9 @@ export function TableFrame(props: {
   label: string;
   error?: string | null;
   onActivate?: () => void;
+  /** A bar between the banners and the table (the audit filters). */
+  bar?: JSX.Element;
+  cellClass?: (col: string, text: string) => string | undefined;
 }): JSX.Element {
   const m = props.m;
   const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
@@ -117,10 +120,12 @@ export function TableFrame(props: {
       <Show when={m.loading() && !m.error() && !props.error}>
         <Banner level="info">Loading… {m.total() > 0 ? `${m.total()} rows` : ""}</Banner>
       </Show>
+      {props.bar}
       <VirtualTable
         model={m}
         id={GRID_ID}
         label={props.label}
+        cellClass={props.cellClass}
         onActivate={() => props.onActivate?.()}
         empty={
           <>

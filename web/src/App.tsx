@@ -27,19 +27,20 @@ import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { HelmHistory } from "./views/HelmHistory";
-import { USERS_RES, UsersView } from "./views/UsersView";
+import { AdminView } from "./views/AdminView";
+import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
 const Guide = lazy(() => import("./guide/Guide"));
-const GUIDE_SEEN = "w9s.guide.seen";
+const GUIDE_SEEN = "k9w.guide.seen";
 // The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
 const AiHost = lazy(() => import("./ai/Host"));
 type AiMode = "off" | "panel" | "full";
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
-const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users");
+const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -54,7 +55,7 @@ type ViewSpec =
   | { kind: "text"; res: ResourceInfo; text: TextKind }
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
-  | { kind: "users" }
+  | { kind: "admin"; section: AdminSection }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -120,7 +121,7 @@ export function App(props: AppProps): JSX.Element {
     // A first visit gets one pointer to the guide.
     try {
       if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {
-        setFlash("new to w9s? :guide opens the user guide, ? the keys of this view");
+        setFlash("new to k9w? :guide opens the user guide, ? the keys of this view");
         localStorage.setItem(GUIDE_SEEN, "1");
       }
     } catch {
@@ -140,8 +141,14 @@ export function App(props: AppProps): JSX.Element {
     const rg = reg();
     const r = route();
     if (!rg) return { kind: "loading" };
-    // Account administration is not a Kubernetes resource: /ns/_/users.
-    if (r.resource === USERS_RES && r.ns === CLUSTER_NS && r.name === undefined) return { kind: "users" };
+    // The admin console is not a Kubernetes resource: /ns/_/admin/<section> (/ns/_/users is its old address).
+    const adm = adminSpec(r);
+    if (adm?.kind === "redirect") {
+      queueMicrotask(() => router.navigate(adm.route, { replace: true }));
+      return { kind: "loading" };
+    }
+    if (adm?.kind === "error") return adm;
+    if (adm) return adm;
     const hit = rg.byUrlName(r.resource) ?? (() => {
       const x = rg.resolve(r.resource);
       return x && "ok" in x ? x.ok : undefined;
@@ -309,12 +316,13 @@ export function App(props: AppProps): JSX.Element {
       case "guide":
         setGuideOpen(true);
         return;
-      case "users":
+      case "admin":
         if (!isAdmin(props.me)) {
-          setFlash(props.me.mode === "local" ? "account administration is for members of w9s:admin" : "dev mode has no accounts to manage", "warn");
+          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:admin" : "dev mode has no accounts, audit log or settings to manage", "warn");
           return;
         }
-        router.navigate({ ns: CLUSTER_NS, resource: USERS_RES });
+        // Inside the console a section change replaces the entry, so Esc still leaves the console.
+        router.navigate(adminRoute(c.section), route().resource === "admin" ? { replace: true } : { child: true });
         return;
       case "passwd":
         if (props.me.mode !== "local") {
@@ -324,7 +332,7 @@ export function App(props: AppProps): JSX.Element {
         setPwOpen(true);
         return;
       case "quit":
-        setFlash("w9s runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
+        setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
       case "logout":
         void doLogout(c.all);
@@ -345,7 +353,7 @@ export function App(props: AppProps): JSX.Element {
 
   function focusView() {
     queueMicrotask(() => {
-      const el = document.querySelector<HTMLElement>("#main-grid, .text-view, .log-view, .picker-list, .editor-host .cm-content");
+      const el = document.querySelector<HTMLElement>("#main-grid, #settings-list, .text-view, .log-view, .picker-list, .editor-host .cm-content");
       el?.focus({ preventScroll: true });
     });
   }
@@ -491,11 +499,12 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
         <div class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
-        <Show when={formatRoute(route()) + "|" + spec().kind} keyed>
+        {/* The admin console keeps its sidebar and focus when its section changes. */}
+        <Show when={spec().kind === "admin" ? "admin" : formatRoute(route()) + "|" + spec().kind} keyed>
           {(_key) => (
             <Switch>
               <Match when={spec().kind === "loading"}>
-                <Frame title={{ name: "w9s" }}>
+                <Frame title={{ name: "k9w" }}>
                   <Banner level="info">Loading resources…</Banner>
                 </Frame>
               </Match>
@@ -517,9 +526,7 @@ export function App(props: AppProps): JSX.Element {
               <Match when={spec().kind === "edit" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
-              <Match when={spec().kind === "users"}>
-                <UsersView />
-              </Match>
+              <Match when={spec().kind === "admin" && (spec() as { section: AdminSection })}>{(s) => <AdminView section={s().section} />}</Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
               </Match>
@@ -559,7 +566,7 @@ export function App(props: AppProps): JSX.Element {
               onPress={press}
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
-              onUsers={isAdmin(props.me) ? () => runCommand("users") : undefined}
+              onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
             <nav class="crumbs" aria-label="Breadcrumbs">
@@ -677,16 +684,16 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onUsers?: () => void; onAi?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
   // A function: the Assistant button goes away when the server says this account may not use it.
   const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
     { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
-    { label: "Guide", title: "User guide: how to use w9s (:guide)", run: () => props.onGuide() },
+    { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
-    ...(props.onUsers ? [{ label: "Users", title: "Manage the accounts (:users)", run: props.onUsers }] : []),
+    ...(props.onAdmin ? [{ label: "Admin", title: "Admin console: users, audit log, security and server settings (:admin)", run: props.onAdmin }] : []),
     ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a, or :ai for full screen)", run: props.onAi }] : []),
   ];
   return (

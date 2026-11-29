@@ -14,7 +14,7 @@ describe("empty table text", () => {
     expect(emptyText({ total: 0, filter: "", what: "PersistentVolumes", where: whereOf(undefined, false) }).text).toBe("No PersistentVolumes");
   });
   it("a filter that hides every row says so, with how to clear it", () => {
-    expect(emptyText({ total: 7, filter: "foo", what: "Pods", where: "namespace w9s-e2e" })).toEqual({
+    expect(emptyText({ total: 7, filter: "foo", what: "Pods", where: "namespace k9w-e2e" })).toEqual({
       text: "No match for /foo (7 rows hidden)",
       hint: "<esc> clears the filter",
     });
@@ -24,7 +24,7 @@ describe("empty table text", () => {
     expect(emptyText({ total: 0, filter: "foo", what: "Pods", where: "namespace x" }).text).toBe("No Pods in namespace x");
   });
   it("other scopes are shown as they are", () => {
-    expect(whereOf("w9s-e2e/multi", true)).toBe("w9s-e2e/multi");
+    expect(whereOf("k9w-e2e/multi", true)).toBe("k9w-e2e/multi");
     expect(whereOf("", true)).toBeUndefined();
   });
 });

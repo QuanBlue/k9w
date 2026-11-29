@@ -1,0 +1,382 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/settings"
+)
+
+// built is one app generation, as the supervisor needs it.
+type built struct {
+	srv      *http.Server
+	stop     func(context.Context) error // graceful shutdown of srv and its connections
+	close    func()                      // releases the app
+	audit    audit.Auditor
+	announce func(addr net.Addr)
+}
+
+// buildFunc assembles an app for cfg. The real one is app.New plus an
+// http.Server; tests supply a fake.
+type buildFunc func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error)
+
+// generation is a running app.
+type generation struct {
+	cfg   *config.Config
+	file  *settings.File // the settings it was started with
+	b     *built
+	relay *relay
+	errc  chan error
+}
+
+// supervisor runs the app and restarts it in the process when the settings
+// change: new app first, then the old one drains. It implements app.Supervisor.
+// Any failure falls back to the previous working settings; a restart that
+// cannot start anything leaves the running server in place.
+type supervisor struct {
+	args   []string
+	getenv func(string) string
+	stderr io.Writer
+	log    *slog.Logger
+	store  *settings.Store // nil: no settings (dev and in-cluster mode, --ignore-settings)
+	build  buildFunc
+	listen func(addr string) (net.Listener, error)
+	now    func() time.Time
+
+	restartTimeout time.Duration // drain time of the old server in a restart
+	exitTimeout    time.Duration // drain time at exit
+
+	restartc chan string
+
+	mu        sync.Mutex
+	startedAt time.Time
+	queued    []audit.Event // rollback audit lines, written once an app exists
+}
+
+func newSupervisor(args []string, getenv func(string) string, stderr io.Writer, log *slog.Logger, st *settings.Store, build buildFunc) *supervisor {
+	return &supervisor{
+		args: args, getenv: getenv, stderr: stderr, log: log, store: st, build: build,
+		listen:         func(a string) (net.Listener, error) { return net.Listen("tcp", a) },
+		now:            time.Now,
+		restartTimeout: 5 * time.Second,
+		exitTimeout:    10 * time.Second,
+		restartc:       make(chan string, 1),
+	}
+}
+
+// app.Supervisor.
+
+// Restart asks for a restart; requests made while one is queued merge.
+func (s *supervisor) Restart(reason string) {
+	select {
+	case s.restartc <- reason:
+	default:
+	}
+}
+
+// Confirm clears the pending change.
+func (s *supervisor) Confirm() error {
+	if s.store == nil {
+		return settings.ErrNothingPending
+	}
+	_, err := s.store.Confirm()
+	return err
+}
+
+// Pending returns the change awaiting confirmation.
+func (s *supervisor) Pending() *settings.Pending {
+	if s.store == nil {
+		return nil
+	}
+	f, err := s.store.Load()
+	if err != nil {
+		return nil
+	}
+	return f.Pending
+}
+
+// RestartedAt is when the running app started.
+func (s *supervisor) RestartedAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startedAt
+}
+
+// Args are the serve arguments without the settings overlay.
+func (s *supervisor) Args() []string { return slices.Clone(s.args) }
+
+// Getenv reads the environment the supervisor was started with.
+func (s *supervisor) Getenv(k string) string { return s.getenv(k) }
+
+// Store is the settings file.
+func (s *supervisor) Store() *settings.Store { return s.store }
+
+// candidate is a set of settings to try. rollback marks one that replaces
+// what is on disk: it is saved (and audited) once it starts.
+type candidate struct {
+	file     *settings.File
+	rollback bool
+	keys     []string
+	failed   bool // the file on disk is unusable: keep a copy aside
+}
+
+func emptyFile() *settings.File {
+	return &settings.File{Version: settings.Version, Values: map[string]string{}}
+}
+
+// candidates lists the settings to try, best first: what is on disk, then the
+// previous values of a pending change, then the settings the running app has,
+// and at the very first start no settings at all.
+func (s *supervisor) candidates(cur *generation) []candidate {
+	if s.store == nil {
+		return []candidate{{file: emptyFile()}}
+	}
+	f, err := s.store.Load()
+	if err != nil {
+		s.log.Error("settings file unusable; starting without it", "file", s.store.Path(), "err", err)
+		return []candidate{{file: emptyFile(), rollback: true, failed: true}}
+	}
+	var out []candidate
+	rolled := func() candidate {
+		p := f.Clone()
+		keys := p.Pending.Keys
+		p.Values, p.Pending = p.Pending.Previous, nil
+		return candidate{file: p, rollback: true, keys: keys}
+	}
+	switch {
+	case f.Pending.Expired(s.now()):
+		s.log.Warn("a settings change was not confirmed in time; restoring the previous settings", "keys", f.Pending.Keys)
+		out = append(out, rolled())
+	case f.Pending != nil:
+		out = append(out, candidate{file: f}, rolled())
+	default:
+		out = append(out, candidate{file: f})
+		if cur != nil && !maps.Equal(cur.file.Values, f.Values) {
+			out = append(out, candidate{file: &settings.File{Version: settings.Version, Values: maps.Clone(cur.file.Values)}, rollback: true, keys: diffKeys(cur.file.Values, f.Values)})
+		}
+	}
+	if cur == nil && len(f.Values) > 0 {
+		out = append(out, candidate{file: emptyFile(), rollback: true, failed: true})
+	}
+	return out
+}
+
+// start builds, listens and serves the first candidate that works. cur, if
+// any, keeps running; its listener is reused when the address is the same.
+// The returned generation is serving; the caller retires cur.
+func (s *supervisor) start(ctx context.Context, cur *generation) (*generation, error) {
+	var first error
+	for i, c := range s.candidates(cur) {
+		out := io.Discard
+		if cur == nil && i == 0 {
+			out = s.stderr
+		}
+		g, err := s.try(ctx, c.file, cur, out)
+		if err != nil {
+			if i == 0 {
+				first = err
+			}
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			s.log.Error("cannot start with these settings", "err", err)
+			continue
+		}
+		if c.rollback {
+			s.persistRollback(c)
+		}
+		s.flushAudit(g)
+		return g, nil
+	}
+	return nil, first
+}
+
+// persistRollback writes a fallback to disk and queues the audit line.
+func (s *supervisor) persistRollback(c candidate) {
+	if s.store == nil {
+		return
+	}
+	if c.failed {
+		if err := s.store.Quarantine(); err != nil {
+			s.log.Error("cannot move the unusable settings file aside", "err", err)
+		}
+	}
+	if _, err := s.store.Update(func(f *settings.File) error {
+		f.Values, f.Pending = maps.Clone(c.file.Values), nil
+		if f.Values == nil {
+			f.Values = map[string]string{}
+		}
+		return nil
+	}); err != nil {
+		s.log.Error("cannot save the restored settings", "err", err)
+	}
+	s.log.Warn("settings rolled back", "keys", strings.Join(c.keys, ","))
+	s.mu.Lock()
+	s.queued = append(s.queued, audit.Event{Action: audit.SettingsRollback, Resource: "settings", Name: strings.Join(c.keys, ","), Outcome: audit.Success})
+	s.mu.Unlock()
+}
+
+// flushAudit writes the queued rollback lines to the new app's audit log.
+func (s *supervisor) flushAudit(g *generation) {
+	s.mu.Lock()
+	queued := s.queued
+	s.queued = nil
+	s.mu.Unlock()
+	if g.b.audit == nil {
+		return
+	}
+	for _, e := range queued {
+		g.b.audit.Record(e)
+	}
+}
+
+func (s *supervisor) try(ctx context.Context, f *settings.File, cur *generation, out io.Writer) (*generation, error) {
+	args := append(slices.Clone(s.args), f.Overlay()...)
+	cfg, err := config.Load(args, s.getenv, out)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.build(ctx, cfg, s)
+	if err != nil {
+		return nil, fmt.Errorf("%s mode: %w", cfg.Mode, err)
+	}
+	var rl *relay
+	if cur != nil && cur.cfg.Listen == cfg.Listen {
+		rl = cur.relay
+	} else {
+		ln, err := s.listen(cfg.Listen)
+		if err != nil {
+			b.close()
+			return nil, err
+		}
+		rl = newRelay(ln)
+	}
+	g := &generation{cfg: cfg, file: f, b: b, relay: rl, errc: make(chan error, 1)}
+	v := rl.view()
+	go func() { g.errc <- b.srv.Serve(v) }()
+	s.mu.Lock()
+	s.startedAt = s.now()
+	s.mu.Unlock()
+	if b.announce != nil {
+		b.announce(rl.Addr())
+	}
+	return g, nil
+}
+
+// retire drains and releases an old generation after its successor serves.
+func (s *supervisor) retire(old, next *generation) {
+	if next == nil || old.relay != next.relay {
+		_ = old.relay.Close()
+	}
+	timeout := s.restartTimeout
+	if next == nil {
+		timeout = s.exitTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := old.b.stop(ctx); err != nil {
+		s.log.Warn("shutdown did not finish; some audit lines may be missing", "err", err)
+	}
+	old.b.close()
+}
+
+// run starts the app and keeps it running until ctx ends. stop releases the
+// signal handling, so that a second signal ends the process at once.
+func (s *supervisor) run(ctx context.Context, stop func()) int {
+	cur, err := s.start(ctx, nil)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(s.stderr, "k9w: %v\n", err)
+		return 1
+	}
+	for {
+		timer := s.pendingTimer()
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			s.log.Info("shutting down")
+			stop()
+			s.retire(cur, nil)
+			return 0
+		case err := <-cur.errc:
+			timer.Stop()
+			if !errors.Is(err, http.ErrServerClosed) {
+				s.log.Error("server failed", "err", err)
+				s.retire(cur, nil)
+				return 1
+			}
+			// Only a retired server returns this; the loop has replaced it.
+			continue
+		case reason := <-s.restartc:
+			timer.Stop()
+			cur = s.restart(ctx, cur, reason)
+		case <-timer.C:
+			// Deadline reached. A confirm in between cleared the pending
+			// change on disk; then there is nothing to do.
+			if p := s.Pending(); p.Expired(s.now()) {
+				cur = s.restart(ctx, cur, "unconfirmed settings change")
+			}
+		}
+	}
+}
+
+// restart replaces cur by a new generation. If nothing can start, cur stays.
+func (s *supervisor) restart(ctx context.Context, cur *generation, reason string) *generation {
+	s.log.Info("restarting", "reason", reason)
+	next, err := s.start(ctx, cur)
+	if err != nil {
+		s.log.Error("restart failed; the running server stays", "err", err)
+		if s.store != nil {
+			// Make the file match what is running.
+			_, _ = s.store.Update(func(f *settings.File) error {
+				had := f.Pending != nil
+				*f = *cur.file.Clone()
+				if !had {
+					f.Pending = nil // already confirmed (or none)
+				}
+				return nil
+			})
+		}
+		return cur
+	}
+	s.retire(cur, next)
+	return next
+}
+
+// pendingTimer fires when the pending change's deadline passes; it never
+// fires if none is pending.
+func (s *supervisor) pendingTimer() *time.Timer {
+	d := 365 * 24 * time.Hour
+	if p := s.Pending(); p != nil {
+		d = max(0, p.Deadline.Sub(s.now())) + 100*time.Millisecond
+	}
+	return time.NewTimer(d)
+}
+
+// diffKeys lists the keys whose value differs between a and b.
+func diffKeys(a, b map[string]string) []string {
+	var out []string
+	for _, k := range settings.Keys {
+		va, oka := a[k.Name]
+		vb, okb := b[k.Name]
+		if oka != okb || va != vb {
+			out = append(out, k.Name)
+		}
+	}
+	return out
+}

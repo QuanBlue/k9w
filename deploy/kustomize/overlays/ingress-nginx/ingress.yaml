@@ -1,26 +1,26 @@
 # Same shape as the chart renders with ingress.enabled=true. Host and path follow the
-# external URL (path "/" at the root, "/a/w9s" under a sub path); no rewrite annotation.
+# external URL (path "/" at the root, "/a/k9w" under a sub path); no rewrite annotation.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: w9s
-  namespace: w9s
+  name: k9w
+  namespace: k9w
   labels:
-    app.kubernetes.io/name: w9s
-    app.kubernetes.io/instance: w9s
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
 spec:
   ingressClassName: nginx
   tls:
-    - hosts: ["w9s.example.com"] # CHANGE
-      secretName: w9s-tls
+    - hosts: ["k9w.example.com"] # CHANGE
+      secretName: k9w-tls
   rules:
-    - host: "w9s.example.com" # CHANGE
+    - host: "k9w.example.com" # CHANGE
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: w9s
+                name: k9w
                 port:
                   name: http

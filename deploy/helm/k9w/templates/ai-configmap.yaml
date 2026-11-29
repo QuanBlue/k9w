@@ -1,0 +1,20 @@
+{{- if .Values.ai.enabled }}
+{{- if not (kindIs "slice" .Values.ai.config.providers) }}
+{{- fail "ai.enabled needs ai.config.providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
+{{- end }}
+{{- if not .Values.ai.config.providers }}
+{{- fail "ai.enabled needs ai.config.providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
+{{- end }}
+# The assistant configuration read by --ai-config. It holds no API key: keys are files
+# under /etc/k9w/ai/keys/ (ai.existingSecret) or environment variables (ai.env).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k9w.fullname" . }}-ai
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml .Values.ai.config | nindent 4 }}
+{{- end }}

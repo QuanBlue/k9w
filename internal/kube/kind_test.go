@@ -2,10 +2,10 @@
 
 // Live impersonation checks against a kind cluster:
 //
-//	W9S_KIND_KUBECONFIG=/tmp/w9s-kind.kubeconfig go test -tags kind -run Kind -v ./internal/kube/
+//	K9W_KIND_KUBECONFIG=/tmp/k9w-kind.kubeconfig go test -tags kind -run Kind -v ./internal/kube/
 //
-// Needs a ClusterRoleBinding of group w9s:viewer to the view ClusterRole and
-// a pod "slow" in namespace w9s-test.
+// Needs a ClusterRoleBinding of group k9w:viewer to the view ClusterRole and
+// a pod "slow" in namespace k9w-test.
 package kube
 
 import (
@@ -19,11 +19,11 @@ import (
 
 func kindClient(t *testing.T, id Identity) *Client {
 	t.Helper()
-	path := os.Getenv("W9S_KIND_KUBECONFIG")
+	path := os.Getenv("K9W_KIND_KUBECONFIG")
 	if path == "" {
-		t.Skip("W9S_KIND_KUBECONFIG not set")
+		t.Skip("K9W_KIND_KUBECONFIG not set")
 	}
-	f, err := NewKubeconfigFactory(path, "", "w9s-kind-test", DefaultGroups)
+	f, err := NewKubeconfigFactory(path, "", "k9w-kind-test", DefaultGroups)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestKindImpersonation(t *testing.T) {
 		name string
 		id   Identity
 	}{
-		{"viewer", Identity{Username: "alice", Groups: []string{"w9s:viewer"}}},
+		{"viewer", Identity{Username: "alice", Groups: []string{"k9w:viewer"}}},
 		{"no groups", Identity{Username: "alice"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,20 +66,20 @@ func TestKindImpersonation(t *testing.T) {
 			rs, err := c.Resources(ctx)
 			t.Logf("discovery: %d resources, err=%v", len(rs), err)
 
-			tbl, err := c.ListTable(ctx, pods, "w9s-test", Selectors{}, "")
+			tbl, err := c.ListTable(ctx, pods, "k9w-test", Selectors{}, "")
 			if err == nil {
 				t.Logf("list pods: OK, %d rows", len(tbl.Rows))
 			} else {
 				t.Logf("list pods: %v", err)
 			}
-			code, body = raw(t, c, "DELETE", []string{"api", "v1", "namespaces", "w9s-test", "pods", "slow"}, "")
+			code, body = raw(t, c, "DELETE", []string{"api", "v1", "namespaces", "k9w-test", "pods", "slow"}, "")
 			t.Logf("delete pod: %d %.160s", code, strings.TrimSpace(body))
 			if code != http.StatusForbidden {
 				t.Errorf("delete returned %d, want 403", code)
 			}
-			_, err = c.GetObject(ctx, GVR{Version: "v1", Resource: "secrets"}, "w9s-test", "db")
+			_, err = c.GetObject(ctx, GVR{Version: "v1", Resource: "secrets"}, "k9w-test", "db")
 			t.Logf("get secret: %v", err)
-			_, err = c.Exec(ctx, "w9s-test", "slow", ExecOptions{Command: []string{"true"}, Stdin: strings.NewReader(""), Stdout: io.Discard})
+			_, err = c.Exec(ctx, "k9w-test", "slow", ExecOptions{Command: []string{"true"}, Stdin: strings.NewReader(""), Stdout: io.Discard})
 			t.Logf("exec: %v", err)
 		})
 	}

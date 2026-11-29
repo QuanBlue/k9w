@@ -6,7 +6,7 @@ import type { Action } from "./keys";
 import type { Col, Row } from "./ws/protocol";
 
 /** Group of the virtual resource the server adds to discovery. */
-export const HELM_GROUP = "helm.w9s.io";
+export const HELM_GROUP = "helm.k9w.io";
 
 export const isHelmRes = (r: { group: string }) => r.group === HELM_GROUP;
 

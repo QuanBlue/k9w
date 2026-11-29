@@ -30,7 +30,7 @@ const en: Section[] = [
     id: "start",
     title: "Getting started",
     blocks: [
-      { p: "w9s is k9s for the browser: a keyboard-first view of one Kubernetes cluster. Everything works without a mouse, and the keys are the k9s keys wherever a browser allows it." },
+      { p: "k9w is k9s for the web: the k9s keyboard workflow in a browser tab, a keyboard-first view of one Kubernetes cluster. Everything works without a mouse, and the keys are the k9s keys wherever a browser allows it." },
       { p: "The screen, from top to bottom:" },
       {
         list: [
@@ -93,7 +93,10 @@ const en: Section[] = [
           [":guide", "This guide"],
           [":logout", "Sign out (local mode)"],
           [":passwd", "Change your password (local mode)"],
-          [":users", "Manage the accounts (members of w9s:admin)"],
+          [":admin", "Admin console: users, audit log, security and server settings (members of k9w:admin)"],
+          [":users", "Admin console, Users section"],
+          [":audit", "Admin console, Audit log section"],
+          [":settings", "Admin console, Security section"],
         ],
       },
       { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
@@ -190,7 +193,7 @@ const en: Section[] = [
     id: "writes",
     title: "Changing things",
     blocks: [
-      { p: "w9s is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
+      { p: "k9w is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
       {
         keys: [
           ["e", "Edit the YAML; `ctrl-s` applies, `Esc` leaves (asks when changed)"],
@@ -256,7 +259,7 @@ const en: Section[] = [
     title: "Signing in",
     blocks: [
       { p: "In local mode you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
-      { p: "w9s acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
+      { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
       {
         keys: [
           [":logout", "Sign out of this session (also the `[logout]` link in the header)"],
@@ -264,8 +267,11 @@ const en: Section[] = [
           [":passwd", "Change your password; every session ends and you sign in again"],
         ],
       },
-      { p: "Admins (group w9s:admin) manage the accounts with `:users`, or the Users button: `a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
-      { p: "In dev mode there is no login: w9s uses the identity of the server's kubeconfig." },
+      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists four sections, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit` and `:settings` open a section directly." },
+      { p: "Users: `a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
+      { p: "Audit log: who did what, newest first, read from the audit file. `/` searches, `u` `c` `o` cycle the user, action and outcome filters (the bar above the table has the same pickers), `x` clears them, `Enter` shows an event in full, `m` loads older events. The first page refreshes every 5 seconds while the list is at the top." },
+      { p: "Security and Server: the `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `s` saves, `d` discards. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
+      { p: "In dev mode there is no login: k9w uses the identity of the server's kubeconfig." },
     ],
   },
   {
@@ -274,7 +280,7 @@ const en: Section[] = [
     blocks: [
       { p: "Why does `Esc` say there is nothing to go back to? The view was opened with `:`, a namespace key or a URL, which starts a new stack. Use the browser's Back button, or open another view with `:`." },
       { p: "How do I quit? Close the browser tab; `:q` only reminds you. To end your session use `:logout`." },
-      { p: "Can I switch cluster with `:ctx`? No: one w9s serves one cluster. Open the w9s of the other cluster." },
+      { p: "Can I switch cluster with `:ctx`? No: one k9w serves one cluster. Open the k9w of the other cluster." },
       { p: "Why is a key missing from the header? The server turned the feature off (read-only, no shell, no reveal), or the resource does not support it. `?` lists it as disabled on this server." },
       { p: "Why `w` and not `ctrl-w` for wide? Browsers use `ctrl-w` to close the tab." },
       { p: "The CPU and MEM charts say `n/a`? The cluster has no metrics-server, or you may not read node metrics." },
@@ -287,7 +293,7 @@ const vi: Section[] = [
     id: "start",
     title: "Bắt đầu",
     blocks: [
-      { p: "w9s là k9s chạy trên trình duyệt: xem và thao tác một cụm Kubernetes hoàn toàn bằng bàn phím. Mọi việc đều làm được không cần chuột, và phím tắt giống k9s ở mọi chỗ trình duyệt cho phép." },
+      { p: "k9w là k9s cho web: quy trình bàn phím của k9s trong một tab trình duyệt, xem và thao tác một cụm Kubernetes hoàn toàn bằng bàn phím. Mọi việc đều làm được không cần chuột, và phím tắt giống k9s ở mọi chỗ trình duyệt cho phép." },
       { p: "Màn hình, từ trên xuống:" },
       {
         list: [
@@ -350,7 +356,10 @@ const vi: Section[] = [
           [":guide", "Hướng dẫn này"],
           [":logout", "Đăng xuất (chế độ local)"],
           [":passwd", "Đổi mật khẩu (chế độ local)"],
-          [":users", "Quản lý tài khoản (thành viên w9s:admin)"],
+          [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt bảo mật và máy chủ (thành viên k9w:admin)"],
+          [":users", "Bảng quản trị, mục Users"],
+          [":audit", "Bảng quản trị, mục Audit log"],
+          [":settings", "Bảng quản trị, mục Security"],
         ],
       },
       { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
@@ -447,7 +456,7 @@ const vi: Section[] = [
     id: "writes",
     title: "Thay đổi tài nguyên",
     blocks: [
-      { p: "Mặc định w9s chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
+      { p: "Mặc định k9w chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
       {
         keys: [
           ["e", "Sửa YAML; `ctrl-s` để áp dụng, `Esc` để rời (sẽ hỏi nếu có thay đổi)"],
@@ -513,7 +522,7 @@ const vi: Section[] = [
     title: "Đăng nhập",
     blocks: [
       { p: "Ở chế độ local, bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
-      { p: "w9s thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
+      { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
       {
         keys: [
           [":logout", "Đăng xuất phiên này (hoặc liên kết `[logout]` trên header)"],
@@ -521,8 +530,11 @@ const vi: Section[] = [
           [":passwd", "Đổi mật khẩu; mọi phiên kết thúc và bạn đăng nhập lại"],
         ],
       },
-      { p: "Admin (nhóm w9s:admin) quản lý tài khoản bằng `:users` hoặc nút Users: `a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
-      { p: "Ở chế độ dev không có đăng nhập: w9s dùng danh tính trong kubeconfig của server." },
+      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có bốn mục, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit` và `:settings` mở thẳng một mục." },
+      { p: "Users: `a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
+      { p: "Audit log: ai làm gì, mới nhất trước, đọc từ tệp audit. `/` tìm kiếm, `u` `c` `o` xoay vòng bộ lọc người dùng, hành động và kết quả (thanh phía trên bảng có cùng các ô chọn), `x` xoá bộ lọc, `Enter` xem đầy đủ một sự kiện, `m` tải các sự kiện cũ hơn. Trang đầu tự làm mới mỗi 5 giây khi danh sách đang ở đầu." },
+      { p: "Security và Server: các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `s` lưu, `d` bỏ các sửa đổi. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
+      { p: "Ở chế độ dev không có đăng nhập: k9w dùng danh tính trong kubeconfig của server." },
     ],
   },
   {
@@ -531,7 +543,7 @@ const vi: Section[] = [
     blocks: [
       { p: "Vì sao `Esc` báo không có gì để quay lại? Màn hình được mở bằng `:`, phím namespace hoặc URL, nên bắt đầu một chồng mới. Dùng nút Back của trình duyệt, hoặc mở màn hình khác bằng `:`." },
       { p: "Thoát thế nào? Đóng tab trình duyệt; `:q` chỉ nhắc điều đó. Để kết thúc phiên, dùng `:logout`." },
-      { p: "Có đổi cụm bằng `:ctx` được không? Không: mỗi w9s phục vụ một cụm. Hãy mở w9s của cụm kia." },
+      { p: "Có đổi cụm bằng `:ctx` được không? Không: mỗi k9w phục vụ một cụm. Hãy mở k9w của cụm kia." },
       { p: "Vì sao header thiếu một phím? Server đã tắt tính năng đó (chỉ đọc, không shell, không reveal), hoặc tài nguyên không hỗ trợ. `?` vẫn liệt kê phím đó kèm ghi chú bị tắt trên server này." },
       { p: "Vì sao dùng `w` thay vì `ctrl-w` cho wide? Trình duyệt dùng `ctrl-w` để đóng tab." },
       { p: "Biểu đồ CPU và MEM hiện `n/a`? Cụm chưa cài metrics-server, hoặc bạn không có quyền đọc số liệu của node." },
@@ -549,7 +561,7 @@ export function inline(text: string): { code: boolean; text: string }[] {
     .filter((p) => p.text !== "");
 }
 
-const LANG_KEY = "w9s.guide.lang";
+const LANG_KEY = "k9w.guide.lang";
 
 /** The saved language, else the browser's (Vietnamese when it prefers it), else English. */
 export function guideLang(store: Pick<Storage, "getItem"> | null = safeStorage(), langs: readonly string[] = browserLangs()): Lang {

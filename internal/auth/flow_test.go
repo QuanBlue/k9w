@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 func TestLoginTOTPSessionFlow(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:admin"}, true)
+	secret := h.addUser("alice", []string{"k9w:admin"}, true)
 	b := h.browser()
 
 	rr := b.login("alice", testPassword)
@@ -28,7 +28,7 @@ func TestLoginTOTPSessionFlow(t *testing.T) {
 		t.Fatal("auth response cacheable")
 	}
 	c := rr.Result().Cookies()[0]
-	if c.Name != "__Host-w9s" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
+	if c.Name != "__Host-k9w" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
 		t.Fatalf("cookie attributes: %+v", c)
 	}
 	raw := rr.Header().Get("Set-Cookie")
@@ -59,7 +59,7 @@ func TestLoginTOTPSessionFlow(t *testing.T) {
 	if rr.Code != 200 || m["username"] != "alice" || m["stepUpValidUntil"] == nil {
 		t.Fatalf("me: %d %v", rr.Code, m)
 	}
-	if !slices.Equal(toStrings(m["groups"]), []string{"w9s:admin"}) {
+	if !slices.Equal(toStrings(m["groups"]), []string{"k9w:admin"}) {
 		t.Fatalf("groups %v", m["groups"])
 	}
 	// Completing TOTP at login counts as a step-up.
@@ -92,7 +92,7 @@ func toStrings(v any) []string {
 
 func TestTOTPCodeReuseAndWrongCode(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	code := totpCode(t, secret, h.clock.Now())
 
 	b := h.browser()
@@ -120,7 +120,7 @@ func TestTOTPCodeReuseAndWrongCode(t *testing.T) {
 
 func TestRecoveryCodeLogin(t *testing.T) {
 	h := newHarness(t, nil)
-	h.addUser("alice", []string{"w9s:viewer"}, true)
+	h.addUser("alice", []string{"k9w:viewer"}, true)
 	code := h.codes["alice"][3]
 
 	b := h.browser()
@@ -149,7 +149,7 @@ func TestRecoveryCodeLogin(t *testing.T) {
 
 func TestRecoveryCodeSingleUseUnderConcurrency(t *testing.T) {
 	h := newHarness(t, nil)
-	h.addUser("alice", []string{"w9s:viewer"}, true)
+	h.addUser("alice", []string{"k9w:viewer"}, true)
 	code := h.codes["alice"][0]
 	u := h.user("alice")
 	p := payload{User: "alice", UID: u.ID, Epoch: u.SessionEpoch}
@@ -177,7 +177,7 @@ func TestRecoveryCodeSingleUseUnderConcurrency(t *testing.T) {
 
 func TestEnrollFlow(t *testing.T) {
 	h := newHarness(t, nil) // require2FA is the default
-	h.addUser("bob", []string{"w9s:viewer"}, false)
+	h.addUser("bob", []string{"k9w:viewer"}, false)
 	b := h.browser()
 
 	rr := b.login("bob", testPassword)
@@ -202,7 +202,7 @@ func TestEnrollFlow(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &start); err != nil || rr.Code != 200 || start.Secret == "" {
 		t.Fatalf("start: %d %s", rr.Code, rr.Body)
 	}
-	if !strings.HasPrefix(start.OtpauthURL, "otpauth://totp/w9s:bob?") || !strings.Contains(start.OtpauthURL, "secret="+start.Secret) ||
+	if !strings.HasPrefix(start.OtpauthURL, "otpauth://totp/k9w:bob?") || !strings.Contains(start.OtpauthURL, "secret="+start.Secret) ||
 		!strings.Contains(start.OtpauthURL, "digits=6") || !strings.Contains(start.OtpauthURL, "period=30") {
 		t.Fatalf("url %s", start.OtpauthURL)
 	}
@@ -235,7 +235,7 @@ func TestEnrollFlow(t *testing.T) {
 
 func TestEnrollFlowDetails(t *testing.T) {
 	h := newHarness(t, nil)
-	h.addUser("bob", []string{"w9s:viewer"}, false)
+	h.addUser("bob", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	b.login("bob", testPassword)
 	rr := b.post("/api/auth/totp/enroll", ``)
@@ -266,7 +266,7 @@ func TestEnrollFlowDetails(t *testing.T) {
 
 func TestEnrollFromFullSessionWhenOptional(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
-	h.addUser("carol", []string{"w9s:viewer"}, false)
+	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	if rr := b.login("carol", testPassword); !strings.Contains(rr.Body.String(), `"next":"done"`) {
 		t.Fatalf("login: %s", rr.Body)
@@ -301,7 +301,7 @@ func TestRequire2FAAppliesToExistingFullSessions(t *testing.T) {
 	// A full session made while 2FA was optional is sent to enrollment once
 	// it becomes mandatory.
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
-	h.addUser("carol", []string{"w9s:viewer"}, false)
+	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	b.login("carol", testPassword)
 	strict, err := New(Options{Users: h.users, Keys: h.keys, ExternalOrigin: testOrigin, Now: h.clock.Now, PasswordParams: testParams})
@@ -317,10 +317,10 @@ func TestRequire2FAAppliesToExistingFullSessions(t *testing.T) {
 
 func TestUnknownUserLooksLikeWrongPassword(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
-	h.addUser("alice", []string{"w9s:viewer"}, false)
-	h.addUser("dave", []string{"w9s:viewer"}, false)
+	h.addUser("alice", []string{"k9w:viewer"}, false)
+	h.addUser("dave", []string{"k9w:viewer"}, false)
 	h.update("dave", func(u *store.User) { u.Disabled = true })
-	h.addUser("eve", []string{"w9s:viewer"}, false)
+	h.addUser("eve", []string{"k9w:viewer"}, false)
 	h.update("eve", func(u *store.User) { u.PasswordHash = "$argon2id$garbage" })
 
 	var calls atomic.Int32
@@ -378,7 +378,7 @@ func TestRehashOnLogin(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
 	old := PasswordParams{Memory: 32, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
 	hash, _ := HashPassword(testPassword, old)
-	if err := h.users.Create(context.Background(), store.User{Username: "alice", PasswordHash: hash, Groups: []string{"w9s:viewer"}}); err != nil {
+	if err := h.users.Create(context.Background(), store.User{Username: "alice", PasswordHash: hash, Groups: []string{"k9w:viewer"}}); err != nil {
 		t.Fatal(err)
 	}
 	if rr := h.browser().login("alice", testPassword); rr.Code != 200 {
@@ -392,7 +392,7 @@ func TestRehashOnLogin(t *testing.T) {
 
 func TestSessionTimeouts(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 
 	t.Run("idle", func(t *testing.T) {
 		b := h.browser()
@@ -443,7 +443,7 @@ func TestSessionTimeouts(t *testing.T) {
 
 func TestCookieRefreshCadence(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 
@@ -474,7 +474,7 @@ func TestCookieRefreshCadence(t *testing.T) {
 
 func TestLogoutAllAndEpoch(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b1, b2 := h.browser(), h.browser()
 	b1.fullLogin("alice", secret)
 	h.clock.Advance(30 * time.Second)
@@ -500,7 +500,7 @@ func TestLogoutAllAndEpoch(t *testing.T) {
 
 func TestLogout(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	stolen := b.cookie
@@ -529,7 +529,7 @@ func TestLogout(t *testing.T) {
 
 func TestLogoutFallsBackToEpochWhenTableFull(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	h.svc.table = newSessionTable(1)
 	h.svc.table.revoke("someone-else", h.clock.Now(), h.clock.Now().Add(time.Hour))
 	b := h.browser()
@@ -544,7 +544,7 @@ func TestLogoutFallsBackToEpochWhenTableFull(t *testing.T) {
 
 func TestDisabledDeletedAndStaleness(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 
@@ -570,7 +570,7 @@ func TestDisabledDeletedAndStaleness(t *testing.T) {
 
 func TestStoreDownFailsClosed(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	h.clock.Advance(DefaultUserCacheTTL)
@@ -595,8 +595,8 @@ func (brokenUsers) Update(context.Context, string, func(*store.User) error) (sto
 
 func TestCSRF(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
-	h.addUser("bob", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
+	h.addUser("bob", []string{"k9w:viewer"}, true)
 	a := h.browser()
 	a.fullLogin("alice", secret)
 
@@ -631,7 +631,7 @@ func TestCSRF(t *testing.T) {
 
 func TestOriginAndRequestValidation(t *testing.T) {
 	h := newHarness(t, nil)
-	h.addUser("alice", []string{"w9s:viewer"}, true)
+	h.addUser("alice", []string{"k9w:viewer"}, true)
 	good := `{"username":"alice","password":"` + testPassword + `"}`
 
 	tests := []struct {
@@ -646,7 +646,7 @@ func TestOriginAndRequestValidation(t *testing.T) {
 		{"no origin", "POST", "/api/auth/login", good, []string{"Origin", ""}, 403, "invalid_origin"},
 		{"other origin", "POST", "/api/auth/login", good, []string{"Origin", "https://evil.example"}, 403, "invalid_origin"},
 		{"origin with path", "POST", "/api/auth/login", good, []string{"Origin", testOrigin + "/"}, 403, "invalid_origin"},
-		{"http origin", "POST", "/api/auth/login", good, []string{"Origin", "http://w9s.example.test"}, 403, "invalid_origin"},
+		{"http origin", "POST", "/api/auth/login", good, []string{"Origin", "http://k9w.example.test"}, 403, "invalid_origin"},
 		{"null origin", "POST", "/api/auth/login", good, []string{"Origin", "null"}, 403, "invalid_origin"},
 		{"totp without origin", "POST", "/api/auth/totp", `{"code":"123456"}`, []string{"Origin", ""}, 403, "invalid_origin"},
 		{"enroll without origin", "POST", "/api/auth/totp/enroll", `{}`, []string{"Origin", ""}, 403, "invalid_origin"},
@@ -682,7 +682,7 @@ func TestLockoutProgression(t *testing.T) {
 		o.TOTPOptional = true
 		o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000}
 	})
-	h.addUser("alice", []string{"w9s:viewer"}, false)
+	h.addUser("alice", []string{"k9w:viewer"}, false)
 
 	for _, name := range []string{"alice", "ghost"} { // existing and unknown behave the same
 		t.Run(name, func(t *testing.T) {
@@ -728,7 +728,7 @@ func itoa(i int) string {
 
 func TestTOTPFailuresCountTowardLockout(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000} })
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.login("alice", testPassword)
 	for range 5 {
@@ -781,7 +781,7 @@ func TestHashQueueFull(t *testing.T) {
 
 func TestStepUp(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	ctx := context.Background()
@@ -838,7 +838,7 @@ func TestStepUp(t *testing.T) {
 
 func TestRevalidate(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer", "w9s:editor"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer", "k9w:editor"}, true)
 	ctx := context.Background()
 	b := h.browser()
 	b.fullLogin("alice", secret)
@@ -874,7 +874,7 @@ func TestRevalidate(t *testing.T) {
 	r.Header.Del("Cookie")
 	r.AddCookie(&http.Cookie{Name: CookieName, Value: b.cookie})
 	sess, _ = h.svc.Authenticate(r)
-	h.update("alice", func(u *store.User) { u.Groups = []string{"w9s:viewer"} })
+	h.update("alice", func(u *store.User) { u.Groups = []string{"k9w:viewer"} })
 	h.clock.Advance(DefaultUserCacheTTL)
 	if _, err := h.svc.Revalidate(ctx, sess); err != ErrUnauthenticated {
 		t.Fatalf("group change: %v", err)
@@ -901,16 +901,16 @@ func TestRevalidate(t *testing.T) {
 func TestGroupsCheckedAtRequestTime(t *testing.T) {
 	bad := []string{
 		"system:masters", "system:authenticated", "system:serviceaccounts",
-		"system:serviceaccount:kube-system:default", "System:Masters", "w9s:root", "cluster-admin",
+		"system:serviceaccount:kube-system:default", "System:Masters", "k9w:root", "cluster-admin",
 	}
 	for _, g := range bad {
 		t.Run(g, func(t *testing.T) {
 			h := newHarness(t, nil)
-			secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+			secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 			b := h.browser()
 			b.fullLogin("alice", secret)
-			// The record is edited behind w9s's back.
-			h.update("alice", func(u *store.User) { u.Groups = []string{"w9s:viewer", g} })
+			// The record is edited behind k9w's back.
+			h.update("alice", func(u *store.User) { u.Groups = []string{"k9w:viewer", g} })
 			h.clock.Advance(DefaultUserCacheTTL)
 			rr, _ := b.me()
 			expect(t, rr, 403, "forbidden")

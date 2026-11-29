@@ -23,10 +23,10 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // target is the object a write acts on, scope resolved from discovery.
@@ -130,7 +130,7 @@ type attempt struct {
 	enabled func(config.Features) bool
 	// disabledMsg is the 403 text when the feature is off.
 	disabledMsg string
-	// proposal is true when the action may carry the header X-W9S-AI-Proposal
+	// proposal is true when the action may carry the header X-K9w-AI-Proposal
 	// (apply, delete, scale, restart, Helm rollback). On others it is a 400.
 	proposal bool
 	// run does the work with the user's client. It may refine ev (the

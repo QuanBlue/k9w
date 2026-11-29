@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // fakeSource serves a fixed list and hands out watch streams the test drives.
@@ -277,8 +277,8 @@ func TestHubKeyedByIdentity(t *testing.T) {
 	src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
 	h := testHub(src)
 	defer h.Close()
-	alice := kube.Identity{Username: "alice", Groups: []string{"w9s:viewer"}}
-	bob := kube.Identity{Username: "bob", Groups: []string{"w9s:viewer"}}
+	alice := kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
+	bob := kube.Identity{Username: "bob", Groups: []string{"k9w:viewer"}}
 	for _, id := range []kube.Identity{alice, bob, alice} {
 		s, r := newSub(t, "1")
 		if err := h.Subscribe(id, pods, "default", s); err != nil {

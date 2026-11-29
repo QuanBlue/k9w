@@ -1,8 +1,8 @@
-# w9s feature tour (M0)
+# k9w feature tour (M0)
 
-![w9s demo: navigating, filtering, switching namespace, help](assets/demo.gif)
+![k9w demo: navigating, filtering, switching namespace, help](assets/demo.gif)
 
-**Status: M0.** w9s currently does one thing: a live, virtualized pod list for a namespace, driven entirely from the keyboard. Everything on this page was captured from the **mock backend** (`web/mock/server.mjs`, ~10,000 simulated pods in `default`, plus a few small namespaces), not a real cluster. Pod names, statuses and restart counts are synthetic and change randomly as the mock emits updates.
+**Status: M0.** k9w currently does one thing: a live, virtualized pod list for a namespace, driven entirely from the keyboard. Everything on this page was captured from the **mock backend** (`web/mock/server.mjs`, ~10,000 simulated pods in `default`, plus a few small namespaces), not a real cluster. Pod names, statuses and restart counts are synthetic and change randomly as the mock emits updates.
 
 Jump to: [Pod list](#pod-list) · [Filter](#filter) · [Command bar](#command-bar) · [Help](#help)
 
@@ -35,4 +35,6 @@ Press `?` for the key reference overlay (generated from the same binding table t
 
 ## How these were made
 
-Mock server serving the built frontend (`W9S_MOCK_STATIC=web/dist W9S_MOCK_PODS=10000`), driven by Playwright/Chromium at 1280x800 (screenshots at 2x), with the GIF converted from the recorded video using ffmpeg palettegen/paletteuse.
+Mock server serving the built frontend (`K9W_MOCK_STATIC=web/dist K9W_MOCK_PODS=10000`), driven by Playwright/Chromium at 1280x800 (screenshots at 2x), with the GIF converted from the recorded video using ffmpeg palettegen/paletteuse.
+
+Regenerate these images and `site/img/*.webp` with `node hack/capture-shots.mjs [docs|site|all]`; the header comment of that script lists the prerequisites (mock server on :8096 for these, a kind cluster with the demo `shop` namespace for the site images). It builds the GIF from captured frames with ImageMagick instead of ffmpeg.

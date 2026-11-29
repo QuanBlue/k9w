@@ -17,14 +17,14 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
-var alice = kube.Identity{Username: "alice", Groups: []string{"w9s:editor"}}
+var alice = kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}
 
 // textProvider answers every call with a short text, so that a turn creates a
 // conversation without a network.
@@ -159,7 +159,7 @@ func TestAIRoutes(t *testing.T) {
 		t.Fatalf("snapshot %d %s", w.Code, w.Body)
 	}
 	// Another user's conversation does not exist for alice.
-	other := startConversation(t, svc, kube.Identity{Username: "bob", Groups: []string{"w9s:editor"}})
+	other := startConversation(t, svc, kube.Identity{Username: "bob", Groups: []string{"k9w:editor"}})
 	if w = e.do("GET", "/api/ai/conversations/"+other, "", false); w.Code != 404 || errorCode(t, w) != "not_found" {
 		t.Fatalf("foreign conversation %d %s", w.Code, w.Body)
 	}
@@ -200,7 +200,7 @@ func TestAIRoutes(t *testing.T) {
 func TestAIDisabledAnswers(t *testing.T) {
 	// No assistant at all, and an assistant this account may not use.
 	off := newWriteEnv(t, false, &writeAuth{stepUp: true})
-	notAllowed := newAIEnv(t, newTestService(t, testAIConfig(t, "w9s:admin"), nil), &writeAuth{stepUp: true}, nil)
+	notAllowed := newAIEnv(t, newTestService(t, testAIConfig(t, "k9w:admin"), nil), &writeAuth{stepUp: true}, nil)
 	for name, e := range map[string]*writeEnv{"off": off, "not allowed": notAllowed} {
 		// Every route answers the same, whoever asks and whatever the path.
 		for _, tt := range []struct{ method, path string }{
@@ -527,7 +527,7 @@ func TestProposalHeaderRules(t *testing.T) {
 			if tt.body != "" {
 				r.Header.Set("Content-Type", "application/json")
 			}
-			r.Header["X-W9s-Ai-Proposal"] = tt.header
+			r.Header["X-K9w-Ai-Proposal"] = tt.header
 			w := httptest.NewRecorder()
 			e.s.Handler().ServeHTTP(w, r)
 			if w.Code != tt.status || errorCode(t, w) != tt.code {
@@ -564,14 +564,14 @@ func TestWriteWithoutProposalHeaderIgnoresAssistant(t *testing.T) {
 // A conversation of a person who may no longer use the assistant stays out of
 // reach: the routes answer 403 before they look anything up.
 func TestAIConversationRoutesNeedPermission(t *testing.T) {
-	svc := newTestService(t, testAIConfig(t, "w9s:editor"), nil)
+	svc := newTestService(t, testAIConfig(t, "k9w:editor"), nil)
 	conv := startConversation(t, svc, alice)
 	wa := &writeAuth{stepUp: true}
 	e := newAIEnv(t, svc, wa, nil)
 	if w := e.do("GET", "/api/ai/conversations/"+conv, "", false); w.Code != 200 {
 		t.Fatalf("allowed: %d %s", w.Code, w.Body)
 	}
-	wa.id = &kube.Identity{Username: "alice", Groups: []string{"w9s:viewer"}}
+	wa.id = &kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
 	for _, tt := range []struct {
 		method, path string
 		csrf         bool
@@ -591,8 +591,8 @@ func TestAIConversationRoutesNeedPermission(t *testing.T) {
 }
 
 func TestMeReportsAIPerIdentity(t *testing.T) {
-	editor := kube.Identity{Username: "alice", Groups: []string{"w9s:editor"}}
-	viewer := kube.Identity{Username: "vic", Groups: []string{"w9s:viewer"}}
+	editor := kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}
+	viewer := kube.Identity{Username: "vic", Groups: []string{"k9w:viewer"}}
 	dev := kube.Identity{Username: "dev", Dev: true}
 	on := []string{"--feature-ai", "--ai-config=/x"}
 	tests := []struct {
@@ -602,9 +602,9 @@ func TestMeReportsAIPerIdentity(t *testing.T) {
 		id    kube.Identity
 		want  bool
 	}{
-		{"allowed group", "w9s:editor", on, editor, true},
-		{"viewer", "w9s:editor", on, viewer, false},
-		{"dev mode", "w9s:editor", on, dev, true},
+		{"allowed group", "k9w:editor", on, editor, true},
+		{"viewer", "k9w:editor", on, viewer, false},
+		{"dev mode", "k9w:editor", on, dev, true},
 		{"assistant off", "", nil, editor, false},
 	}
 	for _, tt := range tests {

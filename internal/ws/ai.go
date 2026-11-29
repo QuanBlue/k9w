@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // Assistant runs the turns of the assistant. *ai.Service implements it.

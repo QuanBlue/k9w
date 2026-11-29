@@ -31,7 +31,7 @@ type relOpts struct {
 	deps                 []map[string]any
 }
 
-// relJSON builds the JSON Helm stores for a release, including fields w9s
+// relJSON builds the JSON Helm stores for a release, including fields k9w
 // does not read (they must survive a rollback).
 func relJSON(ns, name string, ver int, status string, o relOpts) []byte {
 	if o.chart == "" {
@@ -604,7 +604,7 @@ func TestHelmRollback(t *testing.T) {
 		info["first_deployed"] != "2026-11-01T10:00:00Z" || info["notes"] != "n1" {
 		t.Errorf("v3 payload %v", p)
 	}
-	// The target's values come with it, and fields w9s does not read survive.
+	// The target's values come with it, and fields k9w does not read survive.
 	if p["config"].(map[string]any)["pw"] != valuesMarker || p["unknown_field"] == nil || p["hooks"] == nil || p["chart"].(map[string]any)["templates"] == nil {
 		t.Errorf("v3 lost fields: %v", p)
 	}

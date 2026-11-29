@@ -6,7 +6,7 @@ import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
 import { userRows, userStatus } from "./UsersView";
 
-const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["w9s:viewer"], totp: true, recoveryCodes: 10, disabled: false, ...o });
+const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, recoveryCodes: 10, disabled: false, ...o });
 
 describe("users view", () => {
   it("says what an account can do now", () => {
@@ -16,10 +16,10 @@ describe("users view", () => {
   });
 
   it("makes one row per account, the own one marked, keyed by the plain name", () => {
-    const rows = userRows([u({}), u({ username: "root", groups: ["w9s:admin", "w9s:viewer"], self: true, recoveryCodes: 8 })]);
+    const rows = userRows([u({}), u({ username: "root", groups: ["k9w:admin", "k9w:viewer"], self: true, recoveryCodes: 8 })]);
     expect(rows.map((r) => [r.name, r.cells])).toEqual([
-      ["alice", ["alice", "w9s:viewer", "enrolled", 10, "Active"]],
-      ["root", ["root(*)", "w9s:admin,w9s:viewer", "enrolled", 8, "Active"]],
+      ["alice", ["alice", "k9w:viewer", "enrolled", 10, "Active"]],
+      ["root", ["root(*)", "k9w:admin,k9w:viewer", "enrolled", 8, "Active"]],
     ]);
   });
 
@@ -34,14 +34,14 @@ describe("users view", () => {
 
   it("is for admins in local mode only", () => {
     const me = (mode: "dev" | "local", groups: string[]) => ({ username: "x", groups, mode, features: {}, csrfToken: "" }) as unknown as Me;
-    expect(isAdmin(me("local", ["w9s:admin"]))).toBe(true);
-    expect(isAdmin(me("local", ["w9s:viewer"]))).toBe(false);
-    expect(isAdmin(me("dev", ["w9s:admin"]))).toBe(false);
+    expect(isAdmin(me("local", ["k9w:admin"]))).toBe(true);
+    expect(isAdmin(me("local", ["k9w:viewer"]))).toBe(false);
+    expect(isAdmin(me("dev", ["k9w:admin"]))).toBe(false);
   });
 
-  it("parses :users and :passwd", () => {
+  it("parses :users and :passwd (:users opens the Users section of the admin console)", () => {
     const reg = new Registry(DISCOVERY);
-    for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "users" });
+    for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "admin", section: "users" });
     for (const c of ["passwd", "password"]) expect(parseCommand(c, reg)).toEqual({ kind: "passwd" });
   });
 });

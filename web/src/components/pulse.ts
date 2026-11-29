@@ -73,7 +73,7 @@ export function summary(samples: readonly (number | null)[]): Summary {
 /** How many samples the history keeps: one per stats frame (15 s), one hour. */
 export const HISTORY = 240;
 
-const STORE = "w9s.pulse";
+const STORE = "k9w.pulse";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 const tabStore = (): Store | undefined => (typeof sessionStorage === "undefined" ? undefined : sessionStorage);

@@ -1,6 +1,6 @@
 # Architecture
 
-This page explains how w9s is built and why. Parts that exist today are marked **Built**. Anything marked **Planned** is a design decision that is not implemented yet. The wire contract is in [api.md](api.md); the security design is in [security.md](security.md).
+This page explains how k9w is built and why. Parts that exist today are marked **Built**. Anything marked **Planned** is a design decision that is not implemented yet. The wire contract is in [api.md](api.md); the security design is in [security.md](security.md).
 
 ## Overview
 
@@ -9,20 +9,20 @@ Browser (SolidJS)
    |  HTTP(S): <base>/api/*   (JSON, cookie session, CSRF header)
    |  WS(S):   <base>/ws      (one multiplexed socket per tab)
    v
-w9s (single Go binary, 1 replica)
+k9w (single Go binary, 1 replica)
    |  dev mode:      kubeconfig identity, no login
-   |  local/cluster: impersonates user=w9s:<name>, groups=[w9s:<role>...]
+   |  local/cluster: impersonates user=k9w:<name>, groups=[k9w:<role>...]
    v
 kube-apiserver  -- Kubernetes RBAC decides everything
 
-w9s --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
+k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-w9s is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
+k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
 
-**Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://w9s.example.com`, `/a/w9s` for `https://admin.example.com/a/w9s`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
+**Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
-Because the backend never decides what a user may do, there is no authorization layer in w9s. Kubernetes RBAC is the only one.
+Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
 **Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, login with local accounts and TOTP, impersonation, and an audit log. **Planned:** edit, delete, scale, restart, Secret reveal, port forward, the Helm chart.
 
@@ -33,12 +33,12 @@ Because the backend never decides what a user may do, there is no authorization 
 | Flags | `--dev-kubeconfig[=PATH]` | `--kubeconfig=PATH --users-file=PATH --external-url URL` | none; chosen when `KUBERNETES_SERVICE_HOST` is set; `--external-url` required |
 | Status | Built | Built | Code exists; not run in a real pod; no Helm chart |
 | Login | None | Password and TOTP | Password and TOTP |
-| Kubernetes identity | The kubeconfig user | Impersonated `w9s:<name>` through the kubeconfig identity | Impersonated `w9s:<name>` through the pod's ServiceAccount |
-| User store | None | JSON file and a keys file, mode `0600` | Secrets `w9s-users` and `w9s-keys` in the pod's namespace |
+| Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
+| User store | None | JSON file and a keys file, mode `0600` | Secrets `k9w-users` and `k9w-keys` in the pod's namespace |
 | Binding | `127.0.0.1` only | `--listen`, default `127.0.0.1:8080` | `--listen` |
 | Intended use | Building and trying the UI | Development and testing of login and impersonation | The real deployment |
 
-The mode follows from the flags: `--dev-kubeconfig` and `--kubeconfig` exclude each other, and with neither, w9s must be inside a pod or it refuses to start. There is no configuration that serves cluster data without either dev mode or a login. Details of local mode are in [local-mode.md](local-mode.md).
+The mode follows from the flags: `--dev-kubeconfig` and `--kubeconfig` exclude each other, and with neither, k9w must be inside a pod or it refuses to start. There is no configuration that serves cluster data without either dev mode or a login. Details of local mode are in [local-mode.md](local-mode.md).
 
 The `internal/app` package assembles the pieces for the chosen mode: the Kubernetes client factory, the user store and keys, the auth service, the audit writer, the WebSocket hub and the HTTP server. It is the only package that knows both `internal/auth` and `internal/server`.
 
@@ -92,7 +92,7 @@ Measured with kwok, 5,000 pods, one viewer of all namespaces: about 28 MB RSS be
 
 ### Runtime
 
-`GOMEMLIMIT` is honored when set. Otherwise w9s sets a soft limit of 90% of the cgroup memory limit, if one is found. After each password hash the 64 MiB work area is freed and returned to the OS at once, and only one hash runs at a time, so a 128 MiB container is not exceeded.
+`GOMEMLIMIT` is honored when set. Otherwise k9w sets a soft limit of 90% of the cgroup memory limit, if one is found. After each password hash the 64 MiB work area is freed and returned to the OS at once, and only one hash runs at a time, so a 128 MiB container is not exceeded.
 
 ## Logs and exec streaming
 
@@ -115,9 +115,9 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 | `internal/ai` | The assistant. `types.go` holds the contracts (`Provider`, `Reader`, messages, tools, proposals, cards), `wire.go` the JSON shared with the browser, `config.go` the configuration file. Provider adapters: `anthropic.go` (Messages API) and `openai.go` (Chat Completions), both over `net/http` with the SSE reader in `sse.go`. `tools.go` has the tools, `redact.go` the secret filter, `prompt.go` the system prompt, `agent.go` the loop, `service.go` and `conv.go` the conversations, `limits.go` the limits, `proposal.go` the proposals |
 | `internal/kube/readonly.go` | `Client.ReadOnly()`: the same identity with a transport that refuses everything but `GET` |
 | `internal/ws/ai.go` | The `ai` WebSocket op |
-| `internal/server/ai.go` | `/api/ai/*`, the `X-W9S-AI-Proposal` check in the write handlers, dropping conversations at logout |
+| `internal/server/ai.go` | `/api/ai/*`, the `X-K9w-AI-Proposal` check in the write handlers, dropping conversations at logout |
 | `internal/app` | Builds the service when `--feature-ai` is on: the read-only client per identity, the audit writer |
-| `cmd/w9s/ai.go` | `w9s ai check` |
+| `cmd/k9w/ai.go` | `k9w ai check` |
 | `web/src/ai/` | The panel and the full-screen view; a separate lazy chunk |
 
 ### The loop
@@ -128,7 +128,7 @@ One turn is one question (or answer, or decision) and everything the model does 
 2. The service calls the provider with the fixed system prompt, the fixed tool list and the whole history. Text comes back as a stream and is forwarded, merged every 50 ms.
 3. If the model asks for read tools, the service runs them (up to 4 at a time) with the user's read-only client, cuts and filters each result, appends all results in one message, and calls the model again. Browser events (`tool`) carry the name and target of each read, never its data.
 4. The turn stops when the model answers (`answer`); calls `ask_user` (`question`, waiting for the person); calls `propose_action` and the server accepts it (`proposal`, waiting for a decision); the person stops it (`stopped`); the provider refuses (`refusal`); the tool-call cap or the size cap is reached (`limit`); or something fails (`error`). The last frame is always `done`.
-5. The answer to a question, or the decision on a proposal, starts the next turn. A proposal that is confirmed is executed by the browser through the normal write endpoint with the header `X-W9S-AI-Proposal`; its result is read from what the write handler recorded and given to the model.
+5. The answer to a question, or the decision on a proposal, starts the next turn. A proposal that is confirmed is executed by the browser through the normal write endpoint with the header `X-K9w-AI-Proposal`; its result is read from what the write handler recorded and given to the model.
 
 The assistant cannot write: see the code path in ADR 0008 (b). A turn runs in its own goroutine for the connection; dropping the socket or sending `close` cancels it and the provider request.
 
@@ -160,7 +160,7 @@ One socket per tab, JSON text frames and binary frames for terminal data. Each c
 ## Repository layout
 
 ```
-cmd/w9s/                 main, serve, user subcommand, ai check, version
+cmd/k9w/                 main, serve, user subcommand, ai check, version
 internal/
   ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
                          conversations in memory, proposals, secret filter
@@ -185,17 +185,17 @@ Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE
 
 `hack/e2e` drives the real binary in Chromium. It needs a kind cluster and is not part of CI yet. See `hack/e2e/README.md`.
 
-The Helm chart under `deploy/helm/w9s` will be the single source of truth. The Kustomize base will be generated from it and never edited by hand. **Planned.**
+The Helm chart under `deploy/helm/k9w` will be the single source of truth. The Kustomize base will be generated from it and never edited by hand. **Planned.**
 
 ## Where state lives
 
 | State | Where | Survives a restart |
 |---|---|---|
-| Accounts | File or Secret `w9s-users` | Yes |
-| TOTP key, session key, CSRF key | File or Secret `w9s-keys` | Yes |
+| Accounts | File or Secret `k9w-users` | Yes |
+| TOTP key, session key, CSRF key | File or Secret `k9w-keys` | Yes |
 | Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
 | Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |
 
-This split is why w9s runs as one replica. See [security.md](security.md).
+This split is why k9w runs as one replica. See [security.md](security.md).

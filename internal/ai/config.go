@@ -16,8 +16,8 @@ import (
 // Config is the assistant configuration (file given by --ai-config).
 type Config struct {
 	Providers []ProviderConfig `json:"providers"`
-	// AllowedGroups are the w9s groups that may use the assistant. Empty means
-	// the default: w9s:editor and w9s:admin.
+	// AllowedGroups are the k9w groups that may use the assistant. Empty means
+	// the default: k9w:editor and k9w:admin.
 	AllowedGroups []string `json:"allowedGroups"`
 	Limits        Limits   `json:"limits"`
 }
@@ -70,7 +70,7 @@ type Limits struct {
 const DefaultToolCallsPerTurn = 25
 
 // DefaultAllowedGroups may use the assistant when the file names no groups.
-var DefaultAllowedGroups = []string{"w9s:editor", "w9s:admin"}
+var DefaultAllowedGroups = []string{"k9w:editor", "k9w:admin"}
 
 const (
 	maxKeyFileBytes  = 4 << 10
@@ -122,8 +122,8 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 		c.AllowedGroups = append([]string(nil), DefaultAllowedGroups...)
 	}
 	for _, g := range c.AllowedGroups {
-		if !strings.HasPrefix(g, "w9s:") || len(g) == len("w9s:") {
-			return nil, fmt.Errorf("ai config: allowedGroups: %q must have the prefix \"w9s:\" and a name", g)
+		if !strings.HasPrefix(g, "k9w:") || len(g) == len("k9w:") {
+			return nil, fmt.Errorf("ai config: allowedGroups: %q must have the prefix \"k9w:\" and a name", g)
 		}
 	}
 	return &c, nil

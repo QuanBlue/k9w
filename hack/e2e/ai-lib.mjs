@@ -13,9 +13,9 @@ export const fake = {
   reset: async () => void (await fetch(`${FAKE}/_reset`, { method: "POST" })),
 };
 
-/** Server-side apply as the field manager w9s, so a later w9s apply does not conflict. */
+/** Server-side apply as the field manager k9w, so a later k9w apply does not conflict. */
 export const kubectlApplySSA = (yaml) =>
-  execFileSync("kubectl", ["apply", "--server-side", "--field-manager=w9s", "-f", "-"], {
+  execFileSync("kubectl", ["apply", "--server-side", "--field-manager=k9w", "-f", "-"], {
     input: yaml,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
@@ -24,7 +24,7 @@ export const kubectlApplySSA = (yaml) =>
 
 export const getJson = (...args) => JSON.parse(kubectl(...args, "-o", "json"));
 
-export const CONV_KEY = "w9s.ai.conv";
+export const CONV_KEY = "k9w.ai.conv";
 
 /** The pieces of the assistant UI. */
 export const ui = (page) => ({
@@ -74,6 +74,9 @@ export async function idle(page) {
 /** Accepts the one-time notice if it is showing. */
 export async function acceptNotice(page) {
   const n = page.locator(".ai-notice");
+  // Wait until the panel shows one of the two: asking too early would miss a
+  // notice that has not rendered yet.
+  await expect(n.or(page.locator(".ai-input")).first()).toBeVisible();
   if (await n.isVisible()) await page.keyboard.press("Enter");
   await expect(page.locator(".ai-input")).toBeVisible();
 }

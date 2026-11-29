@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 const (
@@ -579,7 +579,7 @@ func TestConcurrentTurnsOfDifferentIdentities(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for i := range 12 {
-		id := kube.Identity{Username: "user" + string(rune('a'+i)), Groups: []string{"w9s:editor"}}
+		id := kube.Identity{Username: "user" + string(rune('a'+i)), Groups: []string{"k9w:editor"}}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

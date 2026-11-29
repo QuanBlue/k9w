@@ -1,25 +1,25 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# Viewers only: one group (w9s:viewer -> view), every write feature off, and no
-# editor or admin binding, so no account can gain write RBAC through w9s.
+# Viewers only: one group (k9w:viewer -> view), every write feature off, and no
+# editor or admin binding, so no account can gain write RBAC through k9w.
 resources:
   - ../../base
 patches:
   - path: deployment.yaml
-  - target: {kind: ClusterRole, name: w9s-w9s-impersonate}
+  - target: {kind: ClusterRole, name: k9w-k9w-impersonate}
     patch: |-
       - op: replace
         path: /rules/1/resourceNames
-        value: ["w9s:viewer"]
+        value: ["k9w:viewer"]
   - patch: |-
       $patch: delete
       apiVersion: rbac.authorization.k8s.io/v1
       kind: ClusterRoleBinding
       metadata:
-        name: w9s-w9s-editor
+        name: k9w-k9w-editor
   - patch: |-
       $patch: delete
       apiVersion: rbac.authorization.k8s.io/v1
       kind: ClusterRoleBinding
       metadata:
-        name: w9s-w9s-admin
+        name: k9w-k9w-admin

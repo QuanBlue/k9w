@@ -4,7 +4,7 @@
 import { createSignal } from "solid-js";
 import { isNamespace } from "./names";
 
-const KEY = "w9s.recentNamespaces";
+const KEY = "k9w.recentNamespaces";
 const MAX = 8;
 
 function load(): string[] {

@@ -48,8 +48,8 @@ func TestParseExternalURL(t *testing.T) {
 	}{
 		{"http://127.0.0.1:8080", "http://127.0.0.1:8080"},
 		{"http://127.0.0.1:8080/", "http://127.0.0.1:8080"},
-		{"https://W9S.Example.COM", "https://w9s.example.com"},
-		{"https://w9s.example.com:443", "https://w9s.example.com"},
+		{"https://K9W.Example.COM", "https://k9w.example.com"},
+		{"https://k9w.example.com:443", "https://k9w.example.com"},
 		{"http://localhost:80", "http://localhost"},
 		{"http://[::1]:8080", "http://[::1]:8080"},
 		{"ftp://example.com", ""},
@@ -88,41 +88,41 @@ func TestParseExternalURLBasePath(t *testing.T) {
 		base string
 		ok   bool
 	}{
-		{"https://w9s.a.com", "", true},
-		{"https://w9s.a.com/", "", true},
-		{"https://admin.a.com/w9s", "/w9s", true},
-		{"https://admin.a.com/w9s/", "/w9s", true},
-		{"https://admin.a.com/a/w9s", "/a/w9s", true},
-		{"https://admin.a.com/m/w9s/", "/m/w9s", true},
+		{"https://k9w.a.com", "", true},
+		{"https://k9w.a.com/", "", true},
+		{"https://admin.a.com/k9w", "/k9w", true},
+		{"https://admin.a.com/k9w/", "/k9w", true},
+		{"https://admin.a.com/a/k9w", "/a/k9w", true},
+		{"https://admin.a.com/m/k9w/", "/m/k9w", true},
 		{"https://admin.a.com/A-z_0.9~x", "/A-z_0.9~x", true},
-		{"https://admin.a.com/..w9s", "/..w9s", true},
-		{"http://127.0.0.1:8084/a/w9s", "/a/w9s", true},
+		{"https://admin.a.com/..k9w", "/..k9w", true},
+		{"http://127.0.0.1:8084/a/k9w", "/a/k9w", true},
 		{"https://a.com" + long, long, true},
 		{"https://a.com" + long + "b", "", false},
 		{"https://a.com//", "", false},
-		{"https://a.com//w9s", "", false},
-		{"https://a.com/a//w9s", "", false},
-		{"https://a.com/w9s//", "", false},
+		{"https://a.com//k9w", "", false},
+		{"https://a.com/a//k9w", "", false},
+		{"https://a.com/k9w//", "", false},
 		{"https://a.com/.", "", false},
 		{"https://a.com/..", "", false},
-		{"https://a.com/a/../w9s", "", false},
-		{"https://a.com/a/./w9s", "", false},
-		{"https://a.com/w9s/..", "", false},
-		{"https://a.com/w9s%2Fx", "", false},
-		{"https://a.com/w9s%2fx", "", false},
+		{"https://a.com/a/../k9w", "", false},
+		{"https://a.com/a/./k9w", "", false},
+		{"https://a.com/k9w/..", "", false},
+		{"https://a.com/k9w%2Fx", "", false},
+		{"https://a.com/k9w%2fx", "", false},
 		{"https://a.com/%2e%2e", "", false},
 		{"https://a.com/%77%39%73", "", false},
 		{"https://a.com/w%209s", "", false},
-		{"https://a.com/w9s?", "", false},
-		{"https://a.com/w9s?x=1", "", false},
-		{"https://a.com/w9s#", "", false},
-		{"https://a.com/w9s#x", "", false},
-		{"https://a.com/w9s;x", "", false},
-		{"https://a.com/w9s:x", "", false},
-		{"https://a.com/w9s@x", "", false},
-		{"https://a.com/w9s+x", "", false},
+		{"https://a.com/k9w?", "", false},
+		{"https://a.com/k9w?x=1", "", false},
+		{"https://a.com/k9w#", "", false},
+		{"https://a.com/k9w#x", "", false},
+		{"https://a.com/k9w;x", "", false},
+		{"https://a.com/k9w:x", "", false},
+		{"https://a.com/k9w@x", "", false},
+		{"https://a.com/k9w+x", "", false},
 		{"https://a.com/w\\9s", "", false},
-		{"https://a.com/w9s x", "", false},
+		{"https://a.com/k9w x", "", false},
 		{"https://a.com/wé", "", false},
 	}
 	for _, tt := range tests {
@@ -148,18 +148,18 @@ func TestParseExternalURLBasePath(t *testing.T) {
 }
 
 func TestLoadBasePath(t *testing.T) {
-	c, err := Load([]string{"--dev-kubeconfig", "--listen", "127.0.0.1:8084", "--external-url", "http://127.0.0.1:8084/a/w9s/"}, env(nil), io.Discard)
+	c, err := Load([]string{"--dev-kubeconfig", "--listen", "127.0.0.1:8084", "--external-url", "http://127.0.0.1:8084/a/k9w/"}, env(nil), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.BasePath != "/a/w9s" || c.Origin() != "http://127.0.0.1:8084" || c.AppURL() != "http://127.0.0.1:8084/a/w9s/" {
+	if c.BasePath != "/a/k9w" || c.Origin() != "http://127.0.0.1:8084" || c.AppURL() != "http://127.0.0.1:8084/a/k9w/" {
 		t.Fatalf("base %q origin %q app %q", c.BasePath, c.Origin(), c.AppURL())
 	}
-	c, err = Load([]string{"--kubeconfig=/k", "--users-file=/tmp/u.json"}, env(map[string]string{"W9S_EXTERNAL_URL": "https://admin.a.com/m/w9s"}), io.Discard)
+	c, err = Load([]string{"--kubeconfig=/k", "--users-file=/tmp/u.json"}, env(map[string]string{"K9W_EXTERNAL_URL": "https://admin.a.com/m/k9w"}), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.BasePath != "/m/w9s" || c.Origin() != "https://admin.a.com" {
+	if c.BasePath != "/m/k9w" || c.Origin() != "https://admin.a.com" {
 		t.Fatalf("env: base %q origin %q", c.BasePath, c.Origin())
 	}
 	c, err = Load([]string{"--dev-kubeconfig"}, env(nil), io.Discard)
@@ -167,10 +167,10 @@ func TestLoadBasePath(t *testing.T) {
 		t.Fatalf("dev default: %v %q", err, c.BasePath)
 	}
 	// Dev mode keeps the loopback rule with a path.
-	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://evil.example.com/a/w9s"}, env(nil), io.Discard); err == nil {
+	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://evil.example.com/a/k9w"}, env(nil), io.Discard); err == nil {
 		t.Fatal("dev mode accepted a non-loopback external URL")
 	}
-	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://127.0.0.1:8080/a/../w9s"}, env(nil), io.Discard); err == nil {
+	if _, err := Load([]string{"--dev-kubeconfig", "--external-url", "http://127.0.0.1:8080/a/../k9w"}, env(nil), io.Discard); err == nil {
 		t.Fatal("accepted ..")
 	}
 }
@@ -190,7 +190,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "no mode even with external URL",
-			args:    []string{"--external-url", "https://w9s.example.com", "--listen", "0.0.0.0:8080"},
+			args:    []string{"--external-url", "https://k9w.example.com", "--listen", "0.0.0.0:8080"},
 			wantErr: "no mode",
 		},
 		{
@@ -204,7 +204,7 @@ func TestLoad(t *testing.T) {
 				if !c.Require2FA || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
-				if strings.Join(c.Groups, ",") != "w9s:viewer,w9s:editor,w9s:admin" || len(c.TrustedProxies) != 0 {
+				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin" || len(c.TrustedProxies) != 0 {
 					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
 				}
 			},
@@ -216,7 +216,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "local mode refuses http on a real host",
-			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://w9s.example.com"},
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://k9w.example.com"},
 			wantErr: "loopback",
 		},
 		{
@@ -242,14 +242,14 @@ func TestLoad(t *testing.T) {
 		{
 			name: "in-cluster",
 			args: []string{"--listen", "0.0.0.0:8080", "--trusted-proxies", "10.0.0.0/8, 192.168.1.7,fd00::/8",
-				"--groups", "w9s:viewer,team:ops", "--require-2fa=false", "--session-idle-timeout", "10m", "--exec-idle-timeout", "5m"},
-			env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443", "W9S_EXTERNAL_URL": "https://w9s.example.com",
-				"W9S_SESSION_ABSOLUTE_TIMEOUT": "8h"},
+				"--groups", "k9w:viewer,team:ops", "--require-2fa=false", "--session-idle-timeout", "10m", "--exec-idle-timeout", "5m"},
+			env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443", "K9W_EXTERNAL_URL": "https://k9w.example.com",
+				"K9W_SESSION_ABSOLUTE_TIMEOUT": "8h"},
 			check: func(t *testing.T, c *Config) {
-				if c.Mode != ModeInCluster || c.Origin() != "https://w9s.example.com" || c.Require2FA {
+				if c.Mode != ModeInCluster || c.Origin() != "https://k9w.example.com" || c.Require2FA {
 					t.Fatalf("got %+v", c)
 				}
-				if fmt.Sprint(c.TrustedProxies) != "[10.0.0.0/8 192.168.1.7/32 fd00::/8]" || fmt.Sprint(c.Groups) != "[w9s:viewer team:ops]" {
+				if fmt.Sprint(c.TrustedProxies) != "[10.0.0.0/8 192.168.1.7/32 fd00::/8]" || fmt.Sprint(c.Groups) != "[k9w:viewer team:ops]" {
 					t.Fatalf("proxies %v groups %v", c.TrustedProxies, c.Groups)
 				}
 				if c.SessionIdle != 10*time.Minute || c.SessionMax != 8*time.Hour || c.ExecIdleTimeout != 5*time.Minute {
@@ -259,7 +259,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "in-cluster refuses users file",
-			args:    []string{"--users-file=/u", "--external-url", "https://w9s.example.com"},
+			args:    []string{"--users-file=/u", "--external-url", "https://k9w.example.com"},
 			env:     map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443"},
 			wantErr: "local mode",
 		},
@@ -275,7 +275,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "system group refused",
-			args:    []string{"--dev-kubeconfig", "--groups", "w9s:viewer,system:masters"},
+			args:    []string{"--dev-kubeconfig", "--groups", "k9w:viewer,system:masters"},
 			wantErr: "reserved",
 		},
 		{
@@ -291,7 +291,7 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "bad env duration",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_EXEC_IDLE_TIMEOUT": "soon"},
+			env:     map[string]string{"K9W_EXEC_IDLE_TIMEOUT": "soon"},
 			wantErr: "invalid duration",
 		},
 		{
@@ -346,7 +346,7 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "dev refuses env listen on all interfaces",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_LISTEN": ":8080"},
+			env:     map[string]string{"K9W_LISTEN": ":8080"},
 			wantErr: "refuses to listen",
 		},
 		{
@@ -375,7 +375,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "flag wins over env",
 			args: []string{"--dev-kubeconfig", "--listen", "127.0.0.1:7000"},
-			env:  map[string]string{"W9S_LISTEN": "0.0.0.0:1"},
+			env:  map[string]string{"K9W_LISTEN": "0.0.0.0:1"},
 			check: func(t *testing.T, c *Config) {
 				if c.Listen != "127.0.0.1:7000" {
 					t.Fatalf("listen %q", c.Listen)
@@ -420,7 +420,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "write features from env",
 			args: []string{"--dev-kubeconfig"},
-			env:  map[string]string{"W9S_READ_ONLY": "false", "W9S_FEATURE_SECRET_REVEAL": "true"},
+			env:  map[string]string{"K9W_READ_ONLY": "false", "K9W_FEATURE_SECRET_REVEAL": "true"},
 			check: func(t *testing.T, c *Config) {
 				if c.Features.ReadOnly || !c.Features.SecretReveal {
 					t.Fatalf("features %+v", c.Features)
@@ -444,7 +444,7 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "ai from env needs a config file",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_FEATURE_AI": "true"},
+			env:     map[string]string{"K9W_FEATURE_AI": "true"},
 			wantErr: "--ai-config",
 		},
 		{
@@ -463,16 +463,16 @@ func TestLoad(t *testing.T) {
 		{
 			name: "ai from env",
 			args: []string{"--dev-kubeconfig"},
-			env:  map[string]string{"W9S_FEATURE_AI": "true", "W9S_AI_CONFIG": "/etc/w9s/ai.yaml"},
+			env:  map[string]string{"K9W_FEATURE_AI": "true", "K9W_AI_CONFIG": "/etc/k9w/ai.yaml"},
 			check: func(t *testing.T, c *Config) {
-				if !c.Features.AI || c.AIConfig != "/etc/w9s/ai.yaml" {
+				if !c.Features.AI || c.AIConfig != "/etc/k9w/ai.yaml" {
 					t.Fatalf("features %+v ai-config %q", c.Features, c.AIConfig)
 				}
 			},
 		},
 		{
 			name: "ai config without the feature is ignored",
-			args: []string{"--dev-kubeconfig", "--ai-config=/etc/w9s/ai.yaml"},
+			args: []string{"--dev-kubeconfig", "--ai-config=/etc/k9w/ai.yaml"},
 			check: func(t *testing.T, c *Config) {
 				if c.Features.AI || len(c.Features.Risky()) != 0 {
 					t.Fatalf("features %+v", c.Features)
@@ -482,13 +482,13 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "port forward from env rejected",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_FEATURE_PORT_FORWARD": "true"},
+			env:     map[string]string{"K9W_FEATURE_PORT_FORWARD": "true"},
 			wantErr: "port-forward",
 		},
 		{
 			name:    "bad env bool",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"W9S_READ_ONLY": "maybe"},
+			env:     map[string]string{"K9W_READ_ONLY": "maybe"},
 			wantErr: "invalid boolean",
 		},
 		{
@@ -515,7 +515,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestValidateRequiresMode(t *testing.T) {
-	u, _ := ParseExternalURL("https://w9s.example.com")
+	u, _ := ParseExternalURL("https://k9w.example.com")
 	c := &Config{Listen: "0.0.0.0:8080", ExternalURL: u, Features: DefaultFeatures(), MaxSubscriptions: 8}
 	if err := c.Validate(); !errors.Is(err, ErrNoMode) {
 		t.Fatalf("err = %v", err)

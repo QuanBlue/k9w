@@ -1,4 +1,4 @@
-// Mock w9s backend for frontend development. Plain node:http + ws.
+// Mock k9w backend for frontend development. Plain node:http + ws.
 // Covers docs/api.md sections 6-7 and Appendices A and B: discovery with short
 // names (incl. a CRD and cluster-scoped kinds), Table-shaped subs with label/field
 // selectors, object/describe (Secrets masked), logs with a configurable rate,
@@ -6,27 +6,27 @@
 // with login, TOTP, enrollment, step-up, CSRF/Origin checks and rate limiting.
 //
 // Env:
-//   W9S_MOCK_PORT        listen port on 127.0.0.1 (default 18080)
-//   W9S_MOCK_ORIGIN      exact Origin accepted on /ws and pre-session auth calls (default http://localhost:5173)
-//   W9S_MOCK_PODS        pods in "default" (default 1000; 10000 is fine)
-//   W9S_MOCK_TICK_MS     diff batch interval (default 200)
-//   W9S_MOCK_DIFF        comma list of diff ops to emit: add,upd,del (default all; "none" disables)
-//   W9S_MOCK_HOT         updates favour the first N pods by name so they are visible (default 30)
-//   W9S_MOCK_DROP_MS     if set, drop every socket at this interval (reconnect testing)
-//   W9S_MOCK_STATIC      if set, serve this directory (built dist) with the production CSP
-//   W9S_MOCK_AUTH        "dev" (default, no login) or "local" (login + TOTP)
-//   W9S_MOCK_EXEC        "1" enables features.exec (default off, like the real server)
-//   W9S_MOCK_LOG_RATE    log lines per second for ordinary pods (default 3)
-//   W9S_MOCK_FAST_RATE   log lines per second for pod default/firehose-0 (default 5000)
-//   W9S_MOCK_REQUIRE_2FA "0" lets carol in without TOTP (default "1": carol must enroll)
-//   W9S_MOCK_STEPUP_S    step-up validity in seconds (default 900)
-//   W9S_MOCK_LOCK_S      first lockout after 5 failed logins, doubling (default 30)
-//   W9S_MOCK_CHECK_MS    how often open sockets re-check their session (default 2000)
+//   K9W_MOCK_PORT        listen port on 127.0.0.1 (default 18080)
+//   K9W_MOCK_ORIGIN      exact Origin accepted on /ws and pre-session auth calls (default http://localhost:5173)
+//   K9W_MOCK_PODS        pods in "default" (default 1000; 10000 is fine)
+//   K9W_MOCK_TICK_MS     diff batch interval (default 200)
+//   K9W_MOCK_DIFF        comma list of diff ops to emit: add,upd,del (default all; "none" disables)
+//   K9W_MOCK_HOT         updates favour the first N pods by name so they are visible (default 30)
+//   K9W_MOCK_DROP_MS     if set, drop every socket at this interval (reconnect testing)
+//   K9W_MOCK_STATIC      if set, serve this directory (built dist) with the production CSP
+//   K9W_MOCK_AUTH        "dev" (default, no login) or "local" (login + TOTP)
+//   K9W_MOCK_EXEC        "1" enables features.exec (default off, like the real server)
+//   K9W_MOCK_LOG_RATE    log lines per second for ordinary pods (default 3)
+//   K9W_MOCK_FAST_RATE   log lines per second for pod default/firehose-0 (default 5000)
+//   K9W_MOCK_REQUIRE_2FA "0" lets carol in without TOTP (default "1": carol must enroll)
+//   K9W_MOCK_STEPUP_S    step-up validity in seconds (default 900)
+//   K9W_MOCK_LOCK_S      first lockout after 5 failed logins, doubling (default 30)
+//   K9W_MOCK_CHECK_MS    how often open sockets re-check their session (default 2000)
 //
 // Fake fixtures (local mode). These are test values, not secrets:
 //   alice / fake-password-alice   TOTP enrolled, secret MOCKTOTPSECRETAA, recovery codes fake-recovery-01..10
 //   bob   / fake-password-bob     must enroll TOTP on first login
-//   carol / fake-password-carol   no TOTP; enrolls if W9S_MOCK_REQUIRE_2FA=1
+//   carol / fake-password-carol   no TOTP; enrolls if K9W_MOCK_REQUIRE_2FA=1
 //
 // Test hook (mock only): POST /__mock/expire ends every session (session expiry tests).
 
@@ -37,28 +37,28 @@ import { extname, join, resolve, sep } from "node:path";
 import { WebSocketServer } from "ws";
 
 const env = process.env;
-const PORT = Number(env.W9S_MOCK_PORT ?? 18080);
-const ORIGIN = env.W9S_MOCK_ORIGIN ?? "http://localhost:5173";
-const PODS = Number(env.W9S_MOCK_PODS ?? 1000);
-const TICK_MS = Number(env.W9S_MOCK_TICK_MS ?? 200);
-const OPS = new Set((env.W9S_MOCK_DIFF ?? "add,upd,del").split(",").map((s) => s.trim()));
-const HOT = Number(env.W9S_MOCK_HOT ?? 30);
-const DROP_MS = Number(env.W9S_MOCK_DROP_MS ?? 0);
-const STATIC = env.W9S_MOCK_STATIC ? resolve(env.W9S_MOCK_STATIC) : null;
-const AUTH = env.W9S_MOCK_AUTH === "local" ? "local" : "dev";
-const EXEC = env.W9S_MOCK_EXEC === "1";
-const LOG_RATE = Number(env.W9S_MOCK_LOG_RATE ?? 3);
-const FAST_RATE = Number(env.W9S_MOCK_FAST_RATE ?? 5000);
-const REQUIRE_2FA = env.W9S_MOCK_REQUIRE_2FA !== "0";
-const STEPUP_S = Number(env.W9S_MOCK_STEPUP_S ?? 900);
-const LOCK_S = Number(env.W9S_MOCK_LOCK_S ?? 30);
-const CHECK_MS = Number(env.W9S_MOCK_CHECK_MS ?? 2000);
+const PORT = Number(env.K9W_MOCK_PORT ?? 18080);
+const ORIGIN = env.K9W_MOCK_ORIGIN ?? "http://localhost:5173";
+const PODS = Number(env.K9W_MOCK_PODS ?? 1000);
+const TICK_MS = Number(env.K9W_MOCK_TICK_MS ?? 200);
+const OPS = new Set((env.K9W_MOCK_DIFF ?? "add,upd,del").split(",").map((s) => s.trim()));
+const HOT = Number(env.K9W_MOCK_HOT ?? 30);
+const DROP_MS = Number(env.K9W_MOCK_DROP_MS ?? 0);
+const STATIC = env.K9W_MOCK_STATIC ? resolve(env.K9W_MOCK_STATIC) : null;
+const AUTH = env.K9W_MOCK_AUTH === "local" ? "local" : "dev";
+const EXEC = env.K9W_MOCK_EXEC === "1";
+const LOG_RATE = Number(env.K9W_MOCK_LOG_RATE ?? 3);
+const FAST_RATE = Number(env.K9W_MOCK_FAST_RATE ?? 5000);
+const REQUIRE_2FA = env.K9W_MOCK_REQUIRE_2FA !== "0";
+const STEPUP_S = Number(env.K9W_MOCK_STEPUP_S ?? 900);
+const LOCK_S = Number(env.K9W_MOCK_LOCK_S ?? 30);
+const CHECK_MS = Number(env.K9W_MOCK_CHECK_MS ?? 2000);
 const PAGE = 500;
 const MAX_SUBS = 8;
 const MAX_EXEC = 2;
-// Appendix C: W9S_MOCK_METRICS=0 answers stats and usage cells as unavailable.
-const METRICS = env.W9S_MOCK_METRICS !== "0";
-const STATS_MS = Number(env.W9S_MOCK_STATS_MS ?? 15_000);
+// Appendix C: K9W_MOCK_METRICS=0 answers stats and usage cells as unavailable.
+const METRICS = env.K9W_MOCK_METRICS !== "0";
+const STATS_MS = Number(env.K9W_MOCK_STATS_MS ?? 15_000);
 const FEATURES = { readOnly: true, exec: EXEC, secretReveal: false, portForward: false };
 
 // Deterministic PRNG so runs are comparable.
@@ -675,15 +675,15 @@ function checkTotp(user, secret, code) {
 }
 
 const USERS = new Map([
-  ["alice", { password: "fake-password-alice", groups: ["w9s:admin"], totp: "MOCKTOTPSECRETAA", recovery: Array.from({ length: 10 }, (_, i) => `fake-recovery-${String(i + 1).padStart(2, "0")}`), epoch: 0 }],
-  ["bob", { password: "fake-password-bob", groups: ["w9s:viewer"], totp: null, recovery: [], epoch: 0 }],
-  ["carol", { password: "fake-password-carol", groups: ["w9s:editor"], totp: null, recovery: [], epoch: 0 }],
+  ["alice", { password: "fake-password-alice", groups: ["k9w:admin"], totp: "MOCKTOTPSECRETAA", recovery: Array.from({ length: 10 }, (_, i) => `fake-recovery-${String(i + 1).padStart(2, "0")}`), epoch: 0 }],
+  ["bob", { password: "fake-password-bob", groups: ["k9w:viewer"], totp: null, recovery: [], epoch: 0 }],
+  ["carol", { password: "fake-password-carol", groups: ["k9w:editor"], totp: null, recovery: [], epoch: 0 }],
 ]);
 
 /** sid -> { user, stage: "totp"|"enroll"|"full", csrf, epoch, lastSeen, lastStepUp, pendingSecret } */
 const sessions = new Map();
 const failures = new Map(); // username -> { n, until }
-const COOKIE = "__Host-w9s";
+const COOKIE = "__Host-k9w";
 
 function cookieSid(req) {
   for (const part of (req.headers.cookie ?? "").split(";")) {
@@ -783,7 +783,7 @@ function readBody(req) {
 }
 
 function meBody(s) {
-  if (AUTH === "dev") return { username: "dev", groups: [], features: FEATURES, csrfToken: "mock-csrf-token", mode: "dev", cluster: "kind-w9s-mock", version: "v0.1.0-mock", k8sVersion: "v1.34.0" };
+  if (AUTH === "dev") return { username: "dev", groups: [], features: FEATURES, csrfToken: "mock-csrf-token", mode: "dev", cluster: "kind-k9w-mock", version: "v0.1.0-mock", k8sVersion: "v1.34.0" };
   const u = USERS.get(s.user);
   const until = s.lastStepUp + STEPUP_S * 1000;
   return {
@@ -863,8 +863,8 @@ async function handleAuth(req, res, pathname) {
       const u = USERS.get(s.user);
       if (body.code === undefined) {
         s.pendingSecret = b32random();
-        const label = encodeURIComponent(`w9s:${s.user}`);
-        return json(req, res, 200, { secret: s.pendingSecret, otpauthUrl: `otpauth://totp/${label}?secret=${s.pendingSecret}&issuer=w9s&algorithm=SHA1&digits=6&period=30` });
+        const label = encodeURIComponent(`k9w:${s.user}`);
+        return json(req, res, 200, { secret: s.pendingSecret, otpauthUrl: `otpauth://totp/${label}?secret=${s.pendingSecret}&issuer=k9w&algorithm=SHA1&digits=6&period=30` });
       }
       if (!s.pendingSecret) return apiError(req, res, 400, "bad_request", "start enrollment first");
       const wait = locked(s.user);
@@ -916,7 +916,7 @@ function objectRoute(rest) {
   if (!r) return { err: [404, "not_found", `the server could not find the requested resource (${rest})`] };
   const wantNs = ns === "_" ? "" : ns;
   if (r.namespaced && !wantNs) return { err: [400, "bad_request", "namespace required"] };
-  if (r.group === "" && r.resource === "pods" && wantNs === FORBIDDEN_NS) return { err: [403, "Forbidden", `pods "${name}" is forbidden: User "w9s:mock" cannot get resource "pods" in the namespace "${wantNs}"`] };
+  if (r.group === "" && r.resource === "pods" && wantNs === FORBIDDEN_NS) return { err: [403, "Forbidden", `pods "${name}" is forbidden: User "k9w:mock" cannot get resource "pods" in the namespace "${wantNs}"`] };
   const o = listObjects(r).find((x) => x.name === name && x.ns === (r.namespaced ? wantNs : ""));
   if (!o) return { err: [404, "NotFound", `${r.resource} "${name}" not found`] };
   return { r, json: jsonOf(o) };
@@ -1092,7 +1092,7 @@ function onSub(ws, mine, used, msg) {
   if (!r) return send(ws, { id, t: "err", code: 404, message: `the server could not find the requested resource (${msg.gvr})` });
   const ns = r.namespaced && typeof msg.ns === "string" ? msg.ns : "";
   if (ns === FORBIDDEN_NS) {
-    return send(ws, { id, t: "err", code: 403, message: `${r.resource} is forbidden: User "w9s:mock" cannot list resource "${r.resource}" in API group "${r.group}" in the namespace "${ns}"` });
+    return send(ws, { id, t: "err", code: 403, message: `${r.resource} is forbidden: User "k9w:mock" cannot list resource "${r.resource}" in API group "${r.group}" in the namespace "${ns}"` });
   }
   const old = mine.get(id);
   if (old) subs.delete(old);
@@ -1153,7 +1153,7 @@ function onLogs(ws, streams, used, msg) {
   const { id } = msg;
   if (used() >= MAX_SUBS && !streams.has(id)) return send(ws, { id, t: "err", code: 429, message: "too many subscriptions" });
   streams.get(id)?.stop();
-  if (msg.ns === FORBIDDEN_NS) return send(ws, { id, t: "err", code: 403, message: `pods "${msg.pod}" is forbidden: User "w9s:mock" cannot get resource "pods/log" in the namespace "${msg.ns}"` });
+  if (msg.ns === FORBIDDEN_NS) return send(ws, { id, t: "err", code: 403, message: `pods "${msg.pod}" is forbidden: User "k9w:mock" cannot get resource "pods/log" in the namespace "${msg.ns}"` });
   const p = findPod(msg.ns, msg.pod);
   if (!p) return send(ws, { id, t: "err", code: 404, message: `pods "${msg.pod}" not found` });
   const container = resolveContainer(ws, id, p, msg.container, "logs");
@@ -1305,7 +1305,7 @@ function onExec(ws, streams, conn, msg) {
       }
     },
   });
-  sendBin(ws, id, `\x1b[2m(w9s mock shell in ${p.ns}/${p.name}:${container}; try ls, echo, stty size, exit)\x1b[0m\r\n`);
+  sendBin(ws, id, `\x1b[2m(k9w mock shell in ${p.ns}/${p.name}:${container}; try ls, echo, stty size, exit)\x1b[0m\r\n`);
   prompt();
 }
 
@@ -1372,6 +1372,6 @@ if (DROP_MS > 0) setInterval(() => wss.clients.forEach((x) => x.close(1012, "moc
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(
-    `w9s mock on http://127.0.0.1:${PORT}  auth=${AUTH} exec=${EXEC} pods(default)=${PODS} log-rate=${LOG_RATE}/s fast=${FAST_RATE}/s  ws origin=${ORIGIN}${STATIC ? `  static=${STATIC}` : ""}`,
+    `k9w mock on http://127.0.0.1:${PORT}  auth=${AUTH} exec=${EXEC} pods(default)=${PODS} log-rate=${LOG_RATE}/s fast=${FAST_RATE}/s  ws origin=${ORIGIN}${STATIC ? `  static=${STATIC}` : ""}`,
   );
 });

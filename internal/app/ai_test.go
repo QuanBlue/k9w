@@ -13,10 +13,10 @@ import (
 	"github.com/coder/websocket"
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // answerProvider answers every call with a short text.
@@ -80,7 +80,7 @@ func newAIApp(t *testing.T, extra ...string) *env {
 // readable over HTTP, an ai_turn line is audited, and logout drops it.
 func TestAIEndToEnd(t *testing.T) {
 	e := newAIApp(t)
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	c := e.client()
 	c.enroll("bob")
 
@@ -135,7 +135,7 @@ func TestAIEndToEnd(t *testing.T) {
 		t.Fatalf("audit %s", lines)
 	}
 
-	bob := kube.Identity{Username: "bob", Groups: []string{"w9s:admin"}}
+	bob := kube.Identity{Username: "bob", Groups: []string{"k9w:admin"}}
 	if len(e.app.ai.Conversations(bob)) != 1 {
 		t.Fatal("no conversation before logout")
 	}
@@ -149,7 +149,7 @@ func TestAIEndToEnd(t *testing.T) {
 
 func TestAIOffByDefault(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	c := e.client()
 	c.enroll("bob")
 	expect(t, c.do("GET", "/api/ai/config", ""), 403, "feature_disabled")
@@ -160,7 +160,7 @@ func TestAIOffByDefault(t *testing.T) {
 
 func TestAIConfigErrorStopsStart(t *testing.T) {
 	cfg, err := config.Load([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", "http://127.0.0.1:1", "--listen", "127.0.0.1:1",
-		"--feature-ai", "--ai-config=/nonexistent/w9s-ai.yaml"}, func(string) string { return "" }, io.Discard)
+		"--feature-ai", "--ai-config=/nonexistent/k9w-ai.yaml"}, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestAIConfigErrorStopsStart(t *testing.T) {
 	_, err = New(context.Background(), cfg, Deps{
 		Factory: f, UsersBackend: store.NewMemoryBackend(), KeysBackend: store.NewMemoryBackend(), Audit: &syncBuffer{}, PasswordParams: cheap,
 	})
-	if err == nil || !strings.Contains(err.Error(), "/nonexistent/w9s-ai.yaml") {
+	if err == nil || !strings.Contains(err.Error(), "/nonexistent/k9w-ai.yaml") {
 		t.Fatalf("error %v", err)
 	}
 }

@@ -149,7 +149,7 @@ func TestAnthropicRequest(t *testing.T) {
 	req := Request{
 		Model:  "claude-x",
 		Effort: "high",
-		System: "You are w9s.",
+		System: "You are k9w.",
 		Tools: []ToolDef{
 			{Name: "zeta", Description: "z tool", Schema: json.RawMessage(`{"type":"object","properties":{},"required":[],"additionalProperties":false}`)},
 			{Name: "alpha", Description: "a tool", Schema: json.RawMessage(`{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}`)},
@@ -194,7 +194,7 @@ func TestAnthropicRequest(t *testing.T) {
 	assertJSONEq(t, string(top["max_tokens"]), `16000`)
 	assertJSONEq(t, string(top["model"]), `"claude-x"`)
 	assertJSONEq(t, string(top["output_config"]), `{"effort":"high"}`)
-	assertJSONEq(t, string(top["system"]), `[{"type":"text","text":"You are w9s.","cache_control":{"type":"ephemeral"}}]`)
+	assertJSONEq(t, string(top["system"]), `[{"type":"text","text":"You are k9w.","cache_control":{"type":"ephemeral"}}]`)
 	assertJSONEq(t, string(top["tools"]), `[
 		{"name":"zeta","description":"z tool","input_schema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"strict":true},
 		{"name":"alpha","description":"a tool","input_schema":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false},"strict":true}]`)

@@ -1,23 +1,23 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: w9s
-  namespace: w9s
+  name: k9w
+  namespace: k9w
 spec:
   template:
     spec:
       containers:
-        - name: w9s
+        - name: k9w
           env:
-            - name: W9S_EXTERNAL_URL
-              value: https://w9s.example.com # CHANGE
-            - name: W9S_GROUPS
-              value: "w9s:viewer"
-            - name: W9S_READ_ONLY
+            - name: K9W_EXTERNAL_URL
+              value: https://k9w.example.com # CHANGE
+            - name: K9W_GROUPS
+              value: "k9w:viewer"
+            - name: K9W_READ_ONLY
               value: "true"
-            - name: W9S_FEATURE_EXEC
+            - name: K9W_FEATURE_EXEC
               value: "false"
-            - name: W9S_FEATURE_SECRET_REVEAL
+            - name: K9W_FEATURE_SECRET_REVEAL
               value: "false"
-            - name: W9S_FEATURE_PORT_FORWARD
+            - name: K9W_FEATURE_PORT_FORWARD
               value: "false"

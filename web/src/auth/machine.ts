@@ -12,7 +12,7 @@ export type AuthState =
   | { s: "recovery"; codes: string[] }
   | { s: "app"; me: Me }
   | { s: "error"; message: string }
-  /** /api/me answered 403 forbidden: signed in, but the account may not use w9s. */
+  /** /api/me answered 403 forbidden: signed in, but the account may not use k9w. */
   | { s: "denied"; message: string };
 
 export type AuthEvent =

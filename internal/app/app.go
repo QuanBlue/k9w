@@ -1,4 +1,4 @@
-// Package app assembles w9s: Kubernetes client factory, user store and keys,
+// Package app assembles k9w: Kubernetes client factory, user store and keys,
 // authentication, audit log, WebSocket hub and HTTP server, for the mode in
 // the configuration. It is the only package that knows both internal/auth
 // and internal/server.
@@ -11,18 +11,19 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/auth"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/server"
-	"github.com/QuanBlue/w9s/internal/store"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/server"
+	"github.com/QuanBlue/k9w/internal/store"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // Deps are the optional inputs of New. Zero values select production
@@ -49,6 +50,13 @@ type Deps struct {
 	// by Config.AIConfig, and a model provider instead of the real adapters.
 	AIConfig   *ai.Config
 	AIProvider func(*ai.ProviderConfig) (ai.Provider, error)
+
+	// Supervisor runs the app and restarts it with new settings (local mode).
+	// Nil: the settings routes answer 501.
+	Supervisor Supervisor
+	// ClusterCheck replaces the kubeconfig reachability check of the settings
+	// API, for tests.
+	ClusterCheck func(context.Context, *config.Config) error
 }
 
 // App is an assembled server.
@@ -61,17 +69,24 @@ type App struct {
 	UsersFile, KeysFile string
 	// NoUsers reports that the user store was empty at start.
 	NoUsers bool
+	// Audit records audit events to the same sinks as the app itself.
+	Audit audit.Auditor
 
-	hub *ws.Hub
-	ai  *ai.Service // nil unless the assistant is on
+	users     *store.UserStore
+	hub       *ws.Hub
+	ai        *ai.Service // nil unless the assistant is on
+	auditFile *audit.File
 }
 
-// Close stops the assistant's turns and the watches.
+// Close stops the assistant's turns and the watches, and closes the audit file.
 func (a *App) Close() {
 	if a.ai != nil {
 		a.ai.Close()
 	}
 	a.hub.Close()
+	if a.auditFile != nil {
+		_ = a.auditFile.Close()
+	}
 }
 
 // startupTimeout bounds reading the stores at start.
@@ -103,9 +118,30 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
-	auditLog := audit.New(d.Audit)
-
 	a := &App{Factory: factory}
+	auditOut := d.Audit
+	auditPath := ""
+	if cfg.UsersFile != "" {
+		// Local mode: keep the log next to the users file as well, for the
+		// admin console. A missing directory is reported by the stores below.
+		dir := filepath.Dir(cfg.UsersFile)
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			auditPath = filepath.Join(dir, "audit.jsonl")
+			af, err := audit.OpenFile(auditPath)
+			if err != nil {
+				return nil, fmt.Errorf("audit file: %w", err)
+			}
+			a.auditFile = af
+			auditOut = io.MultiWriter(d.Audit, af)
+		}
+	}
+	auditLog := audit.New(auditOut)
+	fail := func(err error) (*App, error) {
+		if a.auditFile != nil {
+			_ = a.auditFile.Close()
+		}
+		return nil, err
+	}
 	opts := server.Options{
 		Config: cfg, Kube: factory, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
 		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
@@ -115,26 +151,38 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Dev {
 		da, err := server.NewDevAuth()
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		opts.Auth = da
 	} else {
 		svc, err := a.newAuthService(ctx, cfg, d, auditLog, log, now)
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
 		opts.Auth = ad
 		opts.AuthHandler = svc.Handler()
-		opts.AdminHandler = svc.AdminHandler()
+		adm := http.NewServeMux()
+		adm.Handle("/api/admin/", svc.AdminHandler())
+		if auditPath != "" {
+			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, auditList(auditPath)))
+			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
+		}
+		if cfg.UsersFile != "" {
+			(&settingsAPI{
+				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now,
+				version: d.Version, checkCluster: d.ClusterCheck,
+			}).mount(adm)
+		}
+		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 	}
 	if cfg.Features.AI {
 		svc, err := newAssistant(cfg, d, factory, opts.Audit, log, now)
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		a.ai = svc
 		opts.AI = svc
@@ -147,6 +195,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
+	a.Audit = opts.Audit
 	return a, nil
 }
 
@@ -190,7 +239,7 @@ func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Au
 }
 
 func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {
-	ua := "w9s/" + version
+	ua := "k9w/" + version
 	switch cfg.Mode {
 	case config.ModeDev:
 		return kube.NewDevFactory(cfg.Kubeconfig, cfg.Context, ua)
@@ -246,6 +295,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al
 		return nil, fmt.Errorf("reading users: %w", err)
 	}
 	a.NoUsers = len(list) == 0
+	a.users = users
 	keys, err := store.LoadOrCreateKeys(ctx, kb)
 	if err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)

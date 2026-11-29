@@ -253,13 +253,13 @@ test("text view: w wraps and is remembered; h/l scroll sideways with « » marke
   await expect(page.locator(".edge")).toHaveCount(0);
   expect(await view.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await expect(view).toContainText("-end");
-  expect(await page.evaluate(() => localStorage.getItem("w9s.text.wrap"))).toBe("1");
+  expect(await page.evaluate(() => localStorage.getItem("k9w.text.wrap"))).toBe("1");
   await page.reload();
   await expect(page.locator(".text-view")).toHaveClass(/wrap/);
   await shot(page, "yaml-wrap");
   await page.keyboard.press("w");
   await expect(page.locator(".text-view")).not.toHaveClass(/wrap/);
-  expect(await page.evaluate(() => localStorage.getItem("w9s.text.wrap"))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("k9w.text.wrap"))).toBeNull();
 
   // Drag from the first line into the blank space right of the short second line.
   const lines = await page.locator(".tl").allInnerTexts();
@@ -361,7 +361,7 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
 
   // The header shows the range presets where the namespace keys were; the title shows the range.
   await expect(page.locator(".menu-col").first()).toContainText("<0>tail");
-  await expect(title(page)).toContainText("Logs(w9s-e2e/multi:sidecar)[tail]");
+  await expect(title(page)).toContainText("Logs(k9w-e2e/multi:sidecar)[tail]");
   const status = page.locator(".log-indicator");
   await expect(status).toHaveText(/Autoscroll:On\s*ColumnLock:Off\s*FullScreen:Off\s*Timestamps:Off\s*Wrap:Off/);
 
@@ -708,12 +708,12 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
 test(":theme <name> switches and persists the theme, including an open terminal", async () => {
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await openPods();
-  await command(page, "theme w9s-light");
-  await expect(flash()).toContainText("theme: w9s Light");
-  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["w9s-light", "w9s-light"]);
+  await command(page, "theme k9w-light");
+  await expect(flash()).toContainText("theme: k9w Light");
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("k9w.theme")])).toEqual(["k9w-light", "k9w-light"]);
   expect(await bg()).toBe("rgb(244, 241, 234)");
   await page.reload();
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("w9s-light");
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("k9w-light");
   await loaded(page);
   await shot(page, "pods-light");
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
@@ -729,17 +729,17 @@ test(":theme <name> switches and persists the theme, including an open terminal"
   await expect.poll(termBg).toBe("rgb(0, 0, 0)");
   await page.keyboard.press("Control+Shift+X");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  // The old stored values migrate: "light" is w9s Light.
-  await page.evaluate(() => localStorage.setItem("w9s.theme", "light"));
+  // The old stored values migrate: "light" is k9w Light.
+  await page.evaluate(() => localStorage.setItem("k9w.theme", "light"));
   await page.reload();
-  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("w9s.theme")])).toEqual(["w9s-light", "w9s-light"]);
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("k9w.theme")])).toEqual(["k9w-light", "k9w-light"]);
   await loaded(page);
   await command(page, "theme auto nord github-light");
-  expect(await page.evaluate(() => [localStorage.getItem("w9s.theme"), JSON.parse(localStorage.getItem("w9s.theme.auto"))])).toEqual([null, { dark: "nord", light: "github-light" }]);
+  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), JSON.parse(localStorage.getItem("k9w.theme.auto"))])).toEqual([null, { dark: "nord", light: "github-light" }]);
   const want = await page.evaluate(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "nord" : "github-light"));
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(want);
-  await command(page, "theme auto k9s w9s-light");
-  expect(await page.evaluate(() => [localStorage.getItem("w9s.theme"), localStorage.getItem("w9s.theme.auto")])).toEqual([null, null]);
+  await command(page, "theme auto k9s k9w-light");
+  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), localStorage.getItem("k9w.theme.auto")])).toEqual([null, null]);
   await command(page, "theme purple");
   await expect(flash()).toContainText('unknown theme "purple"');
 });
@@ -758,7 +758,7 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await page.keyboard.press("j"); // Dracula, previewed at once
   await expect(picker.locator("[role=option].sel")).toContainText("Dracula");
   await expect.poll(bg).toBe("rgb(40, 42, 54)");
-  expect(await page.evaluate(() => localStorage.getItem("w9s.theme"))).toBe("k9s");
+  expect(await page.evaluate(() => localStorage.getItem("k9w.theme"))).toBe("k9s");
   // Keys stay in the picker: ":" opens no prompt.
   await page.keyboard.press(":");
   await expect(page.locator(".prompt")).toHaveCount(0);
@@ -777,7 +777,7 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await page.reload();
   await loaded(page);
   expect(await bg()).toBe("rgb(46, 52, 64)");
-  expect(await page.evaluate(() => localStorage.getItem("w9s.theme"))).toBe("nord");
+  expect(await page.evaluate(() => localStorage.getItem("k9w.theme"))).toBe("nord");
   await page.keyboard.press("?");
   await expect(page.locator(".dialog-help")).toContainText("Theme picker");
   await page.keyboard.press("Escape");

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 func mustPrefixes(s ...string) []netip.Prefix {
@@ -141,7 +141,7 @@ func TestHashLimiter(t *testing.T) {
 }
 
 func TestMatchTOTPWindow(t *testing.T) {
-	secret, _, _ := newTOTPKey("w9s", "alice")
+	secret, _, _ := newTOTPKey("k9w", "alice")
 	now := time.Unix(1_800_000_015, 0) // mid-step
 	cur := now.Unix() / 30
 	tests := []struct {
@@ -334,7 +334,7 @@ func TestCookieCodec(t *testing.T) {
 // A cookie sealed with valid keys must still respect stage, times and epoch.
 func TestForgedPayloadsRejected(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	good, _ := h.svc.codec.open(b.cookie)
@@ -431,22 +431,22 @@ func TestGroupPolicy(t *testing.T) {
 		groups []string
 		ok     bool
 	}{
-		{"viewer", []string{"w9s:viewer"}, true},
-		{"all defaults", []string{"w9s:viewer", "w9s:editor", "w9s:admin"}, true},
+		{"viewer", []string{"k9w:viewer"}, true},
+		{"all defaults", []string{"k9w:viewer", "k9w:editor", "k9w:admin"}, true},
 		{"none", nil, true},
 		{"system:masters", []string{"system:masters"}, false},
 		{"system:authenticated", []string{"system:authenticated"}, false},
 		{"system:serviceaccounts", []string{"system:serviceaccounts"}, false},
 		{"serviceaccount user as group", []string{"system:serviceaccount:kube-system:default"}, false},
 		{"system: mixed case", []string{"SYSTEM:masters"}, false},
-		{"system: alongside a valid one", []string{"w9s:admin", "system:masters"}, false},
-		{"unlisted", []string{"w9s:superuser"}, false},
+		{"system: alongside a valid one", []string{"k9w:admin", "system:masters"}, false},
+		{"unlisted", []string{"k9w:superuser"}, false},
 		{"cluster-admin", []string{"cluster-admin"}, false},
-		{"duplicate", []string{"w9s:viewer", "w9s:viewer"}, false},
+		{"duplicate", []string{"k9w:viewer", "k9w:viewer"}, false},
 		{"empty name", []string{""}, false},
-		{"whitespace", []string{"w9s:viewer "}, false},
-		{"comma", []string{"w9s:viewer,system:masters"}, false},
-		{"newline", []string{"w9s:viewer\nsystem:masters"}, false},
+		{"whitespace", []string{"k9w:viewer "}, false},
+		{"comma", []string{"k9w:viewer,system:masters"}, false},
+		{"newline", []string{"k9w:viewer\nsystem:masters"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -459,7 +459,7 @@ func TestGroupPolicy(t *testing.T) {
 
 func TestGroupAllowlistCannotContainSystem(t *testing.T) {
 	for _, g := range []string{"system:masters", "system:authenticated", "system:serviceaccounts", "System:Nodes", "", "a b", strings.Repeat("g", 200)} {
-		if _, err := NewGroupPolicy([]string{"w9s:viewer", g}); err == nil {
+		if _, err := NewGroupPolicy([]string{"k9w:viewer", g}); err == nil {
 			t.Errorf("allowlist accepted %q", g)
 		}
 	}
@@ -471,7 +471,7 @@ func TestGroupAllowlistCannotContainSystem(t *testing.T) {
 		}
 	}
 	p, err := NewGroupPolicy([]string{"team:ops"})
-	if err != nil || p.Validate([]string{"team:ops"}) != nil || p.Validate([]string{"w9s:viewer"}) == nil {
+	if err != nil || p.Validate([]string{"team:ops"}) != nil || p.Validate([]string{"k9w:viewer"}) == nil {
 		t.Fatal("custom allowlist")
 	}
 }
@@ -707,20 +707,20 @@ func TestCheckOrigin(t *testing.T) {
 	tests := []struct {
 		in, want string
 	}{
-		{"https://w9s.example.com", "https://w9s.example.com"},
-		{"HTTPS://W9S.Example.com:443", "https://w9s.example.com"},
-		{"https://w9s.example.com:8443", "https://w9s.example.com:8443"},
-		{"https://w9s.example.com/", "https://w9s.example.com"},
+		{"https://k9w.example.com", "https://k9w.example.com"},
+		{"HTTPS://K9W.Example.com:443", "https://k9w.example.com"},
+		{"https://k9w.example.com:8443", "https://k9w.example.com:8443"},
+		{"https://k9w.example.com/", "https://k9w.example.com"},
 		{"http://127.0.0.1:8080", "http://127.0.0.1:8080"},
 		{"http://localhost", "http://localhost"},
 		{"http://[::1]:8080", "http://[::1]:8080"},
-		{"http://w9s.example.com", ""},
+		{"http://k9w.example.com", ""},
 		{"http://10.0.0.1", ""},
-		{"https://w9s.example.com/w9s", ""},
-		{"https://user@w9s.example.com", ""},
-		{"https://w9s.example.com?x=1", ""},
-		{"ftp://w9s.example.com", ""},
-		{"w9s.example.com", ""},
+		{"https://k9w.example.com/k9w", ""},
+		{"https://user@k9w.example.com", ""},
+		{"https://k9w.example.com?x=1", ""},
+		{"ftp://k9w.example.com", ""},
+		{"k9w.example.com", ""},
 		{"", ""},
 	}
 	for _, tt := range tests {
@@ -753,7 +753,7 @@ func TestNewValidation(t *testing.T) {
 		{"bad session key", func(o *Options) {
 			o.Keys = &store.Keys{TOTP: keys.TOTP, CSRF: keys.CSRF, Session: [][]byte{[]byte("x")}}
 		}},
-		{"bad origin", func(o *Options) { o.ExternalOrigin = "http://w9s.example.com" }},
+		{"bad origin", func(o *Options) { o.ExternalOrigin = "http://k9w.example.com" }},
 		{"idle too short", func(o *Options) { o.IdleTimeout = time.Minute }},
 		{"absolute < idle", func(o *Options) { o.IdleTimeout = time.Hour; o.AbsoluteTimeout = 30 * time.Minute }},
 		{"system group", func(o *Options) { o.AllowedGroups = []string{"system:masters"} }},
@@ -772,7 +772,7 @@ func TestNewValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.idle != DefaultIdleTimeout || s.absolute != DefaultAbsoluteTimeout || !s.require2FA || s.issuer != "w9s" {
+	if s.idle != DefaultIdleTimeout || s.absolute != DefaultAbsoluteTimeout || !s.require2FA || s.issuer != "k9w" {
 		t.Fatal("defaults")
 	}
 }

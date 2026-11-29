@@ -1,0 +1,88 @@
+{{/* Name of namespaced objects. */}}
+{{- define "k9w.fullname" -}}
+{{- if contains .Chart.Name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Prefix of cluster-scoped objects: unique per namespace and release. */}}
+{{- define "k9w.clusterName" -}}
+{{- printf "%s-%s" .Release.Namespace (include "k9w.fullname" .) | trunc 50 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "k9w.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "k9w.labels" -}}
+{{ include "k9w.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{- end -}}
+
+{{- define "k9w.image" -}}
+{{- $repo := .Values.image.repository -}}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" $repo .Values.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" $repo (.Values.image.tag | default .Chart.AppVersion) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Parsed external URL as a dict: scheme, host (no port), path (base path, "" at the
+root). Fails with a clear message on bad input.
+*/}}
+{{- define "k9w.url" -}}
+{{- $raw := .Values.externalURL | default "" | trim -}}
+{{- if not $raw -}}
+{{- fail "externalURL is required: the URL browsers use to reach k9w, e.g. --set externalURL=https://k9w.example.com (a path such as https://admin.example.com/a/k9w serves k9w under that sub path)" -}}
+{{- end -}}
+{{- $u := urlParse $raw -}}
+{{- if not (has $u.scheme (list "https" "http")) -}}
+{{- fail (printf "externalURL %q: scheme must be https" $raw) -}}
+{{- end -}}
+{{- if or $u.query $u.fragment $u.userinfo -}}
+{{- fail (printf "externalURL %q: no query, fragment or credentials allowed" $raw) -}}
+{{- end -}}
+{{- $hostport := $u.host -}}
+{{- $host := regexReplaceAll ":[0-9]+$" $hostport "" -}}
+{{- if not $host -}}
+{{- fail (printf "externalURL %q: missing host" $raw) -}}
+{{- end -}}
+{{- $loopback := or (eq (lower $host) "localhost") (hasPrefix "127." $host) (eq $host "[::1]") -}}
+{{- if and (eq $u.scheme "http") (not $loopback) -}}
+{{- fail (printf "externalURL %q: http is accepted only for a loopback host; use https" $raw) -}}
+{{- end -}}
+{{- $path := trimSuffix "/" $u.path -}}
+{{- if gt (len $path) 128 -}}
+{{- fail (printf "externalURL %q: path longer than 128 characters" $raw) -}}
+{{- end -}}
+{{- if $path -}}
+{{- range $seg := rest (splitList "/" $path) -}}
+{{- if or (eq $seg ".") (eq $seg "..") (not (regexMatch "^[A-Za-z0-9._~-]+$" $seg)) -}}
+{{- fail (printf "externalURL %q: path segments must be [A-Za-z0-9._~-]+, not empty, \".\" or \"..\"" $raw) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- dict "scheme" $u.scheme "host" $host "path" $path "loopback" $loopback | toJson -}}
+{{- end -}}
+
+{{/* Path prefix for Ingress and HTTPRoute: the base path, or "/". */}}
+{{- define "k9w.routePath" -}}
+{{- $u := include "k9w.url" . | fromJson -}}
+{{- $u.path | default "/" -}}
+{{- end -}}
+
+{{/* Second line of defence after the schema: no system:* groups. */}}
+{{- define "k9w.checkGroups" -}}
+{{- range .Values.auth.groups -}}
+{{- if hasPrefix "system:" (lower .) -}}
+{{- fail (printf "auth.groups: %q is reserved by Kubernetes" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

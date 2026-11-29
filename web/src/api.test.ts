@@ -104,7 +104,7 @@ describe("background requests", () => {
     const sent: (string | undefined)[] = [];
     let status = 200;
     vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
-      sent.push((init.headers as Record<string, string>)["X-W9s-Background"]);
+      sent.push((init.headers as Record<string, string>)["X-K9w-Background"]);
       let answer = 200;
       if (path !== "/api/me") [answer, status] = [status, 200];
       const body = answer === 200 ? { username: "alice", csrfToken: "t" } : { error: { code: "unauthenticated" } };

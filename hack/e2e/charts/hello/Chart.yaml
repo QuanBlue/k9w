@@ -1,6 +1,6 @@
 apiVersion: v2
 name: hello
-description: Tiny local chart for the w9s Helm e2e tests (no network pulls)
+description: Tiny local chart for the k9w Helm e2e tests (no network pulls)
 type: application
 version: 0.1.0
 appVersion: "1.0"

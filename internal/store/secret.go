@@ -19,8 +19,8 @@ import (
 
 // Names of the two Secrets in the release namespace.
 const (
-	UsersSecretName = "w9s-users"
-	KeysSecretName  = "w9s-keys"
+	UsersSecretName = "k9w-users"
+	KeysSecretName  = "k9w-keys"
 )
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
@@ -52,7 +52,7 @@ type SecretBackend struct {
 
 // NewSecretBackend returns a backend for Secret namespace/name using the
 // credentials in cfg. Impersonation settings in cfg are dropped: these
-// requests are made as the w9s ServiceAccount itself.
+// requests are made as the k9w ServiceAccount itself.
 func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend, error) {
 	if cfg == nil {
 		return nil, errors.New("store: nil rest config")

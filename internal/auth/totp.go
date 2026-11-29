@@ -86,7 +86,7 @@ const totpEncPrefix = "v1:"
 
 var errTOTPDecrypt = errors.New("auth: cannot decrypt TOTP secret")
 
-func totpAAD(username string) []byte { return []byte("w9s/totp/v1\x00" + username) }
+func totpAAD(username string) []byte { return []byte("k9w/totp/v1\x00" + username) }
 
 func newGCM(key []byte) (cipher.AEAD, error) {
 	if len(key) != 32 {
@@ -188,7 +188,7 @@ func normalizeRecoveryCode(s string) (string, bool) {
 }
 
 func hashRecoveryCode(username, norm string) string {
-	h := sha256.Sum256([]byte("w9s/recovery/v1\x00" + username + "\x00" + norm))
+	h := sha256.Sum256([]byte("k9w/recovery/v1\x00" + username + "\x00" + norm))
 	return hex.EncodeToString(h[:])
 }
 

@@ -1,7 +1,7 @@
 // Dev mode with --feature-ai --read-only=false and a scripted model provider
 // (fake-llm.mjs): the whole assistant through a real browser, from the key that opens it to
 // a confirmed write. The model only says what the keyword of the message tells it to
-// (see fake-llm.mjs); what is under test is w9s: the stream, the cards, the keyboard, the
+// (see fake-llm.mjs); what is under test is k9w: the stream, the cards, the keyboard, the
 // proposal header, the restore after a reload. The steps change cluster objects, so this
 // file runs serially.
 import { expect, test } from "@playwright/test";
@@ -36,8 +36,8 @@ let U;
 
 test.beforeAll(async ({ browser }) => {
   kubectl("-n", NS, "delete", "configmap", "ai-apply", "ai-conflict", "ai-delete", "--ignore-not-found");
-  kubectlApplySSA(CM("ai-apply", "{mode: original}")); // owned by the field manager w9s: no conflict
-  kubectlApply(CM("ai-conflict", "{mode: original}")); // owned by kubectl: w9s conflicts
+  kubectlApplySSA(CM("ai-apply", "{mode: original}")); // owned by the field manager k9w: no conflict
+  kubectlApply(CM("ai-conflict", "{mode: original}")); // owned by kubectl: k9w conflicts
   kubectlApply(CM("ai-delete", "{a: b}"));
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
   kubectl("-n", NS, "rollout", "status", "deploy/scaler", "--timeout=120s");
@@ -255,7 +255,7 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await expect(lastText()).toContainText("Plain answer.");
   expect((await fake.requests()).at(-1).body.model).toBe("fake-large");
   // Remembered by this browser, so a later conversation starts on it.
-  expect(await page.evaluate(() => localStorage.getItem("w9s.ai.model"))).toBe("fake/fake-large");
+  expect(await page.evaluate(() => localStorage.getItem("k9w.ai.model"))).toBe("fake/fake-large");
   await reopenPanel();
   await expect(page.locator(".ai-status")).toContainText("Fake Large");
   // Back to the small one for the rest.
@@ -384,15 +384,15 @@ test("the proposal header is required and checked: a changed request is refused 
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe("proposal_mismatch");
   };
-  const h = { "X-W9S-AI-Proposal": p.id };
+  const h = { "X-K9w-AI-Proposal": p.id };
   // Other replicas, other kind of write, other object, a proposal that does not exist.
   mismatch(await apiWith(page, "POST", scale, { replicas: 5 }, h));
   mismatch(await apiWith(page, "POST", `/api/restart/apps/v1/deployments/${NS}/scaler`, {}, h));
   mismatch(await apiWith(page, "POST", `/api/scale/apps/v1/deployments/${NS}/web`, { replicas: 3 }, h));
-  mismatch(await apiWith(page, "POST", scale, { replicas: 3 }, { "X-W9S-AI-Proposal": "0".repeat(32) }));
+  mismatch(await apiWith(page, "POST", scale, { replicas: 3 }, { "X-K9w-AI-Proposal": "0".repeat(32) }));
   // A header that is not a proposal id, or that does not apply to the request, is a plain 400.
   for (const bad of ["nothex", "ab".repeat(40)]) {
-    const r = await apiWith(page, "POST", scale, { replicas: 3 }, { "X-W9S-AI-Proposal": bad });
+    const r = await apiWith(page, "POST", scale, { replicas: 3 }, { "X-K9w-AI-Proposal": bad });
     expect(r.status, bad).toBe(400);
     expect(r.body.error.code).toBe("bad_request");
   }
@@ -458,7 +458,7 @@ test("apply: the diff is shown, y applies it, the object changes in the cluster"
   expect(cmData("ai-apply").mode).toBe("ai-applied");
   await expect(lastText()).toContainText("The person confirmed. The action was carried out");
   const mf = getJson("-n", NS, "get", "cm", "ai-apply", "--show-managed-fields").metadata.managedFields;
-  expect(mf.some((m) => m.manager === "w9s" && m.operation === "Apply")).toBe(true);
+  expect(mf.some((m) => m.manager === "k9w" && m.operation === "Apply")).toBe(true);
 });
 
 /** Opens a conflicting apply card (kubectl owns data.mode) and presses y: the conflict is shown. */
@@ -507,14 +507,14 @@ test("apply conflict: f forces it through the same proposal and the object chang
   const forced = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("force=true"));
   await confirmKey(page, "f");
   const req = await forced;
-  expect(req.headers()["x-w9s-ai-proposal"]).toBe((await lastProposal(page)).proposal.id); // the same proposal, not a new one
+  expect(req.headers()["x-k9w-ai-proposal"]).toBe((await lastProposal(page)).proposal.id); // the same proposal, not a new one
   await expect(cardState()).toHaveText("done");
   expect(puts()).toBe(before + 1);
   await idle(page);
   // The object really changed in the cluster, and the assistant's final text reports success.
   expect(cmData("ai-conflict").mode).toBe("ai-applied");
   const mf = getJson("-n", NS, "get", "cm", "ai-conflict", "--show-managed-fields").metadata.managedFields;
-  expect(mf.some((m) => m.manager === "w9s" && m.fieldsV1?.["f:data"]?.["f:mode"])).toBe(true);
+  expect(mf.some((m) => m.manager === "k9w" && m.fieldsV1?.["f:data"]?.["f:mode"])).toBe(true);
   await expect(lastText()).toContainText("The result I was given: The person confirmed. The action was carried out successfully");
   await expect(card().locator(".ai-card-state")).toHaveText("done");
 });

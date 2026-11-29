@@ -11,8 +11,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // ---- fixtures ----
@@ -219,7 +219,7 @@ func TestProposalProblemsGoBackToTheModel(t *testing.T) {
 	for name, tc := range map[string]struct{ input, want string }{
 		"unknown kind":        {actionJSON("scale", "v1/widgets", "default", "x", `"replicas":1`), "does not exist"},
 		"namespace missing":   {actionJSON("restart", "apps/v1/deployments", "", "web", ""), "give a namespace"},
-		"helm gvr":            {actionJSON("delete", "helm.w9s.io/v1/helm", "prod", "rel", ""), "helm_rollback"},
+		"helm gvr":            {actionJSON("delete", "helm.k9w.io/v1/helm", "prod", "rel", ""), "helm_rollback"},
 		"helm missing rev":    {`{"kind":"helm_rollback","gvr":"","namespace":"prod","name":"rel","revision":9,"reason":"","risk":"","undo":""}`, "revision 9 does not exist"},
 		"helm current rev":    {`{"kind":"helm_rollback","gvr":"","namespace":"prod","name":"rel","revision":3,"reason":"","risk":"","undo":""}`, "already the current"},
 		"invalid action":      {`{"kind":"explode"}`, "invalid proposal"},

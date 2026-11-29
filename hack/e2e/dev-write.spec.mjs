@@ -35,22 +35,22 @@ const b64 = (s) => Buffer.from(s).toString("base64");
 const OBJECTS = `
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: w9s-edit, namespace: ${NS}}
+metadata: {name: k9w-edit, namespace: ${NS}}
 data: {mode: original, keep: "yes"}
 ---
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: w9s-delete-me, namespace: ${NS}}
+metadata: {name: k9w-delete-me, namespace: ${NS}}
 data: {a: b}
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: w9s-reveal, namespace: ${NS}}
+metadata: {name: k9w-reveal, namespace: ${NS}}
 stringData: {token: ${REVEAL_VALUE}}
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: w9s-victim, namespace: ${NS}, labels: {app: victim}}
+metadata: {name: k9w-victim, namespace: ${NS}, labels: {app: victim}}
 spec:
   terminationGracePeriodSeconds: 60
   containers:
@@ -62,11 +62,11 @@ let page;
 let w;
 
 test.beforeAll(async ({ browser }) => {
-  kubectl("-n", NS, "delete", "configmap", "w9s-edit", "w9s-delete-me", "--ignore-not-found");
-  kubectl("-n", NS, "delete", "secret", "w9s-reveal", "--ignore-not-found");
-  kubectl("-n", NS, "delete", "pod", "w9s-victim", "--ignore-not-found", "--grace-period=0", "--force");
+  kubectl("-n", NS, "delete", "configmap", "k9w-edit", "k9w-delete-me", "--ignore-not-found");
+  kubectl("-n", NS, "delete", "secret", "k9w-reveal", "--ignore-not-found");
+  kubectl("-n", NS, "delete", "pod", "k9w-victim", "--ignore-not-found", "--grace-period=0", "--force");
   kubectlApply(OBJECTS);
-  kubectl("-n", NS, "wait", "--for=condition=Ready", "pod/w9s-victim", "--timeout=120s");
+  kubectl("-n", NS, "wait", "--for=condition=Ready", "pod/k9w-victim", "--timeout=120s");
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
   kubectl("-n", NS, "rollout", "status", "deploy/scaler", "--timeout=120s");
   page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
@@ -90,7 +90,7 @@ const hints = () => page.locator(".menu .ml").allInnerTexts();
 const dialog = () => page.locator("[data-modal]");
 const flash = () => page.locator(".flash").first();
 const getJson = (...args) => JSON.parse(kubectl(...args, "-o", "json"));
-const cmPath = `_/v1/configmaps/${NS}/w9s-edit`;
+const cmPath = `_/v1/configmaps/${NS}/k9w-edit`;
 const objYaml = async (path) => (await api(page, "GET", `/api/object/${path}?format=yaml`)).body.yaml;
 
 async function openEditor(resource, name) {
@@ -140,7 +140,7 @@ test("header shows [RW]; hints list only the write keys each resource supports",
 });
 
 test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the cluster", async () => {
-  await openEditor("configmaps", "w9s-edit");
+  await openEditor("configmaps", "k9w-edit");
   // The editor is its own chunk, loaded on demand.
   expect(w.requests.some((r) => /^GET \/assets\/cm-[\w-]+\.js$/.test(r))).toBe(true);
   await expect(page.locator(".frame-title")).toContainText("<ctrl-s> Apply");
@@ -158,17 +158,17 @@ test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the 
   await expect(title(page)).toContainText("[modified]");
   await xshot(page, "edit");
   await page.keyboard.press("Control+s");
-  await expect(flash()).toContainText(`applied ConfigMap ${NS}/w9s-edit`);
+  await expect(flash()).toContainText(`applied ConfigMap ${NS}/k9w-edit`);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
-  expect(getJson("-n", NS, "get", "cm", "w9s-edit").data[key]).toBe(MARKER);
-  const mf = getJson("-n", NS, "get", "cm", "w9s-edit", "--show-managed-fields").metadata.managedFields;
-  expect(mf.some((m) => m.manager === "w9s" && m.operation === "Apply")).toBe(true);
+  expect(getJson("-n", NS, "get", "cm", "k9w-edit").data[key]).toBe(MARKER);
+  const mf = getJson("-n", NS, "get", "cm", "k9w-edit", "--show-managed-fields").metadata.managedFields;
+  expect(mf.some((m) => m.manager === "k9w" && m.operation === "Apply")).toBe(true);
 });
 
 test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing; force apply wins", async () => {
-  await openEditor("configmaps", "w9s-edit");
+  await openEditor("configmaps", "k9w-edit");
   const y = await objYaml(cmPath);
-  await setYaml(page, y.replace("mode: original", "mode: forced-by-w9s"));
+  await setYaml(page, y.replace("mode: original", "mode: forced-by-k9w"));
   await page.keyboard.press("Control+s");
   const d = dialog();
   await expect(d).toContainText("Apply conflict");
@@ -179,7 +179,7 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   await page.keyboard.press("Escape");
   await expect(d).toHaveCount(0);
   await expect(title(page)).toContainText("[modified]");
-  expect(getJson("-n", NS, "get", "cm", "w9s-edit").data.mode).toBe("original");
+  expect(getJson("-n", NS, "get", "cm", "k9w-edit").data.mode).toBe("original");
   // Esc with changes asks; Esc again keeps editing.
   await editorText(page).click();
   await page.keyboard.press("Escape");
@@ -193,13 +193,13 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   await expect(d).toContainText("Apply conflict");
   await d.getByRole("button", { name: "<Force apply>" }).click();
   await expect(flash()).toContainText("(forced)");
-  expect(getJson("-n", NS, "get", "cm", "w9s-edit").data.mode).toBe("forced-by-w9s");
+  expect(getJson("-n", NS, "get", "cm", "k9w-edit").data.mode).toBe("forced-by-k9w");
 });
 
 test("Esc on a changed editor, then Discard, goes back without applying", async () => {
   const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
   const before = puts();
-  await openEditor("configmaps", "w9s-edit");
+  await openEditor("configmaps", "k9w-edit");
   await page.keyboard.type("# never applied\n");
   await page.keyboard.press("Escape");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
@@ -208,14 +208,14 @@ test("Esc on a changed editor, then Discard, goes back without applying", async 
 });
 
 test("masked Secret YAML is refused; e reveals the real values; editing them changes the Secret", async () => {
-  const masked = `apiVersion: v1\nkind: Secret\nmetadata: {name: w9s-reveal, namespace: ${NS}}\ndata: {token: "********"}\n`;
-  const r = await api(page, "PUT", `/api/object/_/v1/secrets/${NS}/w9s-reveal`, { yaml: masked });
+  const masked = `apiVersion: v1\nkind: Secret\nmetadata: {name: k9w-reveal, namespace: ${NS}}\ndata: {token: "********"}\n`;
+  const r = await api(page, "PUT", `/api/object/_/v1/secrets/${NS}/k9w-reveal`, { yaml: masked });
   expect(r.status).toBe(400);
   expect(r.body.error.code).toBe("masked_values");
 
   // The masked YAML view points at x and e.
   await goList("secrets");
-  await selectRow(page, "w9s-reveal");
+  await selectRow(page, "k9w-reveal");
   await page.keyboard.press("y");
   await expect(page.locator(".banner.warn")).toContainText("Press x to decode them or e to edit them");
   await expect(page.locator(".text-view")).not.toContainText(b64(REVEAL_VALUE));
@@ -225,10 +225,10 @@ test("masked Secret YAML is refused; e reveals the real values; editing them cha
   await page.keyboard.press("e");
   const res = await reveal;
   expect(res.headers()["cache-control"]).toBe("no-store");
-  await expect(title(page)).toContainText(`Edit(${NS}/w9s-reveal)`);
+  await expect(title(page)).toContainText(`Edit(${NS}/k9w-reveal)`);
   await expect(editorText(page)).toContainText(b64(REVEAL_VALUE));
   await expect(page.locator(".banner.warn")).toContainText("Secret values are shown in clear");
-  const real = (await api(page, "GET", `/api/object/_/v1/secrets/${NS}/w9s-reveal?format=yaml&reveal=true`)).body.yaml;
+  const real = (await api(page, "GET", `/api/object/_/v1/secrets/${NS}/k9w-reveal?format=yaml&reveal=true`)).body.yaml;
 
   // Masked values typed in are refused, with the reason.
   await setYaml(page, real.replace(b64(REVEAL_VALUE), "'********'")); // as the masked view shows it
@@ -238,23 +238,23 @@ test("masked Secret YAML is refused; e reveals the real values; editing them cha
 
   await setYaml(page, real.replace(b64(REVEAL_VALUE), b64(NEW_VALUE)));
   await saveForcing();
-  const got = kubectl("-n", NS, "get", "secret", "w9s-reveal", "-o", "jsonpath={.data.token}");
+  const got = kubectl("-n", NS, "get", "secret", "k9w-reveal", "-o", "jsonpath={.data.token}");
   expect(Buffer.from(got, "base64").toString()).toBe(NEW_VALUE);
 });
 
 test("x decodes a Secret; the audit line names it without the value; leaving drops it; a deep link asks first", async () => {
   await goList("secrets");
-  await selectRow(page, "w9s-reveal");
+  await selectRow(page, "k9w-reveal");
   await page.keyboard.press("x");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/secrets/w9s-reveal/decode$`));
-  await expect(title(page)).toContainText(`Decode(${NS}/w9s-reveal)`);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/secrets/k9w-reveal/decode$`));
+  await expect(title(page)).toContainText(`Decode(${NS}/k9w-reveal)`);
   await expect(page.locator(".text-view")).toContainText(`token: ${NEW_VALUE}`);
   await expect(page.locator(".banner.warn")).toContainText("not stored");
   await xshot(page, "reveal");
 
   const log = serverLog();
-  expect(log).toMatch(new RegExp(`"action":"secret_reveal","resource":"v1/secrets","namespace":"${NS}","name":"w9s-reveal","outcome":"success"`));
-  expect(log).toMatch(new RegExp(`"action":"apply","resource":"v1/secrets","namespace":"${NS}","name":"w9s-reveal","outcome":"failure"`)); // masked
+  expect(log).toMatch(new RegExp(`"action":"secret_reveal","resource":"v1/secrets","namespace":"${NS}","name":"k9w-reveal","outcome":"success"`));
+  expect(log).toMatch(new RegExp(`"action":"apply","resource":"v1/secrets","namespace":"${NS}","name":"k9w-reveal","outcome":"failure"`)); // masked
   for (const v of [NEW_VALUE, b64(NEW_VALUE), REVEAL_VALUE, b64(REVEAL_VALUE), MARKER]) expect(log).not.toContain(v);
 
   await page.keyboard.press("Escape");
@@ -262,7 +262,7 @@ test("x decodes a Secret; the audit line names it without the value; leaving dro
   expect(await page.content()).not.toContain(NEW_VALUE);
 
   const before = w.requests.filter((r) => r.includes("reveal=true")).length;
-  await page.goto(`${BASE}/ns/${NS}/secrets/w9s-reveal/decode`);
+  await page.goto(`${BASE}/ns/${NS}/secrets/k9w-reveal/decode`);
   await expect(page.locator(".banner.warn")).toContainText("Press <enter> to reveal them");
   await page.waitForTimeout(300);
   expect(w.requests.filter((r) => r.includes("reveal=true")).length).toBe(before);
@@ -272,14 +272,14 @@ test("x decodes a Secret; the audit line names it without the value; leaving dro
 
 test("Ctrl-d deletes after the name is typed; a wrong name keeps Delete disabled; the row leaves through the watch", async () => {
   await goList("configmaps");
-  await selectRow(page, "w9s-delete-me");
+  await selectRow(page, "k9w-delete-me");
   await page.keyboard.press("Control+d");
   const d = dialog();
-  await expect(d).toContainText(`Delete ConfigMap ${NS}/w9s-delete-me?`);
+  await expect(d).toContainText(`Delete ConfigMap ${NS}/k9w-delete-me?`);
   const del = d.getByRole("button", { name: "<Delete>" });
   await expect(del).toBeDisabled();
   await expect(page.locator("#confirm-name")).toBeFocused();
-  await page.keyboard.type("w9s-delete-m");
+  await page.keyboard.type("k9w-delete-m");
   await expect(del).toBeDisabled();
   await page.keyboard.press("Enter");
   await expect(d).toBeVisible();
@@ -288,29 +288,29 @@ test("Ctrl-d deletes after the name is typed; a wrong name keeps Delete disabled
   await expect(del).toBeEnabled();
   await xshot(page, "delete");
   await page.keyboard.press("Enter");
-  await expect(flash()).toContainText(`deleted ConfigMap ${NS}/w9s-delete-me`);
-  await expect(row(page, "w9s-delete-me")).toHaveCount(0);
-  expect(() => kubectl("-n", NS, "get", "cm", "w9s-delete-me")).toThrow(/NotFound|not found/);
+  await expect(flash()).toContainText(`deleted ConfigMap ${NS}/k9w-delete-me`);
+  await expect(row(page, "k9w-delete-me")).toHaveCount(0);
+  expect(() => kubectl("-n", NS, "get", "cm", "k9w-delete-me")).toThrow(/NotFound|not found/);
   expect(await page.evaluate(() => window.__ctrl)).toContain("d:true");
 });
 
 test("Ctrl-k kills a pod at once (grace 0), with a stronger warning and the typed name", async () => {
   await goList("pods");
-  await selectRow(page, "w9s-victim");
+  await selectRow(page, "k9w-victim");
   await page.keyboard.press("Control+k");
   const d = dialog();
-  await expect(d).toContainText(`Kill Pod ${NS}/w9s-victim?`);
+  await expect(d).toContainText(`Kill Pod ${NS}/k9w-victim?`);
   await expect(d).toContainText("force-deletes the pod at once");
   await expect(d.getByRole("button", { name: "<Kill>" })).toBeDisabled();
-  await page.keyboard.type("w9s-victim");
+  await page.keyboard.type("k9w-victim");
   await xshot(page, "kill");
   const t0 = Date.now();
   await page.keyboard.press("Enter");
-  await expect(flash()).toContainText(`killed Pod ${NS}/w9s-victim`);
+  await expect(flash()).toContainText(`killed Pod ${NS}/k9w-victim`);
   // The pod ignores SIGTERM and has a 60 s grace period: only a force delete is this fast.
-  await expect(row(page, "w9s-victim")).toHaveCount(0, { timeout: 15_000 });
+  await expect(row(page, "k9w-victim")).toHaveCount(0, { timeout: 15_000 });
   expect(Date.now() - t0).toBeLessThan(20_000);
-  expect(() => kubectl("-n", NS, "get", "pod", "w9s-victim")).toThrow(/NotFound|not found/);
+  expect(() => kubectl("-n", NS, "get", "pod", "k9w-victim")).toThrow(/NotFound|not found/);
   expect(await page.evaluate(() => window.__ctrl)).toContain("k:true");
 });
 
@@ -369,11 +369,11 @@ test("r restarts a deployment after a confirmation; new pods replace the old one
   await expect.poll(async () => (await names(page)).filter((x) => old.has(x)).length, { timeout: 60_000 }).toBe(0);
 });
 
-test("screenshots in w9s Light: edit, conflict, delete, scale, reveal", async () => {
+test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async () => {
   await page.goto(`${BASE}/ns/${NS}/configmaps`);
   await loaded(page);
-  await command(page, "theme w9s-light");
-  await openEditor("configmaps", "w9s-edit");
+  await command(page, "theme k9w-light");
+  await openEditor("configmaps", "k9w-edit");
   const y = await objYaml(cmPath);
   await setYaml(page, y.replace(/keep: .*/, "keep: changed"));
   await xshot(page, "edit-light");
@@ -384,11 +384,11 @@ test("screenshots in w9s Light: edit, conflict, delete, scale, reveal", async ()
   await page.keyboard.press("Escape");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
 
-  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: w9s-delete-me, namespace: ${NS}}\ndata: {a: b}\n`);
+  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-delete-me, namespace: ${NS}}\ndata: {a: b}\n`);
   await goList("configmaps");
-  await selectRow(page, "w9s-delete-me");
+  await selectRow(page, "k9w-delete-me");
   await page.keyboard.press("Control+d");
-  await page.keyboard.type("w9s-delete-me");
+  await page.keyboard.type("k9w-delete-me");
   await xshot(page, "delete-light");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
@@ -401,7 +401,7 @@ test("screenshots in w9s Light: edit, conflict, delete, scale, reveal", async ()
   await page.keyboard.press("Escape");
 
   await goList("secrets");
-  await selectRow(page, "w9s-reveal");
+  await selectRow(page, "k9w-reveal");
   await page.keyboard.press("x");
   await expect(page.locator(".text-view")).toContainText("token:");
   await xshot(page, "reveal-light");

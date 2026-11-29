@@ -1,5 +1,5 @@
 // Local mode (accounts, TOTP) with --feature-ai --read-only=false: the viewer does not get
-// the assistant (the default allowed groups are w9s:editor and w9s:admin); the admin does,
+// the assistant (the default allowed groups are k9w:editor and k9w:admin); the admin does,
 // confirms a proposal with the step-up dialog, and the conversation ends with the session.
 import { expect, test } from "@playwright/test";
 import { acceptNotice, ask, confirmKey, convId, fake, getJson, gotoList, idle, ui } from "./ai-lib.mjs";
@@ -89,7 +89,7 @@ test("admin: after a recovery-code login a confirmed proposal asks for the step-
   test.setTimeout(120_000);
   await signIn(page, admin);
   await enroll(page, admin);
-  await expect(title(page)).not.toHaveText("w9s");
+  await expect(title(page)).not.toHaveText("k9w");
   await signOut(page);
   await signIn(page, admin);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");

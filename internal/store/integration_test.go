@@ -1,10 +1,10 @@
 //go:build integration
 
 // Run against a real cluster with a ServiceAccount that has only get/update
-// on the Secrets w9s-users and w9s-keys, both pre-created empty:
+// on the Secrets k9w-users and k9w-keys, both pre-created empty:
 //
-//	W9S_IT_HOST=https://127.0.0.1:6443 W9S_IT_TOKEN=... W9S_IT_CA=/path/ca.crt \
-//	W9S_IT_NS=w9s-c-test go test -tags integration -run Integration ./internal/store/
+//	K9W_IT_HOST=https://127.0.0.1:6443 K9W_IT_TOKEN=... K9W_IT_CA=/path/ca.crt \
+//	K9W_IT_NS=k9w-c-test go test -tags integration -run Integration ./internal/store/
 package store
 
 import (
@@ -20,9 +20,9 @@ import (
 )
 
 func itConfig(t *testing.T) (*rest.Config, string) {
-	host, tok, ca, ns := os.Getenv("W9S_IT_HOST"), os.Getenv("W9S_IT_TOKEN"), os.Getenv("W9S_IT_CA"), os.Getenv("W9S_IT_NS")
+	host, tok, ca, ns := os.Getenv("K9W_IT_HOST"), os.Getenv("K9W_IT_TOKEN"), os.Getenv("K9W_IT_CA"), os.Getenv("K9W_IT_NS")
 	if host == "" || tok == "" || ns == "" {
-		t.Skip("W9S_IT_* not set")
+		t.Skip("K9W_IT_* not set")
 	}
 	return &rest.Config{Host: host, BearerToken: tok, TLSClientConfig: rest.TLSClientConfig{CAFile: ca}}, ns
 }
@@ -51,7 +51,7 @@ func TestIntegrationSecretStore(t *testing.T) {
 	}
 	s := NewUserStore(ub)
 	_ = s.Delete(ctx, "it-alice")
-	if err := s.Create(ctx, User{Username: "it-alice", PasswordHash: "$argon2id$fake", Groups: []string{"w9s:viewer"}}); err != nil {
+	if err := s.Create(ctx, User{Username: "it-alice", PasswordHash: "$argon2id$fake", Groups: []string{"k9w:viewer"}}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if err := s.Create(ctx, User{Username: "it-alice"}); !errors.Is(err, ErrExists) {
@@ -103,8 +103,8 @@ func TestIntegrationSecretStore(t *testing.T) {
 // With the keys Secret absent, the SA (get by name allowed) sees 404 and the
 // store reports that the chart must create it; it does not try to create.
 func TestIntegrationMissingSecret(t *testing.T) {
-	if os.Getenv("W9S_IT_EXPECT_MISSING") == "" {
-		t.Skip("W9S_IT_EXPECT_MISSING not set")
+	if os.Getenv("K9W_IT_EXPECT_MISSING") == "" {
+		t.Skip("K9W_IT_EXPECT_MISSING not set")
 	}
 	cfg, ns := itConfig(t)
 	kb, _ := NewSecretBackend(cfg, ns, KeysSecretName)
@@ -117,8 +117,8 @@ func TestIntegrationMissingSecret(t *testing.T) {
 
 // Several processes starting at once on an empty keys Secret agree on keys.
 func TestIntegrationKeysRace(t *testing.T) {
-	if os.Getenv("W9S_IT_RACE") == "" {
-		t.Skip("W9S_IT_RACE not set")
+	if os.Getenv("K9W_IT_RACE") == "" {
+		t.Skip("K9W_IT_RACE not set")
 	}
 	cfg, ns := itConfig(t)
 	const n = 4

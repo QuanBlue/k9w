@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // maxAuthBody bounds every auth request body.

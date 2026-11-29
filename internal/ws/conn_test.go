@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 func wsServer(t *testing.T, src *fakeSource) (*httptest.Server, string) {

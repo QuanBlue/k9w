@@ -1,4 +1,4 @@
 # Values for the generated Kustomize base (`make kustomize`). Everything else is the
-# chart default. Overlays patch W9S_EXTERNAL_URL (and the route host) to the real URL.
-externalURL: https://w9s.example.com
+# chart default. Overlays patch K9W_EXTERNAL_URL (and the route host) to the real URL.
+externalURL: https://k9w.example.com
 createNamespace: true

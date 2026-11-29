@@ -1,7 +1,7 @@
 name: image
 
 # Builds the multi-arch container image and pushes it to GHCR.
-#   push to main/master -> ghcr.io/<owner>/w9s:edge, :sha-<short>
+#   push to main/master -> ghcr.io/<owner>/k9w:edge, :sha-<short>
 #   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>
 #   pull_request        -> build amd64 only, size check, no push
 #   workflow_dispatch   -> publishes only from main/master or a v* tag
@@ -66,7 +66,7 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: w9s:ci
+          tags: k9w:ci
           build-args: |
             VERSION=${{ steps.ver.outputs.version }}
             COMMIT=${{ steps.ver.outputs.commit }}
@@ -75,10 +75,10 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Check image size (< 25 MiB)
-        run: ./hack/check-image-size.sh w9s:ci "$IMAGE_MAX_SIZE"
+        run: ./hack/check-image-size.sh k9w:ci "$IMAGE_MAX_SIZE"
 
       - name: Smoke test (binary starts and prints its version)
-        run: docker run --rm w9s:ci version
+        run: docker run --rm k9w:ci version
 
   publish:
     needs: build # only after the size gate and the smoke test
@@ -111,7 +111,7 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=sha
           labels: |
-            org.opencontainers.image.title=w9s
+            org.opencontainers.image.title=k9w
             org.opencontainers.image.description=k9s for the browser: a keyboard-first Kubernetes web UI
             org.opencontainers.image.licenses=Apache-2.0
 

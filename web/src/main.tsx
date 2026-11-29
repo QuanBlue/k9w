@@ -1,4 +1,6 @@
-// First: pins an explicit theme choice on <html> before anything renders.
+// First: moves settings saved under the old w9s name, then pins an explicit theme
+// choice on <html> before anything renders.
+import "./legacy";
 import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
@@ -26,7 +28,7 @@ function Root(): JSX.Element {
   const dispatch = (ev: AuthEvent) => setSt((s) => reduce(s, ev));
 
   const isDenied = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 403 && e.code === "forbidden";
-  const deniedText = (e: ApiError) => `${e.message || "this account may not use w9s"}. Ask a w9s administrator to check your account.`;
+  const deniedText = (e: ApiError) => `${e.message || "this account may not use k9w"}. Ask a k9w administrator to check your account.`;
 
   async function loadMe() {
     try {

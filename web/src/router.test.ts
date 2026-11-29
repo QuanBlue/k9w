@@ -121,7 +121,7 @@ describe("createRouter", () => {
     expect(calls.at(-1)).toBe("replace /ns/b/pods");
 
     // Back button: the browser already changed the URL; sync only reads it.
-    r.sync("/ns/default/pods", "", { w9s: 1, stack: [], child: false });
+    r.sync("/ns/default/pods", "", { k9w: 1, stack: [], child: false });
     expect(r.route().ns).toBe("default");
     expect(calls).toHaveLength(3);
   });
@@ -162,13 +162,13 @@ describe("createRouter", () => {
 
   it("restores the stack from history.state on reload", () => {
     const fh = fakeHistory();
-    fh.h.replaceState({ w9s: 1, stack: ["/ns/a/deployments", "/ns/a/deployments/w/pods"], child: true }, "", "/ns/a/pods/p/containers");
+    fh.h.replaceState({ k9w: 1, stack: ["/ns/a/deployments", "/ns/a/deployments/w/pods"], child: true }, "", "/ns/a/pods/p/containers");
     const r = createRouter(fh.h, "/ns/a/pods/p/containers");
     expect(r.loc().stack).toEqual(["/ns/a/deployments", "/ns/a/deployments/w/pods"]);
   });
 });
 
-describe.each(["", "/w9s", "/a/w9s"])("createRouter under base %j", (base) => {
+describe.each(["", "/k9w", "/a/k9w"])("createRouter under base %j", (base) => {
   it("prefixes history URLs and strips incoming paths", () => {
     const fh = fakeHistory();
     const r = createRouter(fh.h, base + "/", "", base);
@@ -217,11 +217,11 @@ describe.each(["", "/w9s", "/a/w9s"])("createRouter under base %j", (base) => {
 describe("createRouter outside the base", () => {
   it("treats a path outside the base as / (no prefix match without a segment boundary)", () => {
     const fh = fakeHistory();
-    const r = createRouter(fh.h, "/a/w9sX/ns/x/pods", "", "/a/w9s");
+    const r = createRouter(fh.h, "/a/k9wX/ns/x/pods", "", "/a/k9w");
     expect(r.route()).toEqual({ ns: "default", resource: "pods" });
-    expect(fh.calls).toEqual(["replace /a/w9s/ns/default/pods"]);
+    expect(fh.calls).toEqual(["replace /a/k9w/ns/default/pods"]);
     const g = fakeHistory();
-    createRouter(g.h, "/a/w9s", "", "/a/w9s");
-    expect(g.calls).toEqual(["replace /a/w9s/ns/default/pods"]);
+    createRouter(g.h, "/a/k9w", "", "/a/k9w");
+    expect(g.calls).toEqual(["replace /a/k9w/ns/default/pods"]);
   });
 });

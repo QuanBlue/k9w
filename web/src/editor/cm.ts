@@ -52,7 +52,7 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
     state: EditorState.create({
       doc,
       extensions: [
-        // Highest precedence: Ctrl-s and Esc belong to w9s, not to the default keymap.
+        // Highest precedence: Ctrl-s and Esc belong to k9w, not to the default keymap.
         Prec.highest(
           keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => (h.onSave(), true) },

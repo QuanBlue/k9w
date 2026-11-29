@@ -132,7 +132,7 @@ func TestOpenAIRequest(t *testing.T) {
 	req := Request{
 		Model:     "gpt-x",
 		Effort:    "low",
-		System:    "You are w9s.",
+		System:    "You are k9w.",
 		MaxTokens: 777,
 		Tools: []ToolDef{
 			{Name: "zeta", Description: "z", Schema: json.RawMessage(`{"type":"object","properties":{},"required":[],"additionalProperties":false}`)},
@@ -185,7 +185,7 @@ func TestOpenAIRequest(t *testing.T) {
 		{"type":"function","function":{"name":"zeta","description":"z","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}},
 		{"type":"function","function":{"name":"alpha","description":"a","parameters":{"type":"object"}}}]`)
 	assertJSONEq(t, string(top["messages"]), `[
-		{"role":"system","content":"You are w9s."},
+		{"role":"system","content":"You are k9w."},
 		{"role":"user","content":"why?"},
 		{"role":"assistant","content":"let me look","tool_calls":[
 			{"id":"t1","type":"function","function":{"name":"alpha","arguments":"{\"x\":\"y\"}"}},

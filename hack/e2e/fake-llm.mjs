@@ -17,7 +17,7 @@
 import http from "node:http";
 import { writeFileSync } from "node:fs";
 
-const NS = "w9s-e2e";
+const NS = "k9w-e2e";
 const DELAY = Number(process.env.FAKE_LLM_DELAY_MS ?? 4);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -115,7 +115,7 @@ AI gọi propose_action
   └▶ lưu đề xuất (id ngẫu nhiên, hết hạn 10 phút, dùng 1 lần) → frame "proposal" cho browser
 Browser hiện thẻ. User: [Xác nhận] [Từ chối] [Sửa trước khi áp dụng → mở EditView]
   └▶ Xác nhận: nếu thiếu step-up thì hỏi TOTP (dialog sẵn có) → gọi endpoint ghi sẵn có,
-     kèm header X-W9S-AI-Proposal: <id>
+     kèm header X-K9w-AI-Proposal: <id>
   └▶ server (trong gate): header có thì đối chiếu request với đề xuất (cùng đích, cùng nội dung);
      lệch thì từ chối. Audit ghi thêm via=ai, proposal=<id>.
   └▶ kết quả (thành công / bị RBAC chặn / conflict / không rõ) trả về hội thoại như tool_result
@@ -165,14 +165,14 @@ Lớp 2 (`redact.go`, bật mặc định, tắt được theo provider): khoá 
 ### 2.8 Cấu hình, key, quyền dùng (C4, C5, C9, C12)
 
 **Pha đầu (không cần admin UI):**
-- `--feature-ai` / `W9S_FEATURE_AI`, mặc định tắt; thêm vào danh sách cảnh báo lúc khởi động (`Features.Risky`), vì nó gửi dữ liệu cluster ra ngoài.
+- `--feature-ai` / `K9W_FEATURE_AI`, mặc định tắt; thêm vào danh sách cảnh báo lúc khởi động (`Features.Risky`), vì nó gửi dữ liệu cluster ra ngoài.
 - `--ai-config=PATH` (YAML). In-cluster: Secret mount qua Helm chart.
 
 ```yaml
 providers:
   - id: claude
     type: anthropic            # anthropic | openai
-    apiKeyFile: /etc/w9s/ai/claude.key     # hoặc apiKeyEnv; không bao giờ để key trong file này
+    apiKeyFile: /etc/k9w/ai/claude.key     # hoặc apiKeyEnv; không bao giờ để key trong file này
     redact: true
     allowUserKeys: true        # user được dùng key riêng cho provider này (Pha 5)
     models:
@@ -184,7 +184,7 @@ providers:
     allowInsecure: true
     redact: false
     models: [{id: qwen3-coder, label: "Qwen (self-host)"}]
-allowedGroups: [w9s:editor, w9s:admin]
+allowedGroups: [k9w:editor, k9w:admin]
 limits: {requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 25}   # 0 = không giới hạn (mặc định)
 ```
 
@@ -192,11 +192,11 @@ Hai loại giới hạn, tách bạch:
 - **Hạn mức chi phí** (`requestsPerMinute`, `tokensPerDay`): mặc định **không giới hạn** (C13). Code đếm và áp hạn mức có ngay từ Pha 3, chỉ là giá trị mặc định bằng 0; Pha 6 đưa chúng lên trang quản trị, đặt được chung, theo role và theo user, tách riêng cho key chung và key riêng. Lượng token đã dùng theo user vẫn được đếm và ghi vào audit `ai_turn` dù không giới hạn, để admin có số liệu trước khi đặt hạn mức.
 - **Giới hạn bảo vệ server** (1 lượt chạy / user, trần tool call mỗi lượt, trần bộ nhớ và số hội thoại ở 2.6): luôn bật, vì chúng giữ RSS và chống vòng lặp vô tận chứ không phải để tiết kiệm tiền. Trần tool call chỉnh được, các trần bộ nhớ thì không.
 
-- `w9s ai check`: đọc cấu hình, gọi thử từng provider/model, in kết quả. Dùng khi deploy.
+- `k9w ai check`: đọc cấu hình, gọi thử từng provider/model, in kết quả. Dùng khi deploy.
 - Dev mode: dùng được nếu có `--ai-config` (không có nhóm thì bỏ qua `allowedGroups`).
 - Quyền dùng: kiểm nhóm của session ở `GET /api/ai/config` và ở op `ai`; sai thì `403 feature_disabled`, audit `feature_denied`.
 
-**Pha sau (khi admin UI đã merge):** thêm mục **AI** vào sidebar của trang quản trị (`:admin`, cạnh Users, Audit log, Security, Server / Features), theo đúng quy ước ở đó: mỗi thay đổi cần TOTP step-up và được audit, giá trị lưu trên web ghi đè flag/env. Phần không bí mật (provider, model, nhóm, hạn mức) nằm trong lớp settings của trang quản trị; key API lưu riêng (blob mới `w9s-ai`, mã hoá AES-256-GCM bằng khoá mới `ai-key` trong `w9s-keys`, AAD = id provider); user dán key riêng ở trang tài khoản (mã hoá, AAD = id user + id provider, chỉ ghi, không bao giờ đọc lại được ra UI). Thứ tự chọn key: key của user nếu có, không thì key chung. `allowedGroups` thay bằng role của lớp authz mới. File `--ai-config` vẫn dùng được để khởi tạo.
+**Pha sau (khi admin UI đã merge):** thêm mục **AI** vào sidebar của trang quản trị (`:admin`, cạnh Users, Audit log, Security, Server / Features), theo đúng quy ước ở đó: mỗi thay đổi cần TOTP step-up và được audit, giá trị lưu trên web ghi đè flag/env. Phần không bí mật (provider, model, nhóm, hạn mức) nằm trong lớp settings của trang quản trị; key API lưu riêng (blob mới `k9w-ai`, mã hoá AES-256-GCM bằng khoá mới `ai-key` trong `k9w-keys`, AAD = id provider); user dán key riêng ở trang tài khoản (mã hoá, AAD = id user + id provider, chỉ ghi, không bao giờ đọc lại được ra UI). Thứ tự chọn key: key của user nếu có, không thì key chung. `allowedGroups` thay bằng role của lớp authz mới. File `--ai-config` vẫn dùng được để khởi tạo.
 
 ### 2.9 Audit và log
 
@@ -233,12 +233,12 @@ Mỗi pha merge được riêng, có test, và `make test lint size` phải xanh
 | Pha | Nội dung | Xong khi |
 |---|---|---|
 | **0. ADR + đo** | ADR 0008; đo SDK Anthropic vs HTTP thuần (binary, RSS idle); chốt wire contract trong `docs/api.md` | ADR được duyệt, có bảng số đo |
-| **1. Provider** | `provider.go`, `anthropic.go`, `openai.go`, `config.go`, `--feature-ai`, `--ai-config`, `w9s ai check` | Test với server giả cho cả hai dạng stream (text, tool call song song, lỗi 429/5xx, refusal, cắt giữa chừng); `w9s ai check` chạy thật với một key |
+| **1. Provider** | `provider.go`, `anthropic.go`, `openai.go`, `config.go`, `--feature-ai`, `--ai-config`, `k9w ai check` | Test với server giả cho cả hai dạng stream (text, tool call song song, lỗi 429/5xx, refusal, cắt giữa chừng); `k9w ai check` chạy thật với một key |
 | **2. Tool đọc + guard** | `reader.go`, `tools.go`, `redact.go` | Test: mọi request của agent là GET (transport đếm method); Secret luôn bị che; 403 trả về như dữ liệu; bộ test mẫu bí mật; giới hạn kích thước |
 | **3. Agent + WS + kho hội thoại** | `agent.go`, `conv.go`, `prompt.go`, op `ai*` trong `internal/ws`, `/api/ai/*`, audit `ai_turn`, rate limit, kiểm nhóm | Test vòng lặp với provider giả theo kịch bản (hỏi → tool → `ask_user` → trả lời → kết luận); hết session thì hội thoại biến mất; giới hạn được áp |
 | **4. UI chẩn đoán** | Panel + view `:ai`, phím, chọn model, thẻ câu hỏi, dòng "dữ liệu gửi tới", lazy chunk | e2e (provider giả chạy cạnh w9s): hỏi "pod này lỗi gì" trên pod CrashLoop trong fixtures, thấy tool chạy, trả lời câu hỏi bằng phím số, nhận kết luận. **Tới đây đã dùng được ở chế độ chỉ gợi ý** |
-| **5. Đề xuất và thực thi** | `proposal.go`, `propose_action`, thẻ đề xuất + diff, header `X-W9S-AI-Proposal`, đối chiếu trong `gate`, `ai_result`, audit `ai_proposal` + `via=ai` | e2e: AI đề xuất scale → xác nhận → step-up → thành công → AI kiểm lại; từ chối; read-only chỉ hiện hướng dẫn; viewer bị RBAC chặn; request lệch đề xuất bị từ chối; apply conflict |
-| **6. Trang quản trị + key riêng** *(sau khi admin UI merge)* | Store `w9s-ai`, khoá `ai-key`, mục AI trong trang quản trị (provider, model, nhóm được dùng, **hạn mức**, số liệu token theo user), key của user, phân quyền theo role mới | Admin thêm provider/model và đặt hạn mức trên UI, có hiệu lực không cần restart; user thêm key riêng và chọn model; key không đọc lại được |
+| **5. Đề xuất và thực thi** | `proposal.go`, `propose_action`, thẻ đề xuất + diff, header `X-K9w-AI-Proposal`, đối chiếu trong `gate`, `ai_result`, audit `ai_proposal` + `via=ai` | e2e: AI đề xuất scale → xác nhận → step-up → thành công → AI kiểm lại; từ chối; read-only chỉ hiện hướng dẫn; viewer bị RBAC chặn; request lệch đề xuất bị từ chối; apply conflict |
+| **6. Trang quản trị + key riêng** *(sau khi admin UI merge)* | Store `k9w-ai`, khoá `ai-key`, mục AI trong trang quản trị (provider, model, nhóm được dùng, **hạn mức**, số liệu token theo user), key của user, phân quyền theo role mới | Admin thêm provider/model và đặt hạn mức trên UI, có hiệu lực không cần restart; user thêm key riêng và chọn model; key không đọc lại được |
 | **7. Tài liệu + Helm** | `docs/security.md`, `architecture.md`, `api.md`, `keybindings.md`, README; values của chart (Secret cấu hình AI, egress/NetworkPolicy tới provider, proxy) | `hack/helm-lint.sh` và kind install e2e xanh với AI bật |
 
 Thứ tự phụ thuộc: 0 → 1 → 2 → 3 → 4 → 5; 6 chờ plan login-rbac-multicluster; 7 làm dần theo từng pha và chốt ở cuối.
@@ -304,12 +304,12 @@ Những chỗ code đã làm khác với các mục trên (đối chiếu với 
 | 2.4 | Đối chiếu request với đề xuất, dùng `resourceVersion` để phát hiện conflict | Đối chiếu trong handler ghi (`BeginProposal`) so loại, GVR, namespace, tên, `replicas`, **đúng nội dung YAML**, revision. Thẻ apply ghim `metadata.generation` (hoặc `resourceVersion` nếu không có generation); lệch thì `409 proposal_stale`, đề xuất kết thúc `failed`. Không khớp thì `409 proposal_mismatch`. Một xung đột field-ownership (`apply_conflict`) không dùng hết đề xuất: người dùng xác nhận lại với force (`f` trong panel) hoặc từ chối |
 | 2.4 | Chế độ `--read-only`: thẻ có hướng dẫn và lệnh `kubectl` để copy | Thẻ có `executable: false` và `blocked` nói lý do, không có nút xác nhận. Lệnh hay YAML để copy do model viết trong câu trả lời, không do server dựng |
 | 2.9 | `ai_proposal` ghi "chấp nhận / từ chối / hết hạn"; dòng audit của write op có thêm `via=ai` + id | Dòng audit có thêm **một trường mới `detail`** (bỏ khi rỗng, tối đa 160 ký tự, bảng ký tự cố định): `tools=N in=N out=N` cho `ai_turn`, `kind=... proposal=<12 ký tự đầu>` cho `ai_proposal`, `via=ai proposal=<12 ký tự đầu>` cho write op. Kết quả `ai_proposal`: `success` (đã làm), `failure` (lỗi), `denied` (từ chối hoặc hết hạn). Turn bị từ chối vì sai nhóm ghi `feature_denied` với resource `ai` |
-| 2.8 | `w9s ai check`: đọc cấu hình, gọi thử | `w9s ai check --ai-config PATH [--timeout 30s] [--model provider/model]`; `--ai-config` mặc định là `W9S_AI_CONFIG`. Gửi một request nhỏ tới từng model, in `ok` hoặc `FAIL` một dòng mỗi model. Thoát 0 nếu tất cả qua, 1 nếu có model lỗi, 2 nếu sai cách dùng hoặc cấu hình |
-| 2.8 | Cấu hình mẫu | Thêm `maxTokens` cho mỗi model (0 hoặc 256 đến 128000). `effort` chỉ nhận `low`, `medium`, `high`, `xhigh`, `max`. `allowedGroups` mỗi mục phải bắt đầu bằng `w9s:`. `apiKeyFile` và `apiKeyEnv` loại trừ nhau; provider `openai` được phép không có key (Ollama). File cấu hình đọc bằng parser nghiêm: trường lạ, kể cả `apiKey`, bị từ chối. `allowUserKeys` được đọc và giữ nhưng chưa làm gì (pha 6) |
+| 2.8 | `k9w ai check`: đọc cấu hình, gọi thử | `k9w ai check --ai-config PATH [--timeout 30s] [--model provider/model]`; `--ai-config` mặc định là `K9W_AI_CONFIG`. Gửi một request nhỏ tới từng model, in `ok` hoặc `FAIL` một dòng mỗi model. Thoát 0 nếu tất cả qua, 1 nếu có model lỗi, 2 nếu sai cách dùng hoặc cấu hình |
+| 2.8 | Cấu hình mẫu | Thêm `maxTokens` cho mỗi model (0 hoặc 256 đến 128000). `effort` chỉ nhận `low`, `medium`, `high`, `xhigh`, `max`. `allowedGroups` mỗi mục phải bắt đầu bằng `k9w:`. `apiKeyFile` và `apiKeyEnv` loại trừ nhau; provider `openai` được phép không có key (Ollama). File cấu hình đọc bằng parser nghiêm: trường lạ, kể cả `apiKey`, bị từ chối. `allowUserKeys` được đọc và giữ nhưng chưa làm gì (pha 6) |
 | 2.8 | `GET /api/ai/config` | Trả thêm `toolCallsPerTurn`. `/api/me` có `features.ai`, chỉ `true` khi tính năng bật **và** user thuộc nhóm được phép |
 | 2.1 | Retry ở "lỗi 429/5xx" (pha 1) | Lỗi provider có thể thử lại (408, 429, 5xx) được thử lại hai lần, sau 1 giây và 3 giây, nếu chưa hiển thị gì cho người dùng |
 | 2.10 | Phím `a`, `Enter`, `Esc`, `Ctrl-c`, `1-4`, `y/n`, `m`, `Ctrl-l` | Có đủ. Thêm `f` (force apply sau conflict), `z` / `Ctrl-e` (panel hay toàn màn hình), `x` (bỏ chip ngữ cảnh), `i`, `Tab`, `Ctrl-o` (như `m`). Xem `docs/keybindings.md` |
 | 5 | Bộ kịch bản `hack/ai-eval/` | **Chưa có.** Chỉ có e2e dùng model giả (`hack/e2e/fake-llm.mjs`: `dev-ai`, `dev-ai-readonly`, `local-ai`), kiểm w9s chứ không kiểm chất lượng chẩn đoán |
-| 4, pha 7 | Chart: Secret cấu hình AI, egress | Đã làm: block `ai` trong values (`enabled`, `config`, `existingSecret`, `env`), ConfigMap, Secret mount ở `/etc/w9s/ai/keys/`, checksum annotation, `networkPolicy.ai` (opt-in). Chưa chạy `hack/kind-install-e2e.sh` với AI bật |
+| 4, pha 7 | Chart: Secret cấu hình AI, egress | Đã làm: block `ai` trong values (`enabled`, `config`, `existingSecret`, `env`), ConfigMap, Secret mount ở `/etc/k9w/ai/keys/`, checksum annotation, `networkPolicy.ai` (opt-in). Chưa chạy `hack/kind-install-e2e.sh` với AI bật |
 
 Chưa làm, đúng như đã ghi ở pha 6: trang AI trong admin console, key riêng theo user, hạn mức đặt trên giao diện, đổi cấu hình không cần restart.

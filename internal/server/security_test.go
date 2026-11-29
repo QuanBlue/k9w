@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/k9w/internal/audit"
 )
 
 // The API server's path verbs and resources discovery lacks never become an

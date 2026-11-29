@@ -9,7 +9,7 @@ import { writeErrorText } from "../writes";
 import { visible } from "./safe";
 import type { Card, Outcome } from "./wire";
 
-export const PROPOSAL_HEADER = "X-W9S-AI-Proposal";
+export const PROPOSAL_HEADER = "X-K9w-AI-Proposal";
 
 /** The server caps the detail it takes (internal/ai/wire.go MaxDetailRunes). */
 export const MAX_DETAIL = 500;

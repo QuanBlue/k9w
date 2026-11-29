@@ -11,9 +11,9 @@ import { cut, execute } from "./propose";
 import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
 import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
 
-const MODEL_KEY = "w9s.ai.model";
-const CONV_KEY = "w9s.ai.conv";
-const NOTICE_KEY = "w9s.ai.notice";
+const MODEL_KEY = "k9w.ai.model";
+const CONV_KEY = "k9w.ai.conv";
+const NOTICE_KEY = "k9w.ai.notice";
 
 function store(kind: "local" | "session"): Storage | null {
   try {

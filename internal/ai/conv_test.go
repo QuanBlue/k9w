@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 func TestBadMessages(t *testing.T) {
@@ -213,7 +213,7 @@ func TestGlobalEviction(t *testing.T) {
 	var first, second string
 	var ids []kube.Identity
 	for i := range maxConvsTotal {
-		id := kube.Identity{Username: fmt.Sprint("u", i), Groups: []string{"w9s:editor"}}
+		id := kube.Identity{Username: fmt.Sprint("u", i), Groups: []string{"k9w:editor"}}
 		ids = append(ids, id)
 		c := convOf(e.ask(id, "", "q"))
 		switch i {
@@ -227,7 +227,7 @@ func TestGlobalEviction(t *testing.T) {
 	if len(e.svc.convs) != maxConvsTotal {
 		t.Fatalf("%d conversations", len(e.svc.convs))
 	}
-	e.ask(kube.Identity{Username: "newcomer", Groups: []string{"w9s:editor"}}, "", "q")
+	e.ask(kube.Identity{Username: "newcomer", Groups: []string{"k9w:editor"}}, "", "q")
 	if len(e.svc.convs) != maxConvsTotal {
 		t.Errorf("%d conversations after the 101st", len(e.svc.convs))
 	}

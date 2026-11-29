@@ -16,8 +16,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // maxCardYAML bounds the "after" document of an apply card: the apply endpoint
@@ -486,7 +486,7 @@ func shortID(id string) string {
 // ---- BeginProposal ----
 
 // BeginProposal is called by a write handler whose request names a proposal
-// (header X-W9S-AI-Proposal), after its own gates and before it writes. It
+// (header X-K9w-AI-Proposal), after its own gates and before it writes. It
 // succeeds only when the proposal exists, belongs to id, has not been used or
 // expired, is executable, and ex describes exactly the action that was
 // proposed; it then marks the proposal used. The handler calls finish once

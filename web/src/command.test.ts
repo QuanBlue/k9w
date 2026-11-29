@@ -159,7 +159,7 @@ describe(":theme", () => {
     expect(parseCommand("theme nord dracula", reg)?.kind).toBe("error");
   });
   it("accepts the old light and dark names", () => {
-    expect(parseCommand("theme light", reg)).toEqual({ kind: "theme", id: "w9s-light" });
+    expect(parseCommand("theme light", reg)).toEqual({ kind: "theme", id: "k9w-light" });
     expect(parseCommand("theme DARK", reg)).toEqual({ kind: "theme", id: "k9s" });
   });
   it("auto takes at most one dark and one light theme", () => {

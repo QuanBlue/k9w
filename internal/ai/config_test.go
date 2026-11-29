@@ -56,18 +56,18 @@ func TestParseConfigGood(t *testing.T) {
 	if c.Providers[0].Models[1].Label != "claude-haiku-5-5" || c.Providers[0].Models[0].Label != "Claude Opus" {
 		t.Fatalf("labels %+v", c.Providers[0].Models)
 	}
-	if strings.Join(c.AllowedGroups, ",") != "w9s:editor,w9s:admin" || c.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn {
+	if strings.Join(c.AllowedGroups, ",") != "k9w:editor,k9w:admin" || c.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn {
 		t.Fatalf("defaults %+v %v", c.Limits, c.AllowedGroups)
 	}
 	// Changing the returned defaults must not alter the package default.
 	c.AllowedGroups[0] = "x"
-	if DefaultAllowedGroups[0] != "w9s:editor" {
+	if DefaultAllowedGroups[0] != "k9w:editor" {
 		t.Fatal("DefaultAllowedGroups aliased")
 	}
 }
 
 func TestParseConfigJSONAndOpenAIDefaults(t *testing.T) {
-	j := `{"providers":[{"id":"oai","type":"openai","apiKeyEnv":"OAI","models":[{"id":"gpt-x"}]}],"allowedGroups":["w9s:viewer"],"limits":{"requestsPerMinute":5,"toolCallsPerTurn":10}}`
+	j := `{"providers":[{"id":"oai","type":"openai","apiKeyEnv":"OAI","models":[{"id":"gpt-x"}]}],"allowedGroups":["k9w:viewer"],"limits":{"requestsPerMinute":5,"toolCallsPerTurn":10}}`
 	c, err := ParseConfig([]byte(j), cfgEnv(map[string]string{"OAI": " " + cfgTestKey + "\n"}), cfgFiles(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestParseConfigJSONAndOpenAIDefaults(t *testing.T) {
 	if p.BaseURL != "https://api.openai.com/v1" || p.key != cfgTestKey {
 		t.Fatalf("provider %+v", p)
 	}
-	if c.Limits.RequestsPerMinute != 5 || c.Limits.ToolCallsPerTurn != 10 || c.AllowedGroups[0] != "w9s:viewer" {
+	if c.Limits.RequestsPerMinute != 5 || c.Limits.ToolCallsPerTurn != 10 || c.AllowedGroups[0] != "k9w:viewer" {
 		t.Fatalf("config %+v", c)
 	}
 }
@@ -128,8 +128,8 @@ func TestParseConfigErrors(t *testing.T) {
 		{"negative tokens", prov("limits: {tokensPerDay: -1}\n"), "tokensPerDay"},
 		{"tool calls too high", prov("limits: {toolCallsPerTurn: 101}\n"), "toolCallsPerTurn"},
 		{"tool calls negative", prov("limits: {toolCallsPerTurn: -2}\n"), "toolCallsPerTurn"},
-		{"group prefix", prov("allowedGroups: [admins]\n"), "w9s:"},
-		{"group bare prefix", prov("allowedGroups: ['w9s:']\n"), "w9s:"},
+		{"group prefix", prov("allowedGroups: [admins]\n"), "k9w:"},
+		{"group bare prefix", prov("allowedGroups: ['k9w:']\n"), "k9w:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,9 +238,9 @@ func TestConfigAllowed(t *testing.T) {
 		dev    bool
 		want   bool
 	}{
-		{"editor", []string{"w9s:editor"}, false, true},
-		{"admin among others", []string{"x", "w9s:admin"}, false, true},
-		{"viewer", []string{"w9s:viewer"}, false, false},
+		{"editor", []string{"k9w:editor"}, false, true},
+		{"admin among others", []string{"x", "k9w:admin"}, false, true},
+		{"viewer", []string{"k9w:viewer"}, false, false},
 		{"none", nil, false, false},
 		{"dev", nil, true, true},
 	}
@@ -249,8 +249,8 @@ func TestConfigAllowed(t *testing.T) {
 			t.Errorf("%s: %v", tt.name, got)
 		}
 	}
-	c.AllowedGroups = []string{"w9s:viewer"}
-	if !c.Allowed([]string{"w9s:viewer"}, false) || c.Allowed([]string{"w9s:editor"}, false) {
+	c.AllowedGroups = []string{"k9w:viewer"}
+	if !c.Allowed([]string{"k9w:viewer"}, false) || c.Allowed([]string{"k9w:editor"}, false) {
 		t.Error("custom groups")
 	}
 }

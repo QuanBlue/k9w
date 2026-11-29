@@ -11,7 +11,7 @@ import (
 // KeySize is the length of every key: 256 bits.
 const KeySize = 32
 
-// Data keys inside the keys blob (Secret w9s-keys).
+// Data keys inside the keys blob (Secret k9w-keys).
 const (
 	keyTOTP            = "totp-key"
 	keySession         = "session-key"

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/k9w/internal/audit"
 )
 
 // Fake values: they must never show up in a log line, an audit line or a masked view.
@@ -113,11 +113,11 @@ func newHelmAPI(t *testing.T) *helmAPI {
 		a.calls = append(a.calls, r.Method+" "+r.URL.Path)
 		a.mu.Unlock()
 		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "locked") {
-			fail(403, "Forbidden", `secrets "locked" is forbidden: User "w9s:alice" cannot update resource`)
+			fail(403, "Forbidden", `secrets "locked" is forbidden: User "k9w:alice" cannot update resource`)
 			return
 		}
 		if strings.Contains(r.URL.Path, "/nolist/") {
-			fail(403, "Forbidden", `secrets is forbidden: User "w9s:alice" cannot list resource "secrets"`)
+			fail(403, "Forbidden", `secrets is forbidden: User "k9w:alice" cannot list resource "secrets"`)
 			return
 		}
 		m := reHelmSecretPath.FindStringSubmatch(r.URL.Path)
@@ -314,12 +314,12 @@ func TestHelmValuesGates(t *testing.T) {
 		audit  string
 		check  func(t *testing.T, w *httptest.ResponseRecorder)
 	}{
-		{name: "flag off", auth: writeAuth{stepUp: true}, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/values default web"},
-		{name: "flag off even with write on", auth: writeAuth{stepUp: true}, flags: []string{"--read-only=false"}, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/values default web"},
-		{name: "flag off in dev mode", dev: true, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/values default web"},
-		{name: "no step-up", flags: all, path: path, status: 401, code: "stepup_required", audit: "helm_values denied helm.w9s.io/v1/helm default web"},
-		{name: "unauthenticated", auth: writeAuth{noID: true}, flags: all, path: path, status: 401, code: "unauthenticated", audit: "helm_values denied helm.w9s.io/v1/helm default web"},
-		{name: "user-supplied values", auth: writeAuth{stepUp: true}, flags: all, path: path, status: 200, audit: "helm_values success helm.w9s.io/v1/helm default web",
+		{name: "flag off", auth: writeAuth{stepUp: true}, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/values default web"},
+		{name: "flag off even with write on", auth: writeAuth{stepUp: true}, flags: []string{"--read-only=false"}, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/values default web"},
+		{name: "flag off in dev mode", dev: true, path: path, status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/values default web"},
+		{name: "no step-up", flags: all, path: path, status: 401, code: "stepup_required", audit: "helm_values denied helm.k9w.io/v1/helm default web"},
+		{name: "unauthenticated", auth: writeAuth{noID: true}, flags: all, path: path, status: 401, code: "unauthenticated", audit: "helm_values denied helm.k9w.io/v1/helm default web"},
+		{name: "user-supplied values", auth: writeAuth{stepUp: true}, flags: all, path: path, status: 200, audit: "helm_values success helm.k9w.io/v1/helm default web",
 			check: func(t *testing.T, w *httptest.ResponseRecorder) {
 				var r struct {
 					YAML     string `json:"yaml"`
@@ -333,18 +333,18 @@ func TestHelmValuesGates(t *testing.T) {
 					t.Fatalf("Cache-Control %q", w.Header().Get("Cache-Control"))
 				}
 			}},
-		{name: "all values", auth: writeAuth{stepUp: true}, flags: all, path: path + "?all=true&revision=1", status: 200, audit: "helm_values success helm.w9s.io/v1/helm default web",
+		{name: "all values", auth: writeAuth{stepUp: true}, flags: all, path: path + "?all=true&revision=1", status: 200, audit: "helm_values success helm.k9w.io/v1/helm default web",
 			check: func(t *testing.T, w *httptest.ResponseRecorder) {
 				if !strings.Contains(w.Body.String(), `password: `+helmValuesMarker+`\nreplicas: 2\n`) || !strings.Contains(w.Body.String(), `"revision":1`) {
 					t.Fatalf("all values %s", w.Body)
 				}
 			}},
-		{name: "dev mode needs no step-up", dev: true, flags: all, path: path, status: 200, audit: "helm_values success helm.w9s.io/v1/helm default web"},
-		{name: "bad all", auth: writeAuth{stepUp: true}, flags: all, path: path + "?all=maybe", status: 400, code: "bad_request", audit: "helm_values failure helm.w9s.io/v1/helm default web"},
-		{name: "bad revision", auth: writeAuth{stepUp: true}, flags: all, path: path + "?revision=0", status: 400, code: "bad_request", audit: "helm_values failure helm.w9s.io/v1/helm default web"},
-		{name: "unknown revision", auth: writeAuth{stepUp: true}, flags: all, path: path + "?revision=9", status: 404, code: "not_found", audit: "helm_values failure helm.w9s.io/v1/helm default web"},
-		{name: "unknown release", auth: writeAuth{stepUp: true}, flags: all, path: "/api/helm/default/nope/values", status: 404, code: "not_found", audit: "helm_values failure helm.w9s.io/v1/helm default nope"},
-		{name: "RBAC 403", auth: writeAuth{stepUp: true}, flags: all, path: "/api/helm/nolist/web/values", status: 403, code: "forbidden", audit: "helm_values denied helm.w9s.io/v1/helm nolist web"},
+		{name: "dev mode needs no step-up", dev: true, flags: all, path: path, status: 200, audit: "helm_values success helm.k9w.io/v1/helm default web"},
+		{name: "bad all", auth: writeAuth{stepUp: true}, flags: all, path: path + "?all=maybe", status: 400, code: "bad_request", audit: "helm_values failure helm.k9w.io/v1/helm default web"},
+		{name: "bad revision", auth: writeAuth{stepUp: true}, flags: all, path: path + "?revision=0", status: 400, code: "bad_request", audit: "helm_values failure helm.k9w.io/v1/helm default web"},
+		{name: "unknown revision", auth: writeAuth{stepUp: true}, flags: all, path: path + "?revision=9", status: 404, code: "not_found", audit: "helm_values failure helm.k9w.io/v1/helm default web"},
+		{name: "unknown release", auth: writeAuth{stepUp: true}, flags: all, path: "/api/helm/default/nope/values", status: 404, code: "not_found", audit: "helm_values failure helm.k9w.io/v1/helm default nope"},
+		{name: "RBAC 403", auth: writeAuth{stepUp: true}, flags: all, path: "/api/helm/nolist/web/values", status: 403, code: "forbidden", audit: "helm_values denied helm.k9w.io/v1/helm nolist web"},
 		{name: "invalid name", auth: writeAuth{stepUp: true}, flags: all, path: "/api/helm/default/Bad_Name/values", status: 400, code: "bad_request", audit: "helm_values failure   "},
 	}
 	for _, tt := range tests {
@@ -389,26 +389,26 @@ func TestHelmWriteGates(t *testing.T) {
 		audit  string
 	}{
 		{name: "rollback: csrf missing", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{"revision":1}`, noCSRF: true,
-			status: 403, code: "csrf_failed", audit: "helm_rollback denied helm.w9s.io/v1/helm default web"},
+			status: 403, code: "csrf_failed", audit: "helm_rollback denied helm.k9w.io/v1/helm default web"},
 		{name: "uninstall: csrf missing", auth: writeAuth{stepUp: true}, flags: rw, method: "DELETE", path: del, noCSRF: true,
-			status: 403, code: "csrf_failed", audit: "helm_uninstall denied helm.w9s.io/v1/helm default web"},
+			status: 403, code: "csrf_failed", audit: "helm_uninstall denied helm.k9w.io/v1/helm default web"},
 		{name: "rollback: read-only", auth: writeAuth{stepUp: true}, method: "POST", path: roll, body: `{"revision":1}`,
-			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/rollback default web"},
+			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/rollback default web"},
 		{name: "uninstall: read-only", auth: writeAuth{stepUp: true}, method: "DELETE", path: del,
-			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/uninstall default web"},
+			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/uninstall default web"},
 		{name: "uninstall: read-only in dev mode", dev: true, method: "DELETE", path: del,
-			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/uninstall default web"},
+			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/uninstall default web"},
 		{name: "rollback: secret-reveal alone does not allow it", auth: writeAuth{stepUp: true}, flags: []string{"--feature-secret-reveal"}, method: "POST", path: roll, body: `{"revision":1}`,
-			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.w9s.io/v1/helm/rollback default web"},
+			status: 403, code: "feature_disabled", audit: "feature_denied denied helm.k9w.io/v1/helm/rollback default web"},
 		{name: "rollback: no step-up", flags: rw, method: "POST", path: roll, body: `{"revision":1}`,
-			status: 401, code: "stepup_required", audit: "helm_rollback denied helm.w9s.io/v1/helm default web"},
+			status: 401, code: "stepup_required", audit: "helm_rollback denied helm.k9w.io/v1/helm default web"},
 		{name: "uninstall: no step-up", flags: rw, method: "DELETE", path: del,
-			status: 401, code: "stepup_required", audit: "helm_uninstall denied helm.w9s.io/v1/helm default web"},
+			status: 401, code: "stepup_required", audit: "helm_uninstall denied helm.k9w.io/v1/helm default web"},
 		{name: "rollback: wrong method", auth: writeAuth{stepUp: true}, flags: rw, method: "GET", path: roll, status: 405, code: "method_not_allowed"},
 		{name: "uninstall: wrong method", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: del, body: "{}", status: 405, code: "method_not_allowed"},
 
 		{name: "rollback", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{"revision":1}`,
-			status: 200, audit: "helm_rollback success helm.w9s.io/v1/helm default web",
+			status: 200, audit: "helm_rollback success helm.k9w.io/v1/helm default web",
 			writes: []string{
 				"POST /api/v1/namespaces/default/secrets",
 				"PATCH /api/v1/namespaces/default/secrets/db",
@@ -417,7 +417,7 @@ func TestHelmWriteGates(t *testing.T) {
 				"PUT /api/v1/namespaces/default/secrets/sh.helm.release.v1.web.v3",
 			}},
 		{name: "rollback in dev mode needs no step-up", dev: true, flags: rw, method: "POST", path: roll, body: `{"revision":1}`,
-			status: 200, audit: "helm_rollback success helm.w9s.io/v1/helm default web",
+			status: 200, audit: "helm_rollback success helm.k9w.io/v1/helm default web",
 			writes: []string{
 				"POST /api/v1/namespaces/default/secrets",
 				"PATCH /api/v1/namespaces/default/secrets/db",
@@ -426,17 +426,17 @@ func TestHelmWriteGates(t *testing.T) {
 				"PUT /api/v1/namespaces/default/secrets/sh.helm.release.v1.web.v3",
 			}},
 		{name: "rollback: no revision", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{}`,
-			status: 400, code: "bad_request", audit: "helm_rollback failure helm.w9s.io/v1/helm default web"},
+			status: 400, code: "bad_request", audit: "helm_rollback failure helm.k9w.io/v1/helm default web"},
 		{name: "rollback: bad revision", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{"revision":0}`,
-			status: 400, code: "bad_request", audit: "helm_rollback failure helm.w9s.io/v1/helm default web"},
+			status: 400, code: "bad_request", audit: "helm_rollback failure helm.k9w.io/v1/helm default web"},
 		{name: "rollback: unknown field", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{"revision":1,"force":true}`,
-			status: 400, code: "bad_request", audit: "helm_rollback failure helm.w9s.io/v1/helm default web"},
+			status: 400, code: "bad_request", audit: "helm_rollback failure helm.k9w.io/v1/helm default web"},
 		{name: "rollback: unknown revision", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: roll, body: `{"revision":8}`,
-			status: 404, code: "not_found", audit: "helm_rollback failure helm.w9s.io/v1/helm default web"},
+			status: 404, code: "not_found", audit: "helm_rollback failure helm.k9w.io/v1/helm default web"},
 		{name: "rollback: unknown release", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/helm/default/nope/rollback", body: `{"revision":1}`,
-			status: 404, code: "not_found", audit: "helm_rollback failure helm.w9s.io/v1/helm default nope"},
+			status: 404, code: "not_found", audit: "helm_rollback failure helm.k9w.io/v1/helm default nope"},
 		{name: "rollback: RBAC 403 passes through", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/helm/default/locked/rollback", body: `{"revision":1}`,
-			status: 403, code: "forbidden", audit: "helm_rollback denied helm.w9s.io/v1/helm default locked", writes: []string{
+			status: 403, code: "forbidden", audit: "helm_rollback denied helm.k9w.io/v1/helm default locked", writes: []string{
 				"POST /api/v1/namespaces/default/secrets",
 				"PATCH /api/v1/namespaces/default/secrets/db",
 				"PATCH /api/v1/namespaces/default/configmaps/cfg",
@@ -446,7 +446,7 @@ func TestHelmWriteGates(t *testing.T) {
 			status: 400, code: "bad_request", audit: "helm_rollback failure   "},
 
 		{name: "uninstall", auth: writeAuth{stepUp: true}, flags: rw, method: "DELETE", path: del,
-			status: 200, audit: "helm_uninstall success helm.w9s.io/v1/helm default web",
+			status: 200, audit: "helm_uninstall success helm.k9w.io/v1/helm default web",
 			writes: []string{
 				"PUT /api/v1/namespaces/default/secrets/sh.helm.release.v1.web.v2",
 				cmPath, // the Secret of the manifest is not found and skipped without a trace of its value
@@ -455,9 +455,9 @@ func TestHelmWriteGates(t *testing.T) {
 				"DELETE /api/v1/namespaces/default/secrets/sh.helm.release.v1.web.v2",
 			}},
 		{name: "uninstall: unknown release", auth: writeAuth{stepUp: true}, flags: rw, method: "DELETE", path: "/api/helm/default/nope",
-			status: 404, code: "not_found", audit: "helm_uninstall failure helm.w9s.io/v1/helm default nope"},
+			status: 404, code: "not_found", audit: "helm_uninstall failure helm.k9w.io/v1/helm default nope"},
 		{name: "uninstall: RBAC 403 passes through", auth: writeAuth{stepUp: true}, flags: rw, method: "DELETE", path: "/api/helm/default/locked",
-			status: 403, code: "forbidden", audit: "helm_uninstall denied helm.w9s.io/v1/helm default locked", writes: []string{"PUT /api/v1/namespaces/default/secrets/sh.helm.release.v1.locked.v2"}},
+			status: 403, code: "forbidden", audit: "helm_uninstall denied helm.k9w.io/v1/helm default locked", writes: []string{"PUT /api/v1/namespaces/default/secrets/sh.helm.release.v1.locked.v2"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

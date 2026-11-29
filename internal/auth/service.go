@@ -18,21 +18,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Cookie, header and timing constants.
 const (
 	// CookieName is the session cookie at the root (Path=/).
-	CookieName = "__Host-w9s"
+	CookieName = "__Host-k9w"
 	// SubPathCookieName is the session cookie under a base path (a __Host-
 	// cookie must have Path=/).
-	SubPathCookieName = "__Secure-w9s"
+	SubPathCookieName = "__Secure-k9w"
 	CSRFHeader        = "X-CSRF-Token"
 	// BackgroundHeader marks a request the page sends on its own. It only
 	// withholds the idle-timeout extension; it grants nothing.
-	BackgroundHeader = "X-W9s-Background"
+	BackgroundHeader = "X-K9w-Background"
 
 	DefaultIdleTimeout     = 30 * time.Minute
 	DefaultAbsoluteTimeout = 12 * time.Hour
@@ -54,10 +54,10 @@ const (
 type Options struct {
 	Users store.Users
 	Keys  *store.Keys
-	// ExternalOrigin is the browser-visible origin, "https://w9s.example.com"
+	// ExternalOrigin is the browser-visible origin, "https://k9w.example.com"
 	// (no path). Pre-session requests must carry exactly this Origin header.
 	ExternalOrigin string
-	// BasePath is "" or "/a/w9s" (no trailing slash). It picks the cookie
+	// BasePath is "" or "/a/k9w" (no trailing slash). It picks the cookie
 	// name and path (docs/api.md D.1).
 	BasePath string
 
@@ -84,7 +84,7 @@ type Options struct {
 	// the staleness window for changes made outside this process.
 	UserCacheTTL time.Duration
 	RateLimits   RateLimits
-	// Issuer is the label shown in authenticator apps (default "w9s").
+	// Issuer is the label shown in authenticator apps (default "k9w").
 	Issuer string
 }
 
@@ -117,7 +117,7 @@ type Service struct {
 
 // Session is an authenticated, fully established session.
 type Session struct {
-	Username string   // without the "w9s:" impersonation prefix
+	Username string   // without the "k9w:" impersonation prefix
 	Groups   []string // validated against the allowlist
 	// CSRFToken must be sent in X-CSRF-Token on state-changing requests.
 	CSRFToken string
@@ -156,7 +156,7 @@ func CheckOrigin(origin string) (string, error) {
 }
 
 // CookieFor returns the session cookie name and path for a base path:
-// __Host-w9s and / at the root, else __Secure-w9s and the base path.
+// __Host-k9w and / at the root, else __Secure-k9w and the base path.
 func CookieFor(base string) (name, path string, err error) {
 	if base == "" {
 		return CookieName, "/", nil
@@ -227,7 +227,7 @@ func New(o Options) (*Service, error) {
 		o.UserCacheTTL = DefaultUserCacheTTL
 	}
 	if o.Issuer == "" {
-		o.Issuer = "w9s"
+		o.Issuer = "k9w"
 	}
 	params := o.PasswordParams.orDefault()
 	// Unknown users are verified against this hash, made with the current

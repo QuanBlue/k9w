@@ -46,7 +46,7 @@ describe("pulse summary and history", () => {
     saveHistory([{ cpu: 1, mem: 2 }], 1000, store);
     expect(loadHistory(2000, store)).toEqual([{ cpu: 1, mem: 2 }]);
     expect(loadHistory(1000 + 240 * 15_000 + 1, store)).toEqual([]);
-    m.set("w9s.pulse", "{not json");
+    m.set("k9w.pulse", "{not json");
     expect(loadHistory(2000, store)).toEqual([]);
     expect(loadHistory(2000, undefined)).toEqual([]);
   });

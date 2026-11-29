@@ -1,9 +1,9 @@
-// Package store persists w9s user accounts and keys.
+// Package store persists k9w user accounts and keys.
 //
 // Both live in versioned key/value blobs (a Backend): a Kubernetes Secret in
 // production, a JSON file for local development. Every write is a
 // compare-and-swap on the blob version, so concurrent writers (the server and
-// the `w9s user` CLI) never overwrite each other's changes.
+// the `k9w user` CLI) never overwrite each other's changes.
 //
 //	users := store.NewUserStore(backend)           // Users interface
 //	keys, err := store.LoadOrCreateKeys(ctx, kb)   // TOTP, session and CSRF keys
@@ -69,7 +69,7 @@ func (u User) Clone() User {
 
 // ValidateUsername accepts 1–64 bytes of lowercase letters, digits, '-', '_'
 // and '.', starting and ending with a letter or digit. Such a name is a valid
-// Secret data key and contains no ':', so "w9s:"+name cannot collide with a
+// Secret data key and contains no ':', so "k9w:"+name cannot collide with a
 // Kubernetes system or ServiceAccount user.
 func ValidateUsername(name string) error {
 	if len(name) == 0 || len(name) > MaxUsernameLen {

@@ -1,0 +1,46 @@
+{{- $u := include "k9w.url" . | fromJson -}}
+k9w {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+URL: {{ .Values.externalURL }}
+
+There is no default account. Create the first one (the password is read from stdin):
+
+  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "k9w.fullname" . }} -- \
+    k9w user add <name> --group {{ first .Values.auth.groups }}
+{{- if $u.path }}
+
+Served under the sub path {{ $u.path }}. Other applications on {{ $u.host }} share the
+browser origin with k9w and can use its sessions if they are compromised. Prefer a
+dedicated host when write actions, Secret reveal or the shell are enabled.
+{{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal }}
+WARNING: write actions, shell or Secret reveal are enabled on a shared host.
+{{- end }}
+{{- end }}
+{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
+
+No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/" }} to Service
+{{ include "k9w.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
+{{- end }}
+{{- if .Values.ai.enabled }}
+
+AI assistant is ON. Cluster data a user can read (YAML, events, logs, metrics, Helm
+values) is sent to the model providers in ai.config; secret filtering is best effort.
+Check the keys and the connection:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "k9w.fullname" . }} -- k9w ai check
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ai.enabled) }}
+NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
+(and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
+{{- end }}
+{{- if not .Values.ai.existingSecret }}
+ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), or
+use a provider without a key.
+{{- end }}
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
+
+NetworkPolicy: networkPolicy.ingressFrom is empty, so any pod may reach port 8080.
+Set it to your ingress controller or gateway pods.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
+NetworkPolicy: networkPolicy.apiServer.cidrs is empty, so egress is limited by port only.
+{{- end }}

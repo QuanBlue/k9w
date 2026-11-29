@@ -5,7 +5,7 @@ Date: 2026-11-29
 
 ## Context
 
-An operator who opens a broken pod in w9s reads status, events, logs and the owner chain by hand. A language model can do that reading, and explain what it found. It is also the first feature of w9s that sends cluster data out of the cluster, and the first one where text written by someone else (a log line, an annotation) is read by a program that can be talked into things. So the design starts from what the assistant must not be able to do.
+An operator who opens a broken pod in k9w reads status, events, logs and the owner chain by hand. A language model can do that reading, and explain what it found. It is also the first feature of k9w that sends cluster data out of the cluster, and the first one where text written by someone else (a log line, an annotation) is read by a program that can be talked into things. So the design starts from what the assistant must not be able to do.
 
 Requirements settled before the design (the full list is in `docs/plans/ai-assistant.md`, section 0):
 
@@ -54,7 +54,7 @@ A change reaches the cluster only like this:
 1. The model calls `propose_action` (`scale`, `restart`, `delete`, `apply`, `helm_rollback`). Nothing runs.
 2. The server checks the proposal against the live cluster with the read-only client (resource exists, object exists, not a Secret, no masked values in an apply, revision exists) and builds a card from what it read: replicas now and after, a YAML diff, revisions, owner and effect. The model's own words (reason, risk, undo) are shown apart and marked as its words.
 3. The proposal is stored with a random id, expires after 10 minutes and can be used once.
-4. The browser, after the person confirms (and a step-up code, outside dev mode), calls the existing write endpoint with the header `X-W9S-AI-Proposal: <id>`. That endpoint passes its usual gates (CSRF, `--read-only`, step-up, RBAC, audit). Just before it writes, it compares what it is about to do with the proposal (`ai.Service.BeginProposal`). A request that differs gets `409 proposal_mismatch` and nothing is written.
+4. The browser, after the person confirms (and a step-up code, outside dev mode), calls the existing write endpoint with the header `X-K9w-AI-Proposal: <id>`. That endpoint passes its usual gates (CSRF, `--read-only`, step-up, RBAC, audit). Just before it writes, it compares what it is about to do with the proposal (`ai.Service.BeginProposal`). A request that differs gets `409 proposal_mismatch` and nothing is written.
 5. What the write handler recorded, not what the browser says, goes back to the model as the result. Only "rejected" is believed from the browser.
 
 The server never writes on behalf of the assistant.
@@ -83,7 +83,7 @@ A person's logout (`/api/auth/logout`, `/api/auth/logout-all`) drops that user's
 
 ### e. Off by default, an allowlist of groups
 
-`--feature-ai` (`W9S_FEATURE_AI`) is off, needs `--ai-config` (`W9S_AI_CONFIG`), and is listed in the startup warning of risky features. The configuration file names the providers, models, `allowedGroups` (default `w9s:editor` and `w9s:admin`; every entry must start with `w9s:`) and limits. A viewer is not allowed unless the administrator adds the group. Dev mode is always allowed. API keys are read from a file or an environment variable named in the configuration, never from the configuration itself, and the file parser rejects unknown fields, so a pasted `apiKey:` is an error.
+`--feature-ai` (`K9W_FEATURE_AI`) is off, needs `--ai-config` (`K9W_AI_CONFIG`), and is listed in the startup warning of risky features. The configuration file names the providers, models, `allowedGroups` (default `k9w:editor` and `k9w:admin`; every entry must start with `k9w:`) and limits. A viewer is not allowed unless the administrator adds the group. Dev mode is always allowed. API keys are read from a file or an environment variable named in the configuration, never from the configuration itself, and the file parser rejects unknown fields, so a pasted `apiKey:` is an error.
 
 Users cannot enter a base URL. Only the administrator decides where data goes, which removes server-side request forgery by users from the model.
 
@@ -114,7 +114,7 @@ The card for an `apply` carries the live `metadata.generation` (or `metadata.res
 
 ## Consequences
 
-- w9s may now call out to a model provider. The sentence "it talks to the Kubernetes API server and nothing else" holds only with `--feature-ai` off. The Helm chart opens egress to the provider only when `networkPolicy.ai.enabled` is set.
+- k9w may now call out to a model provider. The sentence "it talks to the Kubernetes API server and nothing else" holds only with `--feature-ai` off. The Helm chart opens egress to the provider only when `networkPolicy.ai.enabled` is set.
 - Data the user can read goes to a third party when the feature is on. Redaction lowers the chance of leaking credentials; it does not remove it.
 - Idle memory does not change when nobody uses the assistant: the service holds empty maps, builds a provider adapter on first use, runs no goroutine of its own and sweeps expired conversations when it is called.
 - The web code is a separate lazy chunk; the initial bundle is not affected.

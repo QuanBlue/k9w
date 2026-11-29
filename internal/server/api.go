@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)

@@ -1,10 +1,10 @@
-# Plan: Login bắt buộc OTP, phân quyền w9s, quản trị user và multi-cluster
+# Plan: Login bắt buộc OTP, phân quyền k9w, quản trị user và multi-cluster
 
-Ngày: 2026-11-28 · Trạng thái: **đã chốt QĐ-2 đến QĐ-5, đang làm Pha 0** · ADR: [0006](../decisions/0006-w9s-authz-multicluster.md)
+Ngày: 2026-11-28 · Trạng thái: **đã chốt QĐ-2 đến QĐ-5, đang làm Pha 0** · ADR: [0006](../decisions/0006-k9w-authz-multicluster.md)
 
 ## 0. Hiện trạng (đã đọc code, không làm lại)
 
-w9s đã có phần lớn nền móng đăng nhập. Plan này **mở rộng**, không viết lại:
+k9w đã có phần lớn nền móng đăng nhập. Plan này **mở rộng**, không viết lại:
 
 | Có sẵn | Ở đâu |
 |---|---|
@@ -13,15 +13,15 @@ w9s đã có phần lớn nền móng đăng nhập. Plan này **mở rộng**, 
 | Đăng ký TOTP lần đầu (`enroll_totp`), 10 recovery code | `handler.go` |
 | Session cookie niêm phong (XChaCha20), `__Host-`, SameSite=Strict, idle 30 phút, **absolute 12h mặc định** | `internal/auth/session.go`, `config.go:56-57` |
 | Step-up TOTP cho write/exec/reveal | `internal/app/auth.go` |
-| Quản lý user **chỉ qua CLI**: `w9s user add/list/passwd/disable/enable/reset-2fa/delete` | `internal/auth/cli.go`, `cmd/w9s/user.go` |
-| Phân quyền = nhóm `w9s:viewer/editor/admin` → **Kubernetes RBAC qua impersonation**; w9s không có lớp phân quyền riêng | `internal/kube/identity.go`, `docs/security.md` |
+| Quản lý user **chỉ qua CLI**: `k9w user add/list/passwd/disable/enable/reset-2fa/delete` | `internal/auth/cli.go`, `cmd/k9w/user.go` |
+| Phân quyền = nhóm `k9w:viewer/editor/admin` → **Kubernetes RBAC qua impersonation**; k9w không có lớp phân quyền riêng | `internal/kube/identity.go`, `docs/security.md` |
 | **Một cluster duy nhất** (kubeconfig hoặc in-cluster) | `kube.Factory`, `app.newFactory` |
 
-Thread "App Security Hardening Audit" đã xong audit run-1 và sửa đủ 15 lỗi, nhưng **chưa commit**: nhánh `security/audit-run-1`, worktree `/home/quannt39/project/w9s-security`. Code đó đã đổi auth/session/store (ID ngẫu nhiên cho mỗi account, xoay session khi step-up, enroll lại TOTP phải nhập mật khẩu…), nên **plan này phải làm trên nhánh đó**. Các mục audit còn mở được đưa vào plan:
+Thread "App Security Hardening Audit" đã xong audit run-1 và sửa đủ 15 lỗi, nhưng **chưa commit**: nhánh `security/audit-run-1`, worktree `/home/quannt39/project/k9w-security`. Code đó đã đổi auth/session/store (ID ngẫu nhiên cho mỗi account, xoay session khi step-up, enroll lại TOTP phải nhập mật khẩu…), nên **plan này phải làm trên nhánh đó**. Các mục audit còn mở được đưa vào plan:
 
 | Mục còn mở từ audit | Xử lý trong plan |
 |---|---|
-| #1 Leo quyền: `w9s:editor` có role `edit` toàn cluster, nên chạm được Secret/SA của w9s | Pha 2: **namespace được bảo vệ** trong authz của w9s + chuyển binding sang theo namespace |
+| #1 Leo quyền: `k9w:editor` có role `edit` toàn cluster, nên chạm được Secret/SA của k9w | Pha 2: **namespace được bảo vệ** trong authz của k9w + chuyển binding sang theo namespace |
 | #2 Người xem chậm bị rớt khi bảng cache > 4 MiB | Ngoài phạm vi, ghi lại |
 | #3 Chưa chạy e2e, helm-lint, Actions | Pha 8, bắt buộc trước khi merge |
 | #4 Cookie đã thay vẫn dùng được sau restart | Pha 4: lưu "session generation" bền vững |
@@ -44,13 +44,13 @@ Thread "App Security Hardening Audit" đã xong audit run-1 và sửa đủ 15 l
 
 ## 2. Các quyết định thiết kế (cần chốt, có đề xuất)
 
-### QĐ-1. Mô hình phân quyền: thêm lớp authz của w9s (đề xuất)
+### QĐ-1. Mô hình phân quyền: thêm lớp authz của k9w (đề xuất)
 
-Hôm nay w9s không tự phân quyền mà để Kubernetes RBAC quyết định. Yêu cầu mới cần (a) admin gán role trong UI và (b) chạy với cluster thêm bằng kubeconfig, nơi chưa có ClusterRoleBinding nào cho `w9s:*`. Nên làm **hai lớp**:
+Hôm nay k9w không tự phân quyền mà để Kubernetes RBAC quyết định. Yêu cầu mới cần (a) admin gán role trong UI và (b) chạy với cluster thêm bằng kubeconfig, nơi chưa có ClusterRoleBinding nào cho `k9w:*`. Nên làm **hai lớp**:
 
-- **Lớp A, luôn bật: w9s authz.** Server kiểm `(user, cluster, namespace, hành động)` theo role đã lưu **trước mọi lời gọi Kubernetes**, ở HTTP lẫn WebSocket (subscribe, logs, exec). Sai quyền trả `403 forbidden_role` và ghi audit `authz_denied`.
+- **Lớp A, luôn bật: k9w authz.** Server kiểm `(user, cluster, namespace, hành động)` theo role đã lưu **trước mọi lời gọi Kubernetes**, ở HTTP lẫn WebSocket (subscribe, logs, exec). Sai quyền trả `403 forbidden_role` và ghi audit `authz_denied`.
 - **Lớp B, chọn theo từng cluster: chế độ truy cập.**
-  - `impersonate` (khuyến nghị): credential trong kubeconfig chỉ có quyền `impersonate`, mỗi request vẫn đóng vai `w9s:<user>` + group `w9s:<role>`. RBAC của cluster đích là chốt thứ hai. w9s sinh sẵn manifest RBAC để admin `kubectl apply`.
+  - `impersonate` (khuyến nghị): credential trong kubeconfig chỉ có quyền `impersonate`, mỗi request vẫn đóng vai `k9w:<user>` + group `k9w:<role>`. RBAC của cluster đích là chốt thứ hai. k9w sinh sẵn manifest RBAC để admin `kubectl apply`.
   - `direct`: dùng thẳng credential của kubeconfig, lớp A là chốt duy nhất. UI hiện cảnh báo đỏ, và nên chỉ dùng kubeconfig có quyền đọc.
 
 Đây là thay đổi nguyên tắc ("RBAC là lớp duy nhất"), nên cần **ADR 0006** và sửa `docs/security.md`.
@@ -69,14 +69,14 @@ Một user có nhiều binding: `{cluster, role, exec, secretReveal}` (đợt n�
 
 ### QĐ-3. Namespace được bảo vệ (đóng mục audit #1)
 
-Mỗi cluster có danh sách `protectedNamespaces`. Mặc định là namespace của w9s, `kube-system`, `kube-public`, `kube-node-lease`. Trong các namespace này, user không phải admin chỉ được `viewer` và Secret luôn bị che: không write, không reveal, không exec, kể cả khi binding cho phép. Tài nguyên cluster-scoped mà ghi được (ClusterRole, ClusterRoleBinding, CRD, Node, Namespace, Webhook, PV) chỉ admin được ghi.
+Mỗi cluster có danh sách `protectedNamespaces`. Mặc định là namespace của k9w, `kube-system`, `kube-public`, `kube-node-lease`. Trong các namespace này, user không phải admin chỉ được `viewer` và Secret luôn bị che: không write, không reveal, không exec, kể cả khi binding cho phép. Tài nguyên cluster-scoped mà ghi được (ClusterRole, ClusterRoleBinding, CRD, Node, Namespace, Webhook, PV) chỉ admin được ghi.
 
 ### QĐ-4. Lưu trữ: giữ backend hiện có
 
 Không thêm DB. Giữ một replica và các Backend CAS sẵn có (file khi local, Secret khi in-cluster):
 
 - `User` thêm field: `Admin bool`, `Bindings []Binding`, `MustChangePassword bool`, `CreatedAt`, `CreatedBy`, `LastLoginAt`, `PasswordChangedAt`.
-- **Cluster store mới:** mỗi cluster một bản ghi (in-cluster là Secret `w9s-cluster-<id>`, có label `app.kubernetes.io/managed-by=w9s`). Metadata để rõ, kubeconfig mã hóa AES-256-GCM bằng **khóa mới `cluster-key`** trong `w9s-keys`, AAD = cluster ID.
+- **Cluster store mới:** mỗi cluster một bản ghi (in-cluster là Secret `k9w-cluster-<id>`, có label `app.kubernetes.io/managed-by=k9w`). Metadata để rõ, kubeconfig mã hóa AES-256-GCM bằng **khóa mới `cluster-key`** trong `k9w-keys`, AAD = cluster ID.
 - Cluster gốc (cluster của `--kubeconfig` hoặc in-cluster) được đăng ký sẵn với id `local`. Không xóa được, chỉ sửa được tên hiển thị.
 
 ### QĐ-5. Idle timeout (đã chốt 2026-11-28)
@@ -89,14 +89,14 @@ Mỗi pha là một PR, có test, không làm vỡ chế độ dev/local hiện 
 
 ### Pha 0. Chuẩn bị (0,5 ngày)
 1. Review rồi commit `security/audit-run-1`, mở PR và merge vào `master`. Mọi pha sau làm trên đó.
-2. Viết ADR `docs/decisions/0006-w9s-authz-multicluster.md` ghi QĐ-1 đến QĐ-5.
-3. Chạy `kubectl auth can-i ... --as-group=w9s:editor` (mục audit #1) để ghi lại hiện trạng.
+2. Viết ADR `docs/decisions/0006-k9w-authz-multicluster.md` ghi QĐ-1 đến QĐ-5.
+3. Chạy `kubectl auth can-i ... --as-group=k9w:editor` (mục audit #1) để ghi lại hiện trạng.
 
 ### Pha 1. Data model và store (1,5 ngày)
 - `internal/store/store.go`: thêm `Binding`, các field mới của `User`. Validate: cluster id `[a-z0-9-]{1,40}`, role thuộc tập cố định, namespace hợp lệ (`kube.ValidNamespace`).
 - `internal/store/cluster.go` (mới): interface `Clusters` gồm `Get/List/Create/Update/Delete` (CAS như `Users`). Hai backend file và Secret.
 - `store.LoadOrCreateKeys`: thêm `cluster-key` (32 byte), có `cluster-key-previous` để xoay khóa.
-- **Migration** khi khởi động, idempotent, ghi log: group `w9s:admin` → `Admin=true`; `w9s:editor` → binding `{local, editor}`; `w9s:viewer` → `{local, viewer}`. Giữ `Groups` để impersonate trên cluster `local`.
+- **Migration** khi khởi động, idempotent, ghi log: group `k9w:admin` → `Admin=true`; `k9w:editor` → binding `{local, editor}`; `k9w:viewer` → `{local, viewer}`. Giữ `Groups` để impersonate trên cluster `local`.
 - Test: encode/decode, CAS conflict, record hỏng, AAD sai (copy kubeconfig sang cluster khác không giải mã được), migration chạy 2 lần cho cùng kết quả.
 
 ### Pha 2. Engine phân quyền (2 ngày)
@@ -113,10 +113,10 @@ Mỗi pha là một PR, có test, không làm vỡ chế độ dev/local hiện 
 - `internal/kube/registry.go` (mới): `Registry` là map `clusterID → *Factory`. Hỗ trợ thêm, xóa, thay nóng; khi xóa thì đóng watch và client cache của cluster đó. Khóa client cache và hub đổi thành `(cluster, identity)`.
 - **Validate kubeconfig** (`internal/kube/kubeconfig.go`). Đây là chỗ nhạy cảm nhất vì kubeconfig có thể chạy lệnh trên server:
   - Tối đa 64 KiB, YAML một document, chọn đúng **một** context.
-  - **Từ chối `exec` và `auth-provider`**: plugin exec chạy binary tùy ý trên pod w9s.
+  - **Từ chối `exec` và `auth-provider`**: plugin exec chạy binary tùy ý trên pod k9w.
   - **Từ chối mọi tham chiếu file**: `certificate-authority`, `client-certificate`, `client-key`, `tokenFile`. Chỉ nhận dữ liệu nhúng `*-data` và `token`, để không đọc được file trên server.
   - Từ chối `insecure-skip-tls-verify: true`, `as`/`as-groups` (impersonate sẵn), `username/password`.
-  - `server` phải là `https://`. Mặc định chặn loopback, link-local (`169.254.0.0/16`, metadata cloud) và cluster IP của chính w9s (chống SSRF). Admin có thể cho phép dải riêng bằng flag `--cluster-allow-cidrs`.
+  - `server` phải là `https://`. Mặc định chặn loopback, link-local (`169.254.0.0/16`, metadata cloud) và cluster IP của chính k9w (chống SSRF). Admin có thể cho phép dải riêng bằng flag `--cluster-allow-cidrs`.
   - `proxy-url`: mặc định từ chối.
 - **Test kết nối trước khi lưu**: `/version`, `SelfSubjectReview` (whoami), và với chế độ `impersonate` thì `SelfSubjectAccessReview` verb `impersonate` trên users/groups. Kết quả hiện cho admin.
 - Kubeconfig **chỉ ghi, không đọc lại**: API không bao giờ trả kubeconfig ra browser. Muốn đổi thì upload lại.
@@ -138,7 +138,7 @@ Mỗi pha là một PR, có test, không làm vỡ chế độ dev/local hiện 
   - Thông báo lỗi chung "Sai tài khoản hoặc mật khẩu", không lộ tài khoản có tồn tại; hiện thời gian chờ khi `429`.
   - Banner "Phiên hết hạn lúc HH:MM", cảnh báo 10 phút trước, hết hạn thì đóng WS và về `/login?returnTo=...`.
   - `returnTo`: chỉ nhận path bắt đầu bằng `/`, không `//`, không scheme, nằm trong base path (chống open redirect).
-- Issuer TOTP: flag `--totp-issuer` (mặc định `w9s`); label `w9s:alice`. Test cho format URL đã có tại `flow_test.go:200`, cần thêm test issuer có dấu cách và ký tự đặc biệt (percent-encode).
+- Issuer TOTP: flag `--totp-issuer` (mặc định `k9w`); label `k9w:alice`. Test cho format URL đã có tại `flow_test.go:200`, cần thêm test issuer có dấu cách và ký tự đặc biệt (percent-encode).
 
 ### Pha 5. Admin API + CLI tương đương (2 ngày)
 Mọi endpoint nằm dưới `/api/admin/`, yêu cầu: session đầy đủ + `Admin=true` + CSRF. **Mọi thao tác thay đổi cần step-up trong 5 phút** (ngắn hơn mức 15 phút thường). Mỗi thao tác ghi một dòng audit.
@@ -165,7 +165,7 @@ Bất biến kiểm phía server, có test:
 - Thay đổi binding hoặc admin thì tăng epoch của user đó, để session và WS cũ đóng trong ≤ 60 giây (đã có cơ chế recheck).
 - Body tối đa 4 KiB; riêng kubeconfig 64 KiB. Không nhận field lạ.
 
-CLI: `w9s user add --admin`, `w9s user grant <user> <cluster> <role> [--ns a,b] [--exec] [--reveal]`, `w9s user revoke`, `w9s user reset-2fa` (đã có), `w9s cluster add --kubeconfig f --context c --mode impersonate`, `w9s cluster list/delete`. **Admin đầu tiên chỉ tạo được bằng CLI** (`kubectl exec ... w9s user add --admin`); không có tài khoản hay mật khẩu mặc định.
+CLI: `k9w user add --admin`, `k9w user grant <user> <cluster> <role> [--ns a,b] [--exec] [--reveal]`, `k9w user revoke`, `k9w user reset-2fa` (đã có), `k9w cluster add --kubeconfig f --context c --mode impersonate`, `k9w cluster list/delete`. **Admin đầu tiên chỉ tạo được bằng CLI** (`kubectl exec ... k9w user add --admin`); không có tài khoản hay mật khẩu mặc định.
 
 ### Pha 6. Admin UI (3 ngày)
 Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters` (chỉ admin thấy).
@@ -177,12 +177,12 @@ Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters`
 ### Pha 7. Giám sát cluster (1,5 ngày)
 - `internal/monitor` (mới): mỗi cluster một goroutine, poll **60 giây** bằng credential của cluster (chỉ đọc): `/readyz`, `/version`, số node Ready/tổng, tổng CPU/MEM từ `metrics.k8s.io` nếu có, độ trễ, lỗi gần nhất và thời điểm. Có backoff khi lỗi. Chỉ giữ snapshot mới nhất, không lưu lịch sử, để vẫn nhẹ.
 - Chỉ admin xem được (`GET /api/admin/clusters`, frame WS `cluster_status`). User thường chỉ thấy trạng thái online/offline của cluster mình được gán.
-- Ở chế độ `impersonate`, monitor dùng identity riêng `w9s:monitor`, group `w9s:monitor`, với RBAC chỉ đọc nodes/metrics, có trong manifest mẫu.
+- Ở chế độ `impersonate`, monitor dùng identity riêng `k9w:monitor`, group `k9w:monitor`, với RBAC chỉ đọc nodes/metrics, có trong manifest mẫu.
 - Ghi log khi trạng thái đổi (up→down); để sau: webhook cảnh báo.
 
 ### Pha 8. Tài liệu, triển khai, kiểm thử, review (2 ngày)
 - Docs: `security.md` (lớp authz, kubeconfig, namespace bảo vệ, threat model mới: admin bị chiếm = mọi cluster), `api.md`, `architecture.md`, `local-mode.md`, `deploy.md`.
-- Helm: thêm quyền cho ServiceAccount quản lý Secret `w9s-cluster-*`. Dùng Role trong namespace w9s, **không** dùng ClusterRole; `resourceNames` không áp được cho create nên giới hạn bằng namespace. Thêm values `totpIssuer`, `sessionIdleTimeout`, NetworkPolicy egress đến API server của cluster đích.
+- Helm: thêm quyền cho ServiceAccount quản lý Secret `k9w-cluster-*`. Dùng Role trong namespace k9w, **không** dùng ClusterRole; `resourceNames` không áp được cho create nên giới hạn bằng namespace. Thêm values `totpIssuer`, `sessionIdleTimeout`, NetworkPolicy egress đến API server của cluster đích.
 - E2E Playwright trên **2 cluster kind**: admin tạo user → user lần đầu đổi mật khẩu, enroll OTP (tính code từ secret trong test) → viewer không xóa được → operator xóa được → admin reset OTP → user bị đá ra và phải enroll lại → session hết hạn sau 12h (đổi đồng hồ giả) → admin thêm cluster thứ 2 → user chưa được gán không thấy nó.
 - Chạy `hack/helm-lint.sh`, GitHub Actions, `go test -race`, vitest, size budget (≤150 KB gzip).
 - Chạy lại security audit (run-2), tập trung vào authz bypass, kubeconfig/SSRF và admin API.
@@ -198,13 +198,13 @@ Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters`
 - [ ] Đổi quyền, reset OTP, reset mật khẩu, disable: tăng epoch, session và WS đóng ≤ 60s.
 - [ ] Session ≤ 12h cứng; revoke bền qua restart.
 - [ ] Không có tài khoản mặc định; admin đầu tiên chỉ qua CLI trong pod.
-- [ ] Namespace bảo vệ chặn write/exec/reveal vào namespace của w9s với non-admin.
+- [ ] Namespace bảo vệ chặn write/exec/reveal vào namespace của k9w với non-admin.
 - [ ] Rate limit giữ nguyên; thêm rate limit cho `/api/admin/clusters/validate` (gọi ra mạng).
 - [ ] Sửa threat model: chiếm được tài khoản admin = mọi cluster đã thêm. Khuyến nghị ít admin, hostname riêng, không chạy dưới sub path dùng chung.
 
 ## 5. Quyết định (2026-11-28)
 
-1. **QĐ-1**: *chưa trả lời*, nên tạm theo đề xuất: thêm lớp authz của w9s, mặc định `impersonate`. ADR 0006 để trạng thái `proposed` cho tới khi bạn xác nhận.
+1. **QĐ-1**: *chưa trả lời*, nên tạm theo đề xuất: thêm lớp authz của k9w, mặc định `impersonate`. ADR 0006 để trạng thái `proposed` cho tới khi bạn xác nhận.
 2. **QĐ-5**: một lần đăng nhập dùng đủ 12h (idle = absolute = 12h).
 3. **Phạm vi binding**: chỉ theo cluster trong đợt này. Bỏ field `namespaces` khỏi `Binding` và khỏi form UI; namespace được bảo vệ (QĐ-3) vẫn giữ vì đó là luật của từng cluster. Giới hạn theo namespace để sau.
-4. **Pha 0**: đã commit `security/audit-run-1` và mở PR #2 (https://github.com/QuanBlue/w9s/pull/2). Còn chờ CI và merge.
+4. **Pha 0**: đã commit `security/audit-run-1` và mở PR #2 (https://github.com/QuanBlue/k9w/pull/2). Còn chờ CI và merge.

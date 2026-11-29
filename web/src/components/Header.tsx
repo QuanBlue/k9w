@@ -88,7 +88,7 @@ function Pct(props: { v: number | null }): JSX.Element {
 
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
-  // k9s appends [RW] or [RO] to the context; w9s adds +shell when exec is on.
+  // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on.
   const access = () => {
     const f = me()?.features;
     if (!f) return "";
@@ -115,7 +115,7 @@ export function Header(props: HeaderProps): JSX.Element {
             </button>
           </Show>
         </dd>
-        <dt>W9s Rev:</dt>
+        <dt>K9w Rev:</dt>
         <dd>{me()?.version ?? "n/a"}</dd>
         <dt>K8s Rev:</dt>
         <dd>{me()?.k8sVersion ?? "n/a"}</dd>
@@ -129,7 +129,7 @@ export function Header(props: HeaderProps): JSX.Element {
         <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} onPress={props.onPress} />}</For>
       </div>
       <Pulse history={props.usageHistory ?? []} />
-      <span class="sr-only">w9s</span>
+      <span class="sr-only">k9w</span>
       <Logo />
     </header>
   );

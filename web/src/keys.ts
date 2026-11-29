@@ -70,7 +70,19 @@ export type Action =
   | "aiSize"
   | "aiChip"
   | "aiInput"
-  | "aiView";
+  | "aiView"
+  | "adminSection"
+  | "adminFocus"
+  | "adminConfirm"
+  | "auditUser"
+  | "auditAction"
+  | "auditOutcome"
+  | "auditClear"
+  | "auditMore"
+  | "settingEdit"
+  | "settingReset"
+  | "settingSave"
+  | "settingDiscard";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -90,11 +102,13 @@ export type Action =
  * - reveal: a Secret view waiting for the user to ask for the values
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
- * - users: account administration (:users, members of w9s:admin)
+ * - users: account administration (:users, members of k9w:admin)
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
  *   because most of them mean something else while the input has focus
+ * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
+ *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms
  */
 export type KeyCtx =
   | "global"
@@ -120,7 +134,11 @@ export type KeyCtx =
   | "hvalues"
   | "users"
   | "assist"
-  | "ai";
+  | "ai"
+  | "admin"
+  | "adminSide"
+  | "audit"
+  | "settings";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -205,6 +223,22 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
   { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
+  // admin console
+  { keys: digits(1, 4), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server", ctx: "admin", group: "navigation" },
+  { keys: ["Tab"], action: "adminFocus", help: "Sidebar / content (Shift-Tab too)", ctx: "admin", group: "navigation", hint: true },
+  { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
+  { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "adminSide", group: "general", hint: true },
+  { keys: ["u"], action: "auditUser", help: "Filter by user (cycle)", ctx: "audit", group: "resource", hint: true },
+  { keys: ["c"], action: "auditAction", help: "Filter by action (cycle)", ctx: "audit", group: "resource", hint: true },
+  { keys: ["o"], action: "auditOutcome", help: "Filter by outcome (cycle)", ctx: "audit", group: "resource", hint: true },
+  { keys: ["x"], action: "auditClear", help: "Clear the filters", ctx: "audit", group: "resource", hint: true },
+  { keys: ["m"], action: "auditMore", help: "Load older events", ctx: "audit", group: "resource", hint: true },
+  { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle", ctx: "settings", group: "resource", hint: true },
+  { keys: ["r"], action: "settingReset", help: "Reset to default (remove the web value)", ctx: "settings", group: "resource", hint: true },
+  { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
+  { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "settings", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

@@ -11,7 +11,7 @@ import (
 // an unattended session alive, neither in the cookie nor for open sockets.
 func TestBackgroundRequestsDoNotSlideIdleTimeout(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	r, _ := http.NewRequest(http.MethodGet, testOrigin+"/api/me", nil)

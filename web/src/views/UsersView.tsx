@@ -1,7 +1,7 @@
-// :users — account administration for members of w9s:admin (local mode). A k9s-style
+// :users — account administration for members of k9w:admin (local mode). A k9s-style
 // table of the accounts; every change is a key (or a header hint, or a button) that
 // opens a dialog. Changes need a recent TOTP step-up, asked for by withStepUp. The
-// table is re-read every few seconds, so changes made with `w9s user` show up too.
+// table is re-read every few seconds, so changes made with `k9w user` show up too.
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { ApiError, createUser, deleteUser, errorText, isAdmin, listUsers, patchUser, userOp, type AdminUser } from "../api";
@@ -47,7 +47,7 @@ type Dlg =
 function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "stepup_required") return `${what}: cancelled, it needs your authenticator code`;
-    if (e.code === "admin_required") return `${what}: only members of w9s:admin can manage accounts`;
+    if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
     return `${what}: ${e.message}`;
   }
   return `${what}: ${errorText(e)}`;
@@ -57,7 +57,7 @@ export function UsersView(): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of w9s:admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
@@ -248,7 +248,7 @@ export function UsersView(): JSX.Element {
           d.k === "add" ? (
             <UserDialog
               groups={groups()}
-              initial={["w9s:viewer"].filter((g) => groups().includes(g))}
+              initial={["k9w:viewer"].filter((g) => groups().includes(g))}
               existing={users().map((u) => u.username)}
               onCancel={close}
               onSave={(name, gs) => {

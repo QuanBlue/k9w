@@ -7,7 +7,7 @@ const reg = new Registry([
   { group: "", version: "v1", resource: "pods", kind: "Pod", shortNames: ["po"], namespaced: true },
   { group: "", version: "v1", resource: "nodes", kind: "Node", namespaced: false },
   { group: "apps", version: "v1", resource: "deployments", kind: "Deployment", shortNames: ["deploy"], namespaced: true },
-  { group: "helm.w9s.io", version: "v1", resource: "helm", kind: "HelmRelease", namespaced: true },
+  { group: "helm.k9w.io", version: "v1", resource: "helm", kind: "HelmRelease", namespaced: true },
 ]);
 
 describe("jumps from tool lines", () => {

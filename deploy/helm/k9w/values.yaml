@@ -1,0 +1,169 @@
+# Values for the k9w chart. values.schema.json rejects unknown keys and bad input.
+# Reference: docs/deploy.md.
+
+# URL browsers use to reach k9w. Required. https, except for a loopback host.
+# A path serves k9w under that sub path (https://admin.a.com/a/k9w); the proxy must
+# forward the full path unchanged. See docs/deploy.md before sharing a host.
+externalURL: ""
+
+image:
+  repository: ghcr.io/quanblue/k9w
+  # Defaults to the chart appVersion.
+  tag: ""
+  # sha256:... ; when set it wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+auth:
+  # Force TOTP enrollment before any other API works.
+  require2FA: true
+  sessionIdleTimeout: 30m
+  sessionAbsoluteTimeout: 12h
+  # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
+  # resourceNames of the impersonate ClusterRole. system:* groups are refused.
+  groups: [k9w:viewer, k9w:editor, k9w:admin]
+
+# All default to the safe value. A disabled feature answers 403.
+features:
+  readOnly: true
+  exec: false
+  secretReveal: false
+  portForward: false
+
+# Close a shell after this long without input.
+execIdleTimeout: 15m
+
+# The AI assistant (docs/security.md, ADR 0008). Off by default. When on, cluster data the
+# user can read (YAML, events, logs, metrics, Helm values) goes to the model provider named
+# in `config`. The assistant cannot write; changes it proposes are confirmed by a person.
+ai:
+  enabled: false
+  # The assistant configuration (--ai-config) as YAML: providers, models, allowedGroups,
+  # limits. API keys never go here: name a file under /etc/k9w/ai/keys/ (apiKeyFile) or an
+  # environment variable (apiKeyEnv, fed from `env` below). It is stored in a ConfigMap.
+  #   providers:
+  #     - id: claude
+  #       type: anthropic
+  #       apiKeyFile: /etc/k9w/ai/keys/anthropic
+  #       models:
+  #         - {id: claude-opus-5-5, label: Claude Opus 5.5}
+  #   allowedGroups: [k9w:editor, k9w:admin]
+  config: {}
+  # Name of an existing Secret (same namespace). Each key becomes a file under
+  # /etc/k9w/ai/keys/, mounted read-only: key `anthropic` is /etc/k9w/ai/keys/anthropic.
+  # A changed Secret value is read at the next pod start, not before.
+  existingSecret: ""
+  # Extra environment variables of the container (EnvVar list), for apiKeyEnv or for
+  # HTTPS_PROXY / NO_PROXY when the provider is reached through a proxy, e.g.
+  #   - name: ANTHROPIC_API_KEY
+  #     valueFrom: {secretKeyRef: {name: my-keys, key: anthropic}}
+  env: []
+
+# CIDRs (or IPs) of the reverse proxy whose X-Forwarded-For is trusted, e.g. the
+# ingress controller pod CIDR. Empty: the client address is the TCP peer.
+trustedProxies: []
+
+logLevel: info
+
+rbac:
+  # Bind the allowlisted groups to built-in ClusterRoles (see defaultBindings).
+  createDefaultBindings: true
+  # group -> ClusterRole. Only groups also listed in auth.groups are bound.
+  defaultBindings:
+    k9w:viewer: view
+    k9w:editor: edit
+    k9w:admin: cluster-admin
+
+serviceAccount:
+  annotations: {}
+
+# Render a Namespace object (used for the generated Kustomize base; with Helm
+# prefer --create-namespace).
+createNamespace: false
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # TLS is required when the Ingress is enabled: an existing kubernetes.io/tls Secret
+  # (or one cert-manager creates from annotations).
+  tls:
+    secretName: ""
+
+# Gateway API alternative to the Ingress. TLS ends at the Gateway listener.
+httpRoute:
+  enabled: false
+  annotations: {}
+  # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
+  parentRefs: []
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to reach the HTTP port, e.g. the ingress controller or gateway pods:
+  #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
+  # Empty: any source may reach the HTTP port (all other ports stay closed).
+  ingressFrom: []
+  apiServer:
+    # The API server cannot be selected by name. After DNAT most CNIs see the
+    # endpoint IPs: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes`.
+    # Empty: egress to any address, but only on these ports.
+    cidrs: []
+    ports: [443, 6443]
+  dns:
+    enabled: true
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  # Egress to the model provider. Opt-in, and used only when ai.enabled is also true.
+  # Off: the policy lets the pod reach the API server and DNS only, so the assistant
+  # cannot reach its provider; narrow rules of your own go in extraEgress.
+  ai:
+    enabled: false
+    # Where the provider is: NetworkPolicyPeer list (ipBlock, namespaceSelector for an
+    # in-cluster Ollama or vLLM, ...). Empty: any address, but only on `ports`. A public
+    # API has no stable address, so an empty list is the practical default; put the
+    # provider's published ranges here if you have them.
+    to: []
+    ports: [443]
+  # Extra egress rules (NetworkPolicyEgressRule list).
+  extraEgress: []
+
+# Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
+# in the server and a `k9w user add|passwd` hash in a second process at the same time.
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    memory: 192Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

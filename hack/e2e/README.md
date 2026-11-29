@@ -1,6 +1,6 @@
 # Browser e2e
 
-Playwright tests that drive the real `bin/w9s` binary in Chromium against a
+Playwright tests that drive the real `bin/k9w` binary in Chromium against a
 kind cluster, in eight server modes:
 
 | Project      | Server                                                          | Spec                  |
@@ -26,26 +26,26 @@ hack/e2e/run.sh local                      # one mode, binary already built
 
 `run.sh`:
 
-1. refuses a context not named `kind-*` (the fixtures bind `w9s:admin` to
+1. refuses a context not named `kind-*` (the fixtures bind `k9w:admin` to
    `cluster-admin`; `E2E_ALLOW_ANY_CLUSTER=1` overrides) and refuses if the
    port is taken;
 2. applies `fixtures.yaml` (idempotent) and waits for the pods; before each mode it
-   (re)installs two Helm releases from the local chart `charts/hello` (`w9s-hello`
-   with two revisions, `w9s-second`) with the `helm` CLI, which must be on the
+   (re)installs two Helm releases from the local chart `charts/hello` (`k9w-hello`
+   with two revisions, `k9w-second`) with the `helm` CLI, which must be on the
    PATH; the Helm specs roll back and uninstall them and check the result with `helm`;
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
-4. for `local` and `local-write`, creates `e2e-viewer` (`w9s:viewer`) and `e2e-admin`
-   (`w9s:admin`) with random `e2e-…` passwords in a temp users file, removed on
+4. for `local` and `local-write`, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
+   (`k9w:admin`) with random `e2e-…` passwords in a temp users file, removed on
    exit;
 5. fails a mode whose server output (logs and audit lines) contains any of
    the fake Secret values or YAML markers the specs use.
 
 Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`),
-`E2E_PORT` (8080), `E2E_BIN` (`bin/w9s`), `E2E_SHOTS` (screenshot directory,
-`/tmp`; files are `i-w9s-<name>.png`, and `x-w9s-<name>.png` for the write
+`E2E_PORT` (8080), `E2E_BIN` (`bin/k9w`), `E2E_SHOTS` (screenshot directory,
+`/tmp`; files are `i-k9w-<name>.png`, and `x-k9w-<name>.png` for the write
 actions), `E2E_PATH` (serve under a base path,
-e.g. `E2E_PATH=/a/w9s`: the external URL becomes `http://127.0.0.1:$E2E_PORT/a/w9s`
+e.g. `E2E_PATH=/a/k9w`: the external URL becomes `http://127.0.0.1:$E2E_PORT/a/k9w`
 and every spec runs under it; default the root). `run.sh` exports
 `E2E_SERVER_LOG` (the mode's server output) for the audit checks. Failure traces go to
 `hack/e2e/test-results/<mode>/` (git-ignored).
@@ -71,15 +71,15 @@ Without sudo, fetch the few missing libraries into your home directory and point
 loader at them (Ubuntu 24.04; `ldd` on the Chromium binary shows which ones are missing):
 
 ```sh
-d=~/.cache/w9s-e2e-libs; mkdir -p "$d/debs" "$d/root"; cd "$d/debs"
+d=~/.cache/k9w-e2e-libs; mkdir -p "$d/debs" "$d/root"; cd "$d/debs"
 apt-get download libnspr4 libnss3 libasound2t64      # downloading needs no root
 for f in *.deb; do dpkg -x "$f" "$d/root"; done      # unpacks into $d/root, nothing is installed
-export LD_LIBRARY_PATH=~/.cache/w9s-e2e-libs/root/usr/lib/x86_64-linux-gnu
+export LD_LIBRARY_PATH=~/.cache/k9w-e2e-libs/root/usr/lib/x86_64-linux-gnu
 hack/e2e/run.sh dev-ai
 ```
 
 `LD_LIBRARY_PATH` must be set in the environment of `run.sh` (Playwright's Chromium
-inherits it). Nothing outside `~/.cache/w9s-e2e-libs` is touched.
+inherits it). Nothing outside `~/.cache/k9w-e2e-libs` is touched.
 
 ## metrics-server
 
@@ -112,10 +112,10 @@ then `hack/metrics-server.sh up`. The script refuses a context not named
 
 ## Left on the cluster
 
-Namespace `w9s-e2e` with its objects, the `crontabs.stable.example.com` and
+Namespace `k9w-e2e` with its objects, the `crontabs.stable.example.com` and
 `widgets.stable.example.com` CRDs,
-ClusterRole `w9s-e2e-node-reader` and ClusterRoleBindings `w9s-e2e-viewer`,
-`w9s-e2e-viewer-nodes`, `w9s-e2e-admin`. Remove them with
+ClusterRole `k9w-e2e-node-reader` and ClusterRoleBindings `k9w-e2e-viewer`,
+`k9w-e2e-viewer-nodes`, `k9w-e2e-admin`. Remove them with
 `kubectl delete -f hack/e2e/fixtures.yaml`.
 
 ## CI

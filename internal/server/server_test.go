@@ -15,9 +15,9 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 func fakeAPI(t *testing.T) *httptest.Server {
@@ -213,7 +213,7 @@ func TestKubeErrorPassThrough(t *testing.T) {
 
 func TestStatic(t *testing.T) {
 	fsys := fstest.MapFS{
-		"index.html":       {Data: []byte("<!doctype html><title>w9s</title>")},
+		"index.html":       {Data: []byte("<!doctype html><title>k9w</title>")},
 		"assets/app-1.js":  {Data: []byte("console.log(1)")},
 		"assets/app-1.css": {Data: []byte("body{}")},
 		"favicon.svg":      {Data: []byte("<svg/>")},
@@ -223,15 +223,15 @@ func TestStatic(t *testing.T) {
 		path, ctype, body, cache string
 		status                   int
 	}{
-		{"/", "text/html", `<base href="/" /><title>w9s</title>`, "no-cache", 200},
-		{"/index.html", "text/html", "<title>w9s</title>", "no-cache", 200},
-		{"/ns/default/pods", "text/html", "<title>w9s</title>", "no-cache", 200},
-		{"/ns/default/pods/my.pod.name/logs", "text/html", "<title>w9s</title>", "no-cache", 200},
+		{"/", "text/html", `<base href="/" /><title>k9w</title>`, "no-cache", 200},
+		{"/index.html", "text/html", "<title>k9w</title>", "no-cache", 200},
+		{"/ns/default/pods", "text/html", "<title>k9w</title>", "no-cache", 200},
+		{"/ns/default/pods/my.pod.name/logs", "text/html", "<title>k9w</title>", "no-cache", 200},
 		{"/assets/app-1.js", "text/javascript", "console.log", "immutable", 200},
 		{"/assets/app-1.css", "text/css", "body", "immutable", 200},
 		{"/favicon.svg", "image/svg+xml", "<svg", "no-cache", 200},
 		{"/assets/missing.js", "text/plain", "not found", "", 404},
-		{"/etc/passwd", "text/html", "<title>w9s</title>", "no-cache", 200},
+		{"/etc/passwd", "text/html", "<title>k9w</title>", "no-cache", 200},
 		{"/assets/../index.html", "text/html", "", "", 307}, // ServeMux cleans the path first
 	}
 	for _, tt := range tests {
@@ -342,14 +342,14 @@ func TestLocalModeServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: api.URL}, "kind-w9s-dev", cfg.Groups, 0)
+	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: api.URL}, "kind-k9w-dev", cfg.Groups, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hub := ws.NewHub(ws.ClientSource(f), ws.HubOptions{})
 	defer hub.Close()
 	until := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	fa := &fakeAuth{id: kube.Identity{Username: "alice", Groups: []string{"w9s:viewer"}}, stepUp: until}
+	fa := &fakeAuth{id: kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}, stepUp: until}
 	authHits := 0
 	s, err := New(Options{Config: cfg, Kube: f, Auth: fa, Hub: hub, Version: "v0.1.0",
 		AuthMiddleware: func(h http.Handler) http.Handler { return h },
@@ -359,7 +359,7 @@ func TestLocalModeServer(t *testing.T) {
 	}
 	host := "127.0.0.1:8080"
 	w := do(s, "GET", "/api/me", host)
-	want := `{"username":"alice","groups":["w9s:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"tok","mode":"local","cluster":"kind-w9s-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z","basePath":""}`
+	want := `{"username":"alice","groups":["k9w:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"tok","mode":"local","cluster":"kind-k9w-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z","basePath":""}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -367,7 +367,7 @@ func TestLocalModeServer(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	mu.Lock()
-	if fmt.Sprint(users) != "[/version as   /api/v1/namespaces as w9s:alice w9s:viewer]" {
+	if fmt.Sprint(users) != "[/version as   /api/v1/namespaces as k9w:alice k9w:viewer]" {
 		t.Errorf("requests %v", users)
 	}
 	mu.Unlock()

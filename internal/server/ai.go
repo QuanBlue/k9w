@@ -13,13 +13,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/QuanBlue/w9s/internal/ai"
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // proposalHeader names the proposal a write request carries out.
-const proposalHeader = "X-W9S-AI-Proposal"
+const proposalHeader = "X-K9w-AI-Proposal"
 
 // maxProposalIDLen bounds the id in the header and in a conversation path.
 const maxProposalIDLen = 64

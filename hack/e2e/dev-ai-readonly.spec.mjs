@@ -67,7 +67,7 @@ test("the person can dismiss the advice; the model is told it was declined and t
 });
 
 test("a delete and a restart are advice too, with the same blocked text", async () => {
-  for (const kind of ["delete:w9s-edit-none", "restart"]) {
+  for (const kind of ["delete:k9w-edit-none", "restart"]) {
     await ask(page, `[scenario:${kind}] go`);
     const card = page.locator(".ai-card").last();
     await expect(card).toBeVisible();

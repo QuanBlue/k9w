@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
-# Build w9s and (re)start it in the background for a local review.
+# Build k9w and (re)start it in the background for a local review.
 #
 #   ./run.sh                 dev mode (no login), shell on, read-only      -> http://127.0.0.1:8080
 #   ./run.sh --dev --rw      dev mode with edit/delete/scale/restart and Secret reveal
 #   ./run.sh --local         local mode: login + TOTP, users in .run/users.json
-#   ./run.sh --path /a/w9s   serve under a sub path (http://127.0.0.1:8080/a/w9s/)
+#   ./run.sh --path /a/k9w   serve under a sub path (http://127.0.0.1:8080/a/k9w/)
 #   ./run.sh --stop | --status | --logs
 #
 # Options:
 #   --dev | --local        mode (default --dev)
 #   --rw                   allow writes and Secret reveal (--read-only=false --feature-secret-reveal)
 #   --no-shell             do not enable the shell (--feature-exec is on by default here)
-#   --port N               port on 127.0.0.1 (default 8080, env W9S_PORT)
-#   --path /p              base path, e.g. /a/w9s
+#   --port N               port on 127.0.0.1 (default 8080, env K9W_PORT)
+#   --path /p              base path, e.g. /a/k9w
 #   --kubeconfig FILE      kubeconfig; remembered for later runs (first default: $KUBECONFIG, else ~/.kube/config)
 #   --context NAME         kubeconfig context (default: current)
 #   --no-build             restart the last build without rebuilding
 #   --fg                   run in the foreground (Ctrl-C stops it)
 #   -h | --help
 #
-# Logs go to .run/w9s-PORT.log. The running binary is a copy in .run/, so a rebuild
+# Logs go to .run/k9w-PORT.log. The running binary is a copy in .run/, so a rebuild
 # does not touch the server until the next restart.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state="$root/.run"
 mode=dev rw=0 shell=1 build=1 fg=0 action=start
-port="${W9S_PORT:-8080}" base="" ctx="" kubeconfig=""
+port="${K9W_PORT:-8080}" base="" ctx="" kubeconfig=""
 
 die() { echo "run.sh: $*" >&2; exit 1; }
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
@@ -77,26 +77,26 @@ listener() { ss -ltnpH "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | hea
 stop() {
   local pid
   pid="$(listener || true)"
-  [ -n "$pid" ] || { [ -f "$state/w9s-$port.pid" ] && pid="$(cat "$state/w9s-$port.pid")"; }
+  [ -n "$pid" ] || { [ -f "$state/k9w-$port.pid" ] && pid="$(cat "$state/k9w-$port.pid")"; }
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    # Only ever stop a w9s process: never whatever else may hold the port.
+    # Only ever stop a k9w process: never whatever else may hold the port.
     local cmd; cmd="$(ps -o args= -p "$pid" || true)"
-    [[ "$cmd" == *w9s* ]] || die "port $port is used by another program (pid $pid: $cmd); pick --port"
+    [[ "$cmd" == *k9w* ]] || die "port $port is used by another program (pid $pid: $cmd); pick --port"
     kill "$pid"
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
-    echo "stopped w9s (pid $pid) on port $port"
+    echo "stopped k9w (pid $pid) on port $port"
   fi
-  rm -f "$state/w9s-$port.pid"
+  rm -f "$state/k9w-$port.pid"
 }
 
 case "$action" in
   stop) stop; exit 0 ;;
-  logs) exec tail -n 100 -f "$state/w9s-$port.log" ;;
+  logs) exec tail -n 100 -f "$state/k9w-$port.log" ;;
   status)
     pid="$(listener || true)"
     if [ -n "$pid" ]; then
-      echo "w9s running on port $port (pid $pid): $(ps -o args= -p "$pid")"
+      echo "k9w running on port $port (pid $pid): $(ps -o args= -p "$pid")"
       curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" && echo "healthz: ok" || echo "healthz: not answering"
     else
       echo "nothing listening on port $port"
@@ -117,7 +117,7 @@ if [ "$build" = 1 ]; then
   echo "building (make build)..."
   (cd "$root" && make build >"$state/build.log" 2>&1) || { tail -30 "$state/build.log"; die "build failed (full log: .run/build.log)"; }
 fi
-[ -x "$root/bin/w9s" ] || die "bin/w9s not found; run without --no-build"
+[ -x "$root/bin/k9w" ] || die "bin/k9w not found; run without --no-build"
 
 args=(serve --listen "127.0.0.1:$port" --external-url "http://127.0.0.1:$port$base")
 [ -n "$ctx" ] && args+=(--context "$ctx")
@@ -132,26 +132,26 @@ fi
 
 stop
 # A new file renamed over the old one: never write into a binary that may still run.
-cp "$root/bin/w9s" "$state/w9s.new" && mv -f "$state/w9s.new" "$state/w9s"
+cp "$root/bin/k9w" "$state/k9w.new" && mv -f "$state/k9w.new" "$state/k9w"
 
-if [ "$mode" = local ] && ! "$state/w9s" user list --users-file "$state/users.json" 2>/dev/null | tail -n +2 | grep -q .; then
+if [ "$mode" = local ] && ! "$state/k9w" user list --users-file "$state/users.json" 2>/dev/null | tail -n +2 | grep -q .; then
   echo "local mode has no users yet. Create one (it asks for the password), then rerun ./run.sh --local:"
-  echo "  .run/w9s user add <name> --group w9s:admin --users-file .run/users.json"
+  echo "  .run/k9w user add <name> --group k9w:admin --users-file .run/users.json"
 fi
 
-echo "starting: w9s ${args[*]}"
+echo "starting: k9w ${args[*]}"
 if [ "$fg" = 1 ]; then
-  exec "$state/w9s" "${args[@]}"
+  exec "$state/k9w" "${args[@]}"
 fi
-setsid -f nohup "$state/w9s" "${args[@]}" >"$state/w9s-$port.log" 2>&1 </dev/null
+setsid -f nohup "$state/k9w" "${args[@]}" >"$state/k9w-$port.log" 2>&1 </dev/null
 for _ in $(seq 100); do
   pid="$(listener || true)"
   if [ -n "$pid" ] && curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; then
-    echo "$pid" >"$state/w9s-$port.pid"
-    echo "w9s is up: $url  (pid $pid, logs: ./run.sh --port $port --logs)"
+    echo "$pid" >"$state/k9w-$port.pid"
+    echo "k9w is up: $url  (pid $pid, logs: ./run.sh --port $port --logs)"
     exit 0
   fi
   sleep 0.1
 done
-tail -20 "$state/w9s-$port.log"
-die "w9s did not start (full log: .run/w9s-$port.log)"
+tail -20 "$state/k9w-$port.log"
+die "k9w did not start (full log: .run/k9w-$port.log)"

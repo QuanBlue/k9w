@@ -82,17 +82,17 @@ func TestValidNamespace(t *testing.T) {
 }
 
 func TestIdentityKey(t *testing.T) {
-	a := Identity{Username: "alice", Groups: []string{"w9s:viewer", "w9s:editor"}}
-	b := Identity{Username: "alice", Groups: []string{"w9s:editor", "w9s:viewer"}}
+	a := Identity{Username: "alice", Groups: []string{"k9w:viewer", "k9w:editor"}}
+	b := Identity{Username: "alice", Groups: []string{"k9w:editor", "k9w:viewer"}}
 	if a.Key() != b.Key() {
 		t.Fatal("group order must not change the key")
 	}
 	distinct := []Identity{
 		a,
 		{Username: "alice"},
-		{Username: "alice", Groups: []string{"w9s:viewer"}},
-		{Username: "bob", Groups: []string{"w9s:viewer", "w9s:editor"}},
-		{Username: "alice\x00w9s:viewer"},
+		{Username: "alice", Groups: []string{"k9w:viewer"}},
+		{Username: "bob", Groups: []string{"k9w:viewer", "k9w:editor"}},
+		{Username: "alice\x00k9w:viewer"},
 		DevIdentity(),
 		{Username: "dev"},
 	}
@@ -107,7 +107,7 @@ func TestIdentityKey(t *testing.T) {
 
 func TestFactoryFailsClosedForUsers(t *testing.T) {
 	f := NewDevFactoryForConfig(&rest.Config{Host: "http://127.0.0.1:1"})
-	for _, id := range []Identity{{Username: "alice", Groups: []string{"w9s:admin"}}, {Username: "dev"}} {
+	for _, id := range []Identity{{Username: "alice", Groups: []string{"k9w:admin"}}, {Username: "dev"}} {
 		if _, err := f.For(id); !errors.Is(err, ErrNoImpersonation) {
 			t.Fatalf("For(%+v) err = %v, want ErrNoImpersonation", id, err)
 		}
@@ -293,7 +293,7 @@ func TestResourcesAggregated(t *testing.T) {
 	// Only deployments declare a scale subresource.
 	want := "[{ v1 nodes Node [no] false [list] [] false} { v1 pods Pod [po] true [get list watch] [all] false} " +
 		"{apps v1 deployments Deployment [deploy] true [get list] [] true} {apps v1beta1 olds Old [] true [list] [] false} " +
-		"{helm.w9s.io v1 helm Helm [chart charts] true [get list watch delete] [] false} {stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
+		"{helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false} {stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -340,7 +340,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []string{"alice", "bob", "alice"} {
-		c, err := f.For(Identity{Username: u, Groups: []string{"w9s:viewer"}})
+		c, err := f.For(Identity{Username: u, Groups: []string{"k9w:viewer"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,7 +349,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 		}
 	}
 	// Two requests (/api, /apis) per identity; the second alice call is cached.
-	if fmt.Sprint(users) != "[w9s:alice w9s:alice w9s:bob w9s:bob]" {
+	if fmt.Sprint(users) != "[k9w:alice k9w:alice k9w:bob k9w:bob]" {
 		t.Fatalf("requests by %v", users)
 	}
 }
@@ -377,7 +377,7 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false} {helm.w9s.io v1 helm Helm [chart charts] true [get list watch delete] [] false}]"
+	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false} {helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

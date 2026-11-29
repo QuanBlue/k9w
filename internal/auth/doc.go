@@ -1,4 +1,4 @@
-// Package auth implements w9s login: local accounts with argon2id passwords,
+// Package auth implements k9w login: local accounts with argon2id passwords,
 // TOTP, recovery codes, encrypted session cookies, CSRF tokens, step-up,
 // rate limiting and lockout (spec sections 8 and 9).
 //
@@ -19,7 +19,7 @@
 //	err = svc.CheckStepUp(sess)       // WebSocket exec
 //
 // Session.Username is the bare account name; the impersonation layer adds
-// "w9s:". Session.Groups has passed the allowlist on this request.
+// "k9w:". Session.Groups has passed the allowlist on this request.
 //
 // # Errors
 //
@@ -31,8 +31,8 @@
 //
 // # Sessions
 //
-// The cookie __Host-w9s (HttpOnly, Secure, SameSite=Strict, Path=/), or
-// __Secure-w9s with Path=<base> under a base path, holds a payload sealed
+// The cookie __Host-k9w (HttpOnly, Secure, SameSite=Strict, Path=/), or
+// __Secure-k9w with Path=<base> under a base path, holds a payload sealed
 // with XChaCha20-Poly1305. It names the stage: a cookie from
 // the password step authenticates nothing but the TOTP or enrollment step.
 // Each request compares the cookie's epoch with the user record, which is
@@ -41,7 +41,7 @@
 // when done through this process. The cookie also carries the account's
 // random ID, so it never matches a re-created account of the same name. A
 // step-up replaces the session: new cookie and CSRF token, old ID revoked.
-// The in-memory part (revoked session IDs, limiters) is why w9s runs as
+// The in-memory part (revoked session IDs, limiters) is why k9w runs as
 // exactly one replica.
 package auth
 

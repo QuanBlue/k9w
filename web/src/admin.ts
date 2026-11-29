@@ -1,0 +1,53 @@
+// The admin console (members of k9w:admin, local mode): its sections and its routes,
+// /ns/_/admin/<section>. Pure, so the command bar and the route parsing share it.
+
+import { CLUSTER_NS, type Route } from "./router";
+
+/** The route resource of the console. */
+export const ADMIN_RES = "admin";
+
+export const SECTIONS = [
+  { id: "users", title: "Users" },
+  { id: "audit", title: "Audit log" },
+  { id: "security", title: "Security" },
+  { id: "server", title: "Server" },
+] as const;
+
+export type AdminSection = (typeof SECTIONS)[number]["id"];
+
+const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security" };
+
+/** A section by id or alias ("settings" is Security); null for anything else. */
+export function parseSection(s: string | undefined): AdminSection | null {
+  if (s === undefined) return null;
+  const v = s.toLowerCase();
+  const hit = SECTIONS.find((x) => x.id === v);
+  return hit ? hit.id : (ALIASES[v] ?? null);
+}
+
+export function adminRoute(section: AdminSection): Route {
+  return { ns: CLUSTER_NS, resource: ADMIN_RES, name: section };
+}
+
+export type AdminSpec = { kind: "admin"; section: AdminSection } | { kind: "redirect"; route: Route } | { kind: "error"; message: string };
+
+/**
+ * What a route means for the console, or null when it is not one of its routes.
+ * /ns/_/users (the old address) and /ns/_/admin lead to the Users section.
+ */
+export function adminSpec(r: Route): AdminSpec | null {
+  if (r.ns !== CLUSTER_NS) return null;
+  if (r.resource === "users" && r.name === undefined) return { kind: "redirect", route: adminRoute("users") };
+  if (r.resource !== ADMIN_RES) return null;
+  if (r.name === undefined) return { kind: "redirect", route: adminRoute("users") };
+  const section = SECTIONS.find((s) => s.id === r.name)?.id;
+  if (!section) return { kind: "error", message: `unknown admin section "${r.name}"; use ${SECTIONS.map((s) => s.id).join(", ")}` };
+  if (r.view) return { kind: "error", message: `the admin console has no ${r.view} view` };
+  return { kind: "admin", section };
+}
+
+/** The section after (delta 1) or before (-1) another, stopping at the ends. */
+export function stepSection(from: AdminSection, delta: number): AdminSection {
+  const i = SECTIONS.findIndex((s) => s.id === from);
+  return SECTIONS[Math.min(Math.max(i + delta, 0), SECTIONS.length - 1)]!.id;
+}

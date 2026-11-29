@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // startEnroll starts an enrollment and returns the TOTP secret.
@@ -27,8 +27,8 @@ func startEnroll(t *testing.T, b *browser) string {
 
 func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
-	h.addUser("bob", []string{"w9s:viewer"}, false)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
+	h.addUser("bob", []string{"k9w:viewer"}, false)
 
 	full := h.browser()
 	full.fullLogin("alice", secret)
@@ -45,8 +45,8 @@ func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	newSecret := h.addUser("alice", []string{"w9s:admin"}, true)
-	h.addUser("bob", []string{"w9s:admin"}, false)
+	newSecret := h.addUser("alice", []string{"k9w:admin"}, true)
+	h.addUser("bob", []string{"k9w:admin"}, false)
 	h.clock.Advance(DefaultUserCacheTTL)
 
 	oldCookie := full.cookie
@@ -80,7 +80,7 @@ func failLogins(b *browser, name string, n int) {
 func TestInventedNamesCannotDenyLogins(t *testing.T) {
 	for _, n := range []int{4, 5} { // just below the lockout, and locked out
 		h := limited(t)
-		secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+		secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 		b := h.browser()
 		for i := range 8 {
 			failLogins(b, "invented"+itoa(i), n)
@@ -93,7 +93,7 @@ func TestInventedNamesCannotDenyLogins(t *testing.T) {
 
 func TestAccountLockoutStateSurvivesChurn(t *testing.T) {
 	h := limited(t)
-	h.addUser("alice", []string{"w9s:viewer"}, true)
+	h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	churn := func(prefix string) {
 		for i := range 12 {
@@ -124,7 +124,7 @@ func (s slowUsers) Update(ctx context.Context, name string, fn func(*store.User)
 
 func TestConcurrentCodesCannotExceedLockout(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.Users = slowUsers{o.Users} })
-	h.addUser("alice", []string{"w9s:viewer"}, true)
+	h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.login("alice", testPassword)
 	var mu sync.Mutex
@@ -148,7 +148,7 @@ func TestConcurrentCodesCannotExceedLockout(t *testing.T) {
 
 func TestEnrollFromFullSessionNeedsPassword(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
-	h.addUser("carol", []string{"w9s:viewer"}, false)
+	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b, other := h.browser(), h.browser()
 	b.fullLogin("carol", "")
 	other.fullLogin("carol", "")
@@ -184,7 +184,7 @@ func TestEnrollFromFullSessionNeedsPassword(t *testing.T) {
 
 func TestEnrollPasswordIsRateLimited(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
-	h.addUser("carol", []string{"w9s:viewer"}, false)
+	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	b.fullLogin("carol", "")
 	startEnroll(t, b)
@@ -199,7 +199,7 @@ func TestEnrollPasswordIsRateLimited(t *testing.T) {
 // in the original browser.
 func stepUpCopy(t *testing.T, h *harness) (owner, copied *browser) {
 	t.Helper()
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	owner = h.browser()
 	owner.fullLogin("alice", secret)
 	h.clock.Advance(StepUpWindow)
@@ -243,7 +243,7 @@ func TestStepUpDoesNotElevateCopies(t *testing.T) {
 
 func TestStepUpFromReplacedSessionIsRefused(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	p, _ := h.svc.codec.open(b.cookie)
@@ -267,7 +267,7 @@ func get(h *harness, cookie, path string, next http.HandlerFunc) *httptest.Respo
 
 func TestCookieOnlyOnUncacheableResponses(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	h.clock.Advance(2 * time.Minute)
@@ -288,7 +288,7 @@ func TestCookieOnlyOnUncacheableResponses(t *testing.T) {
 
 func TestSlowRequestDoesNotRestoreReplacedCookie(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"w9s:viewer"}, true)
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.fullLogin("alice", secret)
 	h.clock.Advance(2 * time.Minute)

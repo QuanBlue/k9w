@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/auth"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/server"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/server"
 )
 
 // Auth adapts *auth.Service to server.Authenticator and supplies the

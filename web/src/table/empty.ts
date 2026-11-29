@@ -7,7 +7,7 @@ export interface EmptyInput {
   filter: string;
   /** The title of the list, e.g. "HorizontalPodAutoscalers". */
   what: string;
-  /** Where the list looks: "namespace team-a", "any namespace", "w9s-e2e/multi"; absent for cluster-scoped lists. */
+  /** Where the list looks: "namespace team-a", "any namespace", "k9w-e2e/multi"; absent for cluster-scoped lists. */
   where?: string;
 }
 

@@ -1,17 +1,17 @@
 // Theme choice. The colours live in styles.css; this module sets html[data-theme] to the
 // active theme id before the first paint (main.tsx imports it first). Without a stored
-// choice the CSS alone follows prefers-color-scheme (k9s / w9s Light) until it runs.
-// Stored: w9s.theme = a theme id (absent: "auto"); w9s.theme.auto = {"dark":id,"light":id}.
+// choice the CSS alone follows prefers-color-scheme (k9s / k9w Light) until it runs.
+// Stored: k9w.theme = a theme id (absent: "auto"); k9w.theme.auto = {"dark":id,"light":id}.
 
 import { createSignal } from "solid-js";
 import { DEFAULT_AUTO, themeById, themeId, type Scheme, type ThemeInfo } from "./themes";
 
 export type AutoPair = Record<Scheme, string>;
 
-export const THEME_KEY = "w9s.theme";
-export const AUTO_KEY = "w9s.theme.auto";
+export const THEME_KEY = "k9w.theme";
+export const AUTO_KEY = "k9w.theme.auto";
 
-/** The stored preference: a theme id or "auto"; old "light"/"dark" map to w9s-light/k9s. */
+/** The stored preference: a theme id or "auto"; old "light"/"dark" map to k9w-light/k9s. */
 export function parsePref(v: unknown): string {
   return themeId(v) ?? "auto";
 }

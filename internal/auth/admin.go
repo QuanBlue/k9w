@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // AdminGroup is the group whose members manage the accounts in the UI
 // (/api/admin/). The same group is bound to cluster-admin by default.
-const AdminGroup = "w9s:admin"
+const AdminGroup = "k9w:admin"
 
 // AdminStepUpWindow is how recent the TOTP verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out
@@ -81,6 +81,15 @@ func (s *Service) AdminHandler() http.Handler {
 }
 
 type adminFunc func(w http.ResponseWriter, r *http.Request, sess Session) error
+
+// AdminOnly guards an admin API handler outside this package with the same
+// checks as the account API: a session in k9w:admin, and for writes the
+// Origin, the CSRF token, a JSON body (if any, at most 64 KiB) and a TOTP
+// step-up within AdminStepUpWindow. An error h returns is written with
+// WriteError.
+func (s *Service) AdminOnly(write bool, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.admin(write, h)
+}
 
 func (s *Service) admin(write bool, h adminFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

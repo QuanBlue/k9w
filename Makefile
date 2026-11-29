@@ -1,4 +1,4 @@
-# w9s build, test and dev tasks. Run `make help` for the list.
+# k9w build, test and dev tasks. Run `make help` for the list.
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := help
@@ -15,7 +15,7 @@ DATE    ?= $(shell date -u -d @$(EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date 
 
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-IMAGE          ?= w9s:dev
+IMAGE          ?= k9w:dev
 IMAGE_MAX_SIZE ?= 26214400
 
 DEV_LISTEN       := 127.0.0.1:8080
@@ -32,19 +32,19 @@ help: ## List targets
 web: ## Install frontend deps (npm ci) and build web/dist
 	cd web && npm ci && npm run build
 
-build: web ## Build the static binary with the frontend embedded: bin/w9s
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/w9s ./cmd/w9s
-	@ls -l bin/w9s
+build: web ## Build the static binary with the frontend embedded: bin/k9w
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/k9w ./cmd/k9w
+	@ls -l bin/k9w
 
 dev: ## Run the Go server (dev mode) and Vite together; Ctrl-C stops both
 	@test -d web/node_modules || (cd web && npm ci)
 	@mkdir -p bin
-	go build -o bin/w9s-dev ./cmd/w9s
+	go build -o bin/k9w-dev ./cmd/k9w
 	@pids=""; \
 	trap 'kill $$pids 2>/dev/null || true; wait 2>/dev/null || true' INT TERM EXIT; \
-	./bin/w9s-dev serve --dev-kubeconfig --listen $(DEV_LISTEN) --external-url $(DEV_EXTERNAL_URL) $(DEV_FLAGS) & pids="$$!"; \
+	./bin/k9w-dev serve --dev-kubeconfig --listen $(DEV_LISTEN) --external-url $(DEV_EXTERNAL_URL) $(DEV_FLAGS) & pids="$$!"; \
 	(cd web && exec npm run dev) & pids="$$pids $$!"; \
-	echo "w9s dev: UI $(DEV_EXTERNAL_URL), API $(DEV_LISTEN)"; \
+	echo "k9w dev: UI $(DEV_EXTERNAL_URL), API $(DEV_LISTEN)"; \
 	wait -n $$pids || true
 
 test: test-go test-web ## Run Go (race) and frontend tests
@@ -76,7 +76,7 @@ vuln: ## govulncheck and npm audit (production deps)
 e2e: build ## Browser e2e against a kind cluster (E2E_KUBECONFIG); see hack/e2e/README.md
 	bash hack/e2e/run.sh
 
-image: ## Build the container image (IMAGE=w9s:dev), check it is under 25 MB
+image: ## Build the container image (IMAGE=k9w:dev), check it is under 25 MB
 	docker build \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t $(IMAGE) .
@@ -86,10 +86,10 @@ icons: ## Regenerate favicons from assets/logo.svg (needs ImageMagick)
 	./hack/gen-icons.sh
 
 kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M2)
-	@test -f deploy/helm/w9s/Chart.yaml || { echo "error: deploy/helm/w9s/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }
+	@test -f deploy/helm/k9w/Chart.yaml || { echo "error: deploy/helm/k9w/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }
 	@command -v helm >/dev/null || { echo "error: helm not found" >&2; exit 1; }
 	@# Blank lines dropped: Helm 3 and 4 differ only there.
-	helm template w9s deploy/helm/w9s -n w9s -f deploy/kustomize/values.yaml | sed '/^$$/d' > deploy/kustomize/base/install.yaml.tmp
+	helm template k9w deploy/helm/k9w -n k9w -f deploy/kustomize/values.yaml | sed '/^$$/d' > deploy/kustomize/base/install.yaml.tmp
 	mv deploy/kustomize/base/install.yaml.tmp deploy/kustomize/base/install.yaml
 
 clean: ## Remove build output

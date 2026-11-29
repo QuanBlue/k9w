@@ -12,15 +12,15 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // CLIDeps are the dependencies of RunUserCommand. All fields are optional.
 type CLIDeps struct {
 	// Users, when set, is used as is (tests, or a caller that already
 	// built the store). Otherwise --users-file selects a file store, and
-	// without it the in-cluster Secret w9s-users is used.
+	// without it the in-cluster Secret k9w-users is used.
 	Users store.Users
 	// Auditor receives one event per command. Default: JSON lines on
 	// stderr. In a pod, pass a writer to the container log (for example
@@ -35,7 +35,7 @@ type CLIDeps struct {
 	Now func() time.Time
 }
 
-const userUsage = `usage: w9s user <command> [--users-file PATH] ...
+const userUsage = `usage: k9w user <command> [--users-file PATH] ...
 
 commands:
   add <name> --group GROUP [--group GROUP ...]   create a user; password from stdin
@@ -48,7 +48,7 @@ commands:
 
 The password is read from stdin: asked twice without echo on a terminal,
 read as one line otherwise. It is never accepted as a flag or variable.
-Without --users-file the Secret w9s-users in the pod's namespace is used.
+Without --users-file the Secret k9w-users in the pod's namespace is used.
 `
 
 type cliArgs struct {
@@ -119,7 +119,7 @@ func parseUserArgs(args []string) (cliArgs, error) {
 
 var errHelp = errors.New("help")
 
-// RunUserCommand implements `w9s user ...` (spec 8.6). args are the
+// RunUserCommand implements `k9w user ...` (spec 8.6). args are the
 // arguments after "user". It returns the process exit code: 0 success,
 // 1 failure, 2 usage error. Passwords and hashes are never printed.
 func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps CLIDeps) int {
@@ -129,13 +129,13 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "w9s user: %v\n\n%s", err, userUsage)
+		fmt.Fprintf(stderr, "k9w user: %v\n\n%s", err, userUsage)
 		return 2
 	}
 	switch a.cmd {
 	case "add", "list", "passwd", "disable", "enable", "reset-2fa", "delete":
 	default:
-		fmt.Fprintf(stderr, "w9s user: unknown command %q\n\n%s", a.cmd, userUsage)
+		fmt.Fprintf(stderr, "k9w user: unknown command %q\n\n%s", a.cmd, userUsage)
 		return 2
 	}
 	if deps.Now == nil {
@@ -147,13 +147,13 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	users := deps.Users
 	if users == nil {
 		if users, err = openUsers(a.usersFile); err != nil {
-			fmt.Fprintf(stderr, "w9s user: %v\n", err)
+			fmt.Fprintf(stderr, "k9w user: %v\n", err)
 			return 1
 		}
 	}
 	c := &cli{ctx: ctx, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
 	if err := c.run(a); err != nil {
-		fmt.Fprintf(stderr, "w9s user %s: %v\n", a.cmd, err)
+		fmt.Fprintf(stderr, "k9w user %s: %v\n", a.cmd, err)
 		return 1
 	}
 	return 0

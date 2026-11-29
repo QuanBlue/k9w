@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // ---- harness ----
 
 var (
-	idAlice = kube.Identity{Username: "alice", Groups: []string{"w9s:editor"}}
-	idBob   = kube.Identity{Username: "bob", Groups: []string{"w9s:editor"}}
-	idView  = kube.Identity{Username: "vic", Groups: []string{"w9s:viewer"}}
+	idAlice = kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}
+	idBob   = kube.Identity{Username: "bob", Groups: []string{"k9w:editor"}}
+	idView  = kube.Identity{Username: "vic", Groups: []string{"k9w:viewer"}}
 	testIP  = netip.MustParseAddr("192.0.2.7")
 )
 
@@ -206,7 +206,7 @@ func newEnv(t *testing.T, mods ...func(*Config, *Options)) *env {
 			{ID: "fake", Type: "anthropic", Models: []ModelConfig{{ID: "m1", Label: "M1", Effort: "high", MaxTokens: 1000}, {ID: "m2", Label: "M2"}}},
 			{ID: "other", Type: "openai", Models: []ModelConfig{{ID: "x"}}},
 		},
-		AllowedGroups: []string{"w9s:editor", "w9s:admin"},
+		AllowedGroups: []string{"k9w:editor", "k9w:admin"},
 		Limits:        Limits{ToolCallsPerTurn: 25},
 	}
 	e.prov = &fakeProv{t: t}
@@ -505,7 +505,7 @@ func TestSameUsernameDifferentGroupsIsAnotherIdentity(t *testing.T) {
 	e := newEnv(t)
 	e.script(stepText("hi"))
 	c := convOf(e.ask(idAlice, "", "q"))
-	other := kube.Identity{Username: "alice", Groups: []string{"w9s:admin"}}
+	other := kube.Identity{Username: "alice", Groups: []string{"k9w:admin"}}
 	wantShape(t, e.ask(other, c, "x"), "done:error/not_found")
 }
 

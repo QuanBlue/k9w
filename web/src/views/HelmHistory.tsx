@@ -80,7 +80,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   }
 
   function rollbackKey() {
-    const off = disabledReason("rollback", { group: "helm.w9s.io", resource: "helm" }, env.me.features);
+    const off = disabledReason("rollback", { group: "helm.k9w.io", resource: "helm" }, env.me.features);
     if (off) return env.flash(off, "err");
     const row = m.selectedRow();
     if (row) setDlg({ rev: Number(row.name) });

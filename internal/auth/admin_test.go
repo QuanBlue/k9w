@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/k9w/internal/audit"
 )
 
 const testAdmin, testViewer = "root", "alice"
@@ -21,7 +21,7 @@ func adminSetup(t *testing.T) (*harness, *browser, map[string]string) {
 	h := newHarness(t, nil)
 	secrets := map[string]string{
 		testAdmin:  h.addUser(testAdmin, []string{AdminGroup}, true),
-		testViewer: h.addUser(testViewer, []string{"w9s:viewer"}, true),
+		testViewer: h.addUser(testViewer, []string{"k9w:viewer"}, true),
 	}
 	b := h.browser()
 	b.fullLogin(testAdmin, secrets[testAdmin])
@@ -68,7 +68,7 @@ func TestAdminListShowsAccountsWithoutSecrets(t *testing.T) {
 	if !lb.Users[1].Self || lb.Users[0].Self || !lb.Users[0].TOTP || lb.Users[0].RecoveryCodes == 0 {
 		t.Fatalf("flags: %+v", lb.Users)
 	}
-	if !slices.Equal(lb.Groups, []string{"w9s:admin", "w9s:editor", "w9s:viewer"}) {
+	if !slices.Equal(lb.Groups, []string{"k9w:admin", "k9w:editor", "k9w:viewer"}) {
 		t.Fatalf("groups: %v", lb.Groups)
 	}
 }
@@ -80,7 +80,7 @@ func TestAdminNeedsTheAdminGroupASessionAndCSRF(t *testing.T) {
 	v := h.browser()
 	v.fullLogin(testViewer, secrets[testViewer])
 	expect(t, v.do(http.MethodGet, "/api/admin/users", ""), http.StatusForbidden, "admin_required")
-	expect(t, v.post("/api/admin/users", `{"username":"bob","groups":["w9s:viewer"]}`), http.StatusForbidden, "admin_required")
+	expect(t, v.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusForbidden, "admin_required")
 	ev := h.rec.Events()
 	if last := ev[len(ev)-1]; last.Action != audit.FeatureDenied || last.User != testViewer {
 		t.Fatalf("denied attempt not audited: %+v", last)
@@ -90,12 +90,12 @@ func TestAdminNeedsTheAdminGroupASessionAndCSRF(t *testing.T) {
 	a := h.browser()
 	a.fullLogin(testAdmin, secrets[testAdmin])
 	a.csrf = ""
-	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["w9s:viewer"]}`), http.StatusForbidden, "csrf_failed")
+	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusForbidden, "csrf_failed")
 	a.me()
 	a.origin = "https://evil.example"
-	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["w9s:viewer"]}`), http.StatusForbidden, "invalid_origin")
+	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusForbidden, "invalid_origin")
 	a.origin = testOrigin
-	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["w9s:viewer"]}`, "Content-Type", "text/plain"), http.StatusUnsupportedMediaType, "unsupported_media_type")
+	expect(t, a.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`, "Content-Type", "text/plain"), http.StatusUnsupportedMediaType, "unsupported_media_type")
 	if _, err := h.users.Get(t.Context(), "bob"); err == nil {
 		t.Fatal("a refused request created the user")
 	}
@@ -124,7 +124,7 @@ func TestAdminChangesNeedARecentStepUp(t *testing.T) {
 
 func TestAdminCreatesAUserWithAOneTimePassword(t *testing.T) {
 	h, b, _ := adminSetup(t)
-	rr := b.post("/api/admin/users", `{"username":"bob","groups":["w9s:editor"]}`)
+	rr := b.post("/api/admin/users", `{"username":"bob","groups":["k9w:editor"]}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("%d %s", rr.Code, rr.Body)
 	}
@@ -136,14 +136,14 @@ func TestAdminCreatesAUserWithAOneTimePassword(t *testing.T) {
 	if rr := h.browser().login("bob", ub.Password); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "enroll_totp") {
 		t.Fatalf("new user login: %d %s", rr.Code, rr.Body)
 	}
-	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"w9s:editor"}) || u.ID == "" {
+	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"k9w:editor"}) || u.ID == "" {
 		t.Fatalf("stored: %+v", u)
 	}
-	expect(t, b.post("/api/admin/users", `{"username":"bob","groups":["w9s:viewer"]}`), http.StatusConflict, "user_exists")
-	expect(t, b.post("/api/admin/users", `{"username":"Bob!","groups":["w9s:viewer"]}`), http.StatusBadRequest, "invalid_username")
-	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":["w9s:viewer","w9s:viewer"]}`), http.StatusBadRequest, "invalid_groups")
+	expect(t, b.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusConflict, "user_exists")
+	expect(t, b.post("/api/admin/users", `{"username":"Bob!","groups":["k9w:viewer"]}`), http.StatusBadRequest, "invalid_username")
+	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":["k9w:viewer","k9w:viewer"]}`), http.StatusBadRequest, "invalid_groups")
 	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":["system:masters"]}`), http.StatusBadRequest, "invalid_groups")
-	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":["w9s:viewer"],"admin":true}`), http.StatusBadRequest, "bad_request")
+	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":["k9w:viewer"],"admin":true}`), http.StatusBadRequest, "bad_request")
 	expect(t, b.post("/api/admin/users", `{"username":"carol","groups":[]}`), http.StatusBadRequest, "invalid_groups")
 	ev := h.rec.Events()
 	if last := ev[len(ev)-1]; last.User != testAdmin || last.Action != audit.UserAdd || last.Outcome != audit.Failure || last.Name != "carol" {
@@ -156,13 +156,13 @@ func TestAdminChangesGroupsAndDisablesEndingSessions(t *testing.T) {
 	v := h.browser()
 	v.fullLogin(testViewer, secrets[testViewer])
 
-	if rr := b.patch("/api/admin/users/"+testViewer, `{"groups":["w9s:editor"]}`); rr.Code != http.StatusOK {
+	if rr := b.patch("/api/admin/users/"+testViewer, `{"groups":["k9w:editor"]}`); rr.Code != http.StatusOK {
 		t.Fatalf("%d %s", rr.Code, rr.Body)
 	}
 	if rr, _ := v.me(); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("viewer session survived a group change: %d", rr.Code)
 	}
-	if u := h.user(testViewer); !slices.Equal(u.Groups, []string{"w9s:editor"}) {
+	if u := h.user(testViewer); !slices.Equal(u.Groups, []string{"k9w:editor"}) {
 		t.Fatalf("groups after change: %v", u.Groups)
 	}
 
@@ -213,7 +213,7 @@ func TestAdminCannotChangeOwnAccount(t *testing.T) {
 	h, b, _ := adminSetup(t)
 	for _, rr := range []*httptest.ResponseRecorder{
 		b.patch("/api/admin/users/"+testAdmin, `{"disabled":true}`),
-		b.patch("/api/admin/users/"+testAdmin, `{"groups":["w9s:viewer"]}`),
+		b.patch("/api/admin/users/"+testAdmin, `{"groups":["k9w:viewer"]}`),
 		b.do(http.MethodDelete, "/api/admin/users/"+testAdmin, ""),
 		b.post("/api/admin/users/"+testAdmin+"/reset-password", ""),
 		b.post("/api/admin/users/"+testAdmin+"/reset-2fa", ""),

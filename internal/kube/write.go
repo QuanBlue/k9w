@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// FieldManager is the server-side apply field manager of every w9s write.
-const FieldManager = "w9s"
+// FieldManager is the server-side apply field manager of every k9w write.
+const FieldManager = "k9w"
 
 // RestartedAt is the pod template annotation a rollout restart sets.
 const RestartedAt = "kubectl.kubernetes.io/restartedAt"
@@ -80,7 +80,7 @@ func (c *Client) sendObject(ctx context.Context, method string, path []string, q
 }
 
 // Apply server-side applies obj (JSON) to gvr/ns/name with field manager
-// w9s. force takes ownership of conflicting fields.
+// k9w. force takes ownership of conflicting fields.
 func (c *Client) Apply(ctx context.Context, gvr GVR, ns, name string, obj []byte, force bool) (Object, error) {
 	q := url.Values{"fieldManager": {FieldManager}}
 	if force {

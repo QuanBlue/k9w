@@ -1,0 +1,209 @@
+// Command k9w is a keyboard-first Kubernetes web UI.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/QuanBlue/k9w/internal/app"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/settings"
+	"github.com/QuanBlue/k9w/web"
+	"k8s.io/klog/v2"
+)
+
+// Set by the Makefile with -ldflags -X.
+var (
+	version = "dev"
+	commit  = "unknown"
+	date    = "unknown"
+)
+
+const usage = `k9w - k9s for the browser
+
+Usage:
+  k9w serve [flags]          run the web server (see 'k9w serve -h')
+  k9w user <command> [...]   manage local accounts (see 'k9w user -h')
+  k9w settings show|reset    show or remove the settings saved in the admin console
+                             (see 'k9w settings -h'; 'k9w serve --ignore-settings' skips them)
+  k9w ai check [flags]       test the AI assistant providers (see 'k9w ai -h')
+  k9w version                print version information
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "serve":
+		return serve(args[1:], stdout, stderr)
+	case "user":
+		return userCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
+	case "settings":
+		return settingsCommand(args[1:], stdout, stderr, os.Getenv)
+	case "ai":
+		return aiCommand(args[1:], stdout, stderr, os.Getenv)
+	case "version":
+		fmt.Fprintf(stdout, "k9w %s (commit %s, built %s)\n", version, commit, date)
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "k9w: unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+}
+
+// serve runs the server. Audit lines go to stdout, everything else to stderr.
+// A supervisor keeps it running across in-process restarts (settings changed in
+// the admin console); see supervisor.go.
+func serve(args []string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	sup := newSupervisor(args, os.Getenv, stderr, log, settingsStore(args, os.Getenv), nil)
+	sup.build = func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error) {
+		return buildApp(ctx, cfg, sup, stdout, stderr)
+	}
+	return sup.run(ctx, stop)
+}
+
+// settingsStore returns the settings file of a local-mode server, or nil: no
+// users file (dev and in-cluster mode) or --ignore-settings.
+func settingsStore(args []string, getenv func(string) string) *settings.Store {
+	if v, ok := flagValue(args, "ignore-settings"); ok {
+		if b, err := strconv.ParseBool(v); err != nil || b {
+			return nil
+		}
+	}
+	uf, ok := flagValue(args, "users-file")
+	if !ok {
+		uf = getenv("K9W_USERS_FILE")
+	}
+	if uf = config.ExpandHome(uf, getenv); uf == "" {
+		return nil
+	}
+	return settings.NewStore(settings.Path(uf))
+}
+
+// flagValue finds the last value of a flag in args, in any spelling the flag
+// package accepts (-f=v, --f=v, -f v, and a bare boolean flag as "true").
+func flagValue(args []string, name string) (string, bool) {
+	var val string
+	var found bool
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		k, v, hasV := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		if k != name {
+			continue
+		}
+		found = true
+		switch {
+		case hasV:
+			val = v
+		case name == "ignore-settings":
+			val = "true"
+		case i+1 < len(args):
+			i++
+			val = args[i]
+		default:
+			val = ""
+		}
+	}
+	return val, found
+}
+
+// buildApp assembles one generation: the app and its http.Server. The log
+// level may change with the settings, so the logger is made here.
+func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, stderr io.Writer) (*built, error) {
+	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	// client-go logs through klog; keep its lines in the same JSON stream.
+	klog.SetSlogLogger(log.With("component", "client-go"))
+	applyMemoryLimit(log)
+
+	deps := app.Deps{Logger: log, Audit: stdout, Static: web.FS(), Built: web.Built(), Version: version}
+	if sup.store != nil {
+		deps.Supervisor = sup
+	}
+	a, err := app.New(ctx, cfg, deps)
+	if err != nil {
+		return nil, err
+	}
+	hs := a.Server.HTTPServer(ctx)
+	return &built{
+		srv:   hs,
+		stop:  func(c context.Context) error { return a.Server.Shutdown(c, hs) },
+		close: a.Close,
+		audit: a.Audit,
+		announce: func(addr net.Addr) {
+			announce(log, stderr, cfg, a, addr.String())
+		},
+	}, nil
+}
+
+// announce logs what the server is about to do, once it listens.
+func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App, listen string) {
+	switch cfg.Mode {
+	case config.ModeDev:
+		features := "read-only"
+		if risky := cfg.Features.Risky(); len(risky) > 0 {
+			features = strings.Join(risky, ", ") + " (no step-up in dev mode)"
+		}
+		fmt.Fprintf(stderr, devBanner, cfg.AppURL(), a.Factory.Host(), features)
+		log.Warn("dev mode: no login, requests use the local kubeconfig credentials", "listen", listen, "externalURL", cfg.AppURL())
+	case config.ModeLocal:
+		log.Info("local mode: local accounts, requests impersonate the logged-in user",
+			"usersFile", a.UsersFile, "keysFile", a.KeysFile, "apiServer", a.Factory.Host(), "externalURL", cfg.AppURL())
+	default:
+		log.Info("in-cluster mode: accounts in Secret k9w-users, requests impersonate the logged-in user", "externalURL", cfg.AppURL())
+	}
+	if risky := cfg.Features.Risky(); len(risky) > 0 {
+		stepUp := "each needs a TOTP step-up within 15 minutes"
+		if cfg.Dev {
+			stepUp = "dev mode: no step-up"
+		}
+		log.Warn("risky features enabled: "+strings.Join(risky, ", "), "stepUp", stepUp)
+	} else {
+		log.Info("read-only: no write actions, no shell, Secret values hidden")
+	}
+	if a.NoUsers {
+		log.Warn("no user accounts exist yet; create one with 'k9w user add <name> --group <group>'")
+	}
+	if !web.Built() {
+		log.Warn("frontend not built; serving a placeholder page")
+	}
+	log.Info("k9w started", "version", version, "mode", string(cfg.Mode), "listen", listen)
+}
+
+const devBanner = `
+  ************************************************************
+  *  WARNING: k9w is running in DEV MODE                      *
+  *  - There is NO LOGIN. Every request acts with your local  *
+  *    kubeconfig credentials.                                *
+  *  - Bound to 127.0.0.1 only. Do not forward or expose it.  *
+  ************************************************************
+  URL:        %s
+  API server: %s
+  Features:   %s
+
+`

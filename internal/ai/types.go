@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // ---- provider contract ----
@@ -199,7 +199,7 @@ type Question struct {
 	Options []string `json:"options"`
 }
 
-// Action kinds a proposal may carry: exactly the write actions w9s already has.
+// Action kinds a proposal may carry: exactly the write actions k9w already has.
 const (
 	ActionScale        = "scale"
 	ActionRestart      = "restart"

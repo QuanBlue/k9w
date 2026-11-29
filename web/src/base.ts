@@ -1,5 +1,5 @@
 // Base path the app is served under (docs/api.md D.1): "" at the root, else
-// "/a/w9s". The server puts <base href="<base>/"> in index.html; the Vite dev
+// "/a/k9w". The server puts <base href="<base>/"> in index.html; the Vite dev
 // server does not, and then the base is "".
 
 export function readBase(doc: { querySelector(s: string): unknown; baseURI: string } | undefined): string {

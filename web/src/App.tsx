@@ -33,7 +33,7 @@ import type { WsClient } from "./ws/client";
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
 const Guide = lazy(() => import("./guide/Guide"));
-const GUIDE_SEEN = "w9s.guide.seen";
+const GUIDE_SEEN = "k9w.guide.seen";
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -104,7 +104,7 @@ export function App(props: AppProps): JSX.Element {
     // A first visit gets one pointer to the guide.
     try {
       if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {
-        setFlash("new to w9s? :guide opens the user guide, ? the keys of this view");
+        setFlash("new to k9w? :guide opens the user guide, ? the keys of this view");
         localStorage.setItem(GUIDE_SEEN, "1");
       }
     } catch {
@@ -255,7 +255,7 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "users":
         if (!isAdmin(props.me)) {
-          setFlash(props.me.mode === "local" ? "account administration is for members of w9s:admin" : "dev mode has no accounts to manage", "warn");
+          setFlash(props.me.mode === "local" ? "account administration is for members of k9w:admin" : "dev mode has no accounts to manage", "warn");
           return;
         }
         router.navigate({ ns: CLUSTER_NS, resource: USERS_RES });
@@ -268,7 +268,7 @@ export function App(props: AppProps): JSX.Element {
         setPwOpen(true);
         return;
       case "quit":
-        setFlash("w9s runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
+        setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
       case "logout":
         void doLogout(c.all);
@@ -430,7 +430,7 @@ export function App(props: AppProps): JSX.Element {
           {(_key) => (
             <Switch>
               <Match when={spec().kind === "loading"}>
-                <Frame title={{ name: "w9s" }}>
+                <Frame title={{ name: "k9w" }}>
                   <Banner level="info">Loading resources…</Banner>
                 </Frame>
               </Match>
@@ -597,7 +597,7 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
     { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
-    { label: "Guide", title: "User guide: how to use w9s (:guide)", run: () => props.onGuide() },
+    { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
     ...(props.onUsers ? [{ label: "Users", title: "Manage the accounts (:users)", run: props.onUsers }] : []),
   ];

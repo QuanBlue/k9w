@@ -47,9 +47,9 @@ describe("WsClient", () => {
   afterEach(() => vi.useRealTimers());
 
   it("builds the socket URL from the page location", () => {
-    expect(wsURL({ protocol: "https:", host: "w9s.example" })).toBe("wss://w9s.example/ws");
+    expect(wsURL({ protocol: "https:", host: "k9w.example" })).toBe("wss://k9w.example/ws");
     expect(wsURL({ protocol: "http:", host: "localhost:5173" })).toBe("ws://localhost:5173/ws");
-    expect(wsURL({ protocol: "https:", host: "admin.example" }, "/a/w9s")).toBe("wss://admin.example/a/w9s/ws");
+    expect(wsURL({ protocol: "https:", host: "admin.example" }, "/a/k9w")).toBe("wss://admin.example/a/k9w/ws");
   });
 
   it("backs off exponentially with a cap", () => {

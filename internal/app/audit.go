@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // WSAuditor writes WebSocket audit events (exec start and end, feature

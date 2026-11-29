@@ -48,10 +48,10 @@ func (id Identity) Key() string {
 // UserPrefix is put in front of every impersonated username. It is a
 // constant on purpose: Kubernetes cannot restrict impersonated usernames by
 // prefix, so this is the control that keeps users out of system:* names.
-const UserPrefix = "w9s:"
+const UserPrefix = "k9w:"
 
 // DefaultGroups is the default group allowlist.
-var DefaultGroups = []string{"w9s:viewer", "w9s:editor", "w9s:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
 
 // DefaultClientCacheSize bounds the per-identity client cache.
 const DefaultClientCacheSize = 128

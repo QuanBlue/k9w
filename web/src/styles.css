@@ -1,4 +1,4 @@
-/* Colours: the k9s default skin (dark) and w9s Light as light-dark(LIGHT, DARK) pairs.
+/* Colours: the k9s default skin (dark) and k9w Light as light-dark(LIGHT, DARK) pairs.
    Without data-theme, color-scheme follows prefers-color-scheme with no script; theme.ts sets
    html[data-theme] to the chosen theme. The other themes are blocks in themes.css that set
    the same variables. The selectors also match swatch elements in the theme picker.
@@ -7,7 +7,7 @@
 
 :root,
 [data-theme="k9s"],
-[data-theme="w9s-light"] {
+[data-theme="k9w-light"] {
   color-scheme: light dark;
   --menu-text: light-dark(#60666f, #808080); /* grey: k9s draws menu text in dim grey (#636468 is under AA) */
   --bg: light-dark(#f4f1ea, #000000);
@@ -76,7 +76,7 @@
 [data-theme="k9s"] {
   color-scheme: dark;
 }
-[data-theme="w9s-light"] {
+[data-theme="k9w-light"] {
   color-scheme: light;
 }
 
@@ -97,20 +97,20 @@
   --sp-blocks: 32px;
 }
 
-/* W9s Mono: Cascadia Mono 2407.24 (the Windows Terminal font, SIL OFL 1.1, see
+/* K9w Mono: Cascadia Mono 2407.24 (the Windows Terminal font, SIL OFL 1.1, see
    fonts/OFL.txt), hinted TTF subset to Latin, punctuation, arrows, box drawing and
    blocks, renamed as the OFL asks of modified fonts. One look on every OS; about 23 KB
    per weight, fetched by the stylesheet (not the JS) and cached. */
 @font-face {
-  font-family: "W9s Mono";
-  src: url("./fonts/w9s-mono-regular.woff2") format("woff2");
+  font-family: "K9w Mono";
+  src: url("./fonts/k9w-mono-regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "W9s Mono";
-  src: url("./fonts/w9s-mono-bold.woff2") format("woff2");
+  font-family: "K9w Mono";
+  src: url("./fonts/k9w-mono-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -153,7 +153,7 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font-family: "W9s Mono", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  font-family: "K9w Mono", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
   font-size: 13px;
   line-height: var(--row-h);
   /* A character grid: no ligatures, no kerning, no synthetic weights. */
@@ -1174,7 +1174,7 @@ button.link.guide-lang-on {
 .guide-keys td.help-keys {
   white-space: pre;
 }
-/* The bundled W9s Mono is a Latin subset without Vietnamese letters: use one system
+/* The bundled K9w Mono is a Latin subset without Vietnamese letters: use one system
    monospace font for the whole text rather than mixing two per word. */
 .dialog-guide:lang(vi) {
   font-family: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", "Noto Sans Mono", monospace;

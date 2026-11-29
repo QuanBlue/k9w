@@ -12,11 +12,11 @@ No version has been released yet. The project is in early development, so only t
 
 ## Security posture in brief
 
-w9s can read Secrets and open shells in a cluster, so it is designed to be secure by default:
+k9w can read Secrets and open shells in a cluster, so it is designed to be secure by default:
 
 - Read-only by default. The shell is off unless `--feature-exec` is given. Secret reveal and port forwarding are not implemented, and the server refuses to start with them enabled. A disabled feature is refused by the backend, not only hidden in the UI.
 - Login uses local accounts with argon2id passwords and TOTP. Sessions are sealed, `HttpOnly`, `Secure` and `SameSite=Strict` cookies with idle and absolute timeouts. State-changing requests need a CSRF token, and the WebSocket upgrade needs an `Origin` that exactly matches the configured external URL.
-- Every Kubernetes request made for a user is impersonated as `w9s:<username>` with allowlisted groups, and Kubernetes RBAC decides what each user may do. w9s adds no authorization layer of its own.
+- Every Kubernetes request made for a user is impersonated as `k9w:<username>` with allowlisted groups, and Kubernetes RBAC decides what each user may do. k9w adds no authorization layer of its own.
 - The shell needs a TOTP verification within the last 15 minutes. Secret values are masked on the server in YAML and describe views.
 - Logins, second-factor events, shell start and end and user-management commands are written to an audit log on standard output.
 - No telemetry and no outbound calls other than to the Kubernetes API server.

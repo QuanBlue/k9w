@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const file = (path: string) => decodeURIComponent(new URL(path, import.meta.url).pathname);
 
-// The dev server proxies a w9s without login, so it must grant no CORS access.
+// The dev server proxies a k9w without login, so it must grant no CORS access.
 describe("dev server", () => {
   let server: ViteDevServer;
   let url: string;

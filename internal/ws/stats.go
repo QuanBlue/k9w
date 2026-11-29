@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // statsPoll computes the header figures for one identity and feeds every

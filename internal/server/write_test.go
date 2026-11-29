@@ -16,10 +16,10 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // Fake values: they must never show up in a log line.
@@ -91,7 +91,7 @@ func newWriteAPI(t *testing.T) *writeAPI {
 		name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		switch {
 		case name == "forbidden" || name == "scale" && strings.Contains(r.URL.Path, "/forbidden/"):
-			status(w, 403, "Forbidden", `configmaps "forbidden" is forbidden: User "w9s:alice" cannot patch resource`)
+			status(w, 403, "Forbidden", `configmaps "forbidden" is forbidden: User "k9w:alice" cannot patch resource`)
 		case name == "gone":
 			status(w, 404, "NotFound", `pods "gone" not found`)
 		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/scale"):
@@ -113,7 +113,7 @@ func newWriteAPI(t *testing.T) *writeAPI {
 			}
 			var obj map[string]any
 			_ = json.Unmarshal(b, &obj)
-			obj["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "w9s"}}
+			obj["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "k9w"}}
 			_ = json.NewEncoder(w).Encode(obj)
 		case r.Method == http.MethodPatch:
 			io.WriteString(w, `{"kind":"Deployment"}`)
@@ -140,7 +140,7 @@ func (a *writeAuth) Identify(*http.Request) (kube.Identity, error) {
 	if a.noID {
 		return kube.Identity{}, &AuthError{Status: 401, Code: "unauthenticated"}
 	}
-	return kube.Identity{Username: "alice", Groups: []string{"w9s:editor"}}, nil
+	return kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}, nil
 }
 func (a *writeAuth) CSRFToken(*http.Request) string { return "tok" }
 func (a *writeAuth) CheckCSRF(r *http.Request) bool {
@@ -292,9 +292,9 @@ func TestWriteEndpoints(t *testing.T) {
 
 		// Apply.
 		{name: "apply", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?format=yaml", body: applyBody(cmYAML),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=w9s application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm",
+			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm",
 			check: func(t *testing.T, e *writeEnv, w *httptest.ResponseRecorder) {
-				sent := e.api.bodyOf("PATCH " + apiCM + "?fieldManager=w9s application/apply-patch+yaml")
+				sent := e.api.bodyOf("PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml")
 				if strings.Contains(sent, "managedFields") || strings.Contains(sent, "resourceVersion") || !strings.Contains(sent, fakeYAMLWord) {
 					t.Fatalf("sent %s", sent)
 				}
@@ -308,18 +308,18 @@ func TestWriteEndpoints(t *testing.T) {
 				}
 			}},
 		{name: "apply in dev mode needs no step-up", dev: true, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=w9s application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
+			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
 		{name: "apply conflict", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  mode: owned-by-other\n"),
-			status: 409, code: "apply_conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=w9s application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm",
+			status: 409, code: "apply_conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if !strings.Contains(w.Body.String(), ".data.mode") {
 					t.Fatalf("conflict message lacks the field: %s", w.Body)
 				}
 			}},
 		{name: "apply force", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?force=true", body: applyBody(cmYAML + "  mode: owned-by-other\n"),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=w9s&force=true application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
+			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w&force=true application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
 		{name: "apply: other 409 is not a field conflict", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  x: stale-uid\n"),
-			status: 409, code: "conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=w9s application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm"},
+			status: 409, code: "conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: bad force value", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?force=yes", body: applyBody(cmYAML),
 			status: 400, code: "bad_request", audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: name mismatch", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(strings.Replace(cmYAML, "name: cm", "name: other", 1)),
@@ -344,7 +344,7 @@ func TestWriteEndpoints(t *testing.T) {
 			status: 400, code: "bad_request", audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: RBAC 403 passes through", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: "/api/object/_/v1/configmaps/default/forbidden",
 			body:   applyBody(strings.Replace(cmYAML, "name: cm", "name: forbidden", 1)),
-			status: 403, code: "forbidden", calls: []string{"PATCH /api/v1/namespaces/default/configmaps/forbidden?fieldManager=w9s application/apply-patch+yaml"},
+			status: 403, code: "forbidden", calls: []string{"PATCH /api/v1/namespaces/default/configmaps/forbidden?fieldManager=k9w application/apply-patch+yaml"},
 			audit: "apply denied v1/configmaps default forbidden",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if !strings.Contains(w.Body.String(), "cannot patch resource") {
@@ -357,7 +357,7 @@ func TestWriteEndpoints(t *testing.T) {
 			body:   applyBody("apiVersion: v1\nkind: Secret\nmetadata: {name: db, namespace: default}\nstringData: {pw: \"********\"}\n"),
 			status: 400, code: "masked_values", audit: "apply failure v1/secrets default db"},
 		{name: "apply: real Secret values, result masked", auth: writeAuth{stepUp: true}, flags: all, method: "PUT", path: sec + "?format=yaml", body: applyBody(secretYAML(fakeSecretB64)),
-			status: 200, calls: []string{"PATCH /api/v1/namespaces/default/secrets/db?fieldManager=w9s application/apply-patch+yaml"}, audit: "apply success v1/secrets default db",
+			status: 200, calls: []string{"PATCH /api/v1/namespaces/default/secrets/db?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/secrets default db",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if strings.Contains(w.Body.String(), fakeSecretB64) || !strings.Contains(w.Body.String(), `"masked":true`) {
 					t.Fatalf("result not masked: %s", w.Body)
@@ -393,7 +393,7 @@ func TestWriteEndpoints(t *testing.T) {
 
 		// Scale.
 		{name: "scale", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: deploy, body: `{"replicas":3}`,
-			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/web/scale?fieldManager=w9s application/merge-patch+json"},
+			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/web/scale?fieldManager=k9w application/merge-patch+json"},
 			audit: "scale success apps/v1/deployments default web",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if strings.TrimSpace(w.Body.String()) != `{"replicas":3}` {
@@ -401,7 +401,7 @@ func TestWriteEndpoints(t *testing.T) {
 				}
 			}},
 		{name: "scale a CRD with a scale subresource", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/scale/stable.example.com/v1/widgets/default/w1", body: `{"replicas":0}`,
-			status: 200, calls: []string{"PATCH /apis/stable.example.com/v1/namespaces/default/widgets/w1/scale?fieldManager=w9s application/merge-patch+json"},
+			status: 200, calls: []string{"PATCH /apis/stable.example.com/v1/namespaces/default/widgets/w1/scale?fieldManager=k9w application/merge-patch+json"},
 			audit: "scale success stable.example.com/v1/widgets default w1"},
 		{name: "scale: not scalable", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/scale/apps/v1/daemonsets/default/ds", body: `{"replicas":1}`,
 			status: 400, code: "not_scalable", audit: "scale failure apps/v1/daemonsets default ds"},
@@ -412,15 +412,15 @@ func TestWriteEndpoints(t *testing.T) {
 		{name: "scale: missing replicas", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: deploy, body: `{}`,
 			status: 400, code: "bad_request", audit: "scale failure apps/v1/deployments default web"},
 		{name: "scale: RBAC 403", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/scale/apps/v1/deployments/default/forbidden", body: `{"replicas":1}`,
-			status: 403, code: "forbidden", calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/forbidden/scale?fieldManager=w9s application/merge-patch+json"},
+			status: 403, code: "forbidden", calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/forbidden/scale?fieldManager=k9w application/merge-patch+json"},
 			audit: "scale denied apps/v1/deployments default forbidden"},
 
 		// Restart.
 		{name: "restart", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: rst,
-			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/web?fieldManager=w9s application/strategic-merge-patch+json"},
+			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/web?fieldManager=k9w application/strategic-merge-patch+json"},
 			audit: "restart success apps/v1/deployments default web",
 			check: func(t *testing.T, e *writeEnv, w *httptest.ResponseRecorder) {
-				got := e.api.bodyOf("PATCH /apis/apps/v1/namespaces/default/deployments/web?fieldManager=w9s application/strategic-merge-patch+json")
+				got := e.api.bodyOf("PATCH /apis/apps/v1/namespaces/default/deployments/web?fieldManager=k9w application/strategic-merge-patch+json")
 				var p struct {
 					Spec struct {
 						Template struct {
@@ -439,12 +439,12 @@ func TestWriteEndpoints(t *testing.T) {
 				}
 			}},
 		{name: "restart a daemonset", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/restart/apps/v1/daemonsets/default/ds",
-			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/daemonsets/ds?fieldManager=w9s application/strategic-merge-patch+json"},
+			status: 200, calls: []string{"PATCH /apis/apps/v1/namespaces/default/daemonsets/ds?fieldManager=k9w application/strategic-merge-patch+json"},
 			audit: "restart success apps/v1/daemonsets default ds"},
 		{name: "restart: not restartable", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/restart/_/v1/configmaps/default/cm",
 			status: 400, code: "not_restartable", audit: "restart failure v1/configmaps default cm"},
 		{name: "restart: RBAC 403", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: "/api/restart/apps/v1/deployments/default/forbidden",
-			status: 403, code: "forbidden", calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/forbidden?fieldManager=w9s application/strategic-merge-patch+json"},
+			status: 403, code: "forbidden", calls: []string{"PATCH /apis/apps/v1/namespaces/default/deployments/forbidden?fieldManager=k9w application/strategic-merge-patch+json"},
 			audit: "restart denied apps/v1/deployments default forbidden"},
 
 		// Reveal.

@@ -1,8 +1,8 @@
 # Security
 
-This page describes what w9s protects, who it protects it from, and how each control works, as the code does it today. A list of what is not implemented or not verified is at the end. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+This page describes what k9w protects, who it protects it from, and how each control works, as the code does it today. A list of what is not implemented or not verified is at the end. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-w9s can read Secrets and open shells in a cluster. The design rules are: safe defaults, Kubernetes RBAC as the only authorization layer, and no cluster data served without either dev mode or a login.
+k9w can read Secrets and open shells in a cluster. The design rules are: safe defaults, Kubernetes RBAC as the only authorization layer, and no cluster data served without either dev mode or a login.
 
 ## Status
 
@@ -10,7 +10,7 @@ w9s can read Secrets and open shells in a cluster. The design rules are: safe de
 |---|---|
 | Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
 | Local mode (`--kubeconfig`, `--users-file`) | Works. Login, TOTP, impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
-| In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/w9s`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `w9s user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
+| In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
 
 Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`), and a kind-tagged impersonation test. Nothing here has had an independent security review.
 
@@ -22,7 +22,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 - Account credentials: password hashes, TOTP secrets, recovery codes.
 - The three application keys: TOTP encryption, session sealing, CSRF.
 - Session cookies.
-- The kubeconfig or ServiceAccount credential that w9s uses to impersonate.
+- The kubeconfig or ServiceAccount credential that k9w uses to impersonate.
 - The audit log.
 
 ### Actors
@@ -30,20 +30,20 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Actor | Can |
 |---|---|
 | Unauthenticated network client | Reach the login endpoints and the static files |
-| Authenticated user | Do what the RBAC of `w9s:<name>` and their groups allows, within the features the server enables |
+| Authenticated user | Do what the RBAC of `k9w:<name>` and their groups allows, within the features the server enables |
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
-| Another application on the same host, when w9s runs under a sub path | Run script in w9s's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
-| Operator with `kubectl exec` into the w9s pod | Run `w9s user ...` and read the pod's Secrets, if RBAC allows |
-| Someone who can read the w9s namespace's Secrets | Read the user records and the keys |
-| Someone who gets code execution inside w9s | Use the impersonation permission |
+| Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
+| Operator with `kubectl exec` into the k9w pod | Run `k9w user ...` and read the pod's Secrets, if RBAC allows |
+| Someone who can read the k9w namespace's Secrets | Read the user records and the keys |
+| Someone who gets code execution inside k9w | Use the impersonation permission |
 | A user inside a container they opened a shell in | Do what that container allows |
 
 ### Trust boundaries
 
-1. Browser to w9s: plain HTTP from w9s's point of view. TLS is expected to end in front of it, at an ingress or proxy. The `Origin` and `Host` headers and the cookie are the checks.
-2. w9s to the API server: authenticated with the kubeconfig or ServiceAccount credential, then each request impersonates a user. The API server's RBAC decides.
-3. w9s to its user store: a file (local mode) or two Secrets (in-cluster).
-4. w9s to containers: shells go through the API server's exec endpoint, as the impersonated user.
+1. Browser to k9w: plain HTTP from k9w's point of view. TLS is expected to end in front of it, at an ingress or proxy. The `Origin` and `Host` headers and the cookie are the checks.
+2. k9w to the API server: authenticated with the kubeconfig or ServiceAccount credential, then each request impersonates a user. The API server's RBAC decides.
+3. k9w to its user store: a file (local mode) or two Secrets (in-cluster).
+4. k9w to containers: shells go through the API server's exec endpoint, as the impersonated user.
 
 ### Threats and mitigations
 
@@ -57,7 +57,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | CSRF | `SameSite=Strict`, a per-session token in `X-CSRF-Token` on every non-GET request, and an exact `Origin` check before a session exists | None known |
 | Cross-site WebSocket hijacking | The `/ws` upgrade needs the session cookie and an `Origin` that exactly equals the external URL | None known |
 | DNS rebinding | `Host` must be the listen address or the external host; otherwise `421 invalid_host`. Dev mode also demands a loopback external URL | `/healthz` and `/readyz` skip the check, and reveal nothing beyond up or down |
-| Privilege escalation through impersonation | `w9s:` prefix, colon-free names, group allowlist, `system:` groups refused, fail-closed transport guard. See [Impersonation](#impersonation) | RBAC cannot restrict user names; see below |
+| Privilege escalation through impersonation | `k9w:` prefix, colon-free names, group allowlist, `system:` groups refused, fail-closed transport guard. See [Impersonation](#impersonation) | RBAC cannot restrict user names; see below |
 | Reading Secrets in the UI | Secret values are masked on the server in YAML, JSON and describe; lists do not request object bodies. RBAC still decides whether a user can read a Secret at all | Only core `v1` Secrets are masked; see [Secret masking](#secret-masking) |
 | Shell abuse | Off by default; needs a TOTP step-up; the page asks before running a shell opened by a link, reload or history step; per-connection limit; idle timeout; audit entries; RBAC for `pods/exec` | A user who may open a shell can run anything the container allows |
 | XSS | `script-src 'self'`, no inline script, no `eval`, no CDN; frame and object embedding denied | `style-src` allows inline styles, which xterm.js needs |
@@ -65,43 +65,43 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Slow or oversized requests | Header, read and write timeouts; 1 MiB body limit (4 KiB for auth); WebSocket frame limit; bounded send queue | No global connection limit |
 | Slow WebSocket client | The send queue is capped; a client that falls behind is disconnected. Log and shell streams pause instead | None known |
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
-| Audit tampering or loss | Lines go to standard output only; w9s cannot rewrite them | A failing sink is ignored by design; ship stdout to a store the w9s operator cannot edit |
+| Audit tampering or loss | Lines go to standard output only; k9w cannot rewrite them | A failing sink is ignored by design; ship stdout to a store the k9w operator cannot edit |
 | Theft of user data from the store | Passwords hashed, TOTP secrets encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
-| Script from another application on a shared host (sub path) | None in w9s: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the w9s API with the user's session; see below |
+| Script from another application on a shared host (sub path) | None in k9w: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the k9w API with the user's session; see below |
 | Path confusion under a sub path (`..`, `//`, encoded `/` or `.`, prefix without a segment boundary) | Non-canonical paths under the base path and anything outside it are `404` before routing; the base path itself is validated at start | None known |
 
 ### Sub path and a shared origin
 
-w9s can be served under a path of a host that other applications also use
-(`https://admin.example.com/w9s`, [ADR 0004](decisions/0004-base-path.md)). The browser's
+k9w can be served under a path of a host that other applications also use
+(`https://admin.example.com/k9w`, [ADR 0004](decisions/0004-base-path.md)). The browser's
 security boundary is the **origin** (scheme, host, port), not the path. Every application on
-`admin.example.com` is the same origin as w9s, so script running in any of them (an XSS bug
+`admin.example.com` is the same origin as k9w, so script running in any of them (an XSS bug
 there, a compromised or hostile application) can:
 
-- call the w9s API with the user's session and read every answer, including the CSRF token
+- call the k9w API with the user's session and read every answer, including the CSRF token
   from `GET <base>/api/me`, and then send writes, step-ups and logouts;
 - open `<base>/ws`, which passes the `Origin` check because the origin is the same, and read
   streams or drive a shell after a step-up.
 
 `HttpOnly`, the cookie `Path`, `SameSite=Strict`, the CSRF token and the `Origin` check do
-not stop same-origin script. The cookie path keeps two w9s instances on one host from
+not stop same-origin script. The cookie path keeps two k9w instances on one host from
 sharing a session, and that is all it does. The e2e check for two instances on one host
 confirms both halves: separate sessions, and a page of one instance reading the other's
 `/api/me` with the other's cookie.
 
-Use a dedicated host (`https://w9s.example.com`) when shells, Secret reveal or write actions
+Use a dedicated host (`https://k9w.example.com`) when shells, Secret reveal or write actions
 are enabled, or when the other applications on the shared host are not trusted as much as
-w9s itself.
+k9w itself.
 
 ### Out of scope
 
 - A compromised browser, or malware on the user's machine.
-- A malicious cluster administrator, or anyone who can already act as `w9s:<name>` through other means.
+- A malicious cluster administrator, or anyone who can already act as `k9w:<name>` through other means.
 - A compromised API server, or etcd read without encryption at rest.
 - Denial of service by a client that holds many connections.
 - Supply-chain attacks on dependencies beyond what CI checks today.
-- Confidentiality of what containers write to their logs and environment. w9s shows it as the cluster returns it.
-- Multi-tenant isolation between w9s users beyond what RBAC gives them.
+- Confidentiality of what containers write to their logs and environment. k9w shows it as the cluster returns it.
+- Multi-tenant isolation between k9w users beyond what RBAC gives them.
 - Logging in with something other than a local account (no OIDC, no WebAuthn).
 
 ## Authentication
@@ -116,11 +116,11 @@ Accounts are local. Each has a username, a random id, an argon2id password hash,
 - **Recovery codes.** Shown once. Stored as SHA-256 over the username and the code. A code is removed in an atomic update when used. A recovery-code login is not a step-up.
 - **Require 2FA.** On by default. With `--require-2fa=false`, accounts without TOTP sign in with the password only.
 - **Account store.** Updates are compare-and-swap on a version (the file's counter, or the Secret's `resourceVersion`), so the server and the CLI do not overwrite each other. Group names are checked when an account is created and again at every login and request.
-- **User CLI.** `w9s user add|list|passwd|disable|enable|reset-2fa|delete`. Passwords come from stdin only. `passwd`, `disable` and `reset-2fa` raise the session epoch, which ends the user's sessions.
+- **User CLI.** `k9w user add|list|passwd|disable|enable|reset-2fa|delete`. Passwords come from stdin only. `passwd`, `disable` and `reset-2fa` raise the session epoch, which ends the user's sessions.
 
 ## Sessions
 
-The session is a cookie named `__Host-w9s`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Under a base path (`--external-url https://admin.example.com/a/w9s`) it is `__Secure-w9s` with `Path=/a/w9s` and the same flags, because a `__Host-` cookie must have `Path=/`; logout clears the same name and path. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. Under a base path the sealing also binds the cookie name and path, so a cookie of one instance does not open in another that shares the keys. It holds the session id, username, account id, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
+The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Under a base path (`--external-url https://admin.example.com/a/k9w`) it is `__Secure-k9w` with `Path=/a/k9w` and the same flags, because a `__Host-` cookie must have `Path=/`; logout clears the same name and path. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. Under a base path the sealing also binds the cookie name and path, so a cookie of one instance does not open in another that shares the keys. It holds the session id, username, account id, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
 
 - **Stages.** A cookie issued after the password step authenticates only the next step (TOTP or enrollment) and expires after 10 minutes. Only a cookie from a completed login authenticates API requests. A new session id is created at each stage and at each step-up.
 - **Timeouts.** Idle 30 minutes and absolute 12 hours by default, both configurable (absolute at most 30 days, idle at least 1 minute and not above the absolute value). The cookie is re-issued with a fresh last-seen time at most once a minute.
@@ -129,7 +129,7 @@ The session is a cookie named `__Host-w9s`: `HttpOnly`, `Secure`, `SameSite=Stri
 - **Epoch.** Every request compares the cookie's epoch with the account's. Disabling, deleting or changing the password, `reset-2fa` and logout-all end all sessions of the account. The account record is cached for 5 seconds, so a change made by the CLI takes effect within that window and at once when made through the server.
 - **CSRF token.** An HMAC of the session id under the CSRF key, so nothing is stored per session. `GET /api/me` returns it.
 - **WebSocket.** The upgrade needs the session. The server re-checks the session every 60 seconds and closes the socket with status 1008 ("session ended") after logout, logout-all, a disabled, deleted or regrouped account, or either timeout. A session can therefore keep a socket for up to a minute after it ends.
-- **Activity.** Only HTTP requests that carry the cookie count as activity for the idle timeout. Requests the page sends by itself (marked `X-W9s-Background`: the session check before a reconnect, the containers view's live re-reads) and the `/ws` upgrade do not. WebSocket traffic does not, so a tab that only streams logs and sends nothing else ends at the idle timeout. While the user is active (keys, pointer, terminal typing), the page sends `GET /api/me` at most once a minute, and nothing while idle.
+- **Activity.** Only HTTP requests that carry the cookie count as activity for the idle timeout. Requests the page sends by itself (marked `X-K9w-Background`: the session check before a reconnect, the containers view's live re-reads) and the `/ws` upgrade do not. WebSocket traffic does not, so a tab that only streams logs and sends nothing else ends at the idle timeout. While the user is active (keys, pointer, terminal typing), the page sends `GET /api/me` at most once a minute, and nothing while idle.
 - **Single-session logout is in memory.** Logging out one session adds its id to a table in memory until the cookie would have expired. That table does not survive a restart, so a logged-out cookie works again after the process restarts until it expires on its own. The same holds for a session that a step-up replaced: after a restart its old cookie works again until it expires, without the later step-up. Logout-all raises the stored epoch, survives restarts, and has no such gap. If the table fills with revoked ids, logout falls back to raising the epoch.
 - **Key rotation.** A second sealing key, `session-key-previous`, lets old cookies be opened while new ones use the new key.
 
@@ -174,7 +174,7 @@ For writes and reveal the check runs on every HTTP request, after the feature fl
 
 ## Write actions
 
-Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field manager `w9s`), `DELETE /api/object/...`, `POST /api/scale/...`, `POST /api/restart/...`, and `GET /api/object/...?reveal=true` for Secrets. Every one passes the same gates, in this order, and stops at the first refusal:
+Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field manager `k9w`), `DELETE /api/object/...`, `POST /api/scale/...`, `POST /api/restart/...`, and `GET /api/object/...?reveal=true` for Secrets. Every one passes the same gates, in this order, and stops at the first refusal:
 
 1. Method and CSRF token (`403 csrf_failed`), and the Origin check.
 2. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
@@ -198,39 +198,39 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 - **Manifests are masked.** Objects of kind Secret in a release manifest have their values replaced by `********` on the server. Everything else in a manifest is shown as stored, and notes are shown as rendered; a chart that prints a password in its notes or puts one in a ConfigMap shows it.
 - **No payload leaves the server unrendered.** The Secret payload is decoded on the server; the list, history, manifest and notes endpoints never return Secret data or values.
 - **Rollback and uninstall** need `--read-only=false`, step-up outside dev mode, and RBAC through impersonation (`update`/`patch` on the release's resources and `create`, `update`, `delete` on Secrets). Each attempt writes one audit line (`helm_rollback`, `helm_uninstall`), refusals included. Uninstall needs the release name typed. Hooks are not run.
-- **Users need access to Secrets.** w9s reads releases with the user's identity. A user who cannot `list` and `get` Secrets in a namespace sees an error naming the Secrets there, not an empty list. The `view` ClusterRole does not include Secrets. The Helm chart's ClusterRole for w9s itself is unchanged.
+- **Users need access to Secrets.** k9w reads releases with the user's identity. A user who cannot `list` and `get` Secrets in a namespace sees an error naming the Secrets there, not an empty list. The `view` ClusterRole does not include Secrets. The Helm chart's ClusterRole for k9w itself is unchanged.
 
 ## Impersonation
 
-For every request made for a user, w9s impersonates `w9s:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.
+For every request made for a user, k9w impersonates `k9w:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.
 
 Rules, in code:
 
-- The `w9s:` prefix is a constant. Usernames are 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, so they contain no colon and cannot collide with `system:...` or a ServiceAccount name.
-- Groups must be in the allowlist (default `w9s:viewer`, `w9s:editor`, `w9s:admin`, changed with `--groups`). The allowlist is checked when the account is created, at login, on every request in the auth layer, and again when the Kubernetes client is built. A configured allowlist containing a `system:` name is refused at startup, and a stored record with one is refused at request time. The `system:` check ignores case.
-- Impersonating `system:masters`, any `system:*` group or a ServiceAccount is therefore not possible through w9s. Unit tests cover these cases.
-- A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the expected value, the expected `Impersonate-Group` headers, and no `Impersonate-Uid` or `Impersonate-Extra-*`. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with w9s's own credentials. This includes the exec transport.
+- The `k9w:` prefix is a constant. Usernames are 1 to 64 characters of `a-z`, `0-9`, `-`, `_`, `.`, so they contain no colon and cannot collide with `system:...` or a ServiceAccount name.
+- Groups must be in the allowlist (default `k9w:viewer`, `k9w:editor`, `k9w:admin`, changed with `--groups`). The allowlist is checked when the account is created, at login, on every request in the auth layer, and again when the Kubernetes client is built. A configured allowlist containing a `system:` name is refused at startup, and a stored record with one is refused at request time. The `system:` check ignores case.
+- Impersonating `system:masters`, any `system:*` group or a ServiceAccount is therefore not possible through k9w. Unit tests cover these cases.
+- A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the expected value, the expected `Impersonate-Group` headers, and no `Impersonate-Uid` or `Impersonate-Extra-*`. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with k9w's own credentials. This includes the exec transport.
 - A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
 - Watches and clients are keyed by identity. A watch opened for one user never feeds another.
 - The server's own credentials are used only for `/readyz` and `/version`.
 
 ### What Kubernetes does not do
 
-**Kubernetes cannot restrict impersonated usernames by prefix.** RBAC can name allowed users with `resourceNames`, but the set of w9s users is open-ended, so a ClusterRole cannot say "only names starting with `w9s:`". The `w9s:` prefix that w9s adds in code, and which cannot be configured away, is therefore the real control for users. Groups are different: they can be pinned with `resourceNames`, and are limited that way as well as in code.
+**Kubernetes cannot restrict impersonated usernames by prefix.** RBAC can name allowed users with `resourceNames`, but the set of k9w users is open-ended, so a ClusterRole cannot say "only names starting with `k9w:`". The `k9w:` prefix that k9w adds in code, and which cannot be configured away, is therefore the real control for users. Groups are different: they can be pinned with `resourceNames`, and are limited that way as well as in code.
 
 **The API server adds `system:authenticated` to every impersonated user.** This was checked against a kind cluster:
 
 ```
-kubectl auth whoami --as w9s:alice --as-group w9s:viewer
+kubectl auth whoami --as k9w:alice --as-group k9w:viewer
 ```
 
-reports the groups `[w9s:viewer system:authenticated]`. Anything bound to `system:authenticated`, by Kubernetes defaults, by add-ons or by you, applies to every w9s user whatever their `w9s:` group. Do not bind permissions to `system:authenticated` that you would not give every w9s user.
+reports the groups `[k9w:viewer system:authenticated]`. Anything bound to `system:authenticated`, by Kubernetes defaults, by add-ons or by you, applies to every k9w user whatever their `k9w:` group. Do not bind permissions to `system:authenticated` that you would not give every k9w user.
 
-Consequence of the first point: if someone gets code execution in w9s, the credential it holds can impersonate any user name, including names that RBAC binds directly as `User` subjects. Groups stay limited to the allowlist. Do not grant significant rights to user subjects whose names someone could impersonate, and keep the w9s credential well protected.
+Consequence of the first point: if someone gets code execution in k9w, the credential it holds can impersonate any user name, including names that RBAC binds directly as `User` subjects. Groups stay limited to the allowlist. Do not grant significant rights to user subjects whose names someone could impersonate, and keep the k9w credential well protected.
 
 ## Secret masking
 
-For `v1` Secrets, the object endpoint and the describe endpoint replace every value in `data` and `stringData` with `********` and remove the `kubectl.kubernetes.io/last-applied-configuration` annotation. This happens on the server, so the values are never sent to the browser. `metadata.managedFields` is removed from every object. Lists use the API server's table columns and ask for object metadata only, so list rows carry no Secret data. w9s keeps no copy of any object.
+For `v1` Secrets, the object endpoint and the describe endpoint replace every value in `data` and `stringData` with `********` and remove the `kubectl.kubernetes.io/last-applied-configuration` annotation. This happens on the server, so the values are never sent to the browser. `metadata.managedFields` is removed from every object. Lists use the API server's table columns and ask for object metadata only, so list rows carry no Secret data. k9w keeps no copy of any object.
 
 Not covered:
 
@@ -270,7 +270,7 @@ Written today:
 | `logout`, `logout_all` | Successful logout |
 | `exec_start`, `exec_end` | A shell opens and closes, with outcomes such as `started`, `exited`, `idle_timeout`, `disconnected` |
 | `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
-| `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.w9s.io/v1/helm`, name the release |
+| `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
 
@@ -278,9 +278,9 @@ Defined for later and not emitted yet: `port_forward`. The YAML of an edit and t
 
 Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell. The API server's own audit log, if enabled, records requests under the impersonated identity.
 
-On SIGTERM or interrupt w9s refuses new WebSocket connections, closes the open ones and waits up to 35 s for shells to end and for writes already sent to be answered, so that their audit lines are written. The Deployment allows 45 s (`terminationGracePeriodSeconds`). A second signal, or a killed process, can still lose lines.
+On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open ones and waits up to 35 s for shells to end and for writes already sent to be answered, so that their audit lines are written. The Deployment allows 45 s (`terminationGracePeriodSeconds`). A second signal, or a killed process, can still lose lines.
 
-Writes to the audit sink are not retried and their errors are ignored, so a broken sink does not stop w9s. Collect standard output somewhere the w9s operator cannot edit.
+Writes to the audit sink are not retried and their errors are ignored, so a broken sink does not stop k9w. Collect standard output somewhere the k9w operator cannot edit.
 
 ## HTTP hardening
 
@@ -291,17 +291,17 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints.
 - WebSocket: one frame at most 64 KiB; the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
-- Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... w9s is served under <base>/` on every request.
+- Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... k9w is served under <base>/` on every request.
 
 ## Deployment constraints
 
 **One replica.** Rate limits, lockouts, the table of logged-out and replaced sessions and per-session activity are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
 
-**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time; `w9s user` in the pod hashes too, so the chart's memory limit is 192Mi (128Mi was OOM-killed when the two overlapped). The initial JavaScript is 44.9 KB gzipped and the binary 16.7 MB.
+**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time; `k9w user` in the pod hashes too, so the chart's memory limit is 192Mi (128Mi was OOM-killed when the two overlapped). The initial JavaScript is 44.9 KB gzipped and the binary 16.7 MB.
 
-**TLS.** w9s serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
+**TLS.** k9w serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
 
-**etcd encryption at rest.** In-cluster, the user store is the Secret `w9s-users` and the keys are in `w9s-keys`. The users Secret holds password hashes, encrypted TOTP secrets and recovery code hashes. The keys Secret holds the TOTP key, session key and CSRF key in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these two Secrets to the w9s ServiceAccount. In local mode the same data is in two files with mode `0600`.
+**etcd encryption at rest.** In-cluster, the user store is the Secret `k9w-users` and the keys are in `k9w-keys`. The users Secret holds password hashes, encrypted TOTP secrets and recovery code hashes. The keys Secret holds the TOTP key, session key and CSRF key in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these two Secrets to the k9w ServiceAccount. In local mode the same data is in two files with mode `0600`.
 
 ## Not implemented or not verified yet
 
@@ -317,5 +317,5 @@ Not verified:
 - In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
 - Behavior behind proxies other than Envoy Gateway, and `X-Forwarded-For` handling with several proxy hops.
 - Write actions are tested in Chromium only.
-- Resource use of w9s with a large cluster; the figures above are from small runs.
+- Resource use of k9w with a large cluster; the figures above are from small runs.
 - No independent review or penetration test.

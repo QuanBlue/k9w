@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const notBuiltPage = "w9s: the frontend is not built into this binary.\n" +
+const notBuiltPage = "k9w: the frontend is not built into this binary.\n" +
 	"Build it with `make build`, or run `make dev` for the Vite dev server.\n"
 
 // static serves the embedded frontend with SPA fallback: unknown paths get

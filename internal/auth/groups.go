@@ -8,14 +8,14 @@ import (
 )
 
 // DefaultGroups is the default allowlist (spec 9).
-var DefaultGroups = []string{"w9s:viewer", "w9s:editor", "w9s:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
 
 // maxGroupLen bounds a group name.
 const maxGroupLen = 128
 
 // GroupPolicy decides which groups may be impersonated. It is checked when a
 // user is created and again every time a session becomes an identity, so a
-// record edited behind w9s's back still cannot reach a privileged group.
+// record edited behind k9w's back still cannot reach a privileged group.
 type GroupPolicy struct {
 	allowed map[string]bool
 }

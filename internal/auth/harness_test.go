@@ -13,12 +13,12 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/hotp"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 const (
-	testOrigin = "https://w9s.example.test"
+	testOrigin = "https://k9w.example.test"
 	// Obviously fake test passwords.
 	testPassword  = "fake-password-for-tests"
 	wrongPassword = "fake-wrong-password-x"
@@ -129,7 +129,7 @@ func (h *harness) addUser(name string, groups []string, totp bool) string {
 	u := store.User{Username: name, PasswordHash: hash, Groups: groups}
 	var secret string
 	if totp {
-		secret, _, err = newTOTPKey("w9s", name)
+		secret, _, err = newTOTPKey("k9w", name)
 		if err != nil {
 			h.t.Fatal(err)
 		}

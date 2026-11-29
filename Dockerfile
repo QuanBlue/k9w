@@ -25,14 +25,14 @@ COPY --from=web /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
-      -o /out/w9s ./cmd/w9s
+      -o /out/k9w ./cmd/k9w
 
 # Runtime: no shell, non-root.
 # gcr.io/distroless/static:nonroot
 FROM gcr.io/distroless/static@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-# On the PATH, so `kubectl exec deploy/w9s -- w9s user add ...` works.
-COPY --from=build /out/w9s /usr/local/bin/w9s
+# On the PATH, so `kubectl exec deploy/k9w -- k9w user add ...` works.
+COPY --from=build /out/k9w /usr/local/bin/k9w
 # Numeric UID of "nonroot", so Kubernetes can verify runAsNonRoot.
 USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/w9s"]
+ENTRYPOINT ["/usr/local/bin/k9w"]
 CMD ["serve"]

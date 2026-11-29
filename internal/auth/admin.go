@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // AdminGroup is the group whose members manage the accounts in the UI
 // (/api/admin/). The same group is bound to cluster-admin by default.
-const AdminGroup = "w9s:admin"
+const AdminGroup = "k9w:admin"
 
 // AdminStepUpWindow is how recent the TOTP verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out

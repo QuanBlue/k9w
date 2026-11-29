@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // MetricsSource reads metrics.k8s.io and the extra data of the pods and

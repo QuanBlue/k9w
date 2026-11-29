@@ -64,15 +64,15 @@ current-context: x
 		code int
 		out  string
 	}{
-		{[]string{"version"}, 0, "w9s dev (commit unknown"},
-		{[]string{"help"}, 0, "w9s serve"},
+		{[]string{"version"}, 0, "k9w dev (commit unknown"},
+		{[]string{"help"}, 0, "k9w serve"},
 		{nil, 2, "Usage"},
 		{[]string{"bogus"}, 2, "unknown command"},
 		{[]string{"serve"}, 1, "no mode"},
 		{[]string{"serve", "--dev-kubeconfig", "--listen", "0.0.0.0:8080"}, 1, "refuses to listen"},
 		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=/nonexistent/dir/users.json", "--external-url", "http://127.0.0.1:8080"}, 1, "local mode: users file /nonexistent/dir/users.json: directory /nonexistent/dir does not exist"},
 		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=" + loose, "--external-url", "http://127.0.0.1:8080"}, 1, "chmod 600"},
-		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=" + loose, "--external-url", "http://w9s.example.com"}, 1, "loopback"},
+		{[]string{"serve", "--kubeconfig=" + kc, "--users-file=" + loose, "--external-url", "http://k9w.example.com"}, 1, "loopback"},
 		{[]string{"serve", "--kubeconfig=/nonexistent/kc", "--users-file=/tmp/u", "--external-url", "http://127.0.0.1:8080"}, 1, "local mode:"},
 		{[]string{"serve", "--dev-kubeconfig", "--feature-port-forward"}, 1, "not available"},
 		{[]string{"user"}, 2, "missing command"},

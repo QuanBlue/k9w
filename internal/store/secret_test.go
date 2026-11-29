@@ -40,7 +40,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.paths = append(f.paths, r.URL.Path)
 	if f.status != 0 {
 		w.WriteHeader(f.status)
-		_, _ = io.WriteString(w, `{"kind":"Status","reason":"Forbidden","message":"secrets \"w9s-users\" is forbidden"}`)
+		_, _ = io.WriteString(w, `{"kind":"Status","reason":"Forbidden","message":"secrets \"k9w-users\" is forbidden"}`)
 		return
 	}
 	if !f.exists {
@@ -84,7 +84,7 @@ func (f *fakeAPI) write(w http.ResponseWriter) {
 	obj := map[string]any{
 		"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 		"metadata": map[string]any{
-			"name": "w9s-users", "namespace": "w9s", "resourceVersion": strconv.Itoa(f.rv),
+			"name": "k9w-users", "namespace": "k9w", "resourceVersion": strconv.Itoa(f.rv),
 			"labels":        f.labels,
 			"annotations":   map[string]string{"helm.sh/resource-policy": "keep"},
 			"managedFields": []any{map[string]any{"manager": "helm"}},
@@ -98,15 +98,15 @@ func (f *fakeAPI) write(w http.ResponseWriter) {
 
 func newFake(t *testing.T, prefix string) (*fakeAPI, *SecretBackend) {
 	t.Helper()
-	f := &fakeAPI{exists: true, rv: 100, labels: map[string]string{"app.kubernetes.io/name": "w9s"}}
+	f := &fakeAPI{exists: true, rv: 100, labels: map[string]string{"app.kubernetes.io/name": "k9w"}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	cfg := &rest.Config{
 		Host:        srv.URL + prefix,
 		BearerToken: fakeToken,
-		Impersonate: rest.ImpersonationConfig{UserName: "w9s:should-not-be-sent"},
+		Impersonate: rest.ImpersonationConfig{UserName: "k9w:should-not-be-sent"},
 	}
-	b, err := NewSecretBackend(cfg, "w9s", "w9s-users")
+	b, err := NewSecretBackend(cfg, "k9w", "k9w-users")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestSecretBackendCRUDAndConflict(t *testing.T) {
 		if f.impSeen[i] != "" {
 			t.Fatalf("request %d impersonated %q", i, f.impSeen[i])
 		}
-		if f.paths[i] != "/api/v1/namespaces/w9s/secrets/w9s-users" {
+		if f.paths[i] != "/api/v1/namespaces/k9w/secrets/k9w-users" {
 			t.Fatalf("path %q", f.paths[i])
 		}
 	}
@@ -160,7 +160,7 @@ func TestSecretBackendCRUDAndConflict(t *testing.T) {
 	if meta["annotations"].(map[string]any)["helm.sh/resource-policy"] != "keep" {
 		t.Fatal("annotations dropped")
 	}
-	if f.labels["app.kubernetes.io/name"] != "w9s" {
+	if f.labels["app.kubernetes.io/name"] != "k9w" {
 		t.Fatal("labels dropped")
 	}
 	if _, ok := meta["managedFields"]; ok {
@@ -177,7 +177,7 @@ func TestSecretBackendPathPrefix(t *testing.T) {
 	if _, err := b.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.paths[0] != "/k8s/clusters/c1/api/v1/namespaces/w9s/secrets/w9s-users" {
+	if f.paths[0] != "/k8s/clusters/c1/api/v1/namespaces/k9w/secrets/k9w-users" {
 		t.Fatalf("path %q", f.paths[0])
 	}
 }
@@ -208,18 +208,18 @@ func TestSecretBackendErrors(t *testing.T) {
 	// Malformed responses.
 	for name, body := range map[string]string{
 		"not json":    "{",
-		"wrong name":  `{"metadata":{"name":"other","namespace":"w9s","resourceVersion":"1"}}`,
-		"no rv":       `{"metadata":{"name":"w9s-users","namespace":"w9s"}}`,
+		"wrong name":  `{"metadata":{"name":"other","namespace":"k9w","resourceVersion":"1"}}`,
+		"no rv":       `{"metadata":{"name":"k9w-users","namespace":"k9w"}}`,
 		"bad meta":    `{"metadata":"x"}`,
-		"bad base64":  `{"metadata":{"name":"w9s-users","namespace":"w9s","resourceVersion":"1"},"data":{"a":"!!"}}`,
-		"wrong space": `{"metadata":{"name":"w9s-users","namespace":"other","resourceVersion":"1"}}`,
+		"bad base64":  `{"metadata":{"name":"k9w-users","namespace":"k9w","resourceVersion":"1"},"data":{"a":"!!"}}`,
+		"wrong space": `{"metadata":{"name":"k9w-users","namespace":"other","resourceVersion":"1"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = io.WriteString(w, body)
 			}))
 			defer srv.Close()
-			b, err := NewSecretBackend(&rest.Config{Host: srv.URL}, "w9s", "w9s-users")
+			b, err := NewSecretBackend(&rest.Config{Host: srv.URL}, "k9w", "k9w-users")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestSecretBackendErrors(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close()
-	b, _ = NewSecretBackend(&rest.Config{Host: url}, "w9s", "w9s-users")
+	b, _ = NewSecretBackend(&rest.Config{Host: url}, "k9w", "k9w-users")
 	if _, err := b.Load(ctx); err == nil {
 		t.Fatal("no error from closed server")
 	}
@@ -246,12 +246,12 @@ func TestNewSecretBackendValidation(t *testing.T) {
 		cfg     *rest.Config
 		ns, sec string
 	}{
-		{"nil config", nil, "w9s", "w9s-users"},
-		{"no host", &rest.Config{}, "w9s", "w9s-users"},
-		{"bad namespace", ok, "W9S", "w9s-users"},
-		{"namespace traversal", ok, "../kube-system", "w9s-users"},
-		{"bad name", ok, "w9s", "w9s/users"},
-		{"empty name", ok, "w9s", ""},
+		{"nil config", nil, "k9w", "k9w-users"},
+		{"no host", &rest.Config{}, "k9w", "k9w-users"},
+		{"bad namespace", ok, "K9W", "k9w-users"},
+		{"namespace traversal", ok, "../kube-system", "k9w-users"},
+		{"bad name", ok, "k9w", "k9w/users"},
+		{"empty name", ok, "k9w", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -260,8 +260,8 @@ func TestNewSecretBackendValidation(t *testing.T) {
 			}
 		})
 	}
-	b, err := NewSecretBackend(&rest.Config{Host: "192.0.2.1:6443"}, "w9s", "w9s-keys")
-	if err != nil || b.url != "https://192.0.2.1:6443/api/v1/namespaces/w9s/secrets/w9s-keys" {
+	b, err := NewSecretBackend(&rest.Config{Host: "192.0.2.1:6443"}, "k9w", "k9w-keys")
+	if err != nil || b.url != "https://192.0.2.1:6443/api/v1/namespaces/k9w/secrets/k9w-keys" {
 		t.Fatalf("url %q, %v", b.url, err)
 	}
 }

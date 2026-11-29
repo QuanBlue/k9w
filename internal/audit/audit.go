@@ -1,4 +1,4 @@
-// Package audit writes the w9s security audit log: one JSON object per line
+// Package audit writes the k9w security audit log: one JSON object per line
 // with exactly the fields time, user, sourceIP, action, resource, namespace,
 // name and outcome.
 //
@@ -96,7 +96,7 @@ var (
 // Event is one audit record. Time defaults to the time of Record.
 type Event struct {
 	Time      time.Time
-	User      string // w9s username without the "w9s:" prefix; empty for the local CLI or an unknown user
+	User      string // k9w username without the "k9w:" prefix; empty for the local CLI or an unknown user
 	SourceIP  netip.Addr
 	Action    Action
 	Resource  string // e.g. "v1/pods", "apps/v1/deployments", "users"

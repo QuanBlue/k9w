@@ -106,7 +106,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
 
   return (
     <AuthBox
-      title="Sign in to w9s"
+      title="Sign in to k9w"
       keys={
         <>
           <span>
@@ -268,7 +268,7 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
     let v = digitsOnly(input.value);
     input.value = "";
     if (v.length !== 6) {
-      setErr("enter the 6-digit code your app shows for w9s");
+      setErr("enter the 6-digit code your app shows for k9w");
       input.focus();
       return;
     }
@@ -418,7 +418,7 @@ export function ErrorScreen(props: { message: string; onRetry: () => void }): JS
   const t = setTimeout(() => props.onRetry(), 5000);
   onCleanup(() => clearTimeout(t));
   return (
-    <AuthBox title="Cannot reach the w9s API">
+    <AuthBox title="Cannot reach the k9w API">
       <p class="auth-err" role="alert">
         {props.message}
       </p>
@@ -429,7 +429,7 @@ export function ErrorScreen(props: { message: string; onRetry: () => void }): JS
   );
 }
 
-/** /api/me said 403 forbidden: the account exists but may not use w9s. No auto-retry. */
+/** /api/me said 403 forbidden: the account exists but may not use k9w. No auto-retry. */
 export function DeniedScreen(props: { message: string; onRetry: () => void }): JSX.Element {
   let btn!: HTMLButtonElement;
   onMount(() => btn.focus());

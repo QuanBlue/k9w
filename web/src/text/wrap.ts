@@ -1,7 +1,7 @@
 // Soft wrap for the describe/YAML view: how many rows each line takes at a given width,
 // and the stored on/off choice (k9s "w" in logs; here it lasts across views and reloads).
 
-export const WRAP_KEY = "w9s.text.wrap";
+export const WRAP_KEY = "k9w.text.wrap";
 
 export function readWrap(): boolean {
   try {

@@ -1,13 +1,13 @@
-# Values for the w9s chart. values.schema.json rejects unknown keys and bad input.
+# Values for the k9w chart. values.schema.json rejects unknown keys and bad input.
 # Reference: docs/deploy.md.
 
-# URL browsers use to reach w9s. Required. https, except for a loopback host.
-# A path serves w9s under that sub path (https://admin.a.com/a/w9s); the proxy must
+# URL browsers use to reach k9w. Required. https, except for a loopback host.
+# A path serves k9w under that sub path (https://admin.a.com/a/k9w); the proxy must
 # forward the full path unchanged. See docs/deploy.md before sharing a host.
 externalURL: ""
 
 image:
-  repository: ghcr.io/quanblue/w9s
+  repository: ghcr.io/quanblue/k9w
   # Defaults to the chart appVersion.
   tag: ""
   # sha256:... ; when set it wins over the tag.
@@ -20,9 +20,9 @@ auth:
   require2FA: true
   sessionIdleTimeout: 30m
   sessionAbsoluteTimeout: 12h
-  # Impersonation group allowlist. Feeds W9S_GROUPS (server and `w9s user`) and the
+  # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
   # resourceNames of the impersonate ClusterRole. system:* groups are refused.
-  groups: [w9s:viewer, w9s:editor, w9s:admin]
+  groups: [k9w:viewer, k9w:editor, k9w:admin]
 
 # All default to the safe value. A disabled feature answers 403.
 features:
@@ -45,9 +45,9 @@ rbac:
   createDefaultBindings: true
   # group -> ClusterRole. Only groups also listed in auth.groups are bound.
   defaultBindings:
-    w9s:viewer: view
-    w9s:editor: edit
-    w9s:admin: cluster-admin
+    k9w:viewer: view
+    k9w:editor: edit
+    k9w:admin: cluster-admin
 
 serviceAccount:
   annotations: {}
@@ -102,7 +102,7 @@ networkPolicy:
   extraEgress: []
 
 # Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
-# in the server and a `w9s user add|passwd` hash in a second process at the same time.
+# in the server and a `k9w user add|passwd` hash in a second process at the same time.
 resources:
   requests:
     cpu: 20m

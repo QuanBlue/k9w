@@ -1,10 +1,10 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "w9s.fullname" . }}
+  name: {{ include "k9w.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "w9s.labels" . | nindent 4 }}
+    {{- include "k9w.labels" . | nindent 4 }}
   {{- with .Values.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -12,7 +12,7 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   selector:
-    {{- include "w9s.selectorLabels" . | nindent 4 }}
+    {{- include "k9w.selectorLabels" . | nindent 4 }}
   ports:
     - name: http
       port: {{ .Values.service.port }}

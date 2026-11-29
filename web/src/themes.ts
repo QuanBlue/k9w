@@ -1,5 +1,5 @@
 // The named themes. Their colours live in styles.css ([data-theme="<id>"] blocks; k9s and
-// w9s Light are the light-dark() pairs on :root); this list only names them.
+// k9w Light are the light-dark() pairs on :root); this list only names them.
 
 export type Scheme = "light" | "dark";
 
@@ -19,14 +19,14 @@ export const THEMES: readonly ThemeInfo[] = [
   { id: "one-dark", name: "One Dark", scheme: "dark" },
   { id: "tokyo-night", name: "Tokyo Night", scheme: "dark" },
   { id: "monokai-pro-octagon", name: "Monokai Pro Octagon", scheme: "dark" },
-  { id: "w9s-light", name: "w9s Light", scheme: "light" },
+  { id: "k9w-light", name: "k9w Light", scheme: "light" },
   { id: "solarized-light", name: "Solarized Light", scheme: "light" },
   { id: "gruvbox-light", name: "Gruvbox Light", scheme: "light" },
   { id: "catppuccin-latte", name: "Catppuccin Latte", scheme: "light" },
   { id: "github-light", name: "GitHub Light", scheme: "light" },
 ];
 
-export const DEFAULT_AUTO: Readonly<Record<Scheme, string>> = { dark: "k9s", light: "w9s-light" };
+export const DEFAULT_AUTO: Readonly<Record<Scheme, string>> = { dark: "k9s", light: "k9w-light" };
 
 export const themeById = (id: string): ThemeInfo | undefined => THEMES.find((t) => t.id === id);
 
@@ -35,6 +35,6 @@ export function themeId(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const s = v.toLowerCase();
   if (s === "dark") return "k9s";
-  if (s === "light") return "w9s-light";
+  if (s === "light") return "k9w-light";
   return s === "auto" || themeById(s) ? s : undefined;
 }

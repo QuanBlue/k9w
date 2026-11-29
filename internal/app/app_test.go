@@ -21,10 +21,10 @@ import (
 	"github.com/pquerna/otp/hotp"
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/w9s/internal/auth"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Obviously fake test credentials.
@@ -117,7 +117,7 @@ type env struct {
 
 func newEnv(t *testing.T, extra ...string) *env { return newEnvBase(t, "", extra...) }
 
-// newEnvBase serves under a base path ("" or "/a/w9s").
+// newEnvBase serves under a base path ("" or "/a/k9w").
 func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
@@ -409,7 +409,7 @@ func open(t *testing.T, ws *websocket.Conn, id string) {
 
 func TestLoginFlow(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("alice", "w9s:viewer")
+	e.addUser("alice", "k9w:viewer")
 
 	// No session.
 	anon := e.client()
@@ -444,7 +444,7 @@ func TestLoginFlow(t *testing.T) {
 	if r.status != 200 || m["username"] != "alice" || m["mode"] != "local" || m["csrfToken"] == "" || m["cluster"] != "test" {
 		t.Fatalf("me: %s", r.body)
 	}
-	if g, _ := m["groups"].([]any); len(g) != 1 || g[0] != "w9s:viewer" {
+	if g, _ := m["groups"].([]any); len(g) != 1 || g[0] != "k9w:viewer" {
 		t.Fatalf("groups %v", m["groups"])
 	}
 	// Enrolling verified a TOTP code: that counts as a step-up.
@@ -456,11 +456,11 @@ func TestLoginFlow(t *testing.T) {
 		t.Fatal("me is cacheable")
 	}
 
-	// Requests act as w9s:alice with her groups.
+	// Requests act as k9w:alice with her groups.
 	if r := c.do("GET", "/api/namespaces", ""); r.status != 200 {
 		t.Fatalf("namespaces: %d %s", r.status, r.body)
 	}
-	if got := e.kube.requests(); !slices.Contains(got, "/api/v1/namespaces as w9s:alice w9s:viewer") {
+	if got := e.kube.requests(); !slices.Contains(got, "/api/v1/namespaces as k9w:alice k9w:viewer") {
 		t.Fatalf("kube requests %v", got)
 	}
 	// Kubernetes errors pass through with their status.
@@ -542,7 +542,7 @@ func TestLoginFlow(t *testing.T) {
 
 func TestRateLimit(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("alice", "w9s:viewer")
+	e.addUser("alice", "k9w:viewer")
 	c := e.client()
 	var last resp
 	for range 12 {
@@ -559,7 +559,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestExecStepUp(t *testing.T) {
 	e := newEnv(t, "--feature-exec")
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	secret, recovery := e.client().enroll("bob")
 
 	// A recovery-code login has no step-up.
@@ -598,7 +598,7 @@ func TestExecStepUp(t *testing.T) {
 		t.Fatalf("exec after step-up: %+v", f)
 	}
 	if got := e.kube.requests(); !slices.ContainsFunc(got, func(s string) bool {
-		return strings.HasPrefix(s, "/api/v1/namespaces/default/pods/web-0/exec as w9s:bob w9s:admin")
+		return strings.HasPrefix(s, "/api/v1/namespaces/default/pods/web-0/exec as k9w:bob k9w:admin")
 	}) {
 		t.Fatalf("exec not sent as bob: %v", got)
 	}
@@ -642,7 +642,7 @@ func TestExecStepUp(t *testing.T) {
 
 func TestExecFeatureDisabled(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	c := e.client()
 	c.enroll("bob")
 	ws := c.mustDial()
@@ -658,7 +658,7 @@ func TestExecFeatureDisabled(t *testing.T) {
 func TestSocketEndsWithSession(t *testing.T) {
 	e := newEnv(t)
 	for _, n := range []string{"alice", "carol", "dave", "erin"} {
-		e.addUser(n, "w9s:viewer")
+		e.addUser(n, "k9w:viewer")
 	}
 
 	t.Run("disable", func(t *testing.T) {
@@ -666,7 +666,7 @@ func TestSocketEndsWithSession(t *testing.T) {
 		c.enroll("alice")
 		ws := c.mustDial()
 		open(t, ws, "x")
-		// What `w9s user disable` does, from another process.
+		// What `k9w user disable` does, from another process.
 		e.update("alice", func(u *store.User) { u.Disabled = true; u.SessionEpoch++ })
 		e.expire()
 		waitClosed(t, ws)
@@ -726,14 +726,14 @@ func TestSocketEndsWithSession(t *testing.T) {
 
 func TestGroupsOutsideAllowlist(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("alice", "w9s:viewer")
+	e.addUser("alice", "k9w:viewer")
 	c := e.client()
 	c.enroll("alice")
 	ws := c.mustDial()
 	open(t, ws, "x")
 
-	// The record is edited behind w9s's back.
-	e.update("alice", func(u *store.User) { u.Groups = []string{"w9s:viewer", "system:masters"} })
+	// The record is edited behind k9w's back.
+	e.update("alice", func(u *store.User) { u.Groups = []string{"k9w:viewer", "system:masters"} })
 	e.expire()
 	waitClosed(t, ws)
 	expect(t, c.me(), 403, "forbidden")
@@ -741,7 +741,7 @@ func TestGroupsOutsideAllowlist(t *testing.T) {
 	refused(t, c, 403, "forbidden")
 	expect(t, e.client().login("alice", testPassword), 403, "forbidden")
 
-	for _, g := range []string{"team:ops", "system:authenticated", "w9s:Admin"} {
+	for _, g := range []string{"team:ops", "system:authenticated", "k9w:Admin"} {
 		e.update("alice", func(u *store.User) { u.Groups = []string{g} })
 		e.expire()
 		expect(t, e.client().login("alice", testPassword), 403, "forbidden")
@@ -756,18 +756,18 @@ func TestGroupsOutsideAllowlist(t *testing.T) {
 // The adapter refuses identities the kube factory would refuse, even when
 // the auth service's allowlist is wider.
 func TestIdentityCheckedTwice(t *testing.T) {
-	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: "http://127.0.0.1:1"}, "x", []string{"w9s:viewer"}, 0)
+	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: "http://127.0.0.1:1"}, "x", []string{"k9w:viewer"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := NewAuth(nil, f, nil)
-	if _, err := a.identity(auth.Session{Username: "alice", Groups: []string{"w9s:admin"}}); err == nil {
+	if _, err := a.identity(auth.Session{Username: "alice", Groups: []string{"k9w:admin"}}); err == nil {
 		t.Fatal("group outside the factory allowlist accepted")
 	}
 	if _, err := a.identity(auth.Session{Username: "system:admin"}); err == nil {
 		t.Fatal("reserved username accepted")
 	}
-	id, err := a.identity(auth.Session{Username: "alice", Groups: []string{"w9s:viewer"}})
+	id, err := a.identity(auth.Session{Username: "alice", Groups: []string{"k9w:viewer"}})
 	if err != nil || id.Username != "alice" || id.Dev {
 		t.Fatalf("%+v %v", id, err)
 	}
@@ -836,7 +836,7 @@ func TestInClusterMissingSecrets(t *testing.T) {
 	getenv := func(k string) string {
 		return map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443"}[k]
 	}
-	cfg, err := config.Load([]string{"--external-url", "https://w9s.example.test", "--listen", "0.0.0.0:8080"}, getenv, io.Discard)
+	cfg, err := config.Load([]string{"--external-url", "https://k9w.example.test", "--listen", "0.0.0.0:8080"}, getenv, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -845,10 +845,10 @@ func TestInClusterMissingSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ub, _ := store.NewSecretBackend(rc, "w9s", store.UsersSecretName)
-	kb, _ := store.NewSecretBackend(rc, "w9s", store.KeysSecretName)
+	ub, _ := store.NewSecretBackend(rc, "k9w", store.UsersSecretName)
+	kb, _ := store.NewSecretBackend(rc, "k9w", store.KeysSecretName)
 	_, err = New(context.Background(), cfg, Deps{Factory: f, UsersBackend: ub, KeysBackend: kb, Audit: io.Discard})
-	if err == nil || !strings.Contains(err.Error(), "w9s/w9s-users does not exist") || !errors.Is(err, store.ErrNotFound) {
+	if err == nil || !strings.Contains(err.Error(), "k9w/k9w-users does not exist") || !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	// Outside a pod the Secret store cannot be reached at all.
@@ -862,17 +862,17 @@ func (e *env) cookieName() string { n, _ := e.app.Auth.Cookie(); return n }
 func (e *env) cookiePath() string { _, p := e.app.Auth.Cookie(); return p }
 
 func TestBasePathLogin(t *testing.T) {
-	e := newEnvBase(t, "/a/w9s", "--require-2fa=false")
-	if e.cookieName() != "__Secure-w9s" || e.cookiePath() != "/a/w9s" {
+	e := newEnvBase(t, "/a/k9w", "--require-2fa=false")
+	if e.cookieName() != "__Secure-k9w" || e.cookiePath() != "/a/k9w" {
 		t.Fatalf("cookie %s %s", e.cookieName(), e.cookiePath())
 	}
-	e.addUser("alice", "w9s:viewer")
+	e.addUser("alice", "k9w:viewer")
 	c := e.client()
 	if r := c.login("alice", testPassword); r.status != 200 || c.cookie == "" {
 		t.Fatalf("login: %d %s", r.status, r.body)
 	}
 	r := c.me()
-	if r.status != 200 || r.json()["basePath"] != "/a/w9s" {
+	if r.status != 200 || r.json()["basePath"] != "/a/k9w" {
 		t.Fatalf("me: %d %s", r.status, r.body)
 	}
 	ws := c.mustDial()
@@ -887,7 +887,7 @@ func TestBasePathLogin(t *testing.T) {
 	if res.StatusCode != 404 {
 		t.Fatalf("outside the base path: %d", res.StatusCode)
 	}
-	req, _ := http.NewRequest("GET", e.srv.URL+"/a/w9s/api/me", nil)
+	req, _ := http.NewRequest("GET", e.srv.URL+"/a/k9w/api/me", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: c.cookie})
 	res, err = http.DefaultClient.Do(req)
 	if err != nil {
@@ -909,7 +909,7 @@ func TestBasePathLogin(t *testing.T) {
 // recovery-code login is none, and RBAC errors pass through.
 func TestWriteStepUp(t *testing.T) {
 	e := newEnv(t, "--read-only=false", "--feature-secret-reveal")
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	c := e.client()
 	secret, recovery := c.enroll("bob")
 	put := func() resp {
@@ -919,7 +919,7 @@ func TestWriteStepUp(t *testing.T) {
 	// Fresh step-up: the request reaches the API server as bob, which refuses it.
 	expect(t, put(), 403, "forbidden")
 	if got := e.kube.requests(); !slices.ContainsFunc(got, func(s string) bool {
-		return strings.HasSuffix(s, " as w9s:bob w9s:admin") && strings.HasPrefix(s, "/api")
+		return strings.HasSuffix(s, " as k9w:bob k9w:admin") && strings.HasPrefix(s, "/api")
 	}) {
 		t.Fatalf("not sent as bob: %v", got)
 	}
@@ -971,7 +971,7 @@ func TestWriteStepUp(t *testing.T) {
 
 func TestWriteFeatureDisabledLocal(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "w9s:admin")
+	e.addUser("bob", "k9w:admin")
 	c := e.client()
 	c.enroll("bob")
 	n := len(e.kube.requests())

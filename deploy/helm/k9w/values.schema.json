@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "w9s chart values",
+  "title": "k9w chart values",
   "type": "object",
   "additionalProperties": false,
   "required": ["externalURL", "image", "auth", "features", "rbac", "service", "ingress", "httpRoute", "networkPolicy", "resources"],
@@ -30,7 +30,7 @@
   "properties": {
     "global": {"type": "object"},
     "externalURL": {
-      "description": "URL browsers use to reach w9s: https (http only for a loopback host), optional base path.",
+      "description": "URL browsers use to reach k9w: https (http only for a loopback host), optional base path.",
       "type": "string",
       "minLength": 1,
       "anyOf": [

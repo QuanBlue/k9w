@@ -24,7 +24,7 @@ type Column struct {
 	Priority int32  `json:"priority"`
 }
 
-// ObjectMeta is the part of object metadata w9s keeps.
+// ObjectMeta is the part of object metadata k9w keeps.
 type ObjectMeta struct {
 	UID             string `json:"uid"`
 	Namespace       string `json:"namespace"`

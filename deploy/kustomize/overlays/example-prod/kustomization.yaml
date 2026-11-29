@@ -5,21 +5,21 @@ kind: Kustomization
 resources:
   - ../gateway-api
 images:
-  - name: ghcr.io/quanblue/w9s
+  - name: ghcr.io/quanblue/k9w
     # PLACEHOLDER, no image is published yet. Replace with the digest of a release:
-    #   crane digest ghcr.io/quanblue/w9s:<version>
+    #   crane digest ghcr.io/quanblue/k9w:<version>
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 patches:
   - path: deployment.yaml
-  - target: {kind: HTTPRoute, name: w9s}
+  - target: {kind: HTTPRoute, name: k9w}
     patch: |-
       - op: replace
         path: /spec/hostnames
-        value: ["w9s.example.com"] # CHANGE
+        value: ["k9w.example.com"] # CHANGE
   # Lock egress to the API server endpoints (CHANGE):
   #   kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes \
   #     -o jsonpath='{.items[*].endpoints[*].addresses[*]}'
-  - target: {kind: NetworkPolicy, name: w9s}
+  - target: {kind: NetworkPolicy, name: k9w}
     patch: |-
       - op: add
         path: /spec/egress/0/to

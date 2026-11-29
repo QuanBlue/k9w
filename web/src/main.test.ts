@@ -39,7 +39,7 @@ it("marks the reconnect check as background, and the keep-alive not", async () =
   vi.stubGlobal("window", { history: { state: null, replaceState() {} }, location: { pathname: "/", search: "" }, addEventListener() {} });
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
-    marks.push((init.headers as Record<string, string>)["X-W9s-Background"]);
+    marks.push((init.headers as Record<string, string>)["X-K9w-Background"]);
     return new Response(JSON.stringify({ username: "alice", csrfToken: "t", mode: "local" }));
   });
   await import("./main");

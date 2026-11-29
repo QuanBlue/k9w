@@ -7,9 +7,9 @@ import { Modal } from "./Dialogs";
 
 /** What each default group lets a user do; other allowlisted groups show without a note. */
 const GROUP_NOTES: Record<string, string> = {
-  "w9s:viewer": "read only (Kubernetes role view)",
-  "w9s:editor": "change workloads and config (role edit)",
-  "w9s:admin": "everything, and manage these accounts (cluster-admin)",
+  "k9w:viewer": "read only (Kubernetes role view)",
+  "k9w:editor": "change workloads and config (role edit)",
+  "k9w:admin": "everything, and manage these accounts (cluster-admin)",
 };
 
 const NAME_RE = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
@@ -96,7 +96,7 @@ export function UserDialog(props: {
           <p class="acct-hint">Saving ends the user's sessions: they sign in again with the new groups.</p>
         </Show>
         <Show when={adding}>
-          <p class="acct-hint">w9s makes a one-time password for the user. They set up two-factor sign-in when they first log in.</p>
+          <p class="acct-hint">k9w makes a one-time password for the user. They set up two-factor sign-in when they first log in.</p>
         </Show>
         <div class="row">
           <button type="submit" class="btn" disabled={!valid()}>
@@ -134,7 +134,7 @@ export function PasswordShownDialog(props: { user: string; password: string; cre
     <Modal title={props.created ? `User ${props.user} created` : `New password for ${props.user}`} onCancel={props.onClose}>
       <div class="auth-form acct-form">
         <p class="confirm-msg">
-          Give this password to <b>{props.user}</b> over a safe channel. It is shown <b>only now</b>: w9s keeps only its hash.
+          Give this password to <b>{props.user}</b> over a safe channel. It is shown <b>only now</b>: k9w keeps only its hash.
         </p>
         <code ref={code} class="acct-password" aria-label="One-time password">
           {props.password}

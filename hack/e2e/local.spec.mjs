@@ -128,7 +128,7 @@ test("read-only: writes are refused before Kubernetes with feature_disabled", as
 
 test("the session cookie is HttpOnly and nothing sensitive is in web storage", async () => {
   const docCookie = await page.evaluate(() => document.cookie);
-  expect(docCookie).not.toContain("w9s");
+  expect(docCookie).not.toContain("k9w");
   const cookies = await page.context().cookies();
   const c = cookies.find((x) => x.name === COOKIE);
   expect(c?.path).toBe(PREFIX || "/");
@@ -252,7 +252,7 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await page.fill("#acct-name", "Bad Name");
   await expect(dialog()).toContainText("only a-z");
   await page.fill("#acct-name", fresh.name);
-  await expect(dialog().getByRole("checkbox", { name: /w9s:viewer/ })).toBeChecked();
+  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
   await dialog().getByRole("button", { name: "<Create>" }).click();
   await expect(dialog()).toContainText(`User ${fresh.name} created`);
   fresh.pw = (await page.locator(".acct-password").innerText()).trim();
@@ -264,10 +264,10 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   // Groups: the dialog changes them; the row follows.
   await selectRow(page, fresh.name);
   await page.keyboard.press("e");
-  await dialog().getByRole("checkbox", { name: /w9s:editor/ }).check();
+  await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Save>" }).click();
-  await expect(flash()).toContainText(`${fresh.name}: groups w9s:editor, w9s:viewer`);
-  await expect(row(page, fresh.name)).toContainText("w9s:editor,w9s:viewer");
+  await expect(flash()).toContainText(`${fresh.name}: groups k9w:editor, k9w:viewer`);
+  await expect(row(page, fresh.name)).toContainText("k9w:editor,k9w:viewer");
   await page.keyboard.press("Escape");
 
   // Enable the viewer the CLI disabled: no confirmation needed to give access back.

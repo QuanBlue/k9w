@@ -23,9 +23,9 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // target is the object a write acts on, scope resolved from discovery.

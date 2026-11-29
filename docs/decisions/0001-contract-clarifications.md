@@ -23,7 +23,7 @@ answer before code is written.
 6. **Vite dev origin.** The Origin check stays exact in dev mode. `make dev` starts the Go
    server with `--external-url http://localhost:5173` so the socket opened through the
    Vite proxy passes the check. Nothing is relaxed.
-7. **Module path** is `github.com/QuanBlue/w9s`, taken from the `origin` remote.
+7. **Module path** is `github.com/QuanBlue/k9w`, taken from the `origin` remote.
 8. **Frontend package manager** is npm with a committed `package-lock.json`.
 
 The full wording lives in `docs/api.md`, appendix A.

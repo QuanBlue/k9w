@@ -7,7 +7,7 @@ import { statusClass } from "./table/status";
 import { armReveal, disabledReason, takeReveal, writeCtxs } from "./writes";
 
 const base: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false };
-const helm = { group: "helm.w9s.io", resource: "helm" };
+const helm = { group: "helm.k9w.io", resource: "helm" };
 const revs = [
   { revision: 1, updated: "2026-11-01T10:00:00Z", status: "superseded", chart: "web-1.0.0", appVersion: "2.0", description: "Install complete" },
   { revision: 2, updated: "", status: "deployed", chart: "web-1.0.0", appVersion: "2.0", description: "Upgrade complete" },

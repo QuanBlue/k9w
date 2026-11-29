@@ -30,12 +30,12 @@ func TestImpersonationRejects(t *testing.T) {
 		name string
 		id   Identity
 	}{
-		{"empty username", Identity{Username: "", Groups: []string{"w9s:viewer"}}},
+		{"empty username", Identity{Username: "", Groups: []string{"k9w:viewer"}}},
 		{"username with colon", Identity{Username: "a:b"}},
 		{"system user", Identity{Username: "system:admin"}},
 		{"kube-admin style", Identity{Username: "system:kube-controller-manager"}},
 		{"serviceaccount user", Identity{Username: "system:serviceaccount:kube-system:default"}},
-		{"prefixed already", Identity{Username: "w9s:alice"}},
+		{"prefixed already", Identity{Username: "k9w:alice"}},
 		{"username with space", Identity{Username: "al ice"}},
 		{"username with newline", Identity{Username: "alice\n"}},
 		{"username with NUL", Identity{Username: "alice\x00"}},
@@ -47,10 +47,10 @@ func TestImpersonationRejects(t *testing.T) {
 		{"system group mixed case", Identity{Username: "alice", Groups: []string{"System:Masters"}}},
 		{"serviceaccounts group", Identity{Username: "alice", Groups: []string{"system:serviceaccounts"}}},
 		{"serviceaccount as group", Identity{Username: "alice", Groups: []string{"system:serviceaccount:kube-system:default"}}},
-		{"group not in allowlist", Identity{Username: "alice", Groups: []string{"w9s:root"}}},
-		{"allowed plus forbidden", Identity{Username: "alice", Groups: []string{"w9s:viewer", "system:masters"}}},
+		{"group not in allowlist", Identity{Username: "alice", Groups: []string{"k9w:root"}}},
+		{"allowed plus forbidden", Identity{Username: "alice", Groups: []string{"k9w:viewer", "system:masters"}}},
 		{"empty group", Identity{Username: "alice", Groups: []string{""}}},
-		{"group with space", Identity{Username: "alice", Groups: []string{" w9s:viewer"}}},
+		{"group with space", Identity{Username: "alice", Groups: []string{" k9w:viewer"}}},
 		{"dev identity", DevIdentity()},
 	}
 	for _, tt := range tests {
@@ -67,7 +67,7 @@ func TestImpersonationRejects(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []Identity{{Username: "alice"}, {Username: "bob.smith-2", Groups: []string{"w9s:admin", "w9s:viewer"}}} {
+	for _, id := range []Identity{{Username: "alice"}, {Username: "bob.smith-2", Groups: []string{"k9w:admin", "k9w:viewer"}}} {
 		if _, err := f.For(id); err != nil {
 			t.Errorf("For(%+v): %v", id, err)
 		}
@@ -75,7 +75,7 @@ func TestImpersonationRejects(t *testing.T) {
 }
 
 func TestImpersonatingFactoryConstruction(t *testing.T) {
-	for _, groups := range [][]string{nil, {"system:masters"}, {"w9s:viewer", "system:authenticated"}, {""}, {"SYSTEM:x"}} {
+	for _, groups := range [][]string{nil, {"system:masters"}, {"k9w:viewer", "system:authenticated"}, {""}, {"SYSTEM:x"}} {
 		if _, err := NewImpersonatingFactory(&rest.Config{Host: "http://x"}, "", groups, 0); err == nil {
 			t.Errorf("allowlist %q accepted", groups)
 		}
@@ -88,7 +88,7 @@ func TestImpersonatingFactoryConstruction(t *testing.T) {
 
 func TestAllowlistCheckedOnEveryCall(t *testing.T) {
 	f := impFactory(t, "http://127.0.0.1:1")
-	ok := Identity{Username: "alice", Groups: []string{"w9s:viewer"}}
+	ok := Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
 	c1, err := f.For(ok)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestAllowlistCheckedOnEveryCall(t *testing.T) {
 		t.Fatal("client not cached")
 	}
 	// Same user, now asking for more: refused even though a client is cached.
-	if _, err := f.For(Identity{Username: "alice", Groups: []string{"w9s:viewer", "system:masters"}}); err == nil {
+	if _, err := f.For(Identity{Username: "alice", Groups: []string{"k9w:viewer", "system:masters"}}); err == nil {
 		t.Fatal("cached identity bypassed the group check")
 	}
 }
@@ -124,7 +124,7 @@ func TestGuardFailsClosed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
 	defer srv.Close()
 	f := impFactory(t, srv.URL)
-	c, err := f.For(Identity{Username: "alice", Groups: []string{"w9s:viewer"}})
+	c, err := f.For(Identity{Username: "alice", Groups: []string{"k9w:viewer"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestGuardFailsClosed(t *testing.T) {
 		t.Fatalf("err = %v, want ErrImpersonationHeaders", err)
 	}
 	// Different groups than the guard expects are refused as well.
-	broken.Impersonate = rest.ImpersonationConfig{UserName: "w9s:alice", Groups: []string{"w9s:admin"}}
+	broken.Impersonate = rest.ImpersonationConfig{UserName: "k9w:alice", Groups: []string{"k9w:admin"}}
 	bc, _ = newClient(broken)
 	if err := bc.Ready(context.Background()); !errors.Is(err, ErrImpersonationHeaders) {
 		t.Fatalf("err = %v", err)
@@ -150,14 +150,14 @@ func TestGuardFailsClosed(t *testing.T) {
 	g := &impersonationGuard{next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("guard let the request through")
 		return nil, nil
-	}), user: "w9s:alice"}
+	}), user: "k9w:alice"}
 	for _, h := range []http.Header{
 		{},
-		{"Impersonate-User": {"w9s:bob"}},
-		{"Impersonate-User": {"w9s:alice", "w9s:alice"}},
-		{"Impersonate-User": {"w9s:alice"}, "Impersonate-Group": {"system:masters"}},
-		{"Impersonate-User": {"w9s:alice"}, "Impersonate-Uid": {"1"}},
-		{"Impersonate-User": {"w9s:alice"}, "Impersonate-Extra-Scopes": {"x"}},
+		{"Impersonate-User": {"k9w:bob"}},
+		{"Impersonate-User": {"k9w:alice", "k9w:alice"}},
+		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Group": {"system:masters"}},
+		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Uid": {"1"}},
+		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Extra-Scopes": {"x"}},
 	} {
 		req, _ := http.NewRequest("GET", "http://x/", nil)
 		req.Header = h
@@ -207,7 +207,7 @@ func TestImpersonationHeadersOnTheWire(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := impFactory(t, srv.URL)
-	c, err := f.For(Identity{Username: "alice", Groups: []string{"w9s:viewer", "w9s:editor"}})
+	c, err := f.For(Identity{Username: "alice", Groups: []string{"k9w:viewer", "k9w:editor"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,10 +240,10 @@ func TestImpersonationHeadersOnTheWire(t *testing.T) {
 	kinds := map[string]bool{}
 	for _, s := range seen {
 		h := s.header
-		if got := h.Values("Impersonate-User"); !slices.Equal(got, []string{"w9s:alice"}) {
+		if got := h.Values("Impersonate-User"); !slices.Equal(got, []string{"k9w:alice"}) {
 			t.Errorf("%s %s: Impersonate-User %q", s.method, s.path, got)
 		}
-		if got := h.Values("Impersonate-Group"); !slices.Equal(got, []string{"w9s:editor", "w9s:viewer"}) {
+		if got := h.Values("Impersonate-Group"); !slices.Equal(got, []string{"k9w:editor", "k9w:viewer"}) {
 			t.Errorf("%s %s: Impersonate-Group %q", s.method, s.path, got)
 		}
 		if h.Get("Authorization") != "Bearer server-token" {

@@ -1,15 +1,15 @@
-{{- $u := include "w9s.url" . | fromJson -}}
-w9s {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+{{- $u := include "k9w.url" . | fromJson -}}
+k9w {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 URL: {{ .Values.externalURL }}
 
 There is no default account. Create the first one (the password is read from stdin):
 
-  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "w9s.fullname" . }} -- \
-    w9s user add <name> --group {{ first .Values.auth.groups }}
+  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "k9w.fullname" . }} -- \
+    k9w user add <name> --group {{ first .Values.auth.groups }}
 {{- if $u.path }}
 
 Served under the sub path {{ $u.path }}. Other applications on {{ $u.host }} share the
-browser origin with w9s and can use its sessions if they are compromised. Prefer a
+browser origin with k9w and can use its sessions if they are compromised. Prefer a
 dedicated host when write actions, Secret reveal or the shell are enabled.
 {{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal }}
 WARNING: write actions, shell or Secret reveal are enabled on a shared host.
@@ -18,7 +18,7 @@ WARNING: write actions, shell or Secret reveal are enabled on a shared host.
 {{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
 
 No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/" }} to Service
-{{ include "w9s.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
+{{ include "k9w.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
 

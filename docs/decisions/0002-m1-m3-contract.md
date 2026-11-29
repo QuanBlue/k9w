@@ -19,7 +19,7 @@ agents. Sections 6 and 7 name the endpoints but not every shape.
 4. **Binary frame layout** carries the stream id, so several terminals can share one socket.
 5. **Pre-session auth requests are protected by an exact Origin check** in place of the
    CSRF token, which does not exist yet at that point.
-6. **Local auth mode outside a cluster.** `w9s serve --kubeconfig=PATH --users-file=PATH`
+6. **Local auth mode outside a cluster.** `k9w serve --kubeconfig=PATH --users-file=PATH`
    runs with login, a file-backed user store and impersonation. It is for development and
    testing. The session cookie is always `Secure`; an `http://` external URL is accepted
    only for a loopback host, where browsers treat the origin as trustworthy.

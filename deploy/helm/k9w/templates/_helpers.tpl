@@ -1,5 +1,5 @@
 {{/* Name of namespaced objects. */}}
-{{- define "w9s.fullname" -}}
+{{- define "k9w.fullname" -}}
 {{- if contains .Chart.Name .Release.Name -}}
 {{- .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- else -}}
@@ -8,23 +8,23 @@
 {{- end -}}
 
 {{/* Prefix of cluster-scoped objects: unique per namespace and release. */}}
-{{- define "w9s.clusterName" -}}
-{{- printf "%s-%s" .Release.Namespace (include "w9s.fullname" .) | trunc 50 | trimSuffix "-" -}}
+{{- define "k9w.clusterName" -}}
+{{- printf "%s-%s" .Release.Namespace (include "k9w.fullname" .) | trunc 50 | trimSuffix "-" -}}
 {{- end -}}
 
-{{- define "w9s.selectorLabels" -}}
+{{- define "k9w.selectorLabels" -}}
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{- define "w9s.labels" -}}
-{{ include "w9s.selectorLabels" . }}
+{{- define "k9w.labels" -}}
+{{ include "k9w.selectorLabels" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- end -}}
 
-{{- define "w9s.image" -}}
+{{- define "k9w.image" -}}
 {{- $repo := .Values.image.repository -}}
 {{- if .Values.image.digest -}}
 {{- printf "%s@%s" $repo .Values.image.digest -}}
@@ -37,10 +37,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 Parsed external URL as a dict: scheme, host (no port), path (base path, "" at the
 root). Fails with a clear message on bad input.
 */}}
-{{- define "w9s.url" -}}
+{{- define "k9w.url" -}}
 {{- $raw := .Values.externalURL | default "" | trim -}}
 {{- if not $raw -}}
-{{- fail "externalURL is required: the URL browsers use to reach w9s, e.g. --set externalURL=https://w9s.example.com (a path such as https://admin.example.com/a/w9s serves w9s under that sub path)" -}}
+{{- fail "externalURL is required: the URL browsers use to reach k9w, e.g. --set externalURL=https://k9w.example.com (a path such as https://admin.example.com/a/k9w serves k9w under that sub path)" -}}
 {{- end -}}
 {{- $u := urlParse $raw -}}
 {{- if not (has $u.scheme (list "https" "http")) -}}
@@ -73,13 +73,13 @@ root). Fails with a clear message on bad input.
 {{- end -}}
 
 {{/* Path prefix for Ingress and HTTPRoute: the base path, or "/". */}}
-{{- define "w9s.routePath" -}}
-{{- $u := include "w9s.url" . | fromJson -}}
+{{- define "k9w.routePath" -}}
+{{- $u := include "k9w.url" . | fromJson -}}
 {{- $u.path | default "/" -}}
 {{- end -}}
 
 {{/* Second line of defence after the schema: no system:* groups. */}}
-{{- define "w9s.checkGroups" -}}
+{{- define "k9w.checkGroups" -}}
 {{- range .Values.auth.groups -}}
 {{- if hasPrefix "system:" (lower .) -}}
 {{- fail (printf "auth.groups: %q is reserved by Kubernetes" .) -}}

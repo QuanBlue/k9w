@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 import solid from "vite-plugin-solid";
 
 // Dev proxy target: the Go server (`make dev`) or the mock (`npm run mock`).
-const backend = process.env.W9S_BACKEND ?? "http://127.0.0.1:8080";
+const backend = process.env.K9W_BACKEND ?? "http://127.0.0.1:8080";
 const wsBackend = backend.replace(/^http/, "ws");
 
 // No changeOrigin: the backend checks Origin (and Host) against --external-url
@@ -11,7 +11,7 @@ const wsBackend = backend.replace(/^http/, "ws");
 // applied by theme.ts on <html>, is in place before the first paint. Vite rewrites
 // the tag, so the attribute is added to the built HTML.
 const renderBlocking = {
-  name: "w9s-render-blocking",
+  name: "k9w-render-blocking",
   transformIndexHtml: {
     order: "post" as const,
     handler: (html: string) => html.replace(/<script type="module"(?![^>]*blocking)/, '<script type="module" blocking="render"'),

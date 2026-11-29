@@ -21,7 +21,7 @@ export interface Me {
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
-  /** "" or "/a/w9s" (D.1). */
+  /** "" or "/a/k9w" (D.1). */
   basePath?: string;
 }
 
@@ -141,7 +141,7 @@ async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
 async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const method = o.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (o.background) headers["X-W9s-Background"] = "1";
+  if (o.background) headers["X-K9w-Background"] = "1";
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -287,7 +287,7 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ---- account administration (members of w9s:admin, local mode) ----
+// ---- account administration (members of k9w:admin, local mode) ----
 
 /** An account as the admin API shows it: never a hash or a secret. */
 export interface AdminUser {
@@ -301,7 +301,7 @@ export interface AdminUser {
   self?: boolean;
 }
 
-export const ADMIN_GROUP = "w9s:admin";
+export const ADMIN_GROUP = "k9w:admin";
 export const isAdmin = (me: Me) => me.mode === "local" && me.groups.includes(ADMIN_GROUP);
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;

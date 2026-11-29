@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" font-family="'DejaVu Sans Mono','Liberation Mono',Menlo,Consolas,monospace">
   <rect width="1280" height="640" fill="#000"/>
   <rect x="0" y="0" width="1280" height="8" fill="#3f8cff"/>
-  <text x="70" y="190" font-size="150" font-weight="bold" fill="#ffa64d">w9s</text>
+  <text x="70" y="190" font-size="150" font-weight="bold" fill="#ffa64d">k9w</text>
   <rect x="352" y="112" width="22" height="82" fill="#4fd6ff"/>
   <text x="74" y="262" font-size="44" fill="#e8e8e8">k9s for the browser</text>
   <text x="74" y="318" font-size="21" fill="#9aa5b1">Keyboard-first Kubernetes web UI · single binary</text>

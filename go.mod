@@ -1,4 +1,4 @@
-module github.com/QuanBlue/w9s
+module github.com/QuanBlue/k9w
 
 go 1.27.4
 

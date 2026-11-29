@@ -1,5 +1,5 @@
 {{- if .Values.ingress.enabled }}
-{{- $u := include "w9s.url" . | fromJson -}}
+{{- $u := include "k9w.url" . | fromJson -}}
 {{- if ne $u.scheme "https" }}
 {{- fail "ingress.enabled: externalURL must be https" }}
 {{- end }}
@@ -11,10 +11,10 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "w9s.fullname" . }}
+  name: {{ include "k9w.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "w9s.labels" . | nindent 4 }}
+    {{- include "k9w.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -30,11 +30,11 @@ spec:
     - host: {{ $u.host | quote }}
       http:
         paths:
-          - path: {{ include "w9s.routePath" . }}
+          - path: {{ include "k9w.routePath" . }}
             pathType: Prefix
             backend:
               service:
-                name: {{ include "w9s.fullname" . }}
+                name: {{ include "k9w.fullname" . }}
                 port:
                   name: http
 {{- end }}

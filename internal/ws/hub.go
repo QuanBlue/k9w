@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // Source lists and watches Tables for one identity.

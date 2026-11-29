@@ -6,14 +6,14 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "w9s.fullname" . }}
+  name: {{ include "k9w.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "w9s.labels" . | nindent 4 }}
+    {{- include "k9w.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "w9s.selectorLabels" . | nindent 6 }}
+      {{- include "k9w.selectorLabels" . | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
     - ports:

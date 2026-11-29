@@ -24,7 +24,7 @@ func TestValidateUsername(t *testing.T) {
 		{"", false},
 		{strings.Repeat("a", MaxUsernameLen+1), false},
 		{"Alice", false},
-		{"w9s:alice", false},
+		{"k9w:alice", false},
 		{"system:masters", false},
 		{"al ice", false},
 		{"-alice", false},
@@ -50,7 +50,7 @@ func TestValidateUsername(t *testing.T) {
 }
 
 func newUser(name string) User {
-	return User{Username: name, PasswordHash: "$argon2id$fake", Groups: []string{"w9s:viewer"}}
+	return User{Username: name, PasswordHash: "$argon2id$fake", Groups: []string{"k9w:viewer"}}
 }
 
 func TestUserStoreCRUD(t *testing.T) {
@@ -74,7 +74,7 @@ func TestUserStoreCRUD(t *testing.T) {
 	}
 
 	u, err := s.Get(ctx, "alice")
-	if err != nil || u.Username != "alice" || u.Groups[0] != "w9s:viewer" {
+	if err != nil || u.Username != "alice" || u.Groups[0] != "k9w:viewer" {
 		t.Fatalf("Get = %+v, %v", u, err)
 	}
 	bob, _ := s.Get(ctx, "bob")

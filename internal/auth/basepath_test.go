@@ -12,18 +12,18 @@ func TestCookieFor(t *testing.T) {
 		ok               bool
 	}{
 		{"", CookieName, "/", true},
-		{"/w9s", SubPathCookieName, "/w9s", true},
-		{"/a/w9s", SubPathCookieName, "/a/w9s", true},
+		{"/k9w", SubPathCookieName, "/k9w", true},
+		{"/a/k9w", SubPathCookieName, "/a/k9w", true},
 		{"/", "", "", false},
-		{"w9s", "", "", false},
-		{"/w9s/", "", "", false},
-		{"/a//w9s", "", "", false},
-		{"/a/../w9s", "", "", false},
-		{"/a/w9s/..", "", "", false},
-		{"/w9s;Domain=evil", "", "", false},
-		{"/w9s,x", "", "", false},
+		{"k9w", "", "", false},
+		{"/k9w/", "", "", false},
+		{"/a//k9w", "", "", false},
+		{"/a/../k9w", "", "", false},
+		{"/a/k9w/..", "", "", false},
+		{"/k9w;Domain=evil", "", "", false},
+		{"/k9w,x", "", "", false},
 		{"/w 9s", "", "", false},
-		{"/w9s%2f", "", "", false},
+		{"/k9w%2f", "", "", false},
 	} {
 		name, path, err := CookieFor(tt.base)
 		if (err == nil) != tt.ok || name != tt.name || path != tt.path {
@@ -47,11 +47,11 @@ func TestSessionCookieAttributes(t *testing.T) {
 		base, name, other, path string
 	}{
 		{"", CookieName, SubPathCookieName, "Path=/"},
-		{"/a/w9s", SubPathCookieName, CookieName, "Path=/a/w9s"},
+		{"/a/k9w", SubPathCookieName, CookieName, "Path=/a/k9w"},
 	} {
 		t.Run(tt.name+tt.base, func(t *testing.T) {
 			h := newHarness(t, func(o *Options) { o.BasePath = tt.base; o.TOTPOptional = true })
-			h.addUser("alice", []string{"w9s:viewer"}, false)
+			h.addUser("alice", []string{"k9w:viewer"}, false)
 			b := h.browser()
 			rr := b.login("alice", testPassword)
 			if rr.Code != http.StatusOK {
@@ -95,24 +95,24 @@ func TestSessionCookieAttributes(t *testing.T) {
 // A cookie sealed for one base path does not open under another, even with
 // the same keys (two instances sharing a key store).
 func TestCookieBoundToBasePath(t *testing.T) {
-	a := newHarness(t, func(o *Options) { o.BasePath = "/a/w9s"; o.TOTPOptional = true })
-	a.addUser("alice", []string{"w9s:viewer"}, false)
+	a := newHarness(t, func(o *Options) { o.BasePath = "/a/k9w"; o.TOTPOptional = true })
+	a.addUser("alice", []string{"k9w:viewer"}, false)
 	ba := a.browser()
 	ba.fullLogin("alice", "")
 
-	m, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, BasePath: "/m/w9s", TOTPOptional: true, Now: a.clock.Now, PasswordParams: testParams})
+	m, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, BasePath: "/m/k9w", TOTPOptional: true, Now: a.clock.Now, PasswordParams: testParams})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.codec.open(ba.cookie); err == nil {
-		t.Fatal("cookie of /a/w9s opened under /m/w9s")
+		t.Fatal("cookie of /a/k9w opened under /m/k9w")
 	}
 	root, err := New(Options{Users: a.users, Keys: a.keys, ExternalOrigin: testOrigin, TOTPOptional: true, Now: a.clock.Now, PasswordParams: testParams})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.codec.open(ba.cookie); err == nil {
-		t.Fatal("cookie of /a/w9s opened at the root")
+		t.Fatal("cookie of /a/k9w opened at the root")
 	}
 	if _, err := a.svc.codec.open(ba.cookie); err != nil {
 		t.Fatal("cookie does not open in its own instance")

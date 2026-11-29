@@ -23,7 +23,7 @@ describe("text wrap layout", () => {
 
 describe("the wrap choice is stored", () => {
   afterEach(() => vi.unstubAllGlobals());
-  it("reads and writes w9s.text.wrap", () => {
+  it("reads and writes k9w.text.wrap", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,

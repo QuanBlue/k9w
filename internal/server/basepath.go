@@ -86,7 +86,7 @@ func outside(w http.ResponseWriter, base string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNotFound)
-	_, _ = io.WriteString(w, "404 not found: w9s is served under "+base+"/ (a reverse proxy must forward the full path)\n")
+	_, _ = io.WriteString(w, "404 not found: k9w is served under "+base+"/ (a reverse proxy must forward the full path)\n")
 }
 
 // baseWriter adds the base path to root-relative redirects.

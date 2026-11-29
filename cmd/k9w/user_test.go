@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/k9w/internal/audit"
 )
 
 const fakePassword = "fake-cli-password-for-tests"
@@ -38,7 +38,7 @@ func TestHasUsersFile(t *testing.T) {
 
 func TestUserCommandLocal(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "users.json")
-	env := map[string]string{"W9S_USERS_FILE": file, "W9S_GROUPS": "w9s:viewer,team:ops"}
+	env := map[string]string{"K9W_USERS_FILE": file, "K9W_GROUPS": "k9w:viewer,team:ops"}
 	getenv := func(k string) string { return env[k] }
 	noLog := func() (io.WriteCloser, error) {
 		t.Fatal("container log used in local mode")
@@ -48,9 +48,9 @@ func TestUserCommandLocal(t *testing.T) {
 	if code := userCommand([]string{"add", "alice", "--group", "team:ops"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 0 {
 		t.Fatalf("add: %d %s", code, errb.String())
 	}
-	// The allowlist from W9S_GROUPS applies: w9s:admin is not in it.
+	// The allowlist from K9W_GROUPS applies: k9w:admin is not in it.
 	errb.Reset()
-	if code := userCommand([]string{"add", "bob", "--group", "w9s:admin"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 1 || !strings.Contains(errb.String(), "allowlist") {
+	if code := userCommand([]string{"add", "bob", "--group", "k9w:admin"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 1 || !strings.Contains(errb.String(), "allowlist") {
 		t.Fatalf("add outside allowlist: %d %s", code, errb.String())
 	}
 	out.Reset()
@@ -66,9 +66,9 @@ func TestUserCommandLocal(t *testing.T) {
 	if strings.Contains(out.String()+errb.String(), fakePassword) {
 		t.Fatal("password printed")
 	}
-	env["W9S_GROUPS"] = "system:masters"
+	env["K9W_GROUPS"] = "system:masters"
 	if code := userCommand([]string{"list"}, nil, &out, &errb, getenv, noLog); code != 1 {
-		t.Fatalf("reserved group in W9S_GROUPS accepted: %d", code)
+		t.Fatalf("reserved group in K9W_GROUPS accepted: %d", code)
 	}
 }
 
@@ -93,7 +93,7 @@ func TestUserCommandInClusterAudit(t *testing.T) {
 	}
 	// No container log: stderr only, with a note.
 	errb.Reset()
-	failing := func() (io.WriteCloser, error) { return nil, errors.New("PID 1 is not w9s") }
+	failing := func() (io.WriteCloser, error) { return nil, errors.New("PID 1 is not k9w") }
 	_, deps, _, err = userDeps([]string{"list"}, &errb, getenv, failing)
 	if err != nil || !strings.Contains(errb.String(), "audit lines go to stderr only") {
 		t.Fatalf("fallback: %v %s", err, errb.String())
@@ -151,7 +151,7 @@ func TestOpenContainerLog(t *testing.T) {
 	if err := os.WriteFile(other, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openContainerLog(self, other, fifo); err == nil || !strings.Contains(err.Error(), "not w9s") {
+	if _, err := openContainerLog(self, other, fifo); err == nil || !strings.Contains(err.Error(), "not k9w") {
 		t.Fatalf("other exe: %v", err)
 	}
 	if _, err := openContainerLog(self, "/proc/self/exe", os.DevNull); err == nil {

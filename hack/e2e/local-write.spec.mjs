@@ -113,18 +113,18 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await expect(page.locator(".banner.err")).toContainText(/secrets/i);
   await expect(page.locator(".banner.err")).toContainText(/forbidden|cannot list/i);
   for (const [m, p, b] of [
-    ["GET", `/api/helm/${NS}/w9s-hello/history`],
-    ["GET", `/api/helm/${NS}/w9s-hello/manifest`],
-    ["GET", `/api/helm/${NS}/w9s-hello/values`],
-    ["POST", `/api/helm/${NS}/w9s-hello/rollback`, { revision: 1 }],
-    ["DELETE", `/api/helm/${NS}/w9s-hello`],
+    ["GET", `/api/helm/${NS}/k9w-hello/history`],
+    ["GET", `/api/helm/${NS}/k9w-hello/manifest`],
+    ["GET", `/api/helm/${NS}/k9w-hello/values`],
+    ["POST", `/api/helm/${NS}/k9w-hello/rollback`, { revision: 1 }],
+    ["DELETE", `/api/helm/${NS}/k9w-hello`],
   ]) {
     const r = await api(page, m, p, b);
     expect(r.status, `${m} ${p}`).toBe(403);
     expect(r.body.error.code).toBe("forbidden");
   }
-  expect(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "w9s-hello", "-o", "json"], { encoding: "utf8" })).toContain('"revision":2');
-  expect(kubectl("-n", NS, "get", "deploy", "w9s-hello", "-o", "name").trim()).toBe("deployment.apps/w9s-hello");
+  expect(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "k9w-hello", "-o", "json"], { encoding: "utf8" })).toContain('"revision":2');
+  expect(kubectl("-n", NS, "get", "deploy", "k9w-hello", "-o", "name").trim()).toBe("deployment.apps/k9w-hello");
 
   const log = serverLog();
   for (const a of ["helm_values", "helm_rollback", "helm_uninstall"]) {
@@ -140,7 +140,7 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   test.setTimeout(120_000);
   await signIn(page, admin);
   await enroll(page, admin);
-  await expect(page.locator(".frame-title").first()).not.toHaveText("w9s");
+  await expect(page.locator(".frame-title").first()).not.toHaveText("k9w");
   await signOut(page);
 
   await signIn(page, admin);
@@ -184,19 +184,19 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   // Helm: the admin sees the releases; a rollback and an uninstall go through
   // within the step-up window, and the helm CLI agrees.
   await goList("helm");
-  await expect(row(page, "w9s-hello")).toHaveCount(1);
-  const hr = await api(page, "POST", `/api/helm/${NS}/w9s-hello/rollback`, { revision: 1 });
+  await expect(row(page, "k9w-hello")).toHaveCount(1);
+  const hr = await api(page, "POST", `/api/helm/${NS}/k9w-hello/rollback`, { revision: 1 });
   expect(hr.status).toBe(200);
   expect(hr.body).toEqual({ revision: 3 });
-  await expect(row(page, "w9s-hello")).toContainText("3");
-  const hist = JSON.parse(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "w9s-hello", "-o", "json"], { encoding: "utf8" }));
+  await expect(row(page, "k9w-hello")).toContainText("3");
+  const hist = JSON.parse(execFileSync("helm", ["--kubeconfig", process.env.E2E_KUBECONFIG, "-n", NS, "history", "k9w-hello", "-o", "json"], { encoding: "utf8" }));
   expect(hist.map((r) => r.revision)).toEqual([1, 2, 3]);
-  await selectRow(page, "w9s-second");
+  await selectRow(page, "k9w-second");
   await page.keyboard.press("Control+d");
-  await page.keyboard.type("w9s-second");
+  await page.keyboard.type("k9w-second");
   await page.keyboard.press("Enter");
-  await expect(flash()).toContainText(`uninstalled release ${NS}/w9s-second`);
-  await expect(row(page, "w9s-second")).toHaveCount(0);
+  await expect(flash()).toContainText(`uninstalled release ${NS}/k9w-second`);
+  await expect(row(page, "k9w-second")).toHaveCount(0);
 
   const log = serverLog();
   for (const a of ["helm_rollback", "helm_uninstall"]) {

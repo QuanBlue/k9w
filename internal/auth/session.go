@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/QuanBlue/w9s/internal/store"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // stage is how far a login has got. Only stageFull authenticates requests.
@@ -145,7 +145,7 @@ func newSessionID() (string, error) {
 // is useless for any other session.
 func csrfToken(key []byte, sid string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("w9s/csrf/v1\x00" + sid))
+	m.Write([]byte("k9w/csrf/v1\x00" + sid))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 

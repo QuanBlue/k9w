@@ -15,6 +15,6 @@ hack
 *.kubeconfig
 kubeconfig
 dev-users.json
-.w9s
+.k9w
 .idea
 .vscode

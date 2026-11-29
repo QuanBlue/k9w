@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Diff w9s describe against kubectl describe for live objects.
+"""Diff k9w describe against kubectl describe for live objects.
 
 Usage: hack/describe-diff.py [--base http://127.0.0.1:18095] [--kubeconfig F]
        [--show] [kind/ns/name ...]
 
-w9s must be serving (dev mode is easiest) against the same cluster as the
+k9w must be serving (dev mode is easiest) against the same cluster as the
 kubeconfig. Without arguments every object of the covered kinds in the
 namespaces of NAMESPACES, the nodes and a few cluster objects are compared.
 Ages and times that move between the two reads are masked, and runs of
@@ -19,7 +19,7 @@ import subprocess
 import sys
 import urllib.request
 
-NAMESPACES = ["w9s-test", "w9s-e2e", "kube-system", "w9s-desc"]
+NAMESPACES = ["k9w-test", "k9w-e2e", "kube-system", "k9w-desc"]
 
 # kubectl resource -> (group or "core", version, plural, namespaced)
 KINDS = {
@@ -58,9 +58,9 @@ KINDS = {
 
 # Cluster objects compared besides every node, namespace, PV and storage class.
 CLUSTER = {
-    "clusterroles": ["view", "system:node-proxier", "w9s-desc-viewer"],
-    "clusterrolebindings": ["w9s-desc-viewer", "system:kube-proxy"],
-    "priorityclasses": ["w9s-desc-low", "system-node-critical"],
+    "clusterroles": ["view", "system:node-proxier", "k9w-desc-viewer"],
+    "clusterrolebindings": ["k9w-desc-viewer", "system:kube-proxy"],
+    "priorityclasses": ["k9w-desc-low", "system-node-critical"],
     "customresourcedefinitions": ["crontabs.stable.example.com"],
 }
 
@@ -97,13 +97,13 @@ def ours(base, kind, ns, name):
         with urllib.request.urlopen(url) as resp:
             return json.load(resp)["text"]
     except Exception as e:  # noqa: BLE001
-        return f"<w9s error: {e}>"
+        return f"<k9w error: {e}>"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:18095")
-    ap.add_argument("--kubeconfig", default="/tmp/w9s-kind.kubeconfig")
+    ap.add_argument("--kubeconfig", default="/tmp/k9w-kind.kubeconfig")
     ap.add_argument("--show", action="store_true")
     ap.add_argument("targets", nargs="*", help="kind/ns/name, kind/_/name for cluster objects")
     a = ap.parse_args()
@@ -130,7 +130,7 @@ def main():
         args = ["describe", kind, name] + (["-n", ns] if ns else [])
         theirs = kubectl(a.kubeconfig, *args).stdout
         volatile = kind in ("nodes", "leases", "customresourcedefinitions")
-        diff = list(difflib.unified_diff(normalize(theirs, volatile), normalize(mine, volatile), "kubectl", "w9s", n=1, lineterm=""))
+        diff = list(difflib.unified_diff(normalize(theirs, volatile), normalize(mine, volatile), "kubectl", "k9w", n=1, lineterm=""))
         changed = [l for l in diff if l[:1] in "+-" and not l.startswith(("+++", "---"))]
         total += 1
         label = f"{kind}/{ns or '_'}/{name}"

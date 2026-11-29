@@ -1,7 +1,7 @@
-// Command kindclient drives a w9s install the way a browser does, for
+// Command kindclient drives a k9w install the way a browser does, for
 // hack/kind-install-e2e.sh: log in over HTTPS, enroll or answer TOTP, read
 // /api/me, list pods over the WebSocket and try a delete. It prints one JSON
-// summary on stdout. The password comes from $W9S_E2E_PASSWORD.
+// summary on stdout. The password comes from $K9W_E2E_PASSWORD.
 package main
 
 import (
@@ -54,13 +54,13 @@ type client struct {
 
 func main() {
 	var (
-		ext       = flag.String("url", "", "external URL of w9s")
+		ext       = flag.String("url", "", "external URL of k9w")
 		connect   = flag.String("connect", "", "host:port to dial instead of the URL host (the gateway)")
 		caFile    = flag.String("ca", "", "CA certificate (PEM) for the gateway certificate")
 		user      = flag.String("user", "", "username")
 		secretIn  = flag.String("totp-secret-file", "", "TOTP secret file: read when it exists, written after enrollment")
 		ns        = flag.String("ns", "", "namespace to list pods in (empty: all)")
-		crossURL  = flag.String("cross-url", "", "another w9s instance: send this session's cookie there and record the status")
+		crossURL  = flag.String("cross-url", "", "another k9w instance: send this session's cookie there and record the status")
 		deleteNS  = flag.String("delete-ns", "kube-system", "namespace of the pod to try to delete")
 		timeoutFl = flag.Duration("timeout", 90*time.Second, "overall timeout")
 	)
@@ -79,9 +79,9 @@ func main() {
 }
 
 func run(ext, connect, caFile, user, secretFile, ns, crossURL, deleteNS string, timeout time.Duration, sum *summary) error {
-	password := os.Getenv("W9S_E2E_PASSWORD")
+	password := os.Getenv("K9W_E2E_PASSWORD")
 	if ext == "" || user == "" || password == "" {
-		return errors.New("need -url, -user and $W9S_E2E_PASSWORD")
+		return errors.New("need -url, -user and $K9W_E2E_PASSWORD")
 	}
 	u, err := url.Parse(strings.TrimSuffix(ext, "/"))
 	if err != nil {
@@ -181,7 +181,7 @@ func run(ext, connect, caFile, user, secretFile, ns, crossURL, deleteNS string, 
 		sum.WSError = err.Error()
 	}
 	if target == "" {
-		target = "w9s-e2e-missing"
+		target = "k9w-e2e-missing"
 	}
 	sum.DeleteTarget = deleteNS + "/" + target
 	st, code, err := c.do(ctx, http.MethodDelete, "/api/object/_/v1/pods/"+deleteNS+"/"+target, me.CSRFToken, map[string]any{})
@@ -406,7 +406,7 @@ func (c *client) cross(ctx context.Context, other string) (int, error) {
 	}
 	var cookie *http.Cookie
 	for _, ck := range c.hc.Jar.Cookies(u.JoinPath("api")) {
-		if strings.HasSuffix(ck.Name, "-w9s") {
+		if strings.HasSuffix(ck.Name, "-k9w") {
 			cookie = ck
 		}
 	}

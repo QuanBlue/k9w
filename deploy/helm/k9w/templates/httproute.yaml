@@ -1,5 +1,5 @@
 {{- if .Values.httpRoute.enabled }}
-{{- $u := include "w9s.url" . | fromJson -}}
+{{- $u := include "k9w.url" . | fromJson -}}
 {{- if not .Values.httpRoute.parentRefs }}
 {{- fail "httpRoute.enabled: set httpRoute.parentRefs to the Gateway (and its HTTPS listener) that serves externalURL" }}
 {{- end }}
@@ -7,10 +7,10 @@
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: {{ include "w9s.fullname" . }}
+  name: {{ include "k9w.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "w9s.labels" . | nindent 4 }}
+    {{- include "k9w.labels" . | nindent 4 }}
   {{- with .Values.httpRoute.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -23,8 +23,8 @@ spec:
     - matches:
         - path:
             type: PathPrefix
-            value: {{ include "w9s.routePath" . }}
+            value: {{ include "k9w.routePath" . }}
       backendRefs:
-        - name: {{ include "w9s.fullname" . }}
+        - name: {{ include "k9w.fullname" . }}
           port: {{ .Values.service.port }}
 {{- end }}

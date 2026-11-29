@@ -9,7 +9,7 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0001](0001-contract-clarifications.md) | Contract clarifications for M0 | Accepted |
 | [0002](0002-m1-m3-contract.md) | Contract extensions for M1–M3 | Accepted |
 | [0003](0003-metrics.md) | Resource usage columns and header figures | Accepted |
-| [0004](0004-base-path.md) | Serving w9s under a sub path | Accepted |
+| [0004](0004-base-path.md) | Serving k9w under a sub path | Accepted |
 | [0005](0005-write-actions.md) | Write actions (M3) | Accepted |
-| [0006](0006-w9s-authz-multicluster.md) | w9s authorization, admin accounts and multiple clusters | Proposed |
+| [0006](0006-k9w-authz-multicluster.md) | k9w authorization, admin accounts and multiple clusters | Proposed |
 | [0007](0007-helm-releases.md) | Helm releases (native, no Helm SDK) | Accepted |

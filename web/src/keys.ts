@@ -77,7 +77,7 @@ export type Action =
  * - reveal: a Secret view waiting for the user to ask for the values
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
- * - users: account administration (:users, members of w9s:admin)
+ * - users: account administration (:users, members of k9w:admin)
  */
 export type KeyCtx =
   | "global"

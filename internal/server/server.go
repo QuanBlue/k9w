@@ -1,4 +1,4 @@
-// Package server is the HTTP side of w9s: router, middleware, JSON API,
+// Package server is the HTTP side of k9w: router, middleware, JSON API,
 // static frontend.
 package server
 
@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // Authenticator answers every authentication question the server asks.
@@ -97,7 +97,7 @@ type Options struct {
 	Static fs.FS
 	Built  bool
 	Logger *slog.Logger
-	// Version is the w9s version reported by /api/me.
+	// Version is the k9w version reported by /api/me.
 	Version string
 	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
 	// (docs/api.md B.2); the CSRF middleware skips that prefix. Required

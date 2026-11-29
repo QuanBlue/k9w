@@ -4,21 +4,21 @@ import { createHmac } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 
-/** Base path the server runs under ("" or "/a/w9s"), and the app URL without a trailing slash. */
+/** Base path the server runs under ("" or "/a/k9w"), and the app URL without a trailing slash. */
 export const PREFIX = process.env.E2E_PATH ?? "";
 export const ORIGIN = process.env.E2E_ORIGIN ?? "http://127.0.0.1:8080";
 export const BASE = process.env.E2E_BASE ?? ORIGIN + PREFIX;
-export const COOKIE = PREFIX ? "__Secure-w9s" : "__Host-w9s";
+export const COOKIE = PREFIX ? "__Secure-k9w" : "__Host-k9w";
 /** A request path with the base path removed. */
 const inner = (url) => new URL(url).pathname.slice(PREFIX.length);
-export const NS = "w9s-e2e";
+export const NS = "k9w-e2e";
 export const SECRET_VALUE = "e2e-fake-pw-7Qx9Zr"; // from fixtures.yaml
 export const SHOTS = process.env.E2E_SHOTS ?? "/tmp";
 
 export const kubectl = (...args) =>
   execFileSync("kubectl", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } });
 
-export const shot = (page, name) => page.screenshot({ path: `${SHOTS}/i-w9s-${name}.png` });
+export const shot = (page, name) => page.screenshot({ path: `${SHOTS}/i-k9w-${name}.png` });
 
 /**
  * Records what a test must check at the end: console errors, CSP
@@ -117,7 +117,7 @@ export function natural(a, b) {
 }
 
 /**
- * Edits a user record in the file store behind w9s's back (as an operator
+ * Edits a user record in the file store behind k9w's back (as an operator
  * editing the backing store would), writing a new version atomically.
  */
 export function editUserRecord(file, name, fn) {
@@ -181,8 +181,8 @@ export async function nextTotp(secret) {
 export const kubectlApply = (yaml) =>
   execFileSync("kubectl", ["apply", "-f", "-"], { input: yaml, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } });
 
-/** Screenshots asked for by the M3 review: /tmp/x-w9s-<name>.png. */
-export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-w9s-${name}.png` });
+/** Screenshots asked for by the M3 review: /tmp/x-k9w-<name>.png. */
+export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-k9w-${name}.png` });
 
 /** A same-origin API call from the page, with the session's CSRF token. */
 export async function api(page, method, path, body) {

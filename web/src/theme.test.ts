@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { parseAuto, parsePref, resolve, rgbToHex } from "./theme";
 import { DEFAULT_AUTO, THEMES, themeId, type Scheme } from "./themes";
 
-// ---- palettes: the light-dark() pairs in styles.css (w9s Light, k9s) and the blocks in themes.css ----
+// ---- palettes: the light-dark() pairs in styles.css (k9w Light, k9s) and the blocks in themes.css ----
 const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
 const themesCss = readFileSync(new URL("./themes.css", import.meta.url), "utf8");
-const DEFAULT_SEL = ':root,\n[data-theme="k9s"],\n[data-theme="w9s-light"] {';
+const DEFAULT_SEL = ':root,\n[data-theme="k9s"],\n[data-theme="k9w-light"] {';
 
 type Vars = Map<string, string>;
 const decls = (body: string) => [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+|color-scheme):\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
@@ -29,15 +29,15 @@ const palettes = new Map<string, { scheme: string; vars: Vars }>();
 const defStart = styles.indexOf(DEFAULT_SEL);
 const defBody = styles.slice(defStart + DEFAULT_SEL.length, styles.indexOf("\n}", defStart));
 const k9s: Vars = new Map();
-const w9sLight: Vars = new Map();
+const k9wLight: Vars = new Map();
 for (const [k, v] of decls(defBody)) {
   if (k === "color-scheme") continue;
   const ld = lightDark(v);
-  w9sLight.set(k, ld ? ld[0] : v);
+  k9wLight.set(k, ld ? ld[0] : v);
   k9s.set(k, ld ? ld[1] : v);
 }
 palettes.set("k9s", { scheme: styles.match(/\[data-theme="k9s"\] \{\s*color-scheme: (\w+);/)![1]!, vars: k9s });
-palettes.set("w9s-light", { scheme: styles.match(/\[data-theme="w9s-light"\] \{\s*color-scheme: (\w+);/)![1]!, vars: w9sLight });
+palettes.set("k9w-light", { scheme: styles.match(/\[data-theme="k9w-light"\] \{\s*color-scheme: (\w+);/)![1]!, vars: k9wLight });
 for (const m of themesCss.matchAll(/\[data-theme="([\w-]+)"\] \{([^}]*)\}/g)) {
   const d = decls(m[2]!);
   palettes.set(m[1]!, { scheme: d.find(([k]) => k === "color-scheme")?.[1] ?? "", vars: new Map(d.filter(([k]) => k !== "color-scheme")) });
@@ -110,8 +110,8 @@ describe("themes", () => {
     expect(want.length).toBeGreaterThan(60);
     for (const [id, p] of palettes) expect([...p.vars.keys()].sort(), id).toEqual(want);
   });
-  it("Auto defaults to k9s and w9s Light", () => {
-    expect(DEFAULT_AUTO).toEqual({ dark: "k9s", light: "w9s-light" });
+  it("Auto defaults to k9s and k9w Light", () => {
+    expect(DEFAULT_AUTO).toEqual({ dark: "k9s", light: "k9w-light" });
   });
 });
 
@@ -140,7 +140,7 @@ describe("colours are only defined in theme blocks", () => {
 describe("theme choice", () => {
   it("parses the stored preference and migrates the old values", () => {
     expect(parsePref("dracula")).toBe("dracula");
-    expect(parsePref("light")).toBe("w9s-light");
+    expect(parsePref("light")).toBe("k9w-light");
     expect(parsePref("dark")).toBe("k9s");
     expect(parsePref("auto")).toBe("auto");
     expect(parsePref(null)).toBe("auto");

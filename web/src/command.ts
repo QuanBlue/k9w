@@ -12,7 +12,7 @@ export type Command =
   | { kind: "guide" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
-  /** Account administration (members of w9s:admin). */
+  /** Account administration (members of k9w:admin). */
   | { kind: "users" }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
@@ -69,7 +69,7 @@ export function parseCommand(input: string, reg: Registry): Command | null {
     return { kind: "theme", id, auto: auto as string[] };
   }
   if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
-    return { kind: "error", message: "context switching is not available: one w9s serves one cluster" };
+    return { kind: "error", message: "context switching is not available: one k9w serves one cluster" };
   }
 
   const r = reg.resolve(cmd);

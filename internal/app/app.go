@@ -1,4 +1,4 @@
-// Package app assembles w9s: Kubernetes client factory, user store and keys,
+// Package app assembles k9w: Kubernetes client factory, user store and keys,
 // authentication, audit log, WebSocket hub and HTTP server, for the mode in
 // the configuration. It is the only package that knows both internal/auth
 // and internal/server.
@@ -15,13 +15,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/audit"
-	"github.com/QuanBlue/w9s/internal/auth"
-	"github.com/QuanBlue/w9s/internal/config"
-	"github.com/QuanBlue/w9s/internal/kube"
-	"github.com/QuanBlue/w9s/internal/server"
-	"github.com/QuanBlue/w9s/internal/store"
-	"github.com/QuanBlue/w9s/internal/ws"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/server"
+	"github.com/QuanBlue/k9w/internal/store"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // Deps are the optional inputs of New. Zero values select production
@@ -131,7 +131,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 }
 
 func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {
-	ua := "w9s/" + version
+	ua := "k9w/" + version
 	switch cfg.Mode {
 	case config.ModeDev:
 		return kube.NewDevFactory(cfg.Kubeconfig, cfg.Context, ua)

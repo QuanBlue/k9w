@@ -1,19 +1,19 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: w9s
-  namespace: w9s
+  name: k9w
+  namespace: k9w
 spec:
   template:
     spec:
       containers:
-        - name: w9s
+        - name: k9w
           imagePullPolicy: IfNotPresent
           env:
-            - name: W9S_EXTERNAL_URL
-              value: https://w9s.example.com # CHANGE
+            - name: K9W_EXTERNAL_URL
+              value: https://k9w.example.com # CHANGE
             # The gateway data plane pods (CHANGE to your pod CIDR or proxy IPs).
-            - name: W9S_TRUSTED_PROXIES
+            - name: K9W_TRUSTED_PROXIES
               value: "10.244.0.0/16"
           resources:
             requests:

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Browser e2e: the real w9s binary against a kind cluster, in dev mode (with
+# Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, and with the write actions) and in local mode
 # (read-only, and with the write actions). Usage:
 #   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write ...]   (default: all five)
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
-#      E2E_BIN (bin/w9s), E2E_SHOTS (screenshot dir, /tmp),
-#      E2E_PATH (base path to serve under, e.g. /a/w9s; default the root).
+#      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
+#      E2E_PATH (base path to serve under, e.g. /a/k9w; default the root).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 export E2E_KUBECONFIG="${E2E_KUBECONFIG:-${KUBECONFIG:-$HOME/.kube/config}}"
 port="${E2E_PORT:-8080}"
-bin="${E2E_BIN:-$root/bin/w9s}"
+bin="${E2E_BIN:-$root/bin/k9w}"
 export E2E_PATH="${E2E_PATH:-}"
 export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
@@ -22,7 +22,7 @@ modes=("$@")
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
-# The fixtures bind w9s:admin to cluster-admin: refuse anything but kind.
+# The fixtures bind k9w:admin to cluster-admin: refuse anything but kind.
 ctx="$(kc config current-context)"
 if [[ "$ctx" != kind-* && "${E2E_ALLOW_ANY_CLUSTER:-}" != 1 ]]; then
   echo "error: current context '$ctx' is not a kind cluster; set E2E_ALLOW_ANY_CLUSTER=1 to override" >&2
@@ -36,34 +36,34 @@ fi
 
 echo "== fixtures"
 kc apply -f "$here/fixtures.yaml" >/dev/null
-kc -n w9s-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
-kc -n w9s-e2e rollout status deploy/web --timeout=180s >/dev/null
-kc -n w9s-e2e rollout status deploy/scaler --timeout=180s >/dev/null
+kc -n k9w-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
+kc -n k9w-e2e rollout status deploy/web --timeout=180s >/dev/null
+kc -n k9w-e2e rollout status deploy/scaler --timeout=180s >/dev/null
 kc wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
 kc apply -f - >/dev/null <<'WIDGET'
 apiVersion: stable.example.com/v1
 kind: Widget
-metadata: {name: w1, namespace: w9s-e2e}
+metadata: {name: w1, namespace: k9w-e2e}
 spec: {replicas: 1}
 WIDGET
 # restarted must be on its second run, crashy must have crashed once.
 for i in $(seq 90); do
-  r="$(kc -n w9s-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
-  c="$(kc -n w9s-e2e get pod crashy -o jsonpath='{.status.containerStatuses[0].restartCount}')"
+  r="$(kc -n k9w-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
+  c="$(kc -n k9w-e2e get pod crashy -o jsonpath='{.status.containerStatuses[0].restartCount}')"
   [[ "$r" == 1/true || "$r" == [2-9]*/true ]] && [ "${c:-0}" -ge 1 ] && break
   sleep 2
 done
 
-# Helm releases for the Helm specs, from the local chart (no network): w9s-hello
-# has two revisions (the first has the fake password), w9s-second has one. The
+# Helm releases for the Helm specs, from the local chart (no network): k9w-hello
+# has two revisions (the first has the fake password), k9w-second has one. The
 # specs roll back and uninstall them, so every mode starts from a fresh install.
 helm_fixtures() {
   command -v helm >/dev/null || { echo "error: helm not found (needed for the Helm e2e fixtures)" >&2; return 1; }
-  local h=(helm --kubeconfig "$E2E_KUBECONFIG" -n w9s-e2e)
-  "${h[@]}" uninstall w9s-hello w9s-second >/dev/null 2>&1 || true
-  "${h[@]}" install w9s-hello "$here/charts/hello" --set password=e2e-helm-pw-Hx4Kp >/dev/null
-  "${h[@]}" upgrade w9s-hello "$here/charts/hello" --reuse-values --set greeting=hello-again >/dev/null
-  "${h[@]}" install w9s-second "$here/charts/hello" --set replicas=2 >/dev/null
+  local h=(helm --kubeconfig "$E2E_KUBECONFIG" -n k9w-e2e)
+  "${h[@]}" uninstall k9w-hello k9w-second >/dev/null 2>&1 || true
+  "${h[@]}" install k9w-hello "$here/charts/hello" --set password=e2e-helm-pw-Hx4Kp >/dev/null
+  "${h[@]}" upgrade k9w-hello "$here/charts/hello" --reuse-values --set greeting=hello-again >/dev/null
+  "${h[@]}" install k9w-second "$here/charts/hello" --set replicas=2 >/dev/null
 }
 
 work="$(mktemp -d)"
@@ -121,8 +121,8 @@ add_users() { # users file
   E2E_VIEWER_PW="e2e-$(pw)"
   E2E_ADMIN_PW="e2e-$(pw)"
   export E2E_VIEWER_PW E2E_ADMIN_PW
-  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group w9s:viewer --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group w9s:admin --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
 }
 
 run_mode() {

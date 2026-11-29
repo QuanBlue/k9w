@@ -22,11 +22,11 @@ function decode(q: QrCode, scale = 4, quiet = 4): string | null {
 
 describe("QR encoder", () => {
   it.each([
-    ["short", "w9s"],
-    ["otpauth", "otpauth://totp/w9s:alice?secret=JBSWY3DPEHPK3PXP&issuer=w9s&algorithm=SHA1&digits=6&period=30"],
-    ["v7+ (version info)", "otpauth://totp/w9s%3Aalice?secret=" + "A".repeat(140) + "&issuer=w9s"],
+    ["short", "k9w"],
+    ["otpauth", "otpauth://totp/k9w:alice?secret=JBSWY3DPEHPK3PXP&issuer=k9w&algorithm=SHA1&digits=6&period=30"],
+    ["v7+ (version info)", "otpauth://totp/k9w%3Aalice?secret=" + "A".repeat(140) + "&issuer=k9w"],
     ["v10+ (16-bit length)", "x".repeat(300)],
-    ["utf-8", "otpauth://totp/w9s:jürgen?secret=ABC&issuer=wörk"],
+    ["utf-8", "otpauth://totp/k9w:jürgen?secret=ABC&issuer=wörk"],
   ])("%s round-trips through an independent decoder", (_n, text) => {
     const q = encodeQr(text);
     expect(q.size).toBe(q.version * 4 + 17);
@@ -36,7 +36,7 @@ describe("QR encoder", () => {
   it("picks the smallest version and covers several masks", () => {
     expect(encodeQr("a").version).toBe(1);
     expect(encodeQr("x".repeat(300)).version).toBeGreaterThanOrEqual(10);
-    const masks = new Set(["a", "bb", "ccc", "otpauth://x", "hello world", "w9s rocks", "1234567890"].map((t) => encodeQr(t).mask));
+    const masks = new Set(["a", "bb", "ccc", "otpauth://x", "hello world", "k9w rocks", "1234567890"].map((t) => encodeQr(t).mask));
     expect(masks.size).toBeGreaterThan(1);
   });
 

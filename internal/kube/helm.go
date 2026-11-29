@@ -7,7 +7,7 @@ package kube
 // labels name, owner=helm, status, version). data.release holds
 // base64(base64(gzip(JSON))): the API's own base64 around Helm's.
 //
-// w9s reads those Secrets with the user's identity, decodes them here, and
+// k9w reads those Secrets with the user's identity, decodes them here, and
 // hands out only derived fields. The raw Secret never leaves this package.
 
 import (
@@ -34,9 +34,9 @@ import (
 
 // HelmGroup is the group of the virtual "helm" resource. It does not exist on
 // the API server: the hub and the HTTP API serve it from release Secrets.
-const HelmGroup = "helm.w9s.io"
+const HelmGroup = "helm.k9w.io"
 
-// HelmGVR is the wire gvr of the release list: "helm.w9s.io/v1/helm".
+// HelmGVR is the wire gvr of the release list: "helm.k9w.io/v1/helm".
 var HelmGVR = GVR{Group: HelmGroup, Version: "v1", Resource: "helm"}
 
 var secretsGVR = GVR{Version: "v1", Resource: "secrets"}
@@ -82,7 +82,7 @@ type HelmInfo struct {
 	Updated         time.Time
 }
 
-// helmSecret is the part of a release Secret w9s reads.
+// helmSecret is the part of a release Secret k9w reads.
 type helmSecret struct {
 	Metadata struct {
 		Name            string            `json:"name"`

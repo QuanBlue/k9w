@@ -1,12 +1,12 @@
-{{- $u := include "w9s.url" . | fromJson -}}
-{{- $fullname := include "w9s.fullname" . -}}
+{{- $u := include "k9w.url" . | fromJson -}}
+{{- $fullname := include "k9w.fullname" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $fullname }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "w9s.labels" . | nindent 4 }}
+    {{- include "k9w.labels" . | nindent 4 }}
 spec:
   # Rate limits, lockouts and step-up state live in memory: exactly one replica,
   # and never two at once during a rollout.
@@ -16,11 +16,11 @@ spec:
   revisionHistoryLimit: 3
   selector:
     matchLabels:
-      {{- include "w9s.selectorLabels" . | nindent 6 }}
+      {{- include "k9w.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "w9s.selectorLabels" . | nindent 8 }}
+        {{- include "k9w.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -46,39 +46,39 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-        - name: w9s
-          image: {{ include "w9s.image" . | quote }}
+        - name: k9w
+          image: {{ include "k9w.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: [serve]
           env:
-            - name: W9S_LISTEN
+            - name: K9W_LISTEN
               value: ":8080"
-            - name: W9S_EXTERNAL_URL
+            - name: K9W_EXTERNAL_URL
               value: {{ .Values.externalURL | trim | quote }}
-            # Also read by `w9s user` run with kubectl exec.
-            - name: W9S_GROUPS
+            # Also read by `k9w user` run with kubectl exec.
+            - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}
-            - name: W9S_REQUIRE_2FA
+            - name: K9W_REQUIRE_2FA
               value: {{ .Values.auth.require2FA | quote }}
-            - name: W9S_SESSION_IDLE_TIMEOUT
+            - name: K9W_SESSION_IDLE_TIMEOUT
               value: {{ .Values.auth.sessionIdleTimeout | quote }}
-            - name: W9S_SESSION_ABSOLUTE_TIMEOUT
+            - name: K9W_SESSION_ABSOLUTE_TIMEOUT
               value: {{ .Values.auth.sessionAbsoluteTimeout | quote }}
-            - name: W9S_READ_ONLY
+            - name: K9W_READ_ONLY
               value: {{ .Values.features.readOnly | quote }}
-            - name: W9S_FEATURE_EXEC
+            - name: K9W_FEATURE_EXEC
               value: {{ .Values.features.exec | quote }}
-            - name: W9S_FEATURE_SECRET_REVEAL
+            - name: K9W_FEATURE_SECRET_REVEAL
               value: {{ .Values.features.secretReveal | quote }}
-            - name: W9S_FEATURE_PORT_FORWARD
+            - name: K9W_FEATURE_PORT_FORWARD
               value: {{ .Values.features.portForward | quote }}
-            - name: W9S_EXEC_IDLE_TIMEOUT
+            - name: K9W_EXEC_IDLE_TIMEOUT
               value: {{ .Values.execIdleTimeout | quote }}
-            - name: W9S_TRUSTED_PROXIES
+            - name: K9W_TRUSTED_PROXIES
               value: {{ join "," .Values.trustedProxies | quote }}
-            - name: W9S_LOG_LEVEL
+            - name: K9W_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
-            # GOMEMLIMIT is not set: w9s derives 90% of the cgroup memory limit.
+            # GOMEMLIMIT is not set: k9w derives 90% of the cgroup memory limit.
           ports:
             - name: http
               containerPort: 8080

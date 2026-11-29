@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/QuanBlue/w9s/internal/kube"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 const na = kube.Unset
@@ -533,8 +533,8 @@ func TestStatsShared(t *testing.T) {
 	ms.alloc = map[string]kube.Usage{"a": {CPU: 4000, Mem: 4 << 30}}
 	h := usageHub(ms)
 	defer h.Close()
-	alice := kube.Identity{Username: "alice", Groups: []string{"w9s:viewer"}}
-	bob := kube.Identity{Username: "bob", Groups: []string{"w9s:viewer"}}
+	alice := kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
+	bob := kube.Identity{Username: "bob", Groups: []string{"k9w:viewer"}}
 
 	var subs []*Sub
 	var recs []*recorder

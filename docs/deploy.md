@@ -1,42 +1,42 @@
-# Deploying w9s in a cluster
+# Deploying k9w in a cluster
 
-w9s runs as one pod with a ServiceAccount that may only impersonate users and the
+k9w runs as one pod with a ServiceAccount that may only impersonate users and the
 allowlisted groups, and read and update its own two Secrets. Every request a user makes
-goes to the API server as `w9s:<username>` with the user's groups, so Kubernetes RBAC
+goes to the API server as `k9w:<username>` with the user's groups, so Kubernetes RBAC
 decides what each user can do. See [security.md](security.md) for the threat model.
 
-The Helm chart in `deploy/helm/w9s` is the source of truth. The Kustomize base in
+The Helm chart in `deploy/helm/k9w` is the source of truth. The Kustomize base in
 `deploy/kustomize/base/install.yaml` is generated from it by `make kustomize`; CI fails
 when the two disagree.
 
 ## Requirements
 
 - Kubernetes 1.29 or later.
-- TLS in front of w9s: an Ingress controller or a Gateway API implementation that ends
+- TLS in front of k9w: an Ingress controller or a Gateway API implementation that ends
   TLS and forwards the request **path unchanged** (no prefix stripping, no rewrite).
-- An external URL that browsers use, for example `https://w9s.example.com`. It is
+- An external URL that browsers use, for example `https://k9w.example.com`. It is
   required: the `Origin` check, the cookie and the routes are derived from it.
 - Optional: metrics-server, for the CPU and memory columns.
 
 ## Install with Helm
 
 ```sh
-helm install w9s deploy/helm/w9s -n w9s --create-namespace \
-  --set externalURL=https://w9s.example.com
+helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set externalURL=https://k9w.example.com
 ```
 
 With an Ingress (TLS is required; rendering fails without `ingress.tls.secretName`):
 
 ```sh
-helm install w9s deploy/helm/w9s -n w9s --create-namespace \
-  --set externalURL=https://w9s.example.com \
+helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
-  --set ingress.tls.secretName=w9s-tls
+  --set ingress.tls.secretName=k9w-tls
 ```
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 
-Install one release per namespace: the Secret names `w9s-users` and `w9s-keys` are fixed
+Install one release per namespace: the Secret names `k9w-users` and `k9w-keys` are fixed
 in the binary. Cluster-scoped objects carry the namespace and release name
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.
@@ -49,13 +49,13 @@ kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CH
 
 | Directory | What it is |
 |---|---|
-| `base` | Generated. Namespace `w9s`, everything the chart renders with `deploy/kustomize/values.yaml` (external URL `https://w9s.example.com`, no route). Do not edit; run `make kustomize` |
-| `overlays/read-only` | Viewers only: allowlist `w9s:viewer`, impersonation of that one group, no editor or admin binding, every feature off |
+| `base` | Generated. Namespace `k9w`, everything the chart renders with `deploy/kustomize/values.yaml` (external URL `https://k9w.example.com`, no route). Do not edit; run `make kustomize` |
+| `overlays/read-only` | Viewers only: allowlist `k9w:viewer`, impersonation of that one group, no editor or admin binding, every feature off |
 | `overlays/gateway-api` | HTTPRoute for a Gateway (maintained option, e.g. Envoy Gateway); NetworkPolicy ingress from `envoy-gateway-system`. `gateway.example.yaml` shows a Gateway with an HTTPS listener |
 | `overlays/ingress-nginx` | Ingress for the community ingress-nginx controller, which is **retired** (see below); NetworkPolicy ingress from namespace `ingress-nginx` |
 | `overlays/example-prod` | On top of `gateway-api`: image pinned by digest (a **placeholder** digest until an image is published), trusted proxies, API server egress, resources |
 
-Each overlay sets the external URL in two places, the `W9S_EXTERNAL_URL` variable and the
+Each overlay sets the external URL in two places, the `K9W_EXTERNAL_URL` variable and the
 route host, marked `# CHANGE`. Keep them equal. For a different namespace or a sub path,
 render your own manifests with Helm (`helm template ... > install.yaml`) instead of
 patching the base.
@@ -69,20 +69,20 @@ There is no default account and no password in values or manifests. Create users
 the CLI inside the pod; the password is read from stdin (asked twice on a terminal):
 
 ```sh
-kubectl -n w9s exec -it deploy/w9s -- w9s user add alice --group w9s:admin
+kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
 # non-interactive: one line on stdin
-printf '%s\n' "$PASSWORD" | kubectl -n w9s exec -i deploy/w9s -- w9s user add bob --group w9s:viewer
-kubectl -n w9s exec deploy/w9s -- w9s user list
+printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer
+kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
-The groups must be in `auth.groups` (the CLI reads the same `W9S_GROUPS` as the server).
+The groups must be in `auth.groups` (the CLI reads the same `K9W_GROUPS` as the server).
 The first login asks for TOTP enrollment (`auth.require2FA=true`). Each CLI action
-writes an audit line to the container log, visible with `kubectl -n w9s logs deploy/w9s`.
+writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
 Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
-(`w9s user -h`).
+(`k9w user -h`).
 
-Running `w9s user add` or `passwd` hashes the password with argon2id (64 MiB) in a
+Running `k9w user add` or `passwd` hashes the password with argon2id (64 MiB) in a
 second process in the pod. See [Memory](#memory).
 
 ## Values
@@ -90,12 +90,12 @@ second process in the pod. See [Memory](#memory).
 | Value | Default | Meaning |
 |---|---|---|
 | `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path |
-| `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/w9s` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
+| `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.require2FA` | `true` | Force TOTP enrollment before anything else works |
 | `auth.sessionIdleTimeout` | `30m` | Go duration |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 30 days |
-| `auth.groups` | `[w9s:viewer, w9s:editor, w9s:admin]` | Impersonation allowlist: `W9S_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart (needs a build with write actions) |
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values (needs a build with reveal) |
@@ -104,7 +104,7 @@ second process in the pod. See [Memory](#memory).
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
-| `rbac.defaultBindings` | `w9s:viewer: view`, `w9s:editor: edit`, `w9s:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound |
+| `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound |
 | `serviceAccount.annotations` | `{}` | |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
@@ -126,18 +126,18 @@ rejects unknown keys, an empty or non-https `externalURL`, unknown feature flags
 `system:*` or comma-separated groups, malformed durations and CIDRs, and weakened
 container settings.
 
-Not set on purpose: `GOMEMLIMIT`. w9s sets its Go memory limit to 90% of the cgroup
+Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.
 
 ## Enabling features
 
 ```sh
-helm upgrade w9s deploy/helm/w9s -n w9s --reuse-values --set features.exec=true
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set features.exec=true
 ```
 
 Each feature is also checked by the backend (`403 feature_disabled` when off), and
 shell, delete, edit and reveal require a TOTP step-up within 15 minutes. Kubernetes RBAC
-still decides: a `w9s:viewer` gets `403` from the API server for a delete even with
+still decides: a `k9w:viewer` gets `403` from the API server for a delete even with
 `readOnly=false`. A build that does not have a feature yet refuses to start when it is
 enabled (`features not available in this build`).
 
@@ -151,37 +151,37 @@ is no separate setting.
 
 | `externalURL` | Route host | Route path | Cookie |
 |---|---|---|---|
-| `https://w9s.a.com` | `w9s.a.com` | `/` | `__Host-w9s; Path=/` |
-| `https://admin.a.com/w9s` | `admin.a.com` | `/w9s` (Prefix) | `__Secure-w9s; Path=/w9s` |
-| `https://admin.a.com/a/w9s` | `admin.a.com` | `/a/w9s` (Prefix) | `__Secure-w9s; Path=/a/w9s` |
+| `https://k9w.a.com` | `k9w.a.com` | `/` | `__Host-k9w; Path=/` |
+| `https://admin.a.com/k9w` | `admin.a.com` | `/k9w` (Prefix) | `__Secure-k9w; Path=/k9w` |
+| `https://admin.a.com/a/k9w` | `admin.a.com` | `/a/k9w` (Prefix) | `__Secure-k9w; Path=/a/k9w` |
 
 ```sh
-helm install w9s deploy/helm/w9s -n w9s --create-namespace \
-  --set externalURL=https://admin.a.com/a/w9s \
+helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set externalURL=https://admin.a.com/a/k9w \
   --set ingress.enabled=true --set ingress.tls.secretName=admin-tls
 ```
 
-The proxy must forward the full path, `/a/w9s/api/me` stays `/a/w9s/api/me`. Do not
-add `rewrite-target`, `strip-prefix` or an HTTPRoute `URLRewrite` filter; w9s answers
+The proxy must forward the full path, `/a/k9w/api/me` stays `/a/k9w/api/me`. Do not
+add `rewrite-target`, `strip-prefix` or an HTTPRoute `URLRewrite` filter; k9w answers
 404 outside its base path. `/healthz` and `/readyz` are also answered at the root for
 the kubelet probes.
 
-Two instances can share one host under different paths (for example `/a/w9s` and
-`/m/w9s`, in two namespaces). Their cookies have different paths and are sealed with
+Two instances can share one host under different paths (for example `/a/k9w` and
+`/m/k9w`, in two namespaces). Their cookies have different paths and are sealed with
 different keys, so a session of one is not accepted by the other.
 
 **Shared host warning.** A sub path shares the browser origin (`https://admin.a.com`)
 with every other application on that host. The browser's security boundary is the
 origin, not the path. If any other application on `admin.a.com` is compromised, for
-example through an XSS bug, its script can call the w9s API with the signed-in user's
+example through an XSS bug, its script can call the k9w API with the signed-in user's
 session and read the answers. `HttpOnly`, the cookie path and the CSRF token do not stop
-script from the same origin. Use a dedicated host such as `w9s.a.com` when write
+script from the same origin. Use a dedicated host such as `k9w.a.com` when write
 actions, the shell or Secret reveal are enabled, or when the other applications on the
 host are not equally trusted. (ADR [0004](decisions/0004-base-path.md).)
 
 ## TLS
 
-w9s serves plain HTTP on port 8080 and expects TLS to end at the ingress or gateway.
+k9w serves plain HTTP on port 8080 and expects TLS to end at the ingress or gateway.
 The session cookie is always `Secure`, so a plain `http://` URL works only for a
 loopback host (port-forward for testing).
 
@@ -201,9 +201,9 @@ The HTTPRoute is the modern alternative to the Ingress. Example with Envoy Gatew
 ```sh
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace
-kubectl apply -f deploy/kustomize/overlays/gateway-api/gateway.example.yaml   # edit host, create w9s-tls first
-helm install w9s deploy/helm/w9s -n w9s --create-namespace \
-  --set externalURL=https://w9s.example.com \
+kubectl apply -f deploy/kustomize/overlays/gateway-api/gateway.example.yaml   # edit host, create k9w-tls first
+helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set externalURL=https://k9w.example.com \
   --set httpRoute.enabled=true \
   --set 'httpRoute.parentRefs[0].name=public' \
   --set 'httpRoute.parentRefs[0].namespace=gateway-system' \
@@ -211,7 +211,7 @@ helm install w9s deploy/helm/w9s -n w9s --create-namespace \
   --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=envoy-gateway-system'
 ```
 
-The route matches `PathPrefix` on the base path and forwards it unchanged. w9s pings
+The route matches `PathPrefix` on the base path and forwards it unchanged. k9w pings
 every WebSocket every 30 seconds, so the default idle timeouts of common proxies do not
 cut the connection.
 
@@ -235,7 +235,7 @@ interval. For new installs use Gateway API with a maintained implementation
 
 ## NetworkPolicy
 
-The chart renders one NetworkPolicy for the w9s pod:
+The chart renders one NetworkPolicy for the k9w pod:
 
 - **Ingress**: TCP 8080 only, from `networkPolicy.ingressFrom`. Set it to the namespace
   (and pods) of your ingress controller or gateway data plane. Left empty, any pod can
@@ -248,36 +248,36 @@ The chart renders one NetworkPolicy for the w9s pod:
   ```sh
   kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes \
     -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
-  helm upgrade w9s deploy/helm/w9s -n w9s --reuse-values \
+  helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
     --set 'networkPolicy.apiServer.cidrs={172.18.0.2/32}'
   ```
 
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- w9s needs nothing else: logs, exec and metrics go through the API server.
+- k9w needs nothing else: logs, exec and metrics go through the API server.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
-  kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach w9s,
+  kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
   server endpoint (port 6443) and DNS.
 
 ## Upgrade and uninstall
 
 ```sh
-helm upgrade w9s deploy/helm/w9s -n w9s --reuse-values
-helm uninstall w9s -n w9s
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values
+helm uninstall k9w -n k9w
 ```
 
 The Deployment uses `strategy: Recreate`: the old pod stops before the new one starts,
 so a short outage on every upgrade is expected. Sessions survive it (the cookie is
-sealed with the key in `w9s-keys`); rate limits and lockouts start over.
+sealed with the key in `k9w-keys`); rate limits and lockouts start over.
 
 The two Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
 a new install in the same namespace (Helm or Kustomize) uses the same accounts and keys.
 To remove everything:
 
 ```sh
-kubectl -n w9s delete secret w9s-users w9s-keys
+kubectl -n k9w delete secret k9w-users k9w-keys
 ```
 
 ## Backup
@@ -286,7 +286,7 @@ All state is in the two Secrets. Back up both together; a users Secret without i
 Secret has TOTP secrets nobody can decrypt.
 
 ```sh
-kubectl -n w9s get secret w9s-users w9s-keys -o yaml > w9s-backup.yaml   # contains key material
+kubectl -n k9w get secret k9w-users k9w-keys -o yaml > k9w-backup.yaml   # contains key material
 ```
 
 Store the file encrypted (for example with `age` or `sops`) and with the same care as
@@ -295,12 +295,12 @@ restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp
 
 ## etcd encryption at rest
 
-`w9s-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
-plain form; `w9s-users` holds password hashes and encrypted TOTP secrets. Someone with
+`k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
+plain form; `k9w-users` holds password hashes and encrypted TOTP secrets. Someone with
 both can forge sessions. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
-for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the w9s
-namespace limited to the w9s ServiceAccount and cluster administrators.
+for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
+namespace limited to the k9w ServiceAccount and cluster administrators.
 
 ## One replica
 
@@ -315,10 +315,10 @@ second).
 
 An argon2id hash uses 64 MiB. The server runs one at a time; idle it uses about 6 MiB
 (`kubectl top`), and the container's memory peaks around 75 to 80 MB after a login.
-`w9s user add` or `passwd` in `kubectl exec` is a second process in the same container
+`k9w user add` or `passwd` in `kubectl exec` is a second process in the same container
 with its own 64 MiB hash.
 
-Measured on kind (Kubernetes 1.34, cgroup v2), one `w9s user add` overlapping logins:
+Measured on kind (Kubernetes 1.34, cgroup v2), one `k9w user add` overlapping logins:
 
 | Limit | Container peak | Result |
 |---|---|---|
@@ -328,11 +328,11 @@ Measured on kind (Kubernetes 1.34, cgroup v2), one `w9s user add` overlapping lo
 On cgroup v2 the kubelet kills the whole container on an OOM, not just the CLI process,
 so the server restarts and its in-memory lockouts and rate limits start over. That
 reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
-at 32Mi: the request drives scheduling, the limit only caps the burst. Two `w9s user`
+at 32Mi: the request drives scheduling, the limit only caps the burst. Two `k9w user`
 commands at the same time as a login still exceed 192Mi; run CLI commands one at a time.
 
-To run with 128Mi anyway, do not run `w9s user` while users log in, or run it from a
-separate one-off pod with the same image, ServiceAccount and `W9S_GROUPS`, so its hash
+To run with 128Mi anyway, do not run `k9w user` while users log in, or run it from a
+separate one-off pod with the same image, ServiceAccount and `K9W_GROUPS`, so its hash
 is not charged to the server's container.
 
 ## Testing the deployment
@@ -340,10 +340,10 @@ is not charged to the server's container.
 - `hack/helm-lint.sh`: `helm lint`, renders with several value sets, input the schema
   and templates must refuse, `kubectl kustomize` of each overlay, and `kubeconform` on
   all of it. Runs in CI with `make kustomize` and a `git diff` check.
-- `hack/kind-install-e2e.sh`: kind cluster `w9s-helm`, metrics-server, Envoy Gateway, a
-  test CA and certificate generated at run time, `helm install`, `w9s user add` through
+- `hack/kind-install-e2e.sh`: kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
+  test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the
-  gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `w9s:viewer` and
+  gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `k9w:viewer` and
   tries a delete. Also: upgrade, uninstall with the Secrets kept, the Kustomize overlay
-  reusing them, two releases under `/a/w9s` and `/m/w9s` on one host, the runtime
+  reusing them, two releases under `/a/k9w` and `/m/k9w` on one host, the runtime
   security settings, NetworkPolicy enforcement and memory.

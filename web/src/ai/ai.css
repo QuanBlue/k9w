@@ -380,3 +380,12 @@
 .ai-hint {
   color: var(--pending);
 }
+
+/* model list: which key a model uses, and the ones that cannot be picked yet */
+.ai-model-off {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ai-model-why {
+  color: var(--pending);
+}

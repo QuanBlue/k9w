@@ -1,12 +1,13 @@
 // :admin — the admin console for members of k9w:admin (local mode): a sidebar of sections
-// (Users, Audit log, Security, Server) and the section on the right, inside the main frame.
-// 1-4 jump to a section, Tab moves between the sidebar and the content, j/k move in the
+// (Users, Audit log, Security, Server, AI) and the section on the right, inside the main frame.
+// 1-5 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
-import { createEffect, createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import { SECTIONS, adminRoute, stepSection, type AdminSection } from "../admin";
 import { isAdmin } from "../api";
+import type { AiKeep } from "../ai/admin/keep";
 import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
 import type { Binding, KeyCtx } from "../keys";
@@ -15,6 +16,9 @@ import { EnvCtx, useEnv, type Env, type ViewHandle } from "./env";
 import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
 import { createSettingsStore } from "./settingsStore";
 import { UsersView } from "./UsersView";
+
+// The AI section (providers, keys, limits) is its own chunk, fetched when an admin opens it.
+const AdminAI = lazy(() => import("../ai/admin/AdminAI"));
 
 export function AdminView(props: { section: AdminSection }): JSX.Element {
   const env = useEnv();
@@ -43,13 +47,16 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
   const [focus, setFocus] = createSignal<Focus>("content");
   const [child, setChild] = createSignal<ViewHandle | null>(null);
   const store = createSettingsStore(env);
+  // The AI section keeps its edits while the admin looks at another section.
+  const aiKeep: AiKeep = {};
+  onCleanup(() => aiKeep.dispose?.());
   let side!: HTMLUListElement;
   // The sections talk to this env: the same, but their view handle comes here.
   const inner = Object.create(env, { setView: { value: (h: ViewHandle | null) => setChild(h) } }) as Env;
   onMount(() => void store.reload());
 
   const focusSide = () => queueMicrotask(() => side?.focus({ preventScroll: true }));
-  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list")?.focus({ preventScroll: true }));
+  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list")?.focus({ preventScroll: true }));
 
   function go(id: AdminSection) {
     if (id !== section()) env.router.navigate(adminRoute(id), { replace: true });
@@ -149,6 +156,17 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             </Match>
             <Match when={section() === "server"}>
               <SettingsSection store={store} section="server" />
+            </Match>
+            <Match when={section() === "ai"}>
+              <Suspense
+                fallback={
+                  <Frame title={{ name: "AI" }}>
+                    <Banner level="info">Loading…</Banner>
+                  </Frame>
+                }
+              >
+                <AdminAI keep={aiKeep} />
+              </Suspense>
             </Match>
           </Switch>
         </EnvCtx.Provider>

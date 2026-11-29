@@ -364,7 +364,7 @@ async function saveSettings(next) {
 const settingRow = (key) => page.locator(`#set-row-${key}`);
 const restartGone = () => expect(page.locator("#restart-title")).toHaveCount(0, { timeout: 90_000 });
 
-test("admin console: :admin opens the sidebar, 2/3/4 switch sections, Tab moves the focus, Esc goes back", async () => {
+test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab moves the focus, Esc goes back", async () => {
   test.setTimeout(120_000);
   await totpLogin(admin);
   await loaded(page);
@@ -387,6 +387,15 @@ test("admin console: :admin opens the sidebar, 2/3/4 switch sections, Tab moves 
   }
   await expect(page.locator("#settings-list")).toBeFocused();
   await shot(page, "admin-server");
+  // The fifth section: without --feature-ai it says so and is read-only.
+  await page.keyboard.press("5");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/ai$/);
+  await expect(page.locator("#side-ai")).toHaveClass(/active/);
+  await expect(title(page)).toContainText("AI");
+  await expect(page.locator(".aia-enabled")).toHaveText("off");
+  await expect(page.getByText("The assistant is off, so this page is read-only")).toBeVisible();
+  await expect(page.locator(".aia-add-provider")).toBeDisabled();
+  expect((await api(page, "PUT", "api/admin/ai/config", { providers: [] })).status).toBe(409);
   await page.keyboard.press("3");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   await expect(page.locator("#settings-list")).toBeVisible();

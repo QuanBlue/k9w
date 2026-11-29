@@ -122,10 +122,25 @@ The card for an `apply` carries the live `metadata.generation` (or `metadata.res
 
 ## Not done yet
 
-- **Administration page for the assistant.** Providers, models, groups and limits are a file read at start; a change needs a restart (the Helm chart does it with a checksum annotation). The page, with changes taking effect at once, TOTP step-up and audit, waits for the admin console (ADR 0006).
-- **Per-user API keys.** `allowUserKeys` is parsed and kept, and does nothing. Encrypted storage of a user's key is planned with the admin console.
+- ~~Administration page for the assistant~~ and ~~per-user API keys~~: done in phase 6, see the addendum at the end.
 - No persistent history, and no sharing of a conversation.
 - No exec, port forward or Secret reveal for the assistant, and none planned.
 - No monitoring on its own: it runs only when someone asks.
 - Diagnostic quality is not measured. The manual scenario suite in the plan (`hack/ai-eval/`) does not exist yet.
 - Providers other than the two types; several clusters in one conversation.
+
+## Addendum, 2026-11-29: phase 6 (administration page, personal keys, limits)
+
+This closes the first two items of "Not done yet" above. The decisions:
+
+- **The web replaces the file.** An admin saves the whole configuration in the admin console (section AI); it replaces the `--ai-config` file completely, there is no merge. `DELETE /api/admin/ai/config` (reset) goes back to the file, or to an empty configuration. The file is still the starting point, and the key of a file provider is still used for a web provider with the same id. A merge would make "what is in effect" hard to explain and to audit. `--ai-config` becomes optional in local and in-cluster mode; in dev mode (no accounts, no admin console) it stays required. `feature-ai` is an editable setting like the other feature flags.
+- **Everything applies live.** The service swaps its configuration atomically; a running turn finishes with the one it started with.
+- **The server never creates the store.** Settings and keys live in `ai.json` next to the users file (local mode) or in the Secret `k9w-ai` (in-cluster). The Helm chart creates the Secret and lets the ServiceAccount `get` and `update` it by name, like the other two, with no `create` (a `create` rule cannot be limited by name). If the Secret is missing or unreadable, the server starts on the file configuration and the console and personal keys answer `501 ai_unavailable` with the reason; it does not fail the start. A missing `ai.json` is fine: the file backend creates it at the first save, as it does for `users.json`.
+- **Encryption.** Keys are sealed with AES-256-GCM under a new `ai-key` in the `k9w-keys` blob, a random nonce in front, and additional data that binds a shared key to its provider and a personal key to its user and provider. Keys are write-only: no route, log line, audit line or error carries one. The limit that remains is in security.md: whoever reads both `k9w-ai` and `k9w-keys` can decrypt.
+- **Key order**, first that exists: the user's own key (only if the provider has `allowUserKeys`), the shared key stored on the web, the key the file gives to the provider with the same id, none. No key is acceptable only for type `openai` (a local server); an `anthropic` model without a key is listed as unavailable, and a turn with it ends with `no_key`. The model and its key are resolved before the rate limits, so a refused turn is not counted against anyone.
+- **Personal keys need a step-up.** Setting or deleting one needs the session, CSRF and a TOTP step-up (the usual 15 minutes), like a password change; an account without TOTP cannot set one. A personal key goes to the endpoint the admin configured for the provider; users cannot set URLs. Admin writes (configuration, shared keys) need the admin group, CSRF and a step-up within 5 minutes, and are audited as `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete`. A model `check` needs no step-up.
+- **Limits.** `0` is unlimited. The design in the plan spoke of roles; as built, `allowedGroups` stays and limits are `limits` (global, plus `toolCallsPerTurn`, which stays global), `ownKeyLimits` (turns on a personal key, counted apart), `groupLimits` and `userLimits`. For a turn on a shared key: the user's row if there is one, else, for each number, the most permissive value among the user's groups (0 beats any number), else the global value. Counters are per username, in memory, reset at restart.
+- **Account lifecycle.** Deleting a provider deletes its shared key and every personal key for it. Deleting an account in the console deletes its keys. An account deleted with the CLI loses its keys at the next server start; a name re-created with the CLI while the server runs could use the old keys until then.
+- **One write in the assistant package.** `internal/ai/store.go` writes the assistant's own settings through the store interface. The agent loop and the tools have no reference to it, and it is not a write to workloads; decision (b) stands.
+
+Still not done: persistent usage counters and history, a measured diagnostic quality (`hack/ai-eval/`).

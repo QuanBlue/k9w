@@ -1,0 +1,188 @@
+/* Admin console, section AI. Reuses the .set-* look of the settings forms. */
+.aia {
+  padding-bottom: 8px;
+}
+.aia-status {
+  padding: 2px 0 4px;
+}
+.aia-line {
+  margin: 2px 0;
+}
+.aia-enabled.ai-on {
+  color: var(--on);
+}
+.aia-enabled.ai-off {
+  color: var(--error);
+}
+.aia-source-web {
+  color: var(--title-hl);
+}
+.aia-dim,
+.aia-empty {
+  color: var(--dim);
+}
+.aia-note {
+  margin: 2px 0 4px;
+}
+.aia-sub {
+  margin: 8px 0 2px;
+  font: inherit;
+  color: var(--info-label);
+}
+.aia-prov {
+  border-left: 2px solid transparent;
+  margin: 6px 0 10px;
+  padding-bottom: 4px;
+  border-bottom: 1px dotted var(--sep);
+}
+.aia-prov-bad {
+  border-left-color: var(--error);
+}
+.aia-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 1.5ch;
+  padding: 2px 0 2px 2ch;
+  position: relative;
+  cursor: default;
+}
+.aia-row.aia-sel {
+  background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
+}
+.aia-mark {
+  position: absolute;
+  left: 0;
+  color: var(--title);
+}
+.aia-mrow {
+  padding-left: 5ch;
+}
+.aia-mrow .aia-mark {
+  left: 3ch;
+}
+.aia-id {
+  width: 20ch;
+}
+.aia-label,
+.aia-mlabel {
+  width: 24ch;
+}
+.aia-mid {
+  width: 28ch;
+}
+.aia-type,
+.aia-effort {
+  width: auto;
+}
+.aia-num {
+  width: 12ch;
+}
+.aia-maxtokens {
+  width: 14ch;
+}
+.aia-url {
+  width: 44ch;
+  max-width: 100%;
+}
+.aia-keystate {
+  color: var(--dim);
+}
+.aia-keystate-web {
+  color: var(--title-hl);
+}
+.aia-keystate-file {
+  color: var(--info-label);
+}
+.aia-detail,
+.aia-keyline,
+.aia-addmodel,
+.aia-addprov,
+.aia-addrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 1.5ch;
+  padding: 2px 0 2px 5ch;
+}
+.aia-addprov,
+.aia-addrow {
+  padding-left: 2ch;
+  margin-top: 4px;
+}
+.aia-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 1ch;
+}
+.aia-lim {
+  display: inline-flex;
+  align-items: center;
+  gap: 1ch;
+}
+.aia-lim-name {
+  color: var(--dim);
+}
+.aia-lim-text {
+  color: var(--dim);
+  min-width: 9ch;
+}
+.aia-name {
+  font-weight: bold;
+  color: var(--std);
+  min-width: 14ch;
+}
+.aia-key-input {
+  width: 44ch;
+  flex: none;
+}
+.aia-addrow .set-input {
+  width: 28ch;
+  flex: none;
+}
+.aia-keynote {
+  color: var(--on);
+}
+.aia-check {
+  color: var(--dim);
+}
+.aia-check-ok {
+  color: var(--on);
+}
+.aia-check-err {
+  color: var(--error);
+}
+.aia-flag {
+  margin: 0;
+}
+.aia-grow {
+  gap: 1ch 3ch;
+}
+.aia-prob {
+  flex-basis: 100%;
+  padding-left: 0;
+}
+.aia-usage {
+  border-collapse: collapse;
+  margin: 2px 0 4px 2ch;
+}
+.aia-usage th,
+.aia-usage td {
+  text-align: left;
+  padding: 1px 3ch 1px 0;
+  font-weight: normal;
+}
+.aia-usage th {
+  color: var(--info-label);
+  border-bottom: 1px solid var(--sep);
+}
+.aia-usage td:nth-child(n + 2),
+.aia-usage th:nth-child(n + 2) {
+  font-variant-numeric: tabular-nums;
+}
+.aia-ro .set-input {
+  opacity: 0.7;
+}
+.aia-error .tool {
+  margin-left: 1ch;
+}

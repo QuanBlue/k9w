@@ -98,6 +98,9 @@ type Info struct {
 	// explain what to do by hand.
 	ReadOnly         bool `json:"readOnly"`
 	ToolCallsPerTurn int  `json:"toolCallsPerTurn"`
+	// UserKeys is true when at least one provider accepts a personal API key
+	// (GET/PUT/DELETE /api/ai/keys).
+	UserKeys bool `json:"userKeys,omitempty"`
 }
 
 // Item kinds of a Snapshot.

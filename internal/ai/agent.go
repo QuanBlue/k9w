@@ -42,9 +42,15 @@ type turn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// st is the configuration the turn started with; it keeps it to the end.
+	st *state
 	c  *conv
 	pc *ProviderConfig
 	mc *ModelConfig
+	// apiKey and keyKind are the key the turn's model calls use; ukey is the
+	// limiter key its usage counts against.
+	apiKey, keyKind string
+	ukey            string
 
 	reader Reader
 	tb     *Toolbox
@@ -137,7 +143,7 @@ func (t *turn) appendMsg(m Message, items ...Item) bool {
 func (t *turn) noteUsage(u Usage) {
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
-	t.s.lim.addTokens(t.key, t.s.now(), u.InputTokens+u.OutputTokens)
+	t.s.lim.addTokens(t.ukey, t.s.now(), u.InputTokens+u.OutputTokens)
 	t.c.usage.Add(u)
 }
 
@@ -160,7 +166,7 @@ func (t *turn) loop() endInfo {
 	if err != nil || r == nil {
 		return endInfo{End: EndError, Code: "forbidden", Note: noteNoClient, failed: true}
 	}
-	prov, err := t.s.provider(t.pc)
+	prov, err := t.s.provider(t.st, t.pc, t.id.Username, t.apiKey, t.keyKind)
 	if err != nil {
 		t.s.log.Error("ai provider is not usable", "provider", t.pc.ID)
 		return endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
@@ -328,7 +334,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		// history is closed with "interrupted" answers by finish.
 		return &endInfo{End: EndLimit, Note: noteToolLimit}
 	}
-	limit := t.s.toolLimit()
+	limit := t.st.cfg.toolLimit()
 	res := make([]ToolResult, len(calls))
 	var reads, asks, props []int
 	qs := map[int]Question{}

@@ -203,7 +203,7 @@ func newEnv(t *testing.T, mods ...func(*Config, *Options)) *env {
 	e := &env{t: t, rd: &fakeReader{}, aud: &audit.Recorder{}, clk: newClock(), objs: map[string]kube.Object{}}
 	e.cfg = &Config{
 		Providers: []ProviderConfig{
-			{ID: "fake", Type: "anthropic", Models: []ModelConfig{{ID: "m1", Label: "M1", Effort: "high", MaxTokens: 1000}, {ID: "m2", Label: "M2"}}},
+			{ID: "fake", Type: "anthropic", key: "test-key", Models: []ModelConfig{{ID: "m1", Label: "M1", Effort: "high", MaxTokens: 1000}, {ID: "m2", Label: "M2"}}},
 			{ID: "other", Type: "openai", Models: []ModelConfig{{ID: "x"}}},
 		},
 		AllowedGroups: []string{"k9w:editor", "k9w:admin"},

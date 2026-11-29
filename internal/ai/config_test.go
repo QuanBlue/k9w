@@ -211,9 +211,9 @@ func TestConfigModelAndList(t *testing.T) {
 		}
 	}
 	want := []ModelInfo{
-		{"claude/claude-opus-5-5", "Claude Opus", "claude", true},
-		{"claude/claude-haiku-5-5", "claude-haiku-5-5", "claude", true},
-		{"local/qwen3-coder", "qwen3-coder", "local", false},
+		{Ref: "claude/claude-opus-5-5", Label: "Claude Opus", Provider: "claude", Redact: true},
+		{Ref: "claude/claude-haiku-5-5", Label: "claude-haiku-5-5", Provider: "claude", Redact: true},
+		{Ref: "local/qwen3-coder", Label: "qwen3-coder", Provider: "local"},
 	}
 	got := c.ModelList()
 	if len(got) != len(want) {

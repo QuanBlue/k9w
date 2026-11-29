@@ -7,6 +7,7 @@ import { ApiError, errorText } from "../api";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle, WsClient } from "../ws/client";
 import { deleteConversation, getAiInfo, getConversation } from "./api";
+import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
 import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
 import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
@@ -38,6 +39,8 @@ export interface Store {
   /** Field conflicts of apply cards, by card id: the server's message. The card then waits for a force. */
   conflicts: Accessor<Record<string, string>>;
   load(): Promise<void>;
+  /** Reads the models again (their keys changed): a model that became unusable is replaced. */
+  refresh(): Promise<void>;
   acceptNotice(): void;
   setModel(ref: string): void;
   ask(text: string, context?: ViewContext): void;
@@ -107,8 +110,7 @@ function create(ws: WsClient): Store {
   }
 
   function pickModel(models: ModelInfo[]): string {
-    const saved = store("local")?.getItem(MODEL_KEY);
-    return models.find((m) => m.ref === saved)?.ref ?? models[0]?.ref ?? "";
+    return pickUsable(models, store("local")?.getItem(MODEL_KEY));
   }
 
   async function doLoad() {
@@ -136,6 +138,7 @@ function create(ws: WsClient): Store {
   }
 
   let loading: Promise<void> | undefined;
+  let loadedOnce = false;
 
   const self: Store = {
     state,
@@ -147,8 +150,21 @@ function create(ws: WsClient): Store {
     details,
     conflicts,
     load() {
-      // One request however many views ask.
-      return (loading ??= doLoad());
+      // One request however many views ask; opening the panel again re-reads the model list,
+      // which an admin or a key change may have altered since.
+      if (loading && loadedOnce) void self.refresh();
+      return (loading ??= doLoad().then(() => void (loadedOnce = true)));
+    },
+    async refresh() {
+      try {
+        const i = await getAiInfo();
+        if (!alive || !i) return;
+        setInfo(i);
+        const cur = i.models.find((m) => m.ref === state().model);
+        if (!cur || cur.unavailable) dispatch({ type: "model", model: pickUsable(i.models, store("local")?.getItem(MODEL_KEY)) });
+      } catch {
+        // the list stays as it was
+      }
     },
     acceptNotice() {
       try {
@@ -240,6 +256,11 @@ export function aiStore(ws: WsClient): Store {
     current = { store: s, ws, dispose: () => (s.dispose(), dispose()) };
   });
   return current!.store;
+}
+
+/** Reads the model list again, if the assistant was opened in this tab (its keys changed). */
+export function refreshAiInfo(): Promise<void> {
+  return current?.store.refresh() ?? Promise.resolve();
 }
 
 /** Forgets the conversation (sign-out): the next account must not see it. */

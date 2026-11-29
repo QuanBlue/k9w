@@ -10,6 +10,7 @@ import type { Route } from "../router";
 import { shownTracker } from "./guard";
 import { aiKey, optionKey, type KeyState } from "./input";
 import { cardRoute, toolLink } from "./links";
+import { keyNote, UNAVAILABLE, usable } from "./models";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { confirmBlock } from "./propose";
@@ -34,6 +35,8 @@ export interface ConversationProps {
   onFocusView: () => void;
   /** The keyboard focus moved into or out of the assistant. */
   onFocusChange: (inside: boolean) => void;
+  /** Open "My API keys" (:aikeys); offered in the model list when a provider takes personal keys. */
+  onKeys?: () => void;
 }
 
 /** When each proposal card was first on screen: its confirm keys wait (guard.ts). Survives panel/full toggles. */
@@ -174,6 +177,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
       return clearDraft();
     }
     if (!cur.model) return setHint("no model is configured on this server");
+    if (model() && !usable(model()!)) return setHint(UNAVAILABLE);
     st.ask(text, chip() ?? undefined);
     clearDraft();
     setStick(true);
@@ -246,6 +250,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
       else if (e.key === "k" || e.key === "ArrowUp") setPickAt((i) => Math.max(0, i - 1));
       else if (e.key === "Enter") choose(pickAt());
       else if (e.key === "Escape" || e.key === "m") setPicking(false);
+      else if (e.key === "a" && offerKeys()) (setPicking(false), props.onKeys?.());
       else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) choose(Number(e.key) - 1);
       else handled = false;
       if (handled) consume();
@@ -315,9 +320,15 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
   }
 
+  /** The person may add their own API key from the model list. */
+  const offerKeys = () => !!props.onKeys && !!info()?.userKeys;
+
   function choose(i: number) {
     const m = info()?.models[i];
+    // A greyed-out model cannot be picked: the list stays open and says why.
+    if (m && !usable(m)) return setHint(UNAVAILABLE);
     if (m) st.setModel(m.ref);
+    setHint("");
     setPicking(false);
     focusInput();
   }
@@ -472,13 +483,29 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 <div class="ai-models" role="listbox" aria-label="Models">
                   <For each={info()?.models ?? []}>
                     {(m, i) => (
-                      <div role="option" class="picker-item" classList={{ sel: pickAt() === i() }} aria-selected={pickAt() === i()} onClick={() => choose(i())}>
+                      <div
+                        role="option"
+                        class="picker-item ai-model-item"
+                        classList={{ sel: pickAt() === i(), "ai-model-off": !usable(m) }}
+                        aria-selected={pickAt() === i()}
+                        aria-disabled={!usable(m)}
+                        title={usable(m) ? undefined : UNAVAILABLE}
+                        onClick={() => choose(i())}
+                      >
                         <span class="mk mk-num">&lt;{i() + 1}&gt;</span> {s().model === m.ref ? "* " : ""}
                         {m.label} <span class="picker-note">{m.provider}</span>
+                        <Show when={keyNote(m)}>
+                          <span class="picker-note ai-model-key">{" · " + keyNote(m)}</span>
+                        </Show>
+                        <Show when={!usable(m)}>
+                          <span class="ai-model-why">{" · " + UNAVAILABLE}</span>
+                        </Show>
                       </div>
                     )}
                   </For>
-                  <div class="dialog-foot">&lt;j/k&gt; move · &lt;enter&gt; select · &lt;esc&gt; back</div>
+                  <div class="dialog-foot">
+                    &lt;j/k&gt; move · &lt;enter&gt; select · <Show when={offerKeys()}>&lt;a&gt; my API keys (:aikeys) · </Show>&lt;esc&gt; back
+                  </div>
                 </div>
               </Show>
 

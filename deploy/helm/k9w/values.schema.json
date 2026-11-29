@@ -77,18 +77,21 @@
     },
     "execIdleTimeout": {"$ref": "#/definitions/duration"},
     "ai": {
-      "description": "The AI assistant. Off by default; when on, cluster data goes to the providers in config.",
+      "description": "The AI assistant. Off by default; when on, cluster data goes to the providers of its configuration (config, or what an admin saves in the admin console).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
         "config": {
-          "description": "Assistant configuration (--ai-config) without API keys.",
+          "description": "Optional assistant configuration (--ai-config) without API keys. Empty: an admin configures the assistant on the web.",
           "type": "object",
           "properties": {
             "providers": {"type": "array", "minItems": 1, "items": {"type": "object"}},
             "allowedGroups": {"type": "array", "items": {"type": "string", "pattern": "^k9w:.+$"}},
-            "limits": {"type": "object"}
+            "limits": {"type": "object"},
+            "ownKeyLimits": {"type": "object"},
+            "groupLimits": {"type": "object"},
+            "userLimits": {"type": "object"}
           },
           "additionalProperties": false
         },

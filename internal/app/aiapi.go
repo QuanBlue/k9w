@@ -1,0 +1,285 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// aiAdminAPI serves /api/admin/ai: the assistant configuration, the shared
+// API keys and the connectivity check (docs/api.md, AI section of the admin
+// console). Keys go in and never come out: no answer, audit line or log line
+// carries one.
+type aiAdminAPI struct {
+	admin *ai.Admin
+	svc   *auth.Service
+	audit audit.Auditor
+	now   func() time.Time
+	log   *slog.Logger
+}
+
+// mount adds the routes to the admin mux. Changes need the admin group,
+// Origin, CSRF and a TOTP step-up; the check needs all of it but the step-up.
+func (s *aiAdminAPI) mount(adm *http.ServeMux) {
+	adm.Handle("GET /api/admin/ai", s.svc.AdminOnly(false, s.get))
+	adm.Handle("PUT /api/admin/ai/config", s.svc.AdminOnlyBody(ai.MaxDocBytes, s.putConfig))
+	adm.Handle("DELETE /api/admin/ai/config", s.svc.AdminOnly(true, s.resetConfig))
+	adm.Handle("PUT /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.setKey))
+	adm.Handle("DELETE /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.deleteKey))
+	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminAction(s.check))
+}
+
+// aiError maps the errors of internal/ai to the API's error codes. Messages
+// come from internal/ai and never contain a key; anything else is logged
+// and answered without detail.
+func aiError(log *slog.Logger, err error) *auth.Error {
+	e := func(status int, code string) *auth.Error {
+		return &auth.Error{Status: status, Code: code, Message: err.Error()}
+	}
+	switch {
+	case errors.Is(err, ai.ErrDisabled):
+		return e(http.StatusConflict, "ai_disabled")
+	case errors.Is(err, ai.ErrUnavailable):
+		return e(http.StatusNotImplemented, "ai_unavailable")
+	case errors.Is(err, ai.ErrInvalidConfig):
+		return e(http.StatusBadRequest, "invalid_config")
+	case errors.Is(err, ai.ErrUnknownProvider):
+		return e(http.StatusNotFound, "unknown_provider")
+	case errors.Is(err, ai.ErrInvalidKey):
+		return e(http.StatusBadRequest, "invalid_key")
+	case errors.Is(err, ai.ErrUserKeysDisabled):
+		return e(http.StatusForbidden, "user_keys_disabled")
+	case errors.Is(err, ai.ErrStoreConflict):
+		return e(http.StatusConflict, "store_conflict")
+	}
+	log.Error("assistant settings store", "err", err)
+	return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "cannot read or write the assistant settings"}
+}
+
+func (s *aiAdminAPI) record(r *http.Request, sess auth.Session, action audit.Action, name, detail string) {
+	s.audit.Record(audit.Event{
+		Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: action,
+		Resource: "ai", Name: name, Outcome: audit.Success, Detail: detail,
+	})
+}
+
+func (s *aiAdminAPI) view(w http.ResponseWriter, r *http.Request) {
+	writeSettingsJSON(w, http.StatusOK, s.admin.View(r.Context()))
+}
+
+func (s *aiAdminAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	s.view(w, r)
+	return nil
+}
+
+func (s *aiAdminAPI) putConfig(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return &auth.Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: fmt.Sprintf("the configuration must be at most %d bytes", ai.MaxDocBytes)}
+		}
+		return settingsErr(http.StatusBadRequest, "bad_request", "cannot read the request body")
+	}
+	d, err := ai.DecodeDoc(b)
+	if err != nil {
+		return aiError(s.log, err)
+	}
+	c, err := s.admin.PutConfig(r.Context(), d)
+	if err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIConfigChange, "", ai.ConfigSummary(c))
+	s.view(w, r)
+	return nil
+}
+
+func (s *aiAdminAPI) resetConfig(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := s.admin.ResetConfig(r.Context()); err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIConfigReset, "", "")
+	s.view(w, r)
+	return nil
+}
+
+// keyRequest is the body of a key PUT.
+type keyRequest struct {
+	Key string `json:"key"`
+}
+
+// decodeKey reads {"key":"..."}. Its errors never quote the body.
+func decodeKey(r io.Reader) (string, error) {
+	var req keyRequest
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return "", ai.ErrInvalidKey
+	}
+	return req.Key, nil
+}
+
+func (s *aiAdminAPI) setKey(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	key, err := decodeKey(r.Body)
+	if err == nil {
+		err = s.admin.SetSharedKey(r.Context(), r.PathValue("id"), key)
+	}
+	if err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIKeySet, r.PathValue("id"), "scope=shared")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *aiAdminAPI) deleteKey(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := s.admin.DeleteSharedKey(r.Context(), r.PathValue("id")); err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIKeyDelete, r.PathValue("id"), "scope=shared")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	var req struct {
+		Model string `json:"model"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() || req.Model == "" {
+		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"model":"<model id>"}`)
+	}
+	res, err := s.admin.Check(r.Context(), r.PathValue("id"), req.Model)
+	if err != nil {
+		return aiError(s.log, err)
+	}
+	if res.OK {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "ms": res.Took.Milliseconds()})
+	} else {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": false, "error": res.Error})
+	}
+	return nil
+}
+
+// aiUsers is the user store as the authentication service sees it: deleting
+// an account also deletes its personal API keys, and a new account starts
+// without any (keys left behind under its name by an account deleted with
+// the CLI are removed).
+type aiUsers struct {
+	store.Users
+	admin func() *ai.Admin
+	log   *slog.Logger
+}
+
+func (u aiUsers) dropKeys(ctx context.Context, name string) {
+	a := u.admin()
+	if a == nil {
+		return
+	}
+	if err := a.DeleteUser(ctx, name); err != nil {
+		u.log.Error("assistant: cannot delete the API keys of an account", "user", name, "err", err)
+	}
+}
+
+// Create implements store.Users.
+func (u aiUsers) Create(ctx context.Context, user store.User) error {
+	if err := u.Users.Create(ctx, user); err != nil {
+		return err
+	}
+	u.dropKeys(ctx, user.Username)
+	return nil
+}
+
+// Delete implements store.Users.
+func (u aiUsers) Delete(ctx context.Context, name string) error {
+	if err := u.Users.Delete(ctx, name); err != nil {
+		return err
+	}
+	u.dropKeys(ctx, name)
+	return nil
+}
+
+// newAIAdmin builds the assistant settings for a mode with accounts: the
+// store (ai.json next to the users file, or Secret k9w-ai) and what it holds.
+// A store that is missing or unreadable does not stop the start: the
+// assistant then runs from its file configuration and the admin console
+// says why it cannot save.
+func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, file *ai.Config, log *slog.Logger, now func() time.Time) *ai.Admin {
+	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: cfg.Groups, Logger: log, Now: now}
+	b, problem := aiBackend(cfg, d)
+	if b != nil {
+		lctx, cancel := context.WithTimeout(ctx, startupTimeout)
+		_, err := b.Load(lctx)
+		cancel()
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			b, problem = nil, "Secret "+store.AISecretName+" does not exist; the Helm chart creates it"
+		case err != nil:
+			b, problem = nil, "the assistant store cannot be read: "+err.Error()
+		}
+	}
+	if b != nil {
+		st, err := ai.NewStore(b, a.keys.AI, log)
+		if err != nil {
+			problem = err.Error()
+		} else {
+			o.Store = st
+		}
+	}
+	if o.Store == nil {
+		o.StoreProblem = problem
+		log.Warn("assistant settings cannot be saved on the web", "reason", problem)
+	}
+	adm := ai.NewAdmin(ctx, o)
+	// Keys of accounts that no longer exist (deleted with the CLI).
+	if users, err := a.users.List(ctx); err == nil {
+		exists := map[string]bool{}
+		for _, u := range users {
+			exists[u.Username] = true
+		}
+		for _, name := range adm.KeyOwners() {
+			if !exists[name] {
+				if err := adm.DeleteUser(ctx, name); err != nil {
+					log.Warn("assistant: cannot delete the API keys of a deleted account", "user", name, "err", err)
+				}
+			}
+		}
+	}
+	return adm
+}
+
+// aiBackend is the assistant store of the mode, or why there is none.
+func aiBackend(cfg *config.Config, d Deps) (store.Backend, string) {
+	switch {
+	case d.AIBackend != nil:
+		return d.AIBackend, ""
+	case d.UsersBackend != nil:
+		// Tests that give their own user store get an in-memory one.
+		return store.NewMemoryBackend(), ""
+	case cfg.Mode == config.ModeLocal:
+		p := store.DefaultAIFile(cfg.UsersFile)
+		if p == cfg.UsersFile {
+			return nil, "the users file is named ai.json; rename it to keep the assistant settings apart"
+		}
+		return store.NewFileBackend(p), ""
+	case cfg.Mode == config.ModeInCluster:
+		b, err := store.InClusterAIBackend("")
+		if err != nil {
+			return nil, "the in-cluster store is not available: " + err.Error()
+		}
+		return b, ""
+	}
+	return nil, "dev mode has no assistant settings store"
+}

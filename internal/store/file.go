@@ -38,6 +38,12 @@ func DefaultKeysFile(usersFile string) string {
 	return strings.TrimSuffix(usersFile, ".json") + ".keys.json"
 }
 
+// DefaultAIFile returns the assistant store that goes with a users file:
+// "ai.json" in the same directory.
+func DefaultAIFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "ai.json")
+}
+
 type fileFormat struct {
 	Version uint64            `json:"version"`
 	Data    map[string][]byte `json:"data"`

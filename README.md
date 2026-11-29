@@ -96,7 +96,7 @@ An assistant that investigates a broken workload for you. Ask "why is this pod f
 
 **Cluster data you can read (YAML, events, logs, metrics, Helm values) is sent to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. It is off by default.
 
-Turn it on with `--feature-ai` (`K9W_FEATURE_AI`) and a configuration file, `--ai-config` (`K9W_AI_CONFIG`). The file holds no key; it names a file or an environment variable that does. Anthropic:
+Turn it on with `--feature-ai` (`K9W_FEATURE_AI`) and a configuration file, `--ai-config` (`K9W_AI_CONFIG`). The file holds no key; it names a file or an environment variable that does. With accounts (local and in-cluster mode) the file is optional: an admin can set up providers, models, limits and API keys in the admin console instead (section AI, `:aiadmin`), and a configuration saved there replaces the file. Users can add an API key of their own where the admin allows it (`:aikeys`). Anthropic:
 
 ```yaml
 providers:
@@ -127,7 +127,7 @@ ANTHROPIC_API_KEY=... ./bin/k9w serve --dev-kubeconfig --feature-ai --ai-config 
 ./bin/k9w ai check --ai-config ai.yaml   # one tiny request per model; exit 0 when all answer
 ```
 
-In a cluster, set the `ai` values of the Helm chart ([docs/deploy.md](docs/deploy.md#ai-assistant)). Cost limits are off by default (`limits.requestsPerMinute`, `limits.tokensPerDay`); set a spending cap at the provider.
+In a cluster, set the `ai` values of the Helm chart ([docs/deploy.md](docs/deploy.md#ai-assistant)); `ai.config` is optional there too. Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
 
 Keys: `a` opens the panel in a list, describe, YAML or logs view; `:ai` opens it full screen. `Enter` sends, `Esc` leaves the input, `Ctrl-c` stops, `1`-`4` answer a question, `y` / `n` confirm or reject a proposal, `m` picks the model, `Ctrl-l` starts a new conversation. See [docs/keybindings.md](docs/keybindings.md#assistant-a-ai).
 

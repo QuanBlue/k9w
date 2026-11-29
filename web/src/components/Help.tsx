@@ -17,6 +17,7 @@ const COMMANDS: [string, string][] = [
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],
+  [":aikeys", "My API keys for the assistant (when the server has it on)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":help", "This help"],

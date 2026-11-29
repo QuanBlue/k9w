@@ -11,11 +11,12 @@ export const SECTIONS = [
   { id: "audit", title: "Audit log" },
   { id: "security", title: "Security" },
   { id: "server", title: "Server" },
+  { id: "ai", title: "AI" },
 ] as const;
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];
 
-const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security" };
+const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai" };
 
 /** A section by id or alias ("settings" is Security); null for anything else. */
 export function parseSection(s: string | undefined): AdminSection | null {

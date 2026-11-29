@@ -1,0 +1,438 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// AdminOptions for NewAdmin.
+type AdminOptions struct {
+	// Service is the running assistant; nil when --feature-ai is off. The
+	// configuration can then be read but not changed.
+	Service *Service
+	// File is the --ai-config configuration and FilePath its path; nil and ""
+	// when there is none.
+	File     *Config
+	FilePath string
+	// Store keeps what the admin console saves. Nil means nothing can be
+	// saved here; StoreProblem then says why, for the console.
+	Store        *Store
+	StoreProblem string
+	// Groups is the server's group allowlist.
+	Groups []string
+	Logger *slog.Logger
+	Now    func() time.Time
+}
+
+// Admin is the assistant's configuration as the admin console and the
+// personal key routes change it: the file configuration, what the store holds
+// and the Service it applies everything to, live. It has no HTTP code; the
+// handlers in internal/app and internal/server call it.
+type Admin struct {
+	svc      *Service
+	file     *Config
+	filePath string
+	store    *Store
+	problem  string
+	groups   []string
+	log      *slog.Logger
+	created  time.Time
+
+	// mu serialises writes and reloads; the store's compare-and-swap guards
+	// against other processes.
+	mu  sync.Mutex
+	st  *state
+	cur stored
+}
+
+// NewAdmin reads the store and applies what it holds to the Service. A store
+// that cannot be read is logged and treated as empty; it never stops the
+// start.
+func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
+	a := &Admin{
+		svc: o.Service, file: o.File, filePath: o.FilePath, store: o.Store, problem: o.StoreProblem,
+		groups: slices.Clone(o.Groups), log: o.Logger,
+	}
+	if a.log == nil {
+		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	a.created = now()
+	if a.store == nil && a.problem == "" {
+		a.problem = "there is no store for the assistant settings in this mode"
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.reloadLocked(ctx); err != nil {
+		a.log.Warn("ai store: cannot read the stored assistant settings; using the file configuration", "err", err)
+	}
+	return a
+}
+
+// reloadLocked reads the store and applies it. On a read error the state is
+// rebuilt from what was read last.
+func (a *Admin) reloadLocked(ctx context.Context) error {
+	var err error
+	if a.store != nil {
+		var cur stored
+		if cur, err = a.store.load(ctx); err == nil {
+			a.cur = cur
+		}
+	}
+	var webCfg *Config
+	if a.cur.doc != nil {
+		d := *a.cur.doc
+		d.GroupLimits = cloneLimits(d.GroupLimits)
+		if dropped := d.prune(a.groups); len(dropped) > 0 {
+			a.log.Warn("ai store: the stored assistant configuration names groups that are no longer allowed; ignoring them", "groups", dropped)
+		}
+		c, cerr := d.Config(a.groups)
+		if cerr != nil {
+			a.log.Warn("ai store: the stored assistant configuration is invalid; using the file configuration", "problem", cerr.Error())
+		} else {
+			webCfg = c
+		}
+	}
+	a.st = buildState(a.file, a.cur, webCfg, a.store != nil)
+	if a.svc != nil {
+		a.svc.setState(a.st)
+	}
+	return err
+}
+
+// writable says why a change cannot be made, or nil.
+func (a *Admin) writable() error {
+	switch {
+	case a.svc == nil:
+		return ErrDisabled
+	case a.store == nil:
+		return withDetail(ErrUnavailable, "%s: %s", ErrUnavailable.Error(), a.problem)
+	}
+	return nil
+}
+
+// storeErr maps a store failure to the errors of this package.
+func storeErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrStoreConflict), errors.Is(err, store.ErrConflict):
+		return ErrStoreConflict
+	}
+	return fmt.Errorf("ai store: %w", err)
+}
+
+// write runs fn on the store and reloads, holding mu.
+func (a *Admin) write(ctx context.Context, fn func(st *state) error) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.reloadLocked(ctx); err != nil {
+		return storeErr(err)
+	}
+	if err := fn(a.st); err != nil {
+		return err
+	}
+	if err := a.reloadLocked(ctx); err != nil {
+		return storeErr(err)
+	}
+	return nil
+}
+
+// PutConfig validates d and saves it as the configuration, replacing the
+// file's. Keys of providers d does not have are deleted. It returns the
+// configuration now in effect.
+func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
+	c, err := d.Config(a.groups)
+	if err != nil {
+		return nil, err
+	}
+	err = a.write(ctx, func(*state) error { return storeErr(a.store.putDoc(ctx, c.Doc())) })
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ResetConfig deletes the web configuration: the file configuration (or none)
+// applies again. Stored keys are kept only for providers the file has.
+func (a *Admin) ResetConfig(ctx context.Context) error {
+	return a.write(ctx, func(*state) error {
+		keep := map[string]bool{}
+		if a.file != nil {
+			for _, p := range a.file.Providers {
+				keep[p.ID] = true
+			}
+		}
+		return storeErr(a.store.deleteDoc(ctx, keep))
+	})
+}
+
+func providerOf(st *state, id string) *ProviderConfig {
+	for i := range st.cfg.Providers {
+		if st.cfg.Providers[i].ID == id {
+			return &st.cfg.Providers[i]
+		}
+	}
+	return nil
+}
+
+// SetSharedKey stores the shared key of a provider of the configuration in
+// effect.
+func (a *Admin) SetSharedKey(ctx context.Context, provider, key string) error {
+	key, err := CleanKey(key)
+	if err != nil {
+		return err
+	}
+	return a.write(ctx, func(st *state) error {
+		if providerOf(st, provider) == nil {
+			return ErrUnknownProvider
+		}
+		return storeErr(a.store.setShared(ctx, provider, key))
+	})
+}
+
+// DeleteSharedKey deletes the shared key stored on the web; a key from the
+// file then applies again.
+func (a *Admin) DeleteSharedKey(ctx context.Context, provider string) error {
+	return a.write(ctx, func(st *state) error {
+		if providerOf(st, provider) == nil {
+			return ErrUnknownProvider
+		}
+		return storeErr(a.store.deleteEntry(ctx, sharedEntry(provider)))
+	})
+}
+
+// SetUserKey stores user's own key for a provider that allows it.
+func (a *Admin) SetUserKey(ctx context.Context, user, provider, key string) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
+	if !validUsername(user) {
+		return ErrUnknownProvider
+	}
+	key, err := CleanKey(key)
+	if err != nil {
+		return err
+	}
+	return a.write(ctx, func(st *state) error {
+		p := providerOf(st, provider)
+		switch {
+		case p == nil:
+			return ErrUnknownProvider
+		case !p.AllowUserKeys:
+			return ErrUserKeysDisabled
+		}
+		return storeErr(a.store.setUser(ctx, user, provider, key))
+	})
+}
+
+// DeleteUserKey deletes user's own key for a provider.
+func (a *Admin) DeleteUserKey(ctx context.Context, user, provider string) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
+	return a.write(ctx, func(st *state) error {
+		if providerOf(st, provider) == nil {
+			return ErrUnknownProvider
+		}
+		return storeErr(a.store.deleteEntry(ctx, userEntry(user, provider)))
+	})
+}
+
+// KeyOwners lists the usernames that have a personal key stored, as read
+// last, so that keys of accounts deleted elsewhere (the CLI) can be removed.
+func (a *Admin) KeyOwners() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return sortedNames(a.cur.user)
+}
+
+// DeleteUser deletes every key of user (the account was deleted, or a new
+// account got the name). It works with the assistant off too.
+func (a *Admin) DeleteUser(ctx context.Context, user string) error {
+	if a.store == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.store.deleteUser(ctx, user); err != nil {
+		return storeErr(err)
+	}
+	return storeErr(a.reloadLocked(ctx))
+}
+
+// AdminView is the answer of GET /api/admin/ai (AdminAIView in docs/api.md).
+type AdminView struct {
+	Enabled bool      `json:"enabled"`
+	Source  string    `json:"source"`
+	Config  ConfigDoc `json:"config"`
+	// Keys is where the shared key of each provider comes from.
+	Keys map[string]string `json:"keys"`
+	// UserKeys counts the personal keys stored per provider.
+	UserKeys   map[string]int `json:"userKeys"`
+	Groups     []string       `json:"groups"`
+	Usage      []UsageRow     `json:"usage"`
+	UsageSince string         `json:"usageSince"`
+	File       string         `json:"file"`
+	// Writable is false when changes cannot be stored (see StoreProblem).
+	Writable     bool   `json:"writable"`
+	StoreProblem string `json:"storeProblem,omitempty"`
+}
+
+// View re-reads the store and describes the configuration in effect. A read
+// error falls back to what was read last.
+func (a *Admin) View(ctx context.Context) AdminView {
+	a.mu.Lock()
+	if err := a.reloadLocked(ctx); err != nil {
+		a.log.Warn("ai store: cannot read the stored assistant settings", "err", err)
+	}
+	st, cur := a.st, a.cur
+	a.mu.Unlock()
+
+	v := AdminView{
+		Enabled: a.svc != nil, Source: st.source, Config: st.cfg.Doc(),
+		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups),
+		Usage: []UsageRow{}, File: a.filePath, Writable: a.store != nil,
+	}
+	if v.Groups == nil {
+		v.Groups = []string{}
+	}
+	if a.store == nil {
+		v.StoreProblem = a.problem
+	}
+	for _, p := range st.cfg.Providers {
+		v.Keys[p.ID] = SourceNone
+		if r, ok := st.shared[p.ID]; ok {
+			v.Keys[p.ID] = r.source
+		}
+		n := 0
+		for _, keys := range cur.user {
+			if keys[p.ID] != "" {
+				n++
+			}
+		}
+		if n > 0 {
+			v.UserKeys[p.ID] = n
+		}
+	}
+	since := a.created
+	if a.svc != nil {
+		v.Usage = a.svc.Usage()
+		since = a.svc.UsageSince()
+	}
+	v.UsageSince = since.UTC().Format(time.RFC3339)
+	return v
+}
+
+// UserKeyInfo is one provider in GET /api/ai/keys.
+type UserKeyInfo struct {
+	ID            string `json:"id"`
+	Label         string `json:"label"`
+	Type          string `json:"type"`
+	AllowUserKeys bool   `json:"allowUserKeys"`
+	HasOwnKey     bool   `json:"hasOwnKey"`
+	HasSharedKey  bool   `json:"hasSharedKey"`
+}
+
+// UserKeys lists the providers in effect with the state of user's keys.
+func (a *Admin) UserKeys(user string) ([]UserKeyInfo, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	st := a.st
+	a.mu.Unlock()
+	out := []UserKeyInfo{}
+	for _, p := range st.cfg.Providers {
+		_, shared := st.shared[p.ID]
+		out = append(out, UserKeyInfo{
+			ID: p.ID, Label: p.Label, Type: p.Type, AllowUserKeys: p.AllowUserKeys,
+			HasOwnKey: st.user[user][p.ID] != "", HasSharedKey: shared,
+		})
+	}
+	return out, nil
+}
+
+// CheckTimeout bounds one check.
+const CheckTimeout = 20 * time.Second
+
+// CheckResult is the answer of a check: OK with the time taken, or a short
+// message that never contains the key.
+type CheckResult struct {
+	OK    bool
+	Took  time.Duration
+	Error string
+}
+
+// Check sends the connectivity request to one model with the shared key (web,
+// then file). Unknown provider or model: ErrUnknownProvider.
+func (a *Admin) Check(ctx context.Context, provider, model string) (CheckResult, error) {
+	if a.svc == nil {
+		return CheckResult{}, ErrDisabled
+	}
+	a.mu.Lock()
+	st := a.st
+	a.mu.Unlock()
+	p := providerOf(st, provider)
+	if p == nil {
+		return CheckResult{}, ErrUnknownProvider
+	}
+	var m *ModelConfig
+	for i := range p.Models {
+		if p.Models[i].ID == model {
+			m = &p.Models[i]
+		}
+	}
+	if m == nil {
+		return CheckResult{}, withDetail(ErrUnknownProvider, "provider %q has no model %q", provider, model)
+	}
+	r := st.shared[provider]
+	if r.key == "" && p.Type == "anthropic" {
+		return CheckResult{Error: "no shared key: set one first"}, nil
+	}
+	prov, err := a.svc.build(p, r.key)
+	if err != nil {
+		return CheckResult{Error: "the provider is not set up correctly"}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, CheckTimeout)
+	defer cancel()
+	start := time.Now()
+	if _, err := Probe(ctx, prov, m); err != nil {
+		a.log.Info("ai check failed", "provider", provider, "model", model)
+		return CheckResult{Error: ProbeError(err, CheckTimeout)}, nil
+	}
+	return CheckResult{OK: true, Took: time.Since(start)}, nil
+}
+
+// ConfigSummary is the audit detail of a configuration: "providers=2 models=5
+// groups=k9w:admin,k9w:editor", without the groups when they do not fit.
+func ConfigSummary(c *Config) string {
+	models := 0
+	for _, p := range c.Providers {
+		models += len(p.Models)
+	}
+	s := fmt.Sprintf("providers=%d models=%d", len(c.Providers), models)
+	g := strings.Join(c.AllowedGroups, ",")
+	if len(s)+len(" groups=")+len(g) <= 160 {
+		s += " groups=" + g
+	}
+	return s
+}

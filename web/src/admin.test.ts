@@ -18,7 +18,7 @@ describe("admin routes", () => {
     expect(formatRoute(adminRoute("security"))).toBe("/ns/_/admin/security");
   });
   it("maps a route to a section, a redirect or an error", () => {
-    for (const s of ["users", "audit", "security", "server"] as const) expect(adminSpec(adminRoute(s))).toEqual({ kind: "admin", section: s });
+    for (const s of ["users", "audit", "security", "server", "ai"] as const) expect(adminSpec(adminRoute(s))).toEqual({ kind: "admin", section: s });
     expect(adminSpec({ ns: "_", resource: "admin" })).toEqual({ kind: "redirect", route: adminRoute("users") });
     expect(adminSpec({ ns: "_", resource: "users" })).toEqual({ kind: "redirect", route: adminRoute("users") });
     expect(adminSpec({ ns: "_", resource: "admin", name: "nope" })).toMatchObject({ kind: "error", message: expect.stringContaining("unknown admin section") });
@@ -32,7 +32,8 @@ describe("admin routes", () => {
     expect(parseSection("x")).toBeNull();
     expect(stepSection("users", -1)).toBe("users");
     expect(stepSection("users", 1)).toBe("audit");
-    expect(stepSection("server", 1)).toBe("server");
+    expect(stepSection("server", 1)).toBe("ai");
+    expect(stepSection("ai", 1)).toBe("ai");
   });
   it("has a crumb for the section", () => {
     const loc = { route: adminRoute("audit"), stack: [] };
@@ -70,15 +71,16 @@ describe("admin keys", () => {
     users: ["global", "nav", "table", "users", "admin"],
     audit: ["global", "nav", "table", "audit", "admin"],
     settings: ["global", "nav", "settings", "admin"],
+    ai: ["global", "nav", "aiadmin", "admin"],
   };
   const ev = (key: string) => ({ key, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV" } as unknown as EventTarget });
   it.each(Object.entries(views))("binds each key at most once in %s", (_n, ctxs) => {
     const all = bindingsFor(ctxs).flatMap((b) => b.keys);
     expect(new Set(all).size).toBe(all.length);
   });
-  it("1-4 jump, Tab switches focus, the section keys work", () => {
-    for (const k of ["1", "2", "3", "4"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
-    expect(actionFor(ev("5"), views.audit)).toBeNull();
+  it("1-5 jump, Tab switches focus, the section keys work", () => {
+    for (const k of ["1", "2", "3", "4", "5"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
+    expect(actionFor(ev("6"), views.audit)).toBeNull();
     expect(actionFor(ev("Tab"), views.side)).toBe("adminFocus");
     expect(actionFor(ev("j"), views.side)).toBe("down");
     expect(actionFor(ev("Enter"), views.side)).toBe("select");

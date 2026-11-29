@@ -10,7 +10,10 @@
 //
 // Other endpoints (for the specs only):
 //   GET  /_requests  every request body received, oldest first
+//   GET  /_last     the newest request as { authorization, model, scenario } (an empty object when none):
+//                   which API key the server sent for the last turn
 //   POST /_reset     forget them (and re-arm the one-time 500 of "error")
+// An API key equal to "sk-rejected" is answered with 401, as a provider does for a wrong key.
 //
 // Env: FAKE_LLM_PORT (0 = pick one), FAKE_LLM_PORT_FILE (the chosen port is written
 // there), FAKE_LLM_DELAY_MS (pause between chunks, default 4). Listens on 127.0.0.1 only.
@@ -240,6 +243,10 @@ const json = (res, status, body) => {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && url.pathname === "/_requests") return json(res, 200, requests);
+  if (req.method === "GET" && url.pathname === "/_last") {
+    const r = requests.at(-1);
+    return json(res, 200, r ? { authorization: r.authorization, model: r.body.model ?? "", scenario: r.scenario } : {});
+  }
   if (req.method === "POST" && url.pathname === "/_reset") {
     requests = [];
     errorServed = false;
@@ -256,6 +263,7 @@ const server = http.createServer(async (req, res) => {
     const a = analyse(body);
     const rec = { n: nextId++, path: url.pathname, authorization: req.headers.authorization ?? "", body, scenario: a.name, arg: a.arg, step: a.n, aborted: false };
     requests.push(rec);
+    if (rec.authorization === "Bearer sk-rejected") return json(res, 401, { error: { message: "incorrect API key provided", type: "authentication_error" } });
     const script = SCRIPTS[a.name];
     if (!script) {
       return streamStep(req, res, rec, { text: "No scenario keyword in your message. Put [scenario:NAME] in it." }, body.model);

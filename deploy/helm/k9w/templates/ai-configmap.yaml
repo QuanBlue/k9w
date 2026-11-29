@@ -1,12 +1,14 @@
-{{- if .Values.ai.enabled }}
+{{- /* ai.config is optional: without it an admin configures the assistant on the web. */ -}}
+{{- if and .Values.ai.enabled .Values.ai.config }}
 {{- if not (kindIs "slice" .Values.ai.config.providers) }}
-{{- fail "ai.enabled needs ai.config.providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
+{{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
 {{- end }}
 {{- if not .Values.ai.config.providers }}
-{{- fail "ai.enabled needs ai.config.providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
+{{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
 {{- end }}
 # The assistant configuration read by --ai-config. It holds no API key: keys are files
-# under /etc/k9w/ai/keys/ (ai.existingSecret) or environment variables (ai.env).
+# under /etc/k9w/ai/keys/ (ai.existingSecret) or environment variables (ai.env), or
+# are set in the admin console.
 apiVersion: v1
 kind: ConfigMap
 metadata:

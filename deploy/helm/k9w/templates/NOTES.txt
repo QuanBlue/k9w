@@ -23,17 +23,26 @@ No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/"
 {{- if .Values.ai.enabled }}
 
 AI assistant is ON. Cluster data a user can read (YAML, events, logs, metrics, Helm
-values) is sent to the model providers in ai.config; secret filtering is best effort.
-Check the keys and the connection:
+values) is sent to the model providers of its configuration; secret filtering is best effort.
+{{- if .Values.ai.config }}
+The providers come from ai.config. Check the keys and the connection:
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "k9w.fullname" . }} -- k9w ai check
+
+An admin can replace this configuration on the web (admin console, section AI, key 5 or
+:aiadmin); a configuration saved there wins over ai.config until it is reset.
+{{- else }}
+ai.config is empty, so there is no provider yet. Sign in as an admin and open the admin
+console, section AI (key 5, or :aiadmin), to add providers, models and API keys. They are
+stored in the Secret k9w-ai, which this chart created empty.
+{{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ai.enabled) }}
 NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
 (and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
 {{- end }}
-{{- if not .Values.ai.existingSecret }}
-ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), or
-use a provider without a key.
+{{- if and .Values.ai.config (not .Values.ai.existingSecret) }}
+ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), from
+the admin console, or use a provider without a key.
 {{- end }}
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}

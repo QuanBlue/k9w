@@ -1,0 +1,500 @@
+// The AI section of the admin console, as plain data: the wire types of /api/admin/ai, the
+// form (the document with numbers as the text typed), its edits, the same checks the server
+// makes, the view model of the status and usage, and the words for the server's refusals.
+// No DOM and no signals, so every rule is tested without a browser.
+
+import { ApiError } from "../../api";
+import { usernameProblem } from "../../components/AccountDialogs";
+
+// ---- wire (docs: phase 6 contract) ----
+
+export interface AiModelDoc {
+  id: string;
+  label: string;
+  /** "" or low, medium, high, xhigh, max. */
+  effort: string;
+  /** 0 or 256..128000. */
+  maxTokens: number;
+}
+
+export interface AiProviderDoc {
+  id: string;
+  label: string;
+  type: string;
+  baseURL: string;
+  allowInsecure: boolean;
+  redact: boolean;
+  allowUserKeys: boolean;
+  models: AiModelDoc[];
+}
+
+export interface RateLimits {
+  requestsPerMinute: number;
+  tokensPerDay: number;
+}
+
+export interface AIConfigDoc {
+  providers: AiProviderDoc[];
+  allowedGroups: string[];
+  limits: RateLimits & { toolCallsPerTurn: number };
+  ownKeyLimits: RateLimits;
+  groupLimits: Record<string, RateLimits>;
+  userLimits: Record<string, RateLimits>;
+}
+
+export type KeySource = "web" | "file" | "none";
+export type ConfigSource = "web" | "file" | "none";
+
+export interface UsageRow {
+  user: string;
+  requestsLastMinute: number;
+  tokensToday: number;
+  ownKeyTokensToday: number;
+}
+
+export interface AdminAIView {
+  enabled: boolean;
+  source: ConfigSource;
+  config: AIConfigDoc;
+  keys: Record<string, KeySource>;
+  userKeys: Record<string, number>;
+  groups: string[];
+  usage: UsageRow[];
+  usageSince: string;
+  file: string;
+  /** False when changes cannot be stored (see storeProblem): the page is read-only. */
+  writable: boolean;
+  /** Why nothing can be saved; only present when writable is false. */
+  storeProblem: string;
+}
+
+export type CheckResult = { ok: true; ms: number } | { ok: false; error: string };
+
+// ---- limits of the document ----
+
+export const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const TYPES = ["anthropic", "openai"] as const;
+export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
+export const MAX_PROVIDERS = 16;
+export const MAX_MODELS = 32;
+export const DEFAULT_TOOL_CALLS = 25;
+export const MIN_MAX_TOKENS = 256;
+export const MAX_MAX_TOKENS = 128000;
+/** Not more than 1..512 printable ASCII characters, after trimming. */
+export const MAX_KEY_LEN = 512;
+
+// ---- the form ----
+
+export interface FModel {
+  id: string;
+  label: string;
+  effort: string;
+  /** "" is 0, the adapter default. */
+  maxTokens: string;
+}
+export interface FProvider {
+  id: string;
+  label: string;
+  type: string;
+  baseURL: string;
+  allowInsecure: boolean;
+  redact: boolean;
+  allowUserKeys: boolean;
+  models: FModel[];
+}
+/** "" is 0: unlimited. */
+export interface FLimits {
+  requestsPerMinute: string;
+  tokensPerDay: string;
+}
+export interface FRow {
+  name: string;
+  limits: FLimits;
+}
+export interface FForm {
+  providers: FProvider[];
+  allowedGroups: string[];
+  /** toolCallsPerTurn "" is 0: the default. */
+  limits: FLimits & { toolCallsPerTurn: string };
+  ownKeyLimits: FLimits;
+  groupLimits: FRow[];
+  userLimits: FRow[];
+}
+
+const num = (n: number | undefined | null): string => (n ? String(n) : "");
+
+const fLimits = (l: Partial<RateLimits> | undefined): FLimits => ({ requestsPerMinute: num(l?.requestsPerMinute), tokensPerDay: num(l?.tokensPerDay) });
+
+const fRows = (m: Record<string, RateLimits> | null | undefined): FRow[] =>
+  Object.entries(m ?? {})
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, l]) => ({ name, limits: fLimits(l) }));
+
+/** The form of a document from the server; missing parts (an empty configuration) become empty. */
+export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
+  const d = doc ?? {};
+  return {
+    providers: (d.providers ?? []).map((p) => ({
+      id: p.id ?? "",
+      label: p.label ?? "",
+      type: p.type ?? "anthropic",
+      baseURL: p.baseURL ?? "",
+      allowInsecure: !!p.allowInsecure,
+      redact: p.redact !== false,
+      allowUserKeys: !!p.allowUserKeys,
+      models: (p.models ?? []).map((m) => ({ id: m.id ?? "", label: m.label ?? "", effort: m.effort ?? "", maxTokens: num(m.maxTokens) })),
+    })),
+    allowedGroups: [...(d.allowedGroups ?? [])],
+    limits: { ...fLimits(d.limits), toolCallsPerTurn: num(d.limits?.toolCallsPerTurn) },
+    ownKeyLimits: fLimits(d.ownKeyLimits),
+    groupLimits: fRows(d.groupLimits),
+    userLimits: fRows(d.userLimits),
+  };
+}
+
+const COUNT = /^\d{1,15}$/;
+
+/** A non-negative integer from typed text; "" is 0; null when it is not one. */
+export function parseCount(s: string): number | null {
+  const t = s.trim();
+  if (t === "") return 0;
+  return COUNT.test(t) ? Number(t) : null;
+}
+
+const count = (s: string): number => parseCount(s) ?? -1;
+const rate = (l: FLimits): RateLimits => ({ requestsPerMinute: count(l.requestsPerMinute), tokensPerDay: count(l.tokensPerDay) });
+const rowsToMap = (rows: FRow[]): Record<string, RateLimits> => Object.fromEntries(rows.map((r) => [r.name.trim(), rate(r.limits)]));
+
+/**
+ * The document to send. Text that is not a number becomes -1, which validate() refuses first:
+ * call this on a form without problems. Ids and labels are trimmed; a blank label stays blank
+ * (the server uses the id).
+ */
+export function toDoc(f: FForm): AIConfigDoc {
+  return {
+    providers: f.providers.map((p) => ({
+      id: p.id.trim(),
+      label: p.label.trim(),
+      type: p.type,
+      baseURL: p.baseURL.trim(),
+      allowInsecure: p.allowInsecure,
+      redact: p.redact,
+      allowUserKeys: p.allowUserKeys,
+      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens) })),
+    })),
+    allowedGroups: [...f.allowedGroups],
+    limits: { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn) },
+    ownKeyLimits: rate(f.ownKeyLimits),
+    groupLimits: rowsToMap(f.groupLimits),
+    userLimits: rowsToMap(f.userLimits),
+  };
+}
+
+/** A string that is equal for equal documents whatever the order of the maps. */
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/** Whether two forms mean the same document. */
+export const sameForm = (a: FForm, b: FForm): boolean => canon(toDoc(a)) === canon(toDoc(b));
+
+// ---- edits (immutable: the screen keeps its rows by position) ----
+
+export const emptyModel = (): FModel => ({ id: "", label: "", effort: "", maxTokens: "" });
+export const emptyProvider = (): FProvider => ({ id: "", label: "", type: "anthropic", baseURL: "", allowInsecure: false, redact: true, allowUserKeys: false, models: [emptyModel()] });
+
+const at = <T>(a: readonly T[], i: number, f: (x: T) => T): T[] => a.map((x, j) => (j === i ? f(x) : x));
+const without = <T>(a: readonly T[], i: number): T[] => a.filter((_, j) => j !== i);
+
+export const addProvider = (f: FForm): FForm => (f.providers.length >= MAX_PROVIDERS ? f : { ...f, providers: [...f.providers, emptyProvider()] });
+export const removeProvider = (f: FForm, i: number): FForm => ({ ...f, providers: without(f.providers, i) });
+export const editProvider = (f: FForm, i: number, patch: Partial<Omit<FProvider, "models">>): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, ...patch })) });
+export const addModel = (f: FForm, i: number): FForm =>
+  ({ ...f, providers: at(f.providers, i, (p) => (p.models.length >= MAX_MODELS ? p : { ...p, models: [...p.models, emptyModel()] })) });
+export const removeModel = (f: FForm, i: number, j: number): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: without(p.models, j) })) });
+export const editModel = (f: FForm, i: number, j: number, patch: Partial<FModel>): FForm =>
+  ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: at(p.models, j, (m) => ({ ...m, ...patch })) })) });
+
+export const toggleGroup = (f: FForm, g: string, on: boolean): FForm => ({
+  ...f,
+  allowedGroups: on ? (f.allowedGroups.includes(g) ? f.allowedGroups : [...f.allowedGroups, g]) : f.allowedGroups.filter((x) => x !== g),
+});
+
+export const editLimits = (f: FForm, patch: Partial<FForm["limits"]>): FForm => ({ ...f, limits: { ...f.limits, ...patch } });
+export const editOwnKeyLimits = (f: FForm, patch: Partial<FLimits>): FForm => ({ ...f, ownKeyLimits: { ...f.ownKeyLimits, ...patch } });
+
+export type RowsKind = "groupLimits" | "userLimits";
+export const addRow = (f: FForm, kind: RowsKind, name: string): FForm => ({ ...f, [kind]: [...f[kind], { name, limits: fLimits(undefined) }] });
+export const removeRow = (f: FForm, kind: RowsKind, i: number): FForm => ({ ...f, [kind]: without(f[kind], i) });
+export const editRow = (f: FForm, kind: RowsKind, i: number, patch: Partial<FLimits>): FForm =>
+  ({ ...f, [kind]: at(f[kind], i, (r) => ({ ...r, limits: { ...r.limits, ...patch } })) });
+
+/** Why a name cannot become a new limit row, or "". */
+export function rowNameProblem(f: FForm, kind: RowsKind, name: string, groups: readonly string[]): string {
+  const n = name.trim();
+  if (n === "") return "enter a name";
+  if (f[kind].some((r) => r.name === n)) return `${n} has a row already`;
+  if (kind === "groupLimits") return groups.includes(n) ? "" : `${n} is not in the group allowlist of this server`;
+  return usernameProblem(n);
+}
+
+/** Groups that can still get a row. */
+export const freeGroups = (f: FForm, groups: readonly string[]): string[] => groups.filter((g) => !f.groupLimits.some((r) => r.name === g));
+
+// ---- cursor rows (j/k) ----
+
+export type Cursor =
+  | { kind: "provider"; p: number; id: string }
+  | { kind: "model"; p: number; m: number; id: string }
+  | { kind: "groups"; id: string }
+  | { kind: "limit"; which: "global" | "own"; id: string }
+  | { kind: "row"; rows: RowsKind; i: number; id: string };
+
+/** The rows j/k move over, top to bottom, with the DOM id of each. */
+export function cursorRows(f: FForm): Cursor[] {
+  const out: Cursor[] = [];
+  f.providers.forEach((p, i) => {
+    out.push({ kind: "provider", p: i, id: `aia-row-p${i}` });
+    p.models.forEach((_, j) => out.push({ kind: "model", p: i, m: j, id: `aia-row-p${i}m${j}` }));
+  });
+  out.push({ kind: "groups", id: "aia-row-groups" });
+  out.push({ kind: "limit", which: "global", id: "aia-row-lim-global" });
+  out.push({ kind: "limit", which: "own", id: "aia-row-lim-own" });
+  f.groupLimits.forEach((_, i) => out.push({ kind: "row", rows: "groupLimits", i, id: `aia-row-lg${i}` }));
+  f.userLimits.forEach((_, i) => out.push({ kind: "row", rows: "userLimits", i, id: `aia-row-lu${i}` }));
+  return out;
+}
+
+// ---- validation: what the server checks (internal/ai/config.go), so a mistake shows at once ----
+
+export interface Problem {
+  /** providers.0.id, providers.1.models.0.maxTokens, limits.tokensPerDay, groupLimits.2... */
+  path: string;
+  message: string;
+}
+
+/** The base URL rule of the server: https (http only with allowInsecure), a host, no credentials, query or fragment. */
+export function baseURLProblem(s: string, insecure: boolean): string {
+  if (s === "") return "";
+  if (/[?#]/.test(s)) return "must not have a query or fragment";
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return "not a valid URL";
+  }
+  if (u.hostname === "") return "missing host";
+  if (u.username || u.password) return "must not contain credentials";
+  if (u.protocol === "https:") return "";
+  if (u.protocol === "http:") return insecure ? "" : "http needs the insecure switch: use https";
+  return "scheme must be https (or http with the insecure switch)";
+}
+
+/** Checks the form; `groups` is the server's group allowlist (empty: not checked). */
+export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
+  const out: Problem[] = [];
+  const bad = (path: string, message: string) => out.push({ path, message });
+  if (f.providers.length > MAX_PROVIDERS) bad("providers", `at most ${MAX_PROVIDERS} providers`);
+  const ids = new Set<string>();
+  f.providers.forEach((p, i) => {
+    const at = `providers.${i}`;
+    const id = p.id.trim();
+    if (!PROVIDER_ID.test(id)) bad(`${at}.id`, "lowercase letters, digits and '-', starting with a letter or digit, at most 32");
+    else if (ids.has(id)) bad(`${at}.id`, "this id is used twice");
+    ids.add(id);
+    if (!TYPES.includes(p.type as (typeof TYPES)[number])) bad(`${at}.type`, "anthropic or openai");
+    const url = baseURLProblem(p.baseURL.trim(), p.allowInsecure);
+    if (url) bad(`${at}.baseURL`, url);
+    if (p.models.length === 0) bad(`${at}.models`, "at least one model is required");
+    if (p.models.length > MAX_MODELS) bad(`${at}.models`, `at most ${MAX_MODELS} models`);
+    const mids = new Set<string>();
+    p.models.forEach((m, j) => {
+      const mat = `${at}.models.${j}`;
+      const mid = m.id.trim();
+      if (mid === "") bad(`${mat}.id`, "the model id must not be empty");
+      else if (mids.has(mid)) bad(`${mat}.id`, "this model id is used twice");
+      mids.add(mid);
+      if (!EFFORTS.includes(m.effort as (typeof EFFORTS)[number])) bad(`${mat}.effort`, "low, medium, high, xhigh, max or none");
+      const t = parseCount(m.maxTokens);
+      if (t === null) bad(`${mat}.maxTokens`, "a whole number, or empty for the default");
+      else if (t !== 0 && (t < MIN_MAX_TOKENS || t > MAX_MAX_TOKENS)) bad(`${mat}.maxTokens`, `empty, or between ${MIN_MAX_TOKENS} and ${MAX_MAX_TOKENS}`);
+    });
+  });
+  if (groups.length > 0) for (const g of f.allowedGroups) if (!groups.includes(g)) bad("allowedGroups", `${g} is not in the group allowlist of this server`);
+  const lim = (path: string, l: FLimits) => {
+    if (parseCount(l.requestsPerMinute) === null) bad(`${path}.requestsPerMinute`, "a whole number, 0 or empty is unlimited");
+    if (parseCount(l.tokensPerDay) === null) bad(`${path}.tokensPerDay`, "a whole number, 0 or empty is unlimited");
+  };
+  lim("limits", f.limits);
+  const tc = parseCount(f.limits.toolCallsPerTurn);
+  if (tc === null || tc > 100) bad("limits.toolCallsPerTurn", `empty (default ${DEFAULT_TOOL_CALLS}) or 1 to 100`);
+  lim("ownKeyLimits", f.ownKeyLimits);
+  for (const kind of ["groupLimits", "userLimits"] as const) {
+    const seen = new Set<string>();
+    f[kind].forEach((r, i) => {
+      const at = `${kind}.${i}`;
+      const n = r.name.trim();
+      if (n === "") bad(`${at}.name`, "enter a name");
+      else if (seen.has(n)) bad(`${at}.name`, "this name has two rows");
+      else if (kind === "groupLimits" && groups.length > 0 && !groups.includes(n)) bad(`${at}.name`, `${n} is not in the group allowlist of this server`);
+      else if (kind === "userLimits" && usernameProblem(n)) bad(`${at}.name`, usernameProblem(n));
+      seen.add(n);
+      lim(at, r.limits);
+    });
+  }
+  return out;
+}
+
+/** The first message at a path (or under it). */
+export const problemAt = (ps: readonly Problem[], path: string): string => ps.find((p) => p.path === path)?.message ?? "";
+export const hasProblemUnder = (ps: readonly Problem[], prefix: string): boolean => ps.some((p) => p.path === prefix || p.path.startsWith(`${prefix}.`));
+
+// ---- what changed, in words (for the count and the tooltip of the save bar) ----
+
+/** One line per part of the document that differs; empty when nothing does. */
+export function changeSummary(before: FForm, after: FForm): string[] {
+  const out: string[] = [];
+  const b = toDoc(before);
+  const a = toDoc(after);
+  const bp = new Map(b.providers.map((p) => [p.id, p]));
+  const ap = new Map(a.providers.map((p) => [p.id, p]));
+  for (const id of ap.keys()) if (!bp.has(id)) out.push(`add provider ${id || "(new)"}`);
+  for (const id of bp.keys()) if (!ap.has(id)) out.push(`delete provider ${id}`);
+  for (const [id, p] of ap) if (bp.has(id) && canon(p) !== canon(bp.get(id))) out.push(`change provider ${id}`);
+  if (canon(b.allowedGroups) !== canon(a.allowedGroups)) out.push("change the allowed groups");
+  if (canon(b.limits) !== canon(a.limits)) out.push("change the global limits");
+  if (canon(b.ownKeyLimits) !== canon(a.ownKeyLimits)) out.push("change the own-key limits");
+  if (canon(b.groupLimits) !== canon(a.groupLimits)) out.push("change the group limits");
+  if (canon(b.userLimits) !== canon(a.userLimits)) out.push("change the user limits");
+  return out;
+}
+
+// ---- view model ----
+
+/** 0 (or empty) is "unlimited"; the default is named for fields where 0 means that. */
+export function limitText(v: string | number | undefined, zero = "unlimited"): string {
+  const n = typeof v === "number" ? v : parseCount(v ?? "");
+  if (n === null) return "";
+  return n === 0 ? zero : n.toLocaleString("en-US");
+}
+
+export interface StatusLine {
+  enabled: boolean;
+  /** One sentence for the top of the section. */
+  text: string;
+  /** What the source means, in words. */
+  sourceText: string;
+  source: ConfigSource;
+  file: string;
+  /** Resetting to the file or to nothing is possible: the configuration came from the web. */
+  canReset: boolean;
+}
+
+export function statusLine(v: AdminAIView): StatusLine {
+  const sourceText =
+    v.source === "web"
+      ? "the configuration saved on this page (it replaces the file completely)"
+      : v.source === "file"
+        ? `the configuration file${v.file ? ` ${v.file}` : ""}`
+        : "none yet: add a provider below";
+  return {
+    enabled: v.enabled,
+    text: v.enabled
+      ? "The assistant is on."
+      : 'The assistant is off. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai); this page is read-only until then.',
+    sourceText,
+    source: v.source,
+    file: v.file,
+    canReset: v.enabled && v.source === "web",
+  };
+}
+
+/** What a reset goes back to, for its confirmation. */
+export const resetTarget = (v: AdminAIView): string => (v.file ? `the file ${v.file}` : "an empty configuration (no provider)");
+
+export interface UsageLine {
+  user: string;
+  requests: string;
+  tokens: string;
+  ownTokens: string;
+}
+
+export const usageLines = (v: AdminAIView): UsageLine[] =>
+  (v.usage ?? []).map((u) => ({ user: u.user, requests: String(u.requestsLastMinute), tokens: limitText(u.tokensToday, "0"), ownTokens: limitText(u.ownKeyTokensToday, "0") }));
+
+/** "since 2026-11-29 05:00, kept in memory, reset at restart" (local time of the browser). */
+export function usageNote(since: string): string {
+  const t = Date.parse(since);
+  const when = Number.isNaN(t) ? since : new Date(t).toLocaleString("sv-SE", { hour12: false }).slice(0, 16);
+  return `since ${when || "the start"}, kept in memory, reset at restart`;
+}
+
+/** The shared key of a provider as the row says it. */
+export function keyStateText(s: KeySource | undefined): string {
+  return s === "web" ? "web" : s === "file" ? "file" : "none";
+}
+
+/** The view as the server may send it, with missing parts filled in (an empty configuration has no maps). */
+export function normalizeView(v: Partial<AdminAIView>): AdminAIView {
+  return {
+    enabled: !!v.enabled,
+    source: v.source ?? "none",
+    config: v.config ?? ({} as AIConfigDoc),
+    keys: v.keys ?? {},
+    userKeys: v.userKeys ?? {},
+    groups: v.groups ?? [],
+    usage: v.usage ?? [],
+    usageSince: v.usageSince ?? "",
+    file: v.file ?? "",
+    writable: v.writable !== false,
+    storeProblem: v.storeProblem ?? "",
+  };
+}
+
+// ---- keys ----
+
+/** Why a typed key would be refused (1..512 printable ASCII after trimming), or "". The server decides too. */
+export function keyProblem(raw: string): string {
+  const k = raw.trim();
+  if (k === "") return "enter the key";
+  if (k.length > MAX_KEY_LEN) return `at most ${MAX_KEY_LEN} characters`;
+  if (!/^[\x20-\x7e]+$/.test(k)) return "only printable ASCII characters";
+  return "";
+}
+
+// ---- the server's refusals, in words ----
+
+export function aiErrorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  switch (e.code) {
+    case "stepup_required":
+      return "cancelled: a change needs your authenticator code";
+    case "admin_required":
+      return "only members of k9w:admin can change the AI settings";
+    case "ai_disabled":
+      return 'the assistant is off: turn on "feature-ai" in the Server section (or start k9w with --feature-ai)';
+    case "ai_unavailable":
+      return e.message || "the assistant is not available on this server (dev mode, or no place to store its settings)";
+    case "invalid_config":
+      return `invalid configuration: ${e.message}`;
+    case "unknown_provider":
+      return "this provider is not in the saved configuration: save the configuration first";
+    case "invalid_key":
+      return `the key was refused: ${e.message}`;
+    case "user_keys_disabled":
+      return "this provider does not let people use their own key";
+    case "store_conflict":
+      return "the configuration was changed meanwhile (another admin, or another tab): reload to see it";
+    case "rate_limited":
+      return `too many attempts, try again in ${e.retryAfter ?? "a few"} s`;
+    default:
+      return e.status ? `${e.status} ${e.message}` : e.message;
+  }
+}

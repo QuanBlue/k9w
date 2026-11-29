@@ -11,7 +11,7 @@ k9w can read Secrets and open shells in a cluster. The design rules are: safe de
 | Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
 | Local mode (`--kubeconfig`, `--users-file`) | Works. Login, TOTP, impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
 | In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
-| AI assistant (`--feature-ai`, `--ai-config`) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
+| AI assistant (`--feature-ai`, `--ai-config` or the admin console) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
 
 Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model), and a kind-tagged impersonation test. Nothing here has had an independent security review.
 
@@ -208,17 +208,17 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 
 ## AI assistant
 
-**Built.** With `--feature-ai` and `--ai-config`, a user in an allowed group can ask a language model about the cluster (ADR [0008](decisions/0008-ai-assistant.md), contract in docs/api.md appendix F). The assistant reads through tools with the user's own impersonated identity, and cannot write. A change it wants is a proposal; a person confirms it and the browser sends it to the ordinary write endpoint. The feature is off by default, is listed in the startup warning of risky features, and the panel always shows which provider receives the data.
+**Built.** With `--feature-ai` and a configuration (the `--ai-config` file, or one saved in the admin console), a user in an allowed group can ask a language model about the cluster (ADR [0008](decisions/0008-ai-assistant.md), contract in docs/api.md appendix F). The assistant reads through tools with the user's own impersonated identity, and cannot write. A change it wants is a proposal; a person confirms it and the browser sends it to the ordinary write endpoint. The feature is off by default, is listed in the startup warning of risky features, and the panel always shows which provider receives the data.
 
 ### What leaves the cluster, and to whom
 
-Cluster data goes to the provider of the model the user picked, over HTTPS to the `baseURL` set by the administrator (for `type: anthropic` without a `baseURL`, `https://api.anthropic.com`). The administrator may also point it at a model inside the network. Nothing goes to any other host, and the browser never talks to the provider. Each model call sends the whole conversation again:
+Cluster data goes to the provider of the model the user picked, over HTTPS to the `baseURL` set by the administrator, in the file or in the admin console (for `type: anthropic` without a `baseURL`, `https://api.anthropic.com`). The administrator may also point it at a model inside the network. Nothing goes to any other host, and the browser never talks to the provider. Each model call sends the whole conversation again:
 
 - the fixed system prompt and tool definitions;
 - the user's questions and answers, and where they are in the UI (namespace, resource type, object name, view);
 - what the assistant read for them: table rows, YAML of objects (Secret values masked), `describe` output, events, pod logs (up to 1000 lines), CPU and memory figures, Helm release lists, history, values and manifests, each result cut at 64 KiB.
 
-Not sent: the session cookie, the CSRF token, the password, the user's group list, the API keys of other providers. The API key goes to its own provider in a request header. k9w honors `HTTPS_PROXY` and `NO_PROXY` for these calls.
+Not sent: the session cookie, the CSRF token, the password, the user's group list, the API keys of other providers. The API key goes to its own provider in a request header; that includes a user's personal key, which goes to the endpoint the administrator configured for that provider. k9w honors `HTTPS_PROXY` and `NO_PROXY` for these calls.
 
 A person who may read a Secret's object still gets its values masked by k9w before they reach the model: Secret values are masked on the server and no tool reveals them. Text that looks like a credential is also replaced by `[REDACTED]` unless the provider has `redact: false`, but that filter is best effort (see the risks below). What the provider does with the data (storage, retention, training) is set by the provider's own terms and is outside k9w. For data that must not leave, use a model you host.
 
@@ -232,9 +232,9 @@ A person who may read a Secret's object still gets its values masked by k9w befo
 | Cluster data reaches the provider | Off by default. The administrator picks the providers and the allowed groups. The UI names the provider. Secret values masked; secret filter on by default. A self-hosted provider is possible | Best effort filter; the provider's own handling of data. See below |
 | Data leaves through what the model writes (an image or link to another host) | The page draws paragraphs, lists and code only: no HTML, images or links, a URL stays text. The CSP blocks loading from other hosts | None known |
 | The assistant sees more than the user | Every read uses the user's own impersonated client, so RBAC decides. A refused read comes back to the model as a fact (`forbidden`) | Same as RBAC today. The Helm values tool exists only with `--feature-secret-reveal` and asks for no step-up; see below |
-| Stolen API key | The key is read from a file or an environment variable on the server, held in memory, kept out of JSON output, sent only to its provider, and removed from provider error messages. It never goes to the browser or a log line | Anyone who can read the key's Secret, or `kubectl exec` into the pod and read its environment or the key file, has it |
-| Server-side request forgery through the base URL | Only the configuration file sets a URL. Users enter no URL and no key. The URL must be `https` (`http` only with `allowInsecure: true`) and have no credentials, query or fragment | A wrong configuration; `allowInsecure` |
-| Cost abuse, loops | Always on: one running turn per identity and one per WebSocket connection, 25 tool calls per turn (`limits.toolCallsPerTurn`, 1 to 100), 512 KiB per conversation. Optional: `requestsPerMinute`, `tokensPerDay` | **No cost limit by default.** An allowed user can spend on a shared key until the administrator sets one |
+| Stolen API key | A key comes from a file or an environment variable on the server, or from the admin console or a user's own dialog. Keys typed on the web are write-only: no route returns one or part of one, and they are stored encrypted (see below). Held in memory, kept out of JSON output, sent only to its provider, removed from provider error messages. A key never goes to the browser, a log line or an audit line | Anyone who can read the key's Secret, or `kubectl exec` into the pod and read its environment or the key file, has it. Anyone who can read both the stored keys and the encryption key can decrypt them (see below) |
+| Server-side request forgery through the base URL | Only an administrator sets a URL, in the file or in the admin console (admin group, TOTP step-up, audited). Users enter no URL; a user can only add a key. The URL must be `https` (`http` only with `allowInsecure: true`) and have no credentials, query or fragment | A wrong configuration; `allowInsecure`. An administrator can point a provider at any https host: admins are trusted with that |
+| Cost abuse, loops | Always on: one running turn per identity and one per WebSocket connection, 25 tool calls per turn (`limits.toolCallsPerTurn`, 1 to 100), 512 KiB per conversation. Optional: `requestsPerMinute`, `tokensPerDay`, global, per group, per user and for turns on a personal key (see below) | **No cost limit by default.** An allowed user can spend on a shared key until the administrator sets one |
 | Memory growth | 3 conversations per identity, 100 per process, 30 minutes idle expiry, 4 parallel reads. Nothing is allocated for the assistant until it is used | A hundred active conversations are held in memory |
 | One user reads another's conversation | Conversations belong to an identity key (name, groups, dev flag); ids are 128 random bits; every read, delete and turn checks the key. Another user's id answers `404` | Two browsers of the same user share conversations, by design |
 | A conversation outlives the person | Logout and logout-all drop the user's conversations and stop their turns. Idle ones expire after 30 minutes | A session that ends by timeout, or an account that is disabled, keeps its conversations until they expire (30 minutes); a regrouped user has a new key and cannot reach them |
@@ -252,12 +252,36 @@ Anything the cluster stores can end up in front of the model: a log line, an ann
 
 An injection can still make the assistant say something false, read other objects the user may read (the data goes to the same provider), or propose a change that looks reasonable. The last one depends on the person.
 
+### Keys and settings stored on the web
+
+An administrator can configure providers, models, allowed groups and limits in the admin console (section AI), and set one shared API key per provider. A user may add a key of their own for a provider that has `allowUserKeys`. The rules:
+
+- **Web replaces file.** A configuration saved on the web replaces the `--ai-config` file completely; reset (`r` in the console, or `DELETE /api/admin/ai/config`) goes back to the file. `--ai-config` is optional with accounts (local and in-cluster mode); in dev mode it is required and the console and personal keys do not exist.
+- **Where it is stored.** In its own store: the file `ai.json` next to the users file (mode 0600, as users.json), or the Secret `k9w-ai`. The entries are `config` (the configuration, not secret), `key.<provider>` (shared key) and `ukey.<user>.<provider>` (personal key). Each key is sealed with AES-256-GCM under the new `ai-key` in the keys blob (`k9w-keys`), with a random nonce; the additional data binds a shared key to its provider and a personal key to its user and provider, so an entry copied under another name does not open.
+- **The server never creates the Secret.** The Helm chart creates the Secret `k9w-ai` empty and grants `get` and `update` on it by name (no `create`). If the Secret is missing or unreadable, k9w starts on the file configuration and the console and personal keys answer `501 ai_unavailable`, with the reason shown. In local mode a missing `ai.json` is not an error; the file is created at the first save.
+- **Who may change what.** Configuration and shared keys: the admin group, CSRF, and a TOTP step-up within 5 minutes. A check of a model needs no step-up. A personal key (set or delete): the user's own session, CSRF and a TOTP step-up within the usual 15 minutes, so an account without TOTP cannot set one. Every change is audited (`ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete`) without the key.
+- **Which key a call uses**, the first that exists: the user's own key (if the provider allows it), the shared key stored on the web, the key the file gives to the provider with the same id, none. Without a key only a provider of type `openai` (a local server) is usable; other models are shown as unavailable and a turn with one ends with `no_key`, before any rate limit is applied.
+- **Limits.** `0` means unlimited. A turn on a shared key uses the user's entry in `userLimits`, else the most permissive value among the user's groups in `groupLimits`, else `limits`. A turn on a personal key uses `ownKeyLimits`, counted apart. Counters are per username and held in memory: they restart at zero when k9w restarts.
+- **Cleanup.** Deleting a provider from the configuration deletes its shared key and every personal key for it. Deleting an account in the console deletes its keys.
+
+Known limits of this design:
+
+- Keys are write-only, but anyone who can read the Secret `k9w-ai` **and** the Secret `k9w-keys` (or both local files, `ai.json` and the keys file) can decrypt every stored key. The encryption protects a copy of one of the two, such as a backup of `k9w-ai` alone. Keep read access to both Secrets to the same few people, or none.
+- An administrator can set a provider's `baseURL` to any https host and set its shared key, so the admin group can send cluster data to a host of its choosing. Admins are trusted with that; users cannot set URLs.
+- A personal key is sent to the endpoint the administrator configured for that provider. A user trusts the administrator's choice of endpoint with their key.
+- An account deleted with the CLI (`k9w user delete`) loses its keys only at the next server start, and an account created with the CLI under that name while the server runs could use the old keys until then. Delete accounts in the admin console to avoid the gap.
+- Usage numbers are not persisted; a restart resets them, and the daily token limit with them.
+- `internal/ai/store.go` writes the assistant's own settings (the Secret or file) through the store interface. It is the only write the assistant code can make. The agent loop and the tools have no reference to it, and it is not a write to workloads; the assistant's cluster client still refuses everything but `GET`.
+
 ### What the audit log records
 
 | Action | When |
 |---|---|
 | `ai_turn` | One line when a turn ends. Resource `ai/<provider>/<model>`; `detail` is `tools=<n> in=<n> out=<n>` (tool calls, input and output tokens); outcome `success`, or `failure` for a provider or internal error |
 | `ai_proposal` | A decision on a proposal: `success` (carried out), `failure` (failed), `denied` (rejected or expired). Resource, namespace and name are the target; `detail` is `kind=<kind> proposal=<12 characters>` |
+| `ai_config_change` | An administrator saved the configuration. Resource `ai`; `detail` like `providers=2 models=5 groups=k9w:admin,k9w:editor` |
+| `ai_config_reset` | An administrator went back to the file configuration. Resource `ai` |
+| `ai_key_set`, `ai_key_delete` | A key was stored or removed. Resource `ai`, name = the provider id, `detail` `scope=shared` (administrator) or `scope=user` (the user's own key). The key is never logged |
 | `feature_denied` | A turn from a user who may not use the assistant (resource `ai`) |
 | `apply`, `delete`, `scale`, `restart`, `helm_rollback` | As before. A write that carries a proposal also has `detail` `via=ai proposal=<12 characters>`, also when it was refused |
 
@@ -267,7 +291,7 @@ Prompts, answers, tool results and API keys are never written to the audit log o
 
 - **Redaction is best effort.** It finds common shapes (private keys, JWTs, bearer and `Authorization` values, AWS and some vendor token formats, passwords in URLs, and values whose key name contains `pass`, `secret`, `token`, `apikey`, `credential` or `auth`). It does not know a password that has no such name, or business data in a log line. It is applied to logs, describe output, YAML and manifests; table rows and event messages are not filtered. Secret values are not part of this: they are masked by the layer above, which does not depend on patterns.
 - **The Helm values tool passes the reveal gate except the step-up.** The assistant's `helm_values` tool exists only on a server started with `--feature-secret-reveal`; without it the tool is not offered and a call is refused. Each read is audited as `helm_values` with the release name and `via=ai`, the user's RBAC to read the release Secrets still applies, and the values are filtered by key name before they leave (also when `redact: false`). The remaining difference from the UI: the assistant's read does not ask for a TOTP step-up, so values the filter does not recognise go to the model provider once the feature is on.
-- **No cost limit by default.** Set a spending cap at the provider. Use `limits.requestsPerMinute` and `limits.tokensPerDay` once the figures from `ai_turn` show what is normal.
+- **No cost limit by default.** Set a spending cap at the provider. Use `limits` (and `groupLimits`, `userLimits`, `ownKeyLimits`) once the figures from `ai_turn` show what is normal.
 - **A person can confirm without reading.** The card shows the real change; k9w cannot make a person look at it.
 - **No step-up to use the assistant.** Reading is not a write, so a session that is valid can ask questions and send data to the provider. A stolen session cookie therefore has this extra reach.
 - **The provider is trusted with the data it receives.** k9w does not control its storage, retention or use.
@@ -326,7 +350,7 @@ Defaults are the safe values. A disabled feature is refused by the backend.
 | `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
 | `secretReveal` | `false` | Off: `?reveal=true` is `403 feature_disabled` and Secrets stay masked everywhere. On: reveal and editing Secrets, behind step-up and RBAC |
 | `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
-| `ai` (`--feature-ai`) | `false` | Off: `/api/ai/*` answer `403 feature_disabled`, the `ai` WebSocket op answers `403 feature_disabled`, `/api/me` shows `features.ai: false` (also for a user whose group is not allowed). On: needs `--ai-config` (startup fails without it or on a bad file), and only the groups in the file may use it. Sends cluster data to the model provider |
+| `ai` (`--feature-ai`) | `false` | Off: `/api/ai/*` answer `403 feature_disabled`, the `ai` WebSocket op answers `403 feature_disabled`, `/api/me` shows `features.ai: false` (also for a user whose group is not allowed). It is also an editable server setting (`feature-ai`). On: in dev mode needs `--ai-config`; with accounts the file is optional and the assistant starts with no provider until an administrator adds one on the web. A bad `--ai-config` file stops startup. Only the groups in the configuration may use it. Sends cluster data to the model provider |
 
 The startup log names every risky feature that is on (`risky features enabled: ...`), and the dev banner lists them. The exec and write gates run before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
 
@@ -389,7 +413,7 @@ Not implemented:
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Image signing, SBOM, and publishing (milestone M4).
-- Assistant: the administration page for providers and limits, per-user API keys (`allowUserKeys` is parsed and does nothing), persistent history, exec for the assistant, and monitoring on its own. Changing the assistant configuration needs a restart.
+- Assistant: persistent history, persistent usage counters, exec for the assistant, and monitoring on its own.
 
 Not verified:
 

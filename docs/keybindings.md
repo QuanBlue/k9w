@@ -180,10 +180,12 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
 | `:passwd` `:password` | Change your password (local mode); every session of the account ends |
-| `:admin` `[section]` | The admin console (local mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server` |
+| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
 | `:settings` | Admin console, Security section |
+| `:aiadmin` | Admin console, AI section (same as `:admin ai`) |
+| `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 | `:ctx` `:context` `:contexts` | Refused: one k9w serves one cluster |
@@ -192,11 +194,11 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 ### Admin console (`:admin`)
 
-The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`) and the section on its right. Its address is `/ns/_/admin/<section>`; the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`) and the section on its right. Its address is `/ns/_/admin/<section>`; the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4` | Jump to a section |
+| `1` `2` `3` `4` `5` | Jump to a section |
 | `Tab` `Shift-Tab` | Move the focus between the sidebar and the content |
 | `j` `k` `↓` `↑` `g` `G` | In the sidebar: previous or next section, first, last |
 | `Enter` | In the sidebar: open the section (the focus goes to the content) |
@@ -216,6 +218,25 @@ The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Se
 | `Ctrl-d` | Delete (type the name to confirm) |
 
 Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
+
+### AI admin section (`:aiadmin`, section 5)
+
+The assistant's providers, models, shared API keys, allowed groups, limits and usage. The first line says whether the assistant is on (when it is off, the page is read-only and says how to turn it on), where the configuration comes from (`web`, `file` or `none`) and whether it can be saved. Edits are local until saved; one save sends the whole configuration. Keys are sent at once and never shown again. `j` `k` move over the rows (providers, models, groups, limits); the keys below act on the row under the cursor.
+
+| Key | Action |
+|---|---|
+| `Enter` | Edit the row |
+| `a` | Add a provider |
+| `m` | Add a model to the provider |
+| `Ctrl-d` | Delete the provider, model or limit row |
+| `w` `W` | Set or replace the shared key of the provider; delete it (`W`). Typed in a password field |
+| `c` | Check the model: one small request, shows ok and the time, or the error |
+| `l` `u` | Add a limit row for a group (`l`) or for a user (`u`) |
+| `s` `d` | Save (a TOTP verification from the last 5 minutes); discard the edits |
+| `r` | Reset to the file: drops the web configuration |
+| `Esc` | Back to the list (in a field: back to the rows); again, leave the section |
+
+Limits: `0` is unlimited. A turn on a shared key uses the user's row, else the most permissive of the user's group rows, else the global limits; a turn on a personal key uses the own-key limits. The usage table is held in memory and starts again at zero when the server restarts.
 
 ### Audit log (`:audit`, section 2)
 
@@ -366,6 +387,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `j` `k` `g` `G` `Ctrl-f` `Ctrl-b` | Scroll the transcript (input not focused) |
 | `:` `?` | Command bar and help, as everywhere |
 
+- Model list: each model shows which key it will use (`own key` or `shared key`); a model whose provider needs a key and has none is greyed out with the reason. `a` there opens "My API keys" (`:aikeys`) when a provider takes personal keys; Esc closes that dialog.
 - The line under the title always says where the data goes: `data goes to: <provider> · secret filter: on|off · <model>`. The first time in a browser session a notice explains that cluster data you can read (YAML, events, logs, metrics) is sent to that provider and that the filter is best effort; `Enter` accepts, `Esc` cancels (`k9w.ai.notice` in session storage).
 - The context chip shows what goes with the next question: namespace, resource, the row under the cursor, and the view. It is sent with questions only, never with answers or decisions.
 - Answers are drawn as paragraphs, `-` and `1.` lists, fenced code and `inline code`. Nothing else is interpreted: no HTML, no images, no links (a URL stays text).

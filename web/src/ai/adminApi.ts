@@ -1,0 +1,36 @@
+// REST calls of the AI admin page and of the personal keys (phase 6 contract). Writes go
+// through withStepUp like the settings writes: a 401 stepup_required asks for an
+// authenticator code once and repeats the call. Keys travel only in the body of PUT.
+
+import { request } from "../api";
+import { withStepUp } from "../auth/stepup";
+import { normalizeView, type AdminAIView, type AIConfigDoc, type CheckResult } from "./admin/form";
+
+const prov = (id: string) => `/api/admin/ai/providers/${encodeURIComponent(id)}`;
+
+export const getAdminAi = async (o: { background?: boolean } = {}): Promise<AdminAIView> => normalizeView(await request<Partial<AdminAIView>>("/api/admin/ai", o));
+export const putAiConfig = async (doc: AIConfigDoc): Promise<AdminAIView> =>
+  normalizeView(await withStepUp(() => request<Partial<AdminAIView>>("/api/admin/ai/config", { method: "PUT", body: doc })));
+export const deleteAiConfig = async (): Promise<AdminAIView> =>
+  normalizeView(await withStepUp(() => request<Partial<AdminAIView>>("/api/admin/ai/config", { method: "DELETE" })));
+export const putSharedKey = (provider: string, key: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "PUT", body: { key } }));
+export const deleteSharedKey = (provider: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "DELETE" }));
+/** CSRF, no step-up. */
+export const checkModel = (provider: string, model: string) => request<CheckResult>(`${prov(provider)}/check`, { method: "POST", body: { model } });
+
+// ---- personal keys ----
+
+export interface UserKeyProvider {
+  id: string;
+  label: string;
+  type: string;
+  allowUserKeys: boolean;
+  hasOwnKey: boolean;
+  hasSharedKey: boolean;
+}
+
+const ukey = (provider: string) => `/api/ai/keys/${encodeURIComponent(provider)}`;
+
+export const getUserKeys = async (): Promise<UserKeyProvider[]> => (await request<{ providers?: UserKeyProvider[] }>("/api/ai/keys")).providers ?? [];
+export const putUserKey = (provider: string, key: string) => withStepUp(() => request<object>(ukey(provider), { method: "PUT", body: { key } }));
+export const deleteUserKey = (provider: string) => withStepUp(() => request<object>(ukey(provider), { method: "DELETE" }));

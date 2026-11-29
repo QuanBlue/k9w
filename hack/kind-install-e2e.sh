@@ -334,7 +334,7 @@ phase_root() {
 
   echo "-- uninstall keeps the Secrets; the Kustomize base reuses them"
   helm uninstall k9w -n "$ns" >/dev/null
-  check "root: k9w-users and k9w-keys kept after helm uninstall" k -n "$ns" get secret k9w-users k9w-keys
+  check "root: k9w-users, k9w-keys and k9w-ai kept after helm uninstall" k -n "$ns" get secret k9w-users k9w-keys k9w-ai
   check "root: impersonate ClusterRole removed" sh -c "! kubectl get clusterrole k9w-k9w-impersonate >/dev/null 2>&1"
   mkdir -p "$work/kz"
   # kustomize refuses absolute paths to bases.

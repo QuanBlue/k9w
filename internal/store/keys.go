@@ -17,6 +17,7 @@ const (
 	keySession         = "session-key"
 	keySessionPrevious = "session-key-previous"
 	keyCSRF            = "csrf-key"
+	keyAI              = "ai-key"
 )
 
 // Keys are the application secrets.
@@ -29,6 +30,9 @@ type Keys struct {
 	Session [][]byte
 	// CSRF derives per-session CSRF tokens.
 	CSRF []byte
+	// AI encrypts the assistant API keys stored on the web (AES-256-GCM).
+	// Deleting it makes every stored key unreadable; they then count as unset.
+	AI []byte
 }
 
 // LoadOrCreateKeys reads the keys, generating any that are missing or empty.
@@ -51,7 +55,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 			data = map[string][]byte{}
 		}
 		changed := false
-		for _, k := range []string{keyTOTP, keySession, keyCSRF} {
+		for _, k := range []string{keyTOTP, keySession, keyCSRF, keyAI} {
 			v := data[k]
 			if len(v) == 0 {
 				nk := make([]byte, KeySize)
@@ -78,7 +82,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 				return nil, err
 			}
 		}
-		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], Session: [][]byte{data[keySession]}}
+		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], AI: data[keyAI], Session: [][]byte{data[keySession]}}
 		if v := data[keySessionPrevious]; len(v) == KeySize {
 			k.Session = append(k.Session, v)
 		}

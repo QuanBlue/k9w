@@ -214,14 +214,20 @@ Run with `--feature-exec` only on clusters you are willing to give that power.
 
 ## Enable the AI assistant
 
-Add `--feature-ai` (or `K9W_FEATURE_AI=true`) and `--ai-config PATH` (or `K9W_AI_CONFIG`). The file names the model providers, their models and keys; the README has an Anthropic example and a local OpenAI-compatible one:
+Add `--feature-ai` (or `K9W_FEATURE_AI=true`, or turn `feature-ai` on in the admin console, Server section). With accounts the configuration can come from a file, `--ai-config PATH` (or `K9W_AI_CONFIG`), or from the admin console, section AI; both are optional, and without either the assistant is on but has no provider. The file names the model providers, their models and keys; the README has an Anthropic example and a local OpenAI-compatible one:
 
 ```sh
 k9w ai check --ai-config ai.yaml
 k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080 --feature-ai --ai-config ai.yaml
 ```
 
-`--feature-ai` without `--ai-config`, or a bad file, stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+
+### Settings and API keys on the web
+
+An admin opens the admin console, section AI (`:aiadmin`, or `:admin ai`, or key `5`), to edit providers, models, allowed groups and limits and to set the shared API key of each provider, with a TOTP verification from the last 5 minutes for every save. A configuration saved there **replaces the file completely**; `r` resets to the file. Changes apply at once. They are stored in `ai.json` next to the users file (mode `0600`, created at the first save; a copy of the file is a copy of the settings) with the keys encrypted under `ai-key` in the keys file. `ai.json` must not be group or world readable (k9w refuses to read it otherwise and the console says so), and the users file must not itself be named `ai.json`.
+
+A provider with `allowUserKeys: true` lets each user add a key of their own (`:aikeys`, or `a` in the model list of the assistant): it is used before the shared key and counts against `ownKeyLimits`. Setting or deleting one needs a TOTP verification from the last 15 minutes, so an account without TOTP cannot. If an account is deleted with `k9w user delete` while the server runs, its keys are removed at the next start; delete accounts in the console to have them removed at once.
 
 ## Settings saved in the admin console
 

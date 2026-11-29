@@ -170,7 +170,7 @@ func TestTokensPerDay(t *testing.T) {
 	}
 	wantShape(t, e.ask(idBob, "", "x"), "conv text done:answer")
 	e.clk.Advance(13*time.Hour + 59*time.Minute)
-	wantShape(t, e.ask(idAlice, c, "9"), "done:error/rate_limited")
+	wantShape(t, e.ask(idAlice, "", "9"), "done:error/rate_limited")
 	e.clk.Advance(2 * time.Minute) // past midnight UTC
 	wantShape(t, e.ask(idAlice, "", "10"), "conv text done:answer")
 }

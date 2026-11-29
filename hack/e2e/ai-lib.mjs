@@ -10,6 +10,8 @@ if (!FAKE) throw new Error("E2E_FAKE_LLM is not set; run hack/e2e/run.sh dev-ai"
 /** The fake model provider: what it received, and a reset. */
 export const fake = {
   requests: async () => (await fetch(`${FAKE}/_requests`)).json(),
+  /** The newest request: { authorization, model, scenario }, or {}. */
+  last: async () => (await fetch(`${FAKE}/_last`)).json(),
   reset: async () => void (await fetch(`${FAKE}/_reset`, { method: "POST" })),
 };
 

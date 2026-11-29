@@ -82,7 +82,19 @@ export type Action =
   | "settingEdit"
   | "settingReset"
   | "settingSave"
-  | "settingDiscard";
+  | "settingDiscard"
+  | "aiaEdit"
+  | "aiaAdd"
+  | "aiaModel"
+  | "aiaDelete"
+  | "aiaKey"
+  | "aiaKeyDelete"
+  | "aiaCheck"
+  | "aiaGroupRow"
+  | "aiaUserRow"
+  | "aiaSave"
+  | "aiaDiscard"
+  | "aiaReset";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -108,7 +120,8 @@ export type Action =
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
  *   because most of them mean something else while the input has focus
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
- *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms
+ *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
+ *   aiadmin: the AI section (providers, keys, limits)
  */
 export type KeyCtx =
   | "global"
@@ -138,7 +151,8 @@ export type KeyCtx =
   | "admin"
   | "adminSide"
   | "audit"
-  | "settings";
+  | "settings"
+  | "aiadmin";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -224,7 +238,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
   // admin console
-  { keys: digits(1, 4), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server", ctx: "admin", group: "navigation" },
+  { keys: digits(1, 5), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Sidebar / content (Shift-Tab too)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
@@ -239,6 +253,20 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "settings", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },
+  // admin console, AI section: the cursor is a provider, a model, the groups or a limit row
+  { keys: ["Enter"], action: "aiaEdit", help: "Edit the row", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["a"], action: "aiaAdd", help: "Add a provider", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["m"], action: "aiaModel", help: "Add a model to the provider", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["C-d"], action: "aiaDelete", help: "Delete the provider, model or limit row", ctx: "aiadmin", group: "resource" },
+  { keys: ["w"], action: "aiaKey", help: "Set or replace the shared key", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["W"], action: "aiaKeyDelete", help: "Delete the shared key", ctx: "aiadmin", group: "resource" },
+  { keys: ["c"], action: "aiaCheck", help: "Check the model", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["l"], action: "aiaGroupRow", help: "Add a group limit", ctx: "aiadmin", group: "resource" },
+  { keys: ["u"], action: "aiaUserRow", help: "Add a user limit", ctx: "aiadmin", group: "resource" },
+  { keys: ["s"], action: "aiaSave", help: "Save", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["d"], action: "aiaDiscard", help: "Discard the edits", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["r"], action: "aiaReset", help: "Reset to the file (drop the web configuration)", ctx: "aiadmin", group: "resource" },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "aiadmin", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

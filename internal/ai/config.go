@@ -8,7 +8,10 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"sigs.k8s.io/yaml"
 )
@@ -20,6 +23,13 @@ type Config struct {
 	// the default: k9w:editor and k9w:admin.
 	AllowedGroups []string `json:"allowedGroups"`
 	Limits        Limits   `json:"limits"`
+	// OwnKeyLimits apply to a turn that uses the person's own API key; that
+	// usage is counted apart from the usage of the shared keys.
+	OwnKeyLimits RateLimits `json:"ownKeyLimits"`
+	// GroupLimits and UserLimits replace Limits for members of a group or for
+	// one user (see Config.limitsFor).
+	GroupLimits map[string]RateLimits `json:"groupLimits"`
+	UserLimits  map[string]RateLimits `json:"userLimits"`
 }
 
 // ProviderConfig is one model provider: where it is, how to reach it and which
@@ -28,6 +38,8 @@ type Config struct {
 type ProviderConfig struct {
 	// ID is [a-z0-9-]{1,32} and unique.
 	ID string `json:"id"`
+	// Label is shown in the UI; it defaults to ID.
+	Label string `json:"label"`
 	// Type is "anthropic" or "openai".
 	Type string `json:"type"`
 	// BaseURL is optional for anthropic. For openai it defaults to
@@ -39,7 +51,8 @@ type ProviderConfig struct {
 	AllowInsecure bool `json:"allowInsecure"`
 	// Redact is the secret filter; nil means on.
 	Redact *bool `json:"redact"`
-	// AllowUserKeys is reserved for per-user keys; it is parsed and kept.
+	// AllowUserKeys lets each person store their own API key for this
+	// provider (not in dev mode); their key then comes first.
 	AllowUserKeys bool          `json:"allowUserKeys"`
 	Models        []ModelConfig `json:"models"`
 
@@ -66,6 +79,13 @@ type Limits struct {
 	ToolCallsPerTurn  int `json:"toolCallsPerTurn"`
 }
 
+// RateLimits are the per-user limits that can differ by group, by user and
+// for turns made with the person's own key. 0 means no limit.
+type RateLimits struct {
+	RequestsPerMinute int `json:"requestsPerMinute"`
+	TokensPerDay      int `json:"tokensPerDay"`
+}
+
 // DefaultToolCallsPerTurn is the tool call cap of one turn when none is set.
 const DefaultToolCallsPerTurn = 25
 
@@ -79,6 +99,40 @@ const (
 )
 
 var providerIDRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// Bounds of names in a configuration.
+const (
+	maxLabelLen   = 80
+	maxModelIDLen = 128
+)
+
+// printable reports whether s is valid UTF-8 without control characters.
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// usernameRe is store.ValidateUsername as a pattern: 1-64 of a-z, 0-9, '-',
+// '_' and '.', starting and ending with a letter or digit.
+var usernameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
+
+func validUsername(name string) bool { return usernameRe.MatchString(name) }
+
+func sortedNames[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
 
 // LoadConfig reads and validates the YAML or JSON file at path, resolves each
 // provider's API key (file first, then env through getenv) and applies defaults.
@@ -115,18 +169,58 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 		}
 		seen[p.ID] = true
 	}
-	if err := c.Limits.validate(); err != nil {
+	if err := c.validateLimits(); err != nil {
 		return nil, err
 	}
 	if len(c.AllowedGroups) == 0 {
 		c.AllowedGroups = append([]string(nil), DefaultAllowedGroups...)
 	}
+	groupOK := func(g string) bool { return strings.HasPrefix(g, "k9w:") && len(g) > len("k9w:") }
 	for _, g := range c.AllowedGroups {
-		if !strings.HasPrefix(g, "k9w:") || len(g) == len("k9w:") {
+		if !groupOK(g) {
 			return nil, fmt.Errorf("ai config: allowedGroups: %q must have the prefix \"k9w:\" and a name", g)
 		}
 	}
+	for _, g := range sortedNames(c.GroupLimits) {
+		if !groupOK(g) {
+			return nil, fmt.Errorf("ai config: groupLimits: %q must have the prefix \"k9w:\" and a name", g)
+		}
+	}
 	return &c, nil
+}
+
+// validateLimits checks every limit and applies the tool-call default.
+func (c *Config) validateLimits() error {
+	if err := c.Limits.validate(); err != nil {
+		return err
+	}
+	if err := c.OwnKeyLimits.validate("ownKeyLimits"); err != nil {
+		return err
+	}
+	for _, g := range sortedNames(c.GroupLimits) {
+		if err := c.GroupLimits[g].validate(fmt.Sprintf("groupLimits[%q]", g)); err != nil {
+			return err
+		}
+	}
+	for _, u := range sortedNames(c.UserLimits) {
+		if !validUsername(u) {
+			return fmt.Errorf("ai config: userLimits: %q is not a valid username", u)
+		}
+		if err := c.UserLimits[u].validate(fmt.Sprintf("userLimits[%q]", u)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l RateLimits) validate(field string) error {
+	if l.RequestsPerMinute < 0 {
+		return fmt.Errorf("ai config: %s.requestsPerMinute: must not be negative", field)
+	}
+	if l.TokensPerDay < 0 {
+		return fmt.Errorf("ai config: %s.tokensPerDay: must not be negative", field)
+	}
+	return nil
 }
 
 func (l *Limits) validate() error {
@@ -150,20 +244,10 @@ func (p *ProviderConfig) resolve(getenv func(string) string, readFile func(strin
 	if !providerIDRe.MatchString(p.ID) {
 		return fmt.Errorf("ai config: provider %q: id: must match [a-z0-9-]{1,32}", p.ID)
 	}
+	if err := p.check(); err != nil {
+		return err
+	}
 	name := fmt.Sprintf("ai config: provider %q", p.ID)
-	switch p.Type {
-	case "anthropic", "openai":
-	default:
-		return fmt.Errorf("%s: type: %q is not one of anthropic, openai", name, p.Type)
-	}
-	if p.BaseURL == "" && p.Type == "openai" {
-		p.BaseURL = configOpenAIBase
-	}
-	if p.BaseURL != "" {
-		if err := checkBaseURL(p.BaseURL, p.AllowInsecure); err != nil {
-			return fmt.Errorf("%s: baseURL: %w", name, err)
-		}
-	}
 	if p.APIKeyFile != "" && p.APIKeyEnv != "" {
 		return fmt.Errorf("%s: apiKeyFile and apiKeyEnv exclude each other", name)
 	}
@@ -188,6 +272,32 @@ func (p *ProviderConfig) resolve(getenv func(string) string, readFile func(strin
 	case p.Type == "anthropic":
 		return fmt.Errorf("%s: an API key is required: set apiKeyFile or apiKeyEnv", name)
 	}
+	return nil
+}
+
+// check validates everything of p but its id and its key, and applies the
+// defaults. The file and the web configuration share it.
+func (p *ProviderConfig) check() error {
+	name := fmt.Sprintf("ai config: provider %q", p.ID)
+	switch p.Type {
+	case "anthropic", "openai":
+	default:
+		return fmt.Errorf("%s: type: %q is not one of anthropic, openai", name, p.Type)
+	}
+	if p.BaseURL == "" && p.Type == "openai" {
+		p.BaseURL = configOpenAIBase
+	}
+	if p.BaseURL != "" {
+		if err := checkBaseURL(p.BaseURL, p.AllowInsecure); err != nil {
+			return fmt.Errorf("%s: baseURL: %w", name, err)
+		}
+	}
+	if len(p.Label) > maxLabelLen || !printable(p.Label) {
+		return fmt.Errorf("%s: label: at most %d printable characters", name, maxLabelLen)
+	}
+	if p.Label == "" {
+		p.Label = p.ID
+	}
 	if len(p.Models) == 0 {
 		return fmt.Errorf("%s: models: at least one model is required", name)
 	}
@@ -196,6 +306,12 @@ func (p *ProviderConfig) resolve(getenv func(string) string, readFile func(strin
 		m := &p.Models[i]
 		if m.ID == "" {
 			return fmt.Errorf("%s: models[%d].id: must not be empty", name, i)
+		}
+		if len(m.ID) > maxModelIDLen || !printable(m.ID) {
+			return fmt.Errorf("%s: models[%d].id: at most %d printable characters", name, i, maxModelIDLen)
+		}
+		if len(m.Label) > maxLabelLen || !printable(m.Label) {
+			return fmt.Errorf("%s: models[%d].label: at most %d printable characters", name, i, maxLabelLen)
 		}
 		mname := fmt.Sprintf("%s model %q", name, m.ID)
 		if ids[m.ID] {
@@ -311,6 +427,11 @@ type ModelInfo struct {
 	Label    string `json:"label"`
 	Provider string `json:"provider"`
 	Redact   bool   `json:"redact"`
+	// Key is which API key a turn with this model would use for the person
+	// asking: KeyOwn, KeyShared or KeyNone. Empty from Config.ModelList.
+	Key string `json:"key,omitempty"`
+	// Unavailable marks a model whose provider needs a key and has none.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // ModelList lists every model in config order.

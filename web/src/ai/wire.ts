@@ -110,17 +110,26 @@ export interface Snapshot {
   usage: Usage;
 }
 
+/** Which key a model call will use: the person's own, the shared one, or none. */
+export type KeyUse = "own" | "shared" | "none";
+
 export interface ModelInfo {
   ref: string;
   label: string;
   provider: string;
   redact: boolean;
+  /** Absent on older servers: treated as "shared". */
+  key?: KeyUse;
+  /** The provider needs a key and none is available: the model cannot be used yet. */
+  unavailable?: boolean;
 }
 
 export interface AiInfo {
   models: ModelInfo[];
   readOnly: boolean;
   toolCallsPerTurn: number;
+  /** At least one provider lets people add their own API key (:aikeys). */
+  userKeys: boolean;
 }
 
 export interface ConversationSummary {

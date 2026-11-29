@@ -1,8 +1,6 @@
 package auth
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -15,6 +13,8 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/hotp"
 	"github.com/pquerna/otp/totp"
+
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // TOTP parameters (spec 8.2): 6 digits, 30 s step, ±1 step.
@@ -88,44 +88,30 @@ var errTOTPDecrypt = errors.New("auth: cannot decrypt TOTP secret")
 
 func totpAAD(username string) []byte { return []byte("k9w/totp/v1\x00" + username) }
 
-func newGCM(key []byte) (cipher.AEAD, error) {
-	if len(key) != 32 {
-		return nil, errors.New("auth: TOTP key must be 32 bytes")
-	}
-	b, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(b)
-}
-
 func sealTOTPSecret(key []byte, username, secret string) (string, error) {
-	g, err := newGCM(key)
+	if len(key) != store.KeySize {
+		return "", errors.New("auth: TOTP key must be 32 bytes")
+	}
+	ct, err := store.Seal(key, totpAAD(username), []byte(secret))
 	if err != nil {
 		return "", err
 	}
-	nonce := make([]byte, g.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	ct := g.Seal(nonce, nonce, []byte(secret), totpAAD(username))
 	return totpEncPrefix + base64.RawStdEncoding.EncodeToString(ct), nil
 }
 
 func openTOTPSecret(key []byte, username, enc string) (string, error) {
-	g, err := newGCM(key)
-	if err != nil {
-		return "", err
+	if len(key) != store.KeySize {
+		return "", errors.New("auth: TOTP key must be 32 bytes")
 	}
 	s, ok := strings.CutPrefix(enc, totpEncPrefix)
 	if !ok {
 		return "", errTOTPDecrypt
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(s)
-	if err != nil || len(raw) < g.NonceSize()+g.Overhead() {
+	if err != nil {
 		return "", errTOTPDecrypt
 	}
-	pt, err := g.Open(nil, raw[:g.NonceSize()], raw[g.NonceSize():], totpAAD(username))
+	pt, err := store.Open(key, totpAAD(username), raw)
 	if err != nil {
 		return "", errTOTPDecrypt
 	}

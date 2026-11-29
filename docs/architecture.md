@@ -18,7 +18,7 @@ kube-apiserver  -- Kubernetes RBAC decides everything
 k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode).
+k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode); the assistant's own settings (what the admin console saves, and encrypted API keys) in a third store, `ai.json` or the Secret `k9w-ai`.
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
@@ -34,7 +34,7 @@ Because the backend never decides what a user may do, there is no authorization 
 | Status | Built | Built | Code exists; not run in a real pod; no Helm chart |
 | Login | None | Password and TOTP | Password and TOTP |
 | Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
-| User store | None | JSON file and a keys file, mode `0600` | Secrets `k9w-users` and `k9w-keys` in the pod's namespace |
+| User store | None | JSON file and a keys file, mode `0600` (and `ai.json` for the assistant) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (and `k9w-ai` for the assistant) |
 | Binding | `127.0.0.1` only | `--listen`, default `127.0.0.1:8080` | `--listen` |
 | Intended use | Building and trying the UI | Development and testing of login and impersonation | The real deployment |
 
@@ -106,25 +106,26 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 
 ## AI assistant
 
-**Built.** Off unless the server runs with `--feature-ai` and `--ai-config` (YAML). The decision record is [ADR 0008](decisions/0008-ai-assistant.md); the contract is [api.md](api.md) appendix F; the threats are in [security.md](security.md#ai-assistant).
+**Built.** Off unless the server runs with `--feature-ai` (also an editable setting of the admin console). The configuration is the `--ai-config` file (YAML), optional with accounts, and/or what an admin saves in the admin console (section AI), which replaces the file completely. The decision record is [ADR 0008](decisions/0008-ai-assistant.md); the contract is [api.md](api.md) appendix F; the threats are in [security.md](security.md#ai-assistant).
 
 ### Packages
 
 | Where | What |
 |---|---|
-| `internal/ai` | The assistant. `types.go` holds the contracts (`Provider`, `Reader`, messages, tools, proposals, cards), `wire.go` the JSON shared with the browser, `config.go` the configuration file. Provider adapters: `anthropic.go` (Messages API) and `openai.go` (Chat Completions), both over `net/http` with the SSE reader in `sse.go`. `tools.go` has the tools, `redact.go` the secret filter, `prompt.go` the system prompt, `agent.go` the loop, `service.go` and `conv.go` the conversations, `limits.go` the limits, `proposal.go` the proposals |
+| `internal/ai` | The assistant. `types.go` holds the contracts (`Provider`, `Reader`, messages, tools, proposals, cards), `wire.go` the JSON shared with the browser, `config.go` the configuration file, `doc.go` the same configuration as the admin console edits it (JSON, no keys), `state.go` the configuration in effect with the keys (file, web, personal) and the limit resolution, `store.go` the encrypted settings store, `admin.go` the live changes, `check.go` the connectivity check. Provider adapters: `anthropic.go` (Messages API) and `openai.go` (Chat Completions), both over `net/http` with the SSE reader in `sse.go`. `tools.go` has the tools, `redact.go` the secret filter, `prompt.go` the system prompt, `agent.go` the loop, `service.go` and `conv.go` the conversations, `limits.go` the limits, `proposal.go` the proposals |
 | `internal/kube/readonly.go` | `Client.ReadOnly()`: the same identity with a transport that refuses everything but `GET` |
 | `internal/ws/ai.go` | The `ai` WebSocket op |
-| `internal/server/ai.go` | `/api/ai/*`, the `X-K9w-AI-Proposal` check in the write handlers, dropping conversations at logout |
-| `internal/app` | Builds the service when `--feature-ai` is on: the read-only client per identity, the audit writer |
+| `internal/server/ai.go` | `/api/ai/*`, the `X-K9w-AI-Proposal` check in the write handlers, dropping conversations at logout. `aikeys.go` serves `/api/ai/keys` (personal keys) |
+| `internal/store/seal.go` | AES-256-GCM sealing of the stored keys, with additional data |
+| `internal/app` | Builds the service when `--feature-ai` is on: the read-only client per identity, the audit writer. `aiapi.go` builds the settings store and serves `/api/admin/ai/*` |
 | `cmd/k9w/ai.go` | `k9w ai check` |
-| `web/src/ai/` | The panel and the full-screen view; a separate lazy chunk |
+| `web/src/ai/` | The panel and the full-screen view; a separate lazy chunk. `admin/` is the admin console section, `keys/` the "My API keys" dialog, each lazy as well |
 
 ### The loop
 
 One turn is one question (or answer, or decision) and everything the model does until it stops:
 
-1. The browser sends `{"op":"ai","id":..,"ai":{...}}` on the existing socket. The server checks the group, the limits and the message, and appends it to the conversation.
+1. The browser sends `{"op":"ai","id":..,"ai":{...}}` on the existing socket. The server checks the group, the message, the model and its key (own key, else shared key, else none; a model with no usable key ends the turn with `no_key`), then the limits that apply to that key, and appends it to the conversation. The turn keeps the configuration it started with, even if an admin changes it meanwhile.
 2. The service calls the provider with the fixed system prompt, the fixed tool list and the whole history. Text comes back as a stream and is forwarded, merged every 50 ms.
 3. If the model asks for read tools, the service runs them (up to 4 at a time) with the user's read-only client, cuts and filters each result, appends all results in one message, and calls the model again. Browser events (`tool`) carry the name and target of each read, never its data.
 4. The turn stops when the model answers (`answer`); calls `ask_user` (`question`, waiting for the person); calls `propose_action` and the server accepts it (`proposal`, waiting for a decision); the person stops it (`stopped`); the provider refuses (`refusal`); the tool-call cap or the size cap is reached (`limit`); or something fails (`error`). The last frame is always `done`.
@@ -135,6 +136,12 @@ The assistant cannot write: see the code path in ADR 0008 (b). A turn runs in it
 ### Memory
 
 Conversations are in process memory only: at most 3 per identity, 100 per process, 512 KiB each, dropped after 30 minutes idle, and at logout. One running turn per identity. A tool result is at most 64 KiB (200 rows, 100 events, 1000 log lines). History is append-only, so a long conversation ends with a note instead of being trimmed.
+
+### Settings, keys and limits
+
+The configuration in effect (`state` in `internal/ai`) is swapped as a whole, atomically, when an admin saves, resets or sets a key, so no restart is needed. It is built from the `--ai-config` file, the stored `config` document (which replaces the file, source `web`) and the keys: personal (`ukey.<user>.<provider>`), shared (`key.<provider>`) and the file's key for a provider with the same id. Keys are sealed with AES-256-GCM under `ai-key` of the keys blob, with additional data naming the provider (and user), and live in the store `ai.json` (local mode, created at the first save) or in the Secret `k9w-ai` (in-cluster, created by the Helm chart; the server never creates it). A store that is missing or unreadable does not stop the start: the assistant runs on the file configuration and writes answer `501 ai_unavailable`. Accounts deleted with the CLI have their keys removed at the next start.
+
+Limits are resolved per turn: `ownKeyLimits` for a turn on a personal key; else `userLimits[user]`; else the most permissive of the user's `groupLimits`; else `limits` (`0` = unlimited). Usage counters are per username, in memory, and start again at zero with the process.
 
 Idle memory does not grow when nobody uses the assistant. The service starts with empty maps. A provider adapter is built the first time a model is used. There is no timer or background goroutine: expired conversations are swept when the service is next called, not on a schedule. A log read is taken from the API server with a byte limit and cut to 64 KiB, so a big log is never held whole. The cost of the feature is the code in the binary (two HTTP adapters, no provider SDK, no new module) and the conversations that exist.
 
@@ -197,5 +204,6 @@ The Helm chart under `deploy/helm/k9w` will be the single source of truth. The K
 | Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |
+| Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |
 
 This split is why k9w runs as one replica. See [security.md](security.md).

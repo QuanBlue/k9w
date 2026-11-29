@@ -1,0 +1,59 @@
+/* "My API keys" dialog (:aikeys) */
+.aikeys {
+  min-width: min(64ch, 90vw);
+  outline: none;
+}
+.aikeys-row {
+  display: grid;
+  grid-template-columns: minmax(12ch, auto) 1fr;
+  gap: 2px 1.5ch;
+  align-items: center;
+  padding: 4px 0;
+  border-top: 1px solid var(--sep);
+}
+.aikeys-name {
+  font-weight: bold;
+  color: var(--std);
+}
+.aikeys-id {
+  color: var(--dim);
+}
+.aikeys-state {
+  grid-column: 1 / -1;
+  color: var(--dim);
+}
+.aikeys-own .aikeys-state {
+  color: var(--on);
+}
+.aikeys-input {
+  grid-column: 1 / 2;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 0 6px;
+  height: calc(var(--row-h) + 4px);
+  min-width: 0;
+}
+.aikeys-input:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.aikeys-btns {
+  display: flex;
+  gap: 1ch;
+}
+.aikeys-btns .btn {
+  margin-top: 0;
+}
+.aikeys-msg {
+  grid-column: 1 / -1;
+  color: var(--on);
+}
+.aikeys-msg.aikeys-bad {
+  color: var(--error);
+}
+.aikeys-muted {
+  opacity: 0.7;
+}

@@ -1,7 +1,10 @@
 package ai
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -115,6 +118,61 @@ func (l *limiter) sweep(now time.Time) {
 			delete(l.tokens, k)
 		}
 	}
+}
+
+// UsageRow is one person's usage as the admin console shows it.
+type UsageRow struct {
+	User string `json:"user"`
+	// RequestsLastMinute counts turns on shared and own keys.
+	RequestsLastMinute int   `json:"requestsLastMinute"`
+	TokensToday        int64 `json:"tokensToday"`
+	OwnKeyTokensToday  int64 `json:"ownKeyTokensToday"`
+}
+
+// maxUsageRows bounds Service.Usage.
+const maxUsageRows = 200
+
+// rows sums the counters by user (see usageKey), most tokens first.
+func (l *limiter) rows(now time.Time) []UsageRow {
+	l.sweep(now)
+	by := map[string]*UsageRow{}
+	row := func(key string) *UsageRow {
+		user := key[2:]
+		r := by[user]
+		if r == nil {
+			r = &UsageRow{User: user}
+			by[user] = r
+		}
+		return r
+	}
+	for k, w := range l.reqs {
+		row(k).RequestsLastMinute += len(w)
+	}
+	for k := range l.tokens {
+		n := l.tokensToday(k, now)
+		if k[0] == 'o' {
+			row(k).OwnKeyTokensToday += n
+		} else {
+			row(k).TokensToday += n
+		}
+	}
+	out := make([]UsageRow, 0, len(by))
+	for _, r := range by {
+		out = append(out, *r)
+	}
+	slices.SortFunc(out, func(a, b UsageRow) int {
+		if c := cmp.Compare(b.TokensToday, a.TokensToday); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.OwnKeyTokensToday, a.OwnKeyTokensToday); c != 0 {
+			return c
+		}
+		return strings.Compare(a.User, b.User)
+	})
+	if len(out) > maxUsageRows {
+		out = out[:maxUsageRows]
+	}
+	return out
 }
 
 // untilMidnight is the time from now to the next 00:00 UTC.

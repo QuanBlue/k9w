@@ -67,6 +67,7 @@ var Keys = []Key{
 	{"read-only", GroupFeatures, KindBool, "true", false},
 	{"feature-exec", GroupFeatures, KindBool, "false", false},
 	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false},
+	{"feature-ai", GroupFeatures, KindBool, "false", false},
 	{"require-2fa", GroupSessions, KindBool, "true", false},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false},
@@ -100,6 +101,8 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.Exec)
 	case "feature-secret-reveal":
 		return strconv.FormatBool(cfg.Features.SecretReveal)
+	case "feature-ai":
+		return strconv.FormatBool(cfg.Features.AI)
 	case "require-2fa":
 		return strconv.FormatBool(cfg.Require2FA)
 	case "session-idle-timeout":

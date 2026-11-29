@@ -78,6 +78,15 @@ var (
 	// proposal (the target in Resource, Namespace and Name).
 	AITurn     = Action{"ai_turn"}
 	AIProposal = Action{"ai_proposal"}
+	// AIConfigChange and AIConfigReset are the assistant configuration saved
+	// in or removed from the admin console (Detail "providers=2 models=5
+	// groups=..."); AIKeySet and AIKeyDelete are an API key stored or removed
+	// (Name the provider id, Detail "scope=shared" or "scope=user"). The key
+	// itself is never logged.
+	AIConfigChange = Action{"ai_config_change"}
+	AIConfigReset  = Action{"ai_config_reset"}
+	AIKeySet       = Action{"ai_key_set"}
+	AIKeyDelete    = Action{"ai_key_delete"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -86,7 +95,8 @@ func Actions() []string {
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
-		SettingsChange, SettingsConfirm, SettingsRollback, AITurn, AIProposal}
+		SettingsChange, SettingsConfirm, SettingsRollback, AITurn, AIProposal,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

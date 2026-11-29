@@ -40,8 +40,12 @@ execIdleTimeout: 15m
 ai:
   enabled: false
   # The assistant configuration (--ai-config) as YAML: providers, models, allowedGroups,
-  # limits. API keys never go here: name a file under /etc/k9w/ai/keys/ (apiKeyFile) or an
-  # environment variable (apiKeyEnv, fed from `env` below). It is stored in a ConfigMap.
+  # limits. OPTIONAL: leave it empty and an admin sets the assistant up in the admin console
+  # (section AI), where providers, models, API keys and limits are saved in the Secret
+  # k9w-ai (created empty by this chart, always). A configuration saved on the web replaces
+  # this one completely until it is reset. API keys never go here: name a file under
+  # /etc/k9w/ai/keys/ (apiKeyFile) or an environment variable (apiKeyEnv, fed from `env`
+  # below), or set them in the admin console. It is stored in a ConfigMap.
   #   providers:
   #     - id: claude
   #       type: anthropic
@@ -52,6 +56,7 @@ ai:
   config: {}
   # Name of an existing Secret (same namespace). Each key becomes a file under
   # /etc/k9w/ai/keys/, mounted read-only: key `anthropic` is /etc/k9w/ai/keys/anthropic.
+  # Only needed for apiKeyFile in `config`.
   # A changed Secret value is read at the next pod start, not before.
   existingSecret: ""
   # Extra environment variables of the container (EnvVar list), for apiKeyEnv or for

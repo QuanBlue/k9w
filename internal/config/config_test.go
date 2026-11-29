@@ -442,6 +442,15 @@ func TestLoad(t *testing.T) {
 			wantErr: "--feature-ai requires --ai-config",
 		},
 		{
+			name: "ai with accounts needs no config file",
+			args: []string{"--kubeconfig=/k", "--users-file=/u/users.json", "--external-url=http://localhost:8080", "--feature-ai"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.AI || c.AIConfig != "" || c.Mode != ModeLocal {
+					t.Fatalf("features %+v ai-config %q mode %s", c.Features, c.AIConfig, c.Mode)
+				}
+			},
+		},
+		{
 			name:    "ai from env needs a config file",
 			args:    []string{"--dev-kubeconfig"},
 			env:     map[string]string{"K9W_FEATURE_AI": "true"},

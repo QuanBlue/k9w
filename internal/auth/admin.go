@@ -91,27 +91,50 @@ func (s *Service) AdminOnly(write bool, h func(w http.ResponseWriter, r *http.Re
 	return s.admin(write, h)
 }
 
+// AdminOnlyBody is AdminOnly for a write whose JSON body may be up to maxBody
+// bytes (a configuration document), with every other check unchanged.
+func (s *Service) AdminOnlyBody(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, stepUp: true, maxBody: maxBody}, h)
+}
+
+// AdminAction guards a request that changes nothing stored but still must
+// not be sent by another site (a connectivity check that spends tokens): the
+// write checks of AdminOnly without the TOTP step-up.
+func (s *Service) AdminAction(h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, maxBody: maxAuthBody}, h)
+}
+
+// adminMode is what adminCheck requires besides the admin group.
+type adminMode struct {
+	write, stepUp bool
+	maxBody       int64
+}
+
 func (s *Service) admin(write bool, h adminFunc) http.Handler {
+	return s.adminWith(adminMode{write: write, stepUp: write, maxBody: maxAuthBody}, h)
+}
+
+func (s *Service) adminWith(m adminMode, h adminFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if err := s.adminCheck(w, r, write, h); err != nil {
+		if err := s.adminCheck(w, r, m, h); err != nil {
 			WriteError(w, err)
 		}
 	})
 }
 
-func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, write bool, h adminFunc) error {
+func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode, h adminFunc) error {
 	sess, err := s.Authenticate(r)
 	if err != nil {
 		return err
 	}
 	if !slices.Contains(sess.Groups, AdminGroup) {
-		if write {
+		if m.write {
 			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.FeatureDenied, Resource: "users", Name: nameOrEmpty(r.PathValue("name")), Outcome: audit.Denied})
 		}
 		return ErrAdminRequired
 	}
-	if write {
+	if m.write {
 		if err := s.checkOrigin(r, false); err != nil {
 			return err
 		}
@@ -123,7 +146,9 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, write bool,
 				return errContentType
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBody)
+		r.Body = http.MaxBytesReader(w, r.Body, m.maxBody)
+	}
+	if m.stepUp {
 		if err := s.checkAdminStepUp(sess); err != nil {
 			return err
 		}

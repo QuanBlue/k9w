@@ -124,6 +124,9 @@ type Options struct {
 	// AI is the assistant; nil turns it off. Required when Config.Features.AI
 	// is set, and it needs Audit.
 	AI *ai.Service
+	// AIKeys stores personal API keys for the assistant; nil makes their
+	// routes answer 501 (dev mode, no store).
+	AIKeys AIKeys
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -138,6 +141,7 @@ type Server struct {
 	// the write handlers (an interface, so that tests can replace it).
 	ai        *ai.Service
 	proposals proposals
+	aiKeys    AIKeys
 	hosts     map[string]bool
 	csp       string
 
@@ -194,6 +198,7 @@ func New(o Options) (*Server, error) {
 	s := &Server{
 		cfg: o.Config, kube: o.Kube, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:       o.AI,
+		aiKeys:   o.AIKeys,
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
@@ -252,6 +257,7 @@ func New(o Options) (*Server, error) {
 	s.helmRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	s.aiRoutes(mux)
+	s.aiKeyRoutes(mux)
 	if o.AuthHandler != nil {
 		mux.Handle("/api/auth/", noStore(s.dropOnLogout(o.AuthHandler)))
 	}

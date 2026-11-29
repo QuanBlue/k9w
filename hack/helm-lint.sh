@@ -75,6 +75,9 @@ ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
   --set 'ai.config.providers[0].models[0].id=claude-opus-5-5')
 good ai "${url[@]}" "${ai[@]}"
 good ai-netpol "${url[@]}" "${ai[@]}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24'
+# No ai.config: an admin sets the assistant up in the admin console.
+good ai-web-only "${url[@]}" --set ai.enabled=true
+good ai-web-only-secret "${url[@]}" --set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/k9w$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/k9w missing"; fail=1; }
@@ -94,6 +97,25 @@ if grep -q 'K9W_FEATURE_AI' "$out/defaults.yaml"; then
   echo "FAIL  defaults: the assistant is on"
   fail=1
 fi
+# The settings Secret k9w-ai is always created and granted by name: get and update, no create.
+for f in defaults ai ai-web-only; do
+  grep -q '^  name: k9w-ai$' "$out/$f.yaml" || { echo "FAIL  $f: Secret k9w-ai missing"; fail=1; }
+  grep -q 'resourceNames: \[k9w-users, k9w-keys, k9w-ai\]' "$out/$f.yaml" || { echo "FAIL  $f: Role does not name k9w-ai"; fail=1; }
+  if grep -A3 'resourceNames: \[k9w-users' "$out/$f.yaml" | grep -q 'create'; then
+    echo "FAIL  $f: the Secrets Role grants create"
+    fail=1
+  fi
+done
+# With ai.config: the file is mounted and passed. Without it: neither, and no ConfigMap.
+grep -q 'K9W_AI_CONFIG' "$out/ai.yaml" || { echo "FAIL  ai: K9W_AI_CONFIG missing"; fail=1; }
+grep -q 'K9W_FEATURE_AI' "$out/ai-web-only.yaml" || { echo "FAIL  ai-web-only: the assistant is off"; fail=1; }
+for pat in 'K9W_AI_CONFIG' 'name: ai-config' 'checksum/ai-config' 'kind: ConfigMap'; do
+  if grep -q "$pat" "$out/ai-web-only.yaml"; then
+    echo "FAIL  ai-web-only: '$pat' was rendered"
+    fail=1
+  fi
+done
+grep -q 'name: ai-keys' "$out/ai-web-only-secret.yaml" || { echo "FAIL  ai-web-only-secret: key Secret not mounted"; fail=1; }
 
 echo "== refuse"
 bad empty-url "externalURL"
@@ -114,7 +136,7 @@ bad unknown-key "additional properties" "${url[@]}" --set foo=bar
 bad ingress-no-tls "TLS is required" "${url[@]}" --set ingress.enabled=true
 bad ingress-http "must be https" --set externalURL=http://localhost:8080 --set ingress.enabled=true --set ingress.tls.secretName=x
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true
-bad ai-no-providers "ai.config.providers" "${url[@]}" --set ai.enabled=true
+bad ai-config-no-providers "ai.config needs providers" "${url[@]}" --set ai.enabled=true --set 'ai.config.allowedGroups={k9w:admin}'
 bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x
 bad ai-bad-secret-name "existingSecret" "${url[@]}" --set ai.existingSecret=Bad_Name
 bad ai-bad-group "allowedGroups" "${url[@]}" --set 'ai.config.allowedGroups={editor}'

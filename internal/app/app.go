@@ -50,6 +50,9 @@ type Deps struct {
 	// by Config.AIConfig, and a model provider instead of the real adapters.
 	AIConfig   *ai.Config
 	AIProvider func(*ai.ProviderConfig) (ai.Provider, error)
+	// AIBackend replaces the assistant settings store (ai.json, Secret
+	// k9w-ai). With UsersBackend set and AIBackend nil, an in-memory one.
+	AIBackend store.Backend
 
 	// Supervisor runs the app and restarts it with new settings (local mode).
 	// Nil: the settings routes answer 501.
@@ -73,8 +76,10 @@ type App struct {
 	Audit audit.Auditor
 
 	users     *store.UserStore
+	keys      *store.Keys
 	hub       *ws.Hub
 	ai        *ai.Service // nil unless the assistant is on
+	aiAdmin   *ai.Admin   // nil in dev mode
 	auditFile *audit.File
 }
 
@@ -148,6 +153,27 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
 	}
+	aiFile, err := loadAIFile(cfg, d, log)
+	if err != nil {
+		return fail(err)
+	}
+	if cfg.Features.AI {
+		svc, err := newAssistant(cfg, d, factory, opts.Audit, log, now, aiFile)
+		if err != nil {
+			return fail(err)
+		}
+		a.ai = svc
+		opts.AI = svc
+	}
+	fail = func(err error) (*App, error) {
+		if a.ai != nil {
+			a.ai.Close()
+		}
+		if a.auditFile != nil {
+			_ = a.auditFile.Close()
+		}
+		return nil, err
+	}
 	if cfg.Dev {
 		da, err := server.NewDevAuth()
 		if err != nil {
@@ -175,17 +201,14 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				version: d.Version, checkCluster: d.ClusterCheck,
 			}).mount(adm)
 		}
+		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, aiFile, log, now)
+		(&aiAdminAPI{admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
+		if a.ai != nil {
+			opts.AIKeys = a.aiAdmin
+		}
 		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
-	}
-	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, factory, opts.Audit, log, now)
-		if err != nil {
-			return fail(err)
-		}
-		a.ai = svc
-		opts.AI = svc
 	}
 	a.hub = ws.NewHub(ws.ClientSource(factory), ws.HubOptions{Logger: log})
 	opts.Hub = a.hub
@@ -199,16 +222,35 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	return a, nil
 }
 
-// newAssistant builds the assistant from its configuration. The assistant
-// reads the cluster only through the read-only view of the user's own client.
-// A configuration error stops the start; it names the file, never a key.
-func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Auditor, log *slog.Logger, now func() time.Time) (*ai.Service, error) {
-	ac := d.AIConfig
-	if ac == nil {
-		var err error
-		if ac, err = ai.LoadConfig(cfg.AIConfig, os.Getenv); err != nil {
-			return nil, fmt.Errorf("assistant configuration %s: %w", cfg.AIConfig, err)
+// loadAIFile reads the --ai-config file, nil when there is none. With the
+// assistant on, an error stops the start (it names the file, never a key);
+// with it off the file only feeds the admin console, so an error is logged.
+func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error) {
+	if d.AIConfig != nil {
+		return d.AIConfig, nil
+	}
+	if cfg.AIConfig == "" || (!cfg.Features.AI && cfg.Dev) {
+		return nil, nil
+	}
+	ac, err := ai.LoadConfig(cfg.AIConfig, os.Getenv)
+	if err != nil {
+		err = fmt.Errorf("assistant configuration %s: %w", cfg.AIConfig, err)
+		if !cfg.Features.AI {
+			log.Warn("the assistant is off and its configuration file is unusable", "err", err)
+			return nil, nil
 		}
+		return nil, err
+	}
+	return ac, nil
+}
+
+// newAssistant builds the assistant from its file configuration (nil: none,
+// the admin console may add one). The assistant reads the cluster only
+// through the read-only view of the user's own client.
+func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config) (*ai.Service, error) {
+	ac := file
+	if ac == nil {
+		ac = ai.EmptyConfig()
 	}
 	svc, err := ai.NewService(ai.Options{
 		Config: ac,
@@ -234,7 +276,11 @@ func newAssistant(cfg *config.Config, d Deps, factory *kube.Factory, al audit.Au
 		ids = append(ids, p.ID)
 		models += len(p.Models)
 	}
-	log.Info("assistant enabled: cluster data the user can read goes to these model providers", "providers", ids, "models", models)
+	if file == nil {
+		log.Info("assistant enabled without a configuration file: an admin can add model providers in the admin console")
+	} else {
+		log.Info("assistant enabled: cluster data the user can read goes to these model providers", "providers", ids, "models", models)
+	}
 	return svc, nil
 }
 
@@ -300,8 +346,10 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al
 	if err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)
 	}
+	a.keys = keys
 	return auth.New(auth.Options{
-		Users: users, Keys: keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
+		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, log: log},
+		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		TOTPOptional:   !cfg.Require2FA,
 		AllowedGroups:  cfg.Groups,

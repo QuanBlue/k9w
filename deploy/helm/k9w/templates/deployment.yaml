@@ -1,5 +1,8 @@
 {{- $u := include "k9w.url" . | fromJson -}}
 {{- $fullname := include "k9w.fullname" . -}}
+{{- /* The --ai-config file exists only when ai.config is set; without it an admin sets the assistant up on the web. */ -}}
+{{- $aiFile := and .Values.ai.enabled (not (empty .Values.ai.config)) -}}
+{{- $aiKeys := and .Values.ai.enabled (not (empty .Values.ai.existingSecret)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,9 +27,9 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations .Values.ai.enabled }}
+      {{- if or .Values.podAnnotations $aiFile }}
       annotations:
-        {{- if .Values.ai.enabled }}
+        {{- if $aiFile }}
         # A changed assistant configuration restarts the pod.
         checksum/ai-config: {{ include (print $.Template.BasePath "/ai-configmap.yaml") . | sha256sum }}
         {{- end }}
@@ -88,8 +91,10 @@ spec:
             # Also read by `k9w ai check` run with kubectl exec.
             - name: K9W_FEATURE_AI
               value: "true"
+            {{- if $aiFile }}
             - name: K9W_AI_CONFIG
               value: /etc/k9w/ai/config.yaml
+            {{- end }}
             {{- with .Values.ai.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -118,24 +123,28 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          {{- if .Values.ai.enabled }}
+          {{- if or $aiFile $aiKeys }}
           volumeMounts:
+            {{- if $aiFile }}
             - name: ai-config
               mountPath: /etc/k9w/ai/config.yaml
               subPath: config.yaml
               readOnly: true
-            {{- if .Values.ai.existingSecret }}
+            {{- end }}
+            {{- if $aiKeys }}
             - name: ai-keys
               mountPath: /etc/k9w/ai/keys
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if .Values.ai.enabled }}
+      {{- if or $aiFile $aiKeys }}
       volumes:
+        {{- if $aiFile }}
         - name: ai-config
           configMap:
             name: {{ $fullname }}-ai
-        {{- if .Values.ai.existingSecret }}
+        {{- end }}
+        {{- if $aiKeys }}
         - name: ai-keys
           secret:
             secretName: {{ .Values.ai.existingSecret }}

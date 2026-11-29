@@ -17,10 +17,14 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// Names of the two Secrets in the release namespace.
+// Names of the Secrets in the release namespace.
 const (
 	UsersSecretName = "k9w-users"
 	KeysSecretName  = "k9w-keys"
+	// AISecretName holds the assistant configuration made on the web and the
+	// encrypted API keys. Unlike the other two it is optional: without it the
+	// assistant runs from its file configuration only.
+	AISecretName = "k9w-ai"
 )
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
@@ -114,6 +118,21 @@ func InClusterBackends(namespace string) (users, keys *SecretBackend, err error)
 		return nil, nil, err
 	}
 	return users, keys, nil
+}
+
+// InClusterAIBackend returns the backend of Secret k9w-ai for a pod, like
+// InClusterBackends. It does not check that the Secret exists.
+func InClusterAIBackend(namespace string) (*SecretBackend, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		if namespace, err = InClusterNamespace(); err != nil {
+			return nil, err
+		}
+	}
+	return NewSecretBackend(cfg, namespace, AISecretName)
 }
 
 // secretObject holds the fields we read and write. Metadata is kept raw so a

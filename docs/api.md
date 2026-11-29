@@ -291,7 +291,7 @@ Editable keys (anything else is `400 unknown_setting`):
 
 | group | keys |
 |---|---|
-| features | `read-only`, `feature-exec`, `feature-secret-reveal` |
+| features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-ai` |
 | sessions | `require-2fa`, `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
@@ -597,7 +597,9 @@ in order:
 - `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
   decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the
   person; for `error`, `done.code` is a machine name (`rate_limited`, `provider`, `busy`,
-  `bad_request`, `not_found`, `forbidden`).
+  `bad_request`, `not_found`, `forbidden`, `no_key`). `no_key`: the chosen model has no usable
+  API key (the note says to add your own key or to ask an admin). The model and its key are
+  resolved before the rate limits are checked.
 - `question.options` holds up to 4 choices; the person may always type instead.
 - `Card` (a proposal checked against the live cluster): `id`, `kind` (`scale`, `restart`,
   `delete`, `apply`, `helm_rollback`), `gvr`, `namespace`, `name`, `reason`, `risk`, `undo`
@@ -625,7 +627,7 @@ hexadecimal characters; anything else is `404 not_found`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact"}],"readOnly":bool,"toolCallsPerTurn":n}`. `readOnly` true means proposals only explain what to do by hand |
+| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"}}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
@@ -636,7 +638,7 @@ feature is off or the account may not use it; `404 not_found` for an unknown con
 
 ### F.3 Who may use it
 
-The groups named in the server's AI configuration (default `k9w:editor` and `k9w:admin`);
+The groups named in the AI configuration, from the web or the file (default `k9w:editor` and `k9w:admin`);
 dev mode is always allowed. Cluster data goes to the model provider of the chosen model;
 `GET /api/ai/config` lists the providers so the UI can say where.
 
@@ -690,3 +692,127 @@ Prompts, answers and tool results are never logged.
 A successful `POST /api/auth/logout` or `/api/auth/logout-all` ends the user's
 conversations and stops their turns. The server also drops idle conversations and keeps a
 bounded number in total.
+
+### F.6 AI settings (admin)
+
+Local and in-cluster mode (there is no admin console in dev mode). Same guard as B.6: a
+full session in `k9w:admin` (else `403 admin_required`). Writes also need the `Origin` (when
+sent), `X-CSRF-Token`, `Content-Type: application/json` when there is a body, and a TOTP
+verification within the last **5 minutes** (`401 stepup_required`). `check` needs the CSRF
+token but no step-up. A change applies at once, with no restart; a running turn finishes
+with the configuration it started with. Errors have the shape `{"error":{"code","message"}}`.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/admin/ai` | | `AdminAIView` |
+| PUT | `/api/admin/ai/config` | `AIConfigDoc` | `AdminAIView` |
+| DELETE | `/api/admin/ai/config` | | `AdminAIView` |
+| PUT | `/api/admin/ai/providers/{id}/key` | `{"key":"..."}` | `204` |
+| DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
+| POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
+
+`AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
+the same field names and the same validation (`baseURL` is checked as in the file). Unknown
+fields are refused, and so is a body above 64 KiB:
+
+```jsonc
+{
+  "providers": [
+    {"id": "claude", "label": "Claude", "type": "anthropic", "baseURL": "",
+     "allowInsecure": false, "redact": true, "allowUserKeys": true,
+     "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0}]}
+  ],
+  "allowedGroups": ["k9w:editor", "k9w:admin"],
+  "limits": {"requestsPerMinute": 0, "tokensPerDay": 0, "toolCallsPerTurn": 25},
+  "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
+  "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
+  "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}}
+}
+```
+
+- At most 16 providers and 32 models each. A provider `id` matches `^[a-z0-9][a-z0-9-]{0,31}$`
+  (stored keys are named after it). `allowedGroups` and the keys of `groupLimits` must be in
+  the server's group allowlist (the `groups` setting); empty `allowedGroups` gets the
+  default.
+- `0` means unlimited for `requestsPerMinute` and `tokensPerDay`. For a turn on a shared key
+  the limits are `userLimits[user]` if present, else, for each number, the most permissive
+  value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
+  turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
+  `toolCallsPerTurn` (1 to 100, default 25) is global.
+- `PUT .../config` **replaces** the file configuration completely. Keys stored for a
+  provider that the new document does not have are deleted, shared and personal.
+  `DELETE .../config` drops the web configuration, so the `--ai-config` file applies again
+  (or none); stored keys stay for the providers the file has.
+
+`AdminAIView`:
+
+```jsonc
+{
+  "enabled": true,               // --feature-ai (in the cluster: the chart's ai.enabled)
+  "source": "web",               // "web" | "file" | "none": where `config` comes from
+  "config": { /* the AIConfigDoc in effect, defaults filled in */ },
+  "keys": {"claude": "web", "ollama": "none", "corp": "file"},  // where each provider's shared key comes from
+  "userKeys": {"claude": 3},     // personal keys stored, per provider (providers with none are left out)
+  "groups": ["k9w:admin", "k9w:editor", "k9w:viewer"],          // the group allowlist
+  "usage": [{"user": "alice", "requestsLastMinute": 1, "tokensToday": 18230, "ownKeyTokensToday": 0}],
+  "usageSince": "2026-11-29T05:00:00Z",
+  "file": "/etc/k9w/ai.yaml",    // the --ai-config path, "" when none
+  "writable": true,              // false: changes cannot be stored (see storeProblem)
+  "storeProblem": ""             // only present when writable is false
+}
+```
+
+`enabled: false` means the feature is off: `GET` still answers (so the page can say how to
+turn it on) and every write answers `409 ai_disabled`. `usage` is kept in memory, sorted by
+`tokensToday` descending, at most 200 rows; it starts again at zero when the server
+restarts (`usageSince`). No answer ever contains a key or part of one.
+
+The settings are kept in a store of their own: the file `ai.json` next to the users file
+(local mode, created at the first save) or the Secret `k9w-ai` (in-cluster). The server
+never creates the Secret; the Helm chart does. If the store is missing or cannot be read,
+the server still starts, on the file configuration; `writable` is false and every write
+here and in F.7 answers `501 ai_unavailable`.
+
+Errors: `409 ai_disabled`, `400 invalid_config` (the message names the field), `404
+unknown_provider` (`{id}` is not a provider of the configuration in effect), `400
+invalid_key`, `409 store_conflict` (changed at the same time; reload and try again), `501
+ai_unavailable`, `400 bad_request` (a `check` body that is not `{"model":"..."}`), `413
+body_too_large`, `503 unavailable` (the store cannot be read or written).
+
+- **Key.** `{"key":"..."}` with no other field: 1 to 512 printable ASCII characters,
+  trimmed. It is stored encrypted and never read back. A call uses the shared key stored on
+  the web; if there is none, the `apiKeyFile` or `apiKeyEnv` key of the provider with the
+  same id in the `--ai-config` file. `DELETE` removes only the key stored on the web.
+- **Check.** One small request to the model with the shared key, at most 20 s. A failed call
+  is `200 {"ok":false,"error":...}`; the text is short and never contains a key or the
+  provider's body.
+- **Audit.** `ai_config_change` (resource `ai`, detail like
+  `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
+  `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.
+- Deleting an account in the admin console deletes its personal keys, and a new account
+  starts without any.
+
+### F.7 Personal API keys
+
+A signed-in user who may use the assistant (F.3) can store an API key of their own for each
+provider that has `allowUserKeys`. Not in dev mode. A key goes in and never comes out.
+
+| Request | Answer |
+|---|---|
+| `GET /api/ai/keys` | `{"providers":[{"id":"claude","label":"Claude","type":"anthropic","allowUserKeys":true,"hasOwnKey":false,"hasSharedKey":true}]}`: every provider of the configuration in effect |
+| `PUT /api/ai/keys/{provider}` | body `{"key":"..."}` (as in F.6): `204` |
+| `DELETE /api/ai/keys/{provider}` | `204` |
+
+`PUT` and `DELETE` need `X-CSRF-Token` and a TOTP step-up within the general window of 15
+minutes (`401 stepup_required`). An account without TOTP cannot step up, so it cannot set a
+personal key. Errors: `403 feature_disabled` (the assistant is off or not for this
+account), `501 ai_unavailable` (dev mode, or the settings cannot be stored), `404
+unknown_provider`, `403 user_keys_disabled` (the provider does not take personal keys),
+`400 invalid_key`, `409 store_conflict`. Audit: `ai_key_set` and `ai_key_delete` with the
+user as the caller, the provider id as the name and detail `scope=user`.
+
+**Which key a call uses**, the first that exists: the user's own key for the provider (only
+if it has `allowUserKeys`), the shared key stored on the web, the key the `--ai-config` file
+gives to the provider with the same id, none. Without a key only a provider of type `openai`
+(for example Ollama) works; the models of an `anthropic` provider without a key are listed
+with `unavailable: true`. A turn on the user's own key is limited by `ownKeyLimits`.

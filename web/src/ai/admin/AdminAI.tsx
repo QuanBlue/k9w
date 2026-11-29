@@ -1,0 +1,803 @@
+// Admin console, section AI: the assistant's providers, models, shared keys, who may use it,
+// limits and usage. Everything but the keys is edited locally and saved in one go (the whole
+// document, with a step-up); a key is sent at once and never shown again. j/k move over the
+// rows (provider, model, groups, limits), Enter edits the row, and Esc comes back to the list.
+// While the assistant is off (--feature-ai) the page is read-only.
+
+import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onMount, Show, type JSX } from "solid-js";
+import { ConfirmDialog } from "../../components/Dialogs";
+import { Banner, Frame } from "../../components/Frame";
+import type { Binding } from "../../keys";
+import { useEnv } from "../../views/env";
+import {
+  addModel,
+  addProvider,
+  addRow,
+  cursorRows,
+  DEFAULT_TOOL_CALLS,
+  EFFORTS,
+  editLimits,
+  editModel,
+  editOwnKeyLimits,
+  editProvider,
+  editRow,
+  freeGroups,
+  hasProblemUnder,
+  keyStateText,
+  limitText,
+  problemAt,
+  removeModel,
+  removeProvider,
+  removeRow,
+  resetTarget,
+  rowNameProblem,
+  statusLine,
+  toggleGroup,
+  TYPES,
+  usageLines,
+  usageNote,
+  type Cursor,
+  type FLimits,
+  type RowsKind,
+} from "./form";
+import type { AiKeep } from "./keep";
+import { createAiAdminStore, type AiAdminStore } from "./store";
+import "./admin.css";
+
+type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string };
+
+const OFF = 'the assistant is off: turn on "feature-ai" in the Server section';
+
+export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
+  const env = useEnv();
+  const keep = props.keep;
+  const st: AiAdminStore =
+    keep.store ??
+    createRoot((dispose) => {
+      keep.dispose = dispose;
+      return (keep.store = createAiAdminStore());
+    });
+  let list: HTMLDivElement | undefined;
+  const [sel, setSel] = createSignal(0);
+  const [ask, setAsk] = createSignal<Ask | null>(null);
+  const [saved, setSaved] = createSignal(false);
+  const [groupPick, setGroupPick] = createSignal("");
+  let warned = false;
+
+  const v = () => st.view();
+  const ro = () => st.readOnly();
+  const rows = createMemo(() => cursorRows(st.form()));
+  const current = (): Cursor | undefined => rows()[Math.min(sel(), rows().length - 1)];
+  const isSel = (id: string) => current()?.id === id;
+  const status = createMemo(() => (v() ? statusLine(v()!) : null));
+  const groups = () => v()?.groups ?? [];
+  const nChanges = () => st.changes().length;
+  const probs = () => st.problems();
+  const bad = (path: string) => problemAt(probs(), path);
+
+  onMount(() => {
+    if (!st.view() || !st.dirty()) void st.reload();
+  });
+  createEffect(
+    on(st.form, () => {
+      warned = false;
+      setSaved(false);
+    }),
+  );
+
+  const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
+  const editable = (): boolean => {
+    if (!ro()) return true;
+    env.flash(v()?.enabled === false ? OFF : `read-only: ${v()?.storeProblem || "changes cannot be saved"}`, "warn");
+    return false;
+  };
+
+  function move(to: number) {
+    const n = rows().length;
+    if (n === 0) return;
+    const i = Math.min(Math.max(to, 0), n - 1);
+    setSel(i);
+    document.getElementById(rows()[i]!.id)?.scrollIntoView({ block: "nearest" });
+  }
+  const moveTo = (id: string) => {
+    const i = rows().findIndex((r) => r.id === id);
+    if (i >= 0) move(i);
+  };
+  function focusRow(c: Cursor | undefined) {
+    if (!c) return;
+    queueMicrotask(() => {
+      const el = document.getElementById(c.id)?.querySelector<HTMLElement>(".aia-first");
+      el?.focus();
+      if (el instanceof HTMLInputElement && el.type !== "checkbox") el.select();
+    });
+  }
+  const provOf = (c: Cursor | undefined) => (c && (c.kind === "provider" || c.kind === "model") ? c.p : -1);
+
+  async function doSave() {
+    if (!editable()) return;
+    if (!st.dirty()) return env.flash("nothing to save: no edits", "warn");
+    if (await st.save()) {
+      setSaved(true);
+      env.flash("AI configuration saved: it applies now, no restart");
+    }
+  }
+
+  function addProviderRow() {
+    if (!editable()) return;
+    const n = st.form().providers.length;
+    st.edit(addProvider);
+    if (st.form().providers.length === n) return env.flash("at most 16 providers", "warn");
+    moveTo(`aia-row-p${n}`);
+    focusRow(current());
+  }
+
+  function addModelRow(p: number) {
+    if (!editable()) return;
+    const n = st.form().providers[p]!.models.length;
+    st.edit((f) => addModel(f, p));
+    if (st.form().providers[p]!.models.length === n) return env.flash("at most 32 models per provider", "warn");
+    moveTo(`aia-row-p${p}m${n}`);
+    focusRow(current());
+  }
+
+  function act(b: Binding) {
+    const c = current();
+    switch (b.action) {
+      case "down":
+        return move(sel() + 1);
+      case "up":
+        return move(sel() - 1);
+      case "top":
+        return move(0);
+      case "bottom":
+        return move(rows().length - 1);
+      case "pageDown":
+        return move(sel() + 5);
+      case "pageUp":
+        return move(sel() - 5);
+      case "aiaEdit":
+        return focusRow(c);
+      case "aiaAdd":
+        return addProviderRow();
+      case "aiaModel": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a provider or one of its models first", "warn");
+        return addModelRow(p);
+      }
+      case "aiaDelete":
+        if (!c || !editable()) return;
+        if (c.kind === "provider") return setAsk({ kind: "provider", p: c.p });
+        if (c.kind === "model") return (st.edit((f) => removeModel(f, c.p, c.m)), move(sel()));
+        if (c.kind === "row") return (st.edit((f) => removeRow(f, c.rows, c.i)), move(sel()));
+        return env.flash("this row cannot be deleted", "warn");
+      case "aiaKey": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a provider first", "warn");
+        if (!editable()) return;
+        return void document.getElementById(`aia-key-p${p}`)?.focus();
+      }
+      case "aiaKeyDelete": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a provider first", "warn");
+        if (!editable()) return;
+        const id = st.form().providers[p]!.id.trim();
+        if (v()?.keys[id] !== "web") return env.flash(`${id || "this provider"} has no key stored on the web`, "warn");
+        return setAsk({ kind: "key", id });
+      }
+      case "aiaCheck": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a model first", "warn");
+        const prov = st.form().providers[p]!;
+        const m = prov.models[c?.kind === "model" ? c.m : 0];
+        if (!m) return env.flash("this provider has no model to check", "warn");
+        return void st.check(prov.id.trim(), m.id.trim());
+      }
+      case "aiaGroupRow":
+        if (!editable()) return;
+        return void document.getElementById("aia-add-group")?.focus();
+      case "aiaUserRow":
+        if (!editable()) return;
+        return void document.getElementById("aia-add-user")?.focus();
+      case "aiaSave":
+        return void doSave();
+      case "aiaDiscard":
+        if (!st.dirty()) return env.flash("no edits to discard", "warn");
+        st.discard();
+        return env.flash("edits discarded");
+      case "aiaReset":
+        if (!editable()) return;
+        if (!status()?.canReset) return env.flash(v()?.source === "file" ? "the configuration is the file already" : "no configuration was saved on the web: nothing to reset", "warn");
+        return setAsk({ kind: "reset" });
+      case "escape":
+        if (st.dirty() && !warned) {
+          warned = true;
+          return env.flash(`${nChanges()} unsaved ${nChanges() === 1 ? "change" : "changes"}: s saves, d discards, Esc again leaves`, "warn");
+        }
+        return env.back();
+    }
+  }
+
+  createEffect(() => env.setView({ ctxs: ["global", "nav", "aiadmin"], labels: {}, helpTitle: "AI", act }));
+
+  /** Keys typed in a control of the section stay there; Esc and Enter bring the focus back to the list. */
+  function onFieldKey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (t === list) return;
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      return focusList();
+    }
+    if (e.key !== "Enter" || !(t instanceof HTMLInputElement) || t.type === "checkbox") return;
+    e.preventDefault();
+    if (t.classList.contains("aia-key-input")) return void submitKey(Number(t.dataset.p), t);
+    if (t.id === "aia-add-user") return addUserRow(t);
+    focusList();
+  }
+
+  async function submitKey(p: number, input: HTMLInputElement) {
+    const id = st.form().providers[p]?.id.trim() ?? "";
+    if (await st.setKey(id, input)) env.flash(`key of ${id} saved: it is never shown again`);
+  }
+
+  function addGroupRow() {
+    const g = groupPick() || freeGroups(st.form(), groups())[0] || "";
+    const why = rowNameProblem(st.form(), "groupLimits", g, groups());
+    if (why) return env.flash(why, "warn");
+    st.edit((f) => addRow(f, "groupLimits", g));
+    setGroupPick("");
+  }
+  function addUserRow(input: HTMLInputElement) {
+    const n = input.value.trim();
+    const why = rowNameProblem(st.form(), "userLimits", n, groups());
+    if (why) return env.flash(why, "warn");
+    st.edit((f) => addRow(f, "userLimits", n));
+    input.value = "";
+  }
+
+  async function confirmAsk() {
+    const a = ask();
+    setAsk(null);
+    if (!a) return;
+    if (a.kind === "provider") {
+      st.edit((f) => removeProvider(f, a.p));
+      move(sel());
+    } else if (a.kind === "reset") {
+      if (await st.reset()) env.flash("back to the file configuration");
+    } else if (await st.deleteKey(a.id)) env.flash(`shared key of ${a.id} deleted`);
+    focusList();
+  }
+
+  // ---- small pieces ----
+
+  const Prob = (p: { path: string }): JSX.Element => (
+    <Show when={bad(p.path)}>
+      <span class="set-problem aia-prob" role="alert">
+        {" "}
+        {bad(p.path)}
+      </span>
+    </Show>
+  );
+
+  function LimitInputs(p: { l: FLimits; path: string; edit: (patch: Partial<FLimits>) => void; extra?: JSX.Element }): JSX.Element {
+    const field = (key: keyof FLimits, label: string) => (
+      <label class="aia-lim">
+        <span class="aia-lim-name">{label}</span>
+        <input
+          class="set-input aia-num"
+          classList={{ "aia-first": key === "requestsPerMinute" }}
+          inputmode="numeric"
+          autocomplete="off"
+          spellcheck={false}
+          placeholder="unlimited"
+          disabled={ro()}
+          value={p.l[key]}
+          aria-invalid={bad(`${p.path}.${key}`) !== ""}
+          onInput={(e) => p.edit({ [key]: e.currentTarget.value })}
+        />
+        <span class="aia-lim-text">{limitText(p.l[key])}</span>
+        <Prob path={`${p.path}.${key}`} />
+      </label>
+    );
+    return (
+      <>
+        {field("requestsPerMinute", "requests/min")}
+        {field("tokensPerDay", "tokens/day")}
+        {p.extra}
+      </>
+    );
+  }
+
+  function LimitRow(p: { kind: RowsKind; i: number }): JSX.Element {
+    const r = () => st.form()[p.kind][p.i]!;
+    const id = p.kind === "groupLimits" ? `aia-row-lg${p.i}` : `aia-row-lu${p.i}`;
+    return (
+      <div id={id} class="aia-row aia-lrow" classList={{ "aia-sel": isSel(id) }} data-name={r().name} onClick={() => moveTo(id)}>
+        <span class="aia-mark" aria-hidden="true">
+          {isSel(id) ? "▶" : ""}
+        </span>
+        <span class="aia-name">{r().name}</span>
+        <Prob path={`${p.kind}.${p.i}.name`} />
+        <LimitInputs l={r().limits} path={`${p.kind}.${p.i}`} edit={(patch) => st.edit((f) => editRow(f, p.kind, p.i, patch))} />
+        <button type="button" class="tool" disabled={ro()} title="Remove this row (ctrl-d)" onClick={() => st.edit((f) => removeRow(f, p.kind, p.i))}>
+          remove
+        </button>
+      </div>
+    );
+  }
+
+  const confirmBody = (a: Ask): JSX.Element => {
+    if (a.kind === "reset") {
+      return (
+        <p>
+          The configuration saved on this page is dropped and k9w goes back to {resetTarget(v()!)}. Shared and personal keys of providers that still exist there are kept; the others are deleted.
+        </p>
+      );
+    }
+    if (a.kind === "key") {
+      return (
+        <p>
+          Delete the shared key of <b>{a.id}</b>? Questions to this provider stop working for people without their own key, until a key is set again.
+        </p>
+      );
+    }
+    const id = st.form().providers[a.p]?.id.trim() ?? "";
+    const n = v()?.userKeys[id] ?? 0;
+    return (
+      <>
+        <p>
+          Delete provider <b>{id || "(new)"}</b>? Saving deletes its shared key and <b>every personal key</b> people stored for it
+          {n > 0 ? ` (${n} ${n === 1 ? "person has" : "people have"} one)` : ""}. This cannot be undone.
+        </p>
+        <p class="acct-hint">The provider is removed from the form now and is deleted for good when you save.</p>
+      </>
+    );
+  };
+
+  const keyOf = (id: string) => v()?.keys[id.trim()];
+
+  return (
+    <Frame title={{ name: "AI", count: nChanges() > 0 ? `${nChanges()} edited` : undefined }} class="aia-frame">
+      <Show when={st.loadError()}>
+        <Banner level="err">{st.loadError()}</Banner>
+      </Show>
+      <Show when={!v() && !st.loadError()}>
+        <Banner level="info">Loading the AI settings…</Banner>
+      </Show>
+      <Show when={v() && status()}>
+        <div
+          id="aiadmin-list"
+          ref={(el) => {
+            list = el;
+            focusList();
+          }}
+          class="aia set-list"
+          classList={{ "aia-ro": ro() }}
+          tabindex="0"
+          role="group"
+          aria-label="AI settings"
+          aria-activedescendant={current()?.id}
+          on:keydown={onFieldKey}
+        >
+          <section class="aia-status" aria-label="Status">
+            <div class="aia-line">
+              <b class="aia-enabled" classList={{ "ai-on": status()!.enabled, "ai-off": !status()!.enabled }}>
+                {status()!.enabled ? "on" : "off"}
+              </b>{" "}
+              <span class="aia-status-text">{status()!.text}</span>
+            </div>
+            <div class="aia-line">
+              Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.{" "}
+              <Show when={status()!.canReset}>
+                <button type="button" class="tool aia-reset" disabled={st.busy()} title="Drop the web configuration (r)" onClick={() => act({ action: "aiaReset" } as Binding)}>
+                  reset to file
+                </button>
+              </Show>
+            </div>
+          </section>
+
+          <section class="set-group aia-section" aria-label="Providers">
+            <h3 class="set-group-title">Providers</h3>
+            <Show when={st.form().providers.length === 0}>
+              <p class="aia-empty">No provider yet. Press a to add one: its type, the models people may pick, and a shared API key.</p>
+            </Show>
+            <Index each={st.form().providers}>
+              {(p, i) => {
+                const rid = `aia-row-p${i}`;
+                const note = () => st.keyNote()[p().id.trim()] ?? "";
+                const savedProv = () => (v()?.config.providers ?? []).some((x) => x.id === p().id.trim());
+                const nUser = () => v()?.userKeys[p().id.trim()] ?? 0;
+                return (
+                  <div class="aia-prov" classList={{ "aia-prov-bad": hasProblemUnder(probs(), `providers.${i}`) }} data-provider={p().id}>
+                    <div id={rid} class="aia-row aia-prow" classList={{ "aia-sel": isSel(rid) }} onClick={() => moveTo(rid)}>
+                      <span class="aia-mark" aria-hidden="true">
+                        {isSel(rid) ? "▶" : ""}
+                      </span>
+                      <input
+                        class="set-input aia-id aia-first"
+                        aria-label="Provider id"
+                        placeholder="id (claude)"
+                        maxlength="32"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck={false}
+                        disabled={ro()}
+                        value={p().id}
+                        aria-invalid={bad(`providers.${i}.id`) !== ""}
+                        onInput={(e) => st.edit((f) => editProvider(f, i, { id: e.currentTarget.value }))}
+                      />
+                      <input
+                        class="set-input aia-label"
+                        aria-label="Provider label"
+                        placeholder="label (shown to people)"
+                        autocomplete="off"
+                        spellcheck={false}
+                        disabled={ro()}
+                        value={p().label}
+                        onInput={(e) => st.edit((f) => editProvider(f, i, { label: e.currentTarget.value }))}
+                      />
+                      <select class="set-input aia-type" aria-label="Provider type" disabled={ro()} onChange={(e) => st.edit((f) => editProvider(f, i, { type: e.currentTarget.value }))}>
+                        <For each={TYPES}>
+                          {(t) => (
+                            <option value={t} selected={t === p().type}>
+                              {t}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                      <span class={`aia-keystate aia-keystate-${keyOf(p().id) ?? "none"}`} title="Where the shared key comes from">
+                        key: {savedProv() ? keyStateText(keyOf(p().id)) : "not saved"}
+                      </span>
+                      <button type="button" class="tool aia-del" disabled={ro()} title="Delete the provider (ctrl-d)" onClick={() => (moveTo(rid), setAsk({ kind: "provider", p: i }))}>
+                        delete
+                      </button>
+                      <Prob path={`providers.${i}.id`} />
+                      <Prob path={`providers.${i}.type`} />
+                    </div>
+                    <div class="aia-detail">
+                      <label class="aia-field">
+                        <span class="aia-lim-name">base URL</span>
+                        <input
+                          class="set-input aia-url"
+                          placeholder={p().type === "openai" ? "https://api.openai.com/v1 (default)" : "default"}
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck={false}
+                          disabled={ro()}
+                          value={p().baseURL}
+                          aria-invalid={bad(`providers.${i}.baseURL`) !== ""}
+                          onInput={(e) => st.edit((f) => editProvider(f, i, { baseURL: e.currentTarget.value }))}
+                        />
+                      </label>
+                      <label class="check aia-flag" title="Allow an http:// base URL (a local model server)">
+                        <input type="checkbox" disabled={ro()} checked={p().allowInsecure} onChange={(e) => st.edit((f) => editProvider(f, i, { allowInsecure: e.currentTarget.checked }))} />
+                        <span>allow http</span>
+                      </label>
+                      <label class="check aia-flag" title="Mask common secret patterns before cluster data is sent to this provider">
+                        <input type="checkbox" disabled={ro()} checked={p().redact} onChange={(e) => st.edit((f) => editProvider(f, i, { redact: e.currentTarget.checked }))} />
+                        <span>secret filter</span>
+                      </label>
+                      <label class="check aia-flag" title="People may add their own API key for this provider (:aikeys)">
+                        <input type="checkbox" disabled={ro()} checked={p().allowUserKeys} onChange={(e) => st.edit((f) => editProvider(f, i, { allowUserKeys: e.currentTarget.checked }))} />
+                        <span>personal keys</span>
+                      </label>
+                      <Prob path={`providers.${i}.baseURL`} />
+                    </div>
+                    <div class="aia-keyline">
+                      <span class="aia-lim-name">shared key</span>
+                      <input
+                        id={`aia-key-p${i}`}
+                        class="set-input aia-key-input"
+                        data-p={i}
+                        type="password"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck={false}
+                        maxlength="600"
+                        aria-label={`Shared API key of ${p().id || "the provider"}`}
+                        placeholder={keyOf(p().id) === "web" ? "new key (replaces the stored one)" : "paste the key (never shown again)"}
+                        disabled={ro() || st.keyBusy() !== null}
+                      />
+                      <button
+                        type="button"
+                        class="tool aia-key-set"
+                        disabled={ro() || st.keyBusy() !== null}
+                        onClick={(e) => void submitKey(i, e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-key-input")!)}
+                      >
+                        {keyOf(p().id) === "web" ? "replace" : "set"}
+                      </button>
+                      <Show when={keyOf(p().id) === "web"}>
+                        <button type="button" class="tool aia-key-del" disabled={ro() || st.keyBusy() !== null} onClick={() => setAsk({ kind: "key", id: p().id.trim() })}>
+                          delete key
+                        </button>
+                      </Show>
+                      <Show when={keyOf(p().id) === "file"}>
+                        <span class="aia-dim"> from the file; a key stored here takes its place</span>
+                      </Show>
+                      <Show when={nUser() > 0}>
+                        <span class="aia-dim">
+                          {" "}
+                          · {nUser()} personal {nUser() === 1 ? "key" : "keys"}
+                        </span>
+                      </Show>
+                      <Show when={note()}>
+                        <span class="aia-keynote" role="status">
+                          {" "}
+                          {note()}
+                        </span>
+                      </Show>
+                    </div>
+                    <Prob path={`providers.${i}.models`} />
+                    <Index each={p().models}>
+                      {(m, j) => {
+                        const mid = `aia-row-p${i}m${j}`;
+                        const res = () => st.checks()[`${p().id.trim()}/${m().id.trim()}`];
+                        const resText = () => {
+                          const r = res();
+                          return r?.state === "running" ? "checking…" : r?.state === "ok" ? `ok, ${r.ms} ms` : r?.state === "err" ? `failed: ${r.error}` : "";
+                        };
+                        return (
+                          <div id={mid} class="aia-row aia-mrow" classList={{ "aia-sel": isSel(mid) }} data-model={m().id} onClick={() => moveTo(mid)}>
+                            <span class="aia-mark" aria-hidden="true">
+                              {isSel(mid) ? "▶" : ""}
+                            </span>
+                            <input
+                              class="set-input aia-mid aia-first"
+                              aria-label="Model id"
+                              placeholder="model id"
+                              autocomplete="off"
+                              autocapitalize="off"
+                              spellcheck={false}
+                              disabled={ro()}
+                              value={m().id}
+                              aria-invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
+                              onInput={(e) => st.edit((f) => editModel(f, i, j, { id: e.currentTarget.value }))}
+                            />
+                            <input
+                              class="set-input aia-mlabel"
+                              aria-label="Model label"
+                              placeholder="label"
+                              autocomplete="off"
+                              spellcheck={false}
+                              disabled={ro()}
+                              value={m().label}
+                              onInput={(e) => st.edit((f) => editModel(f, i, j, { label: e.currentTarget.value }))}
+                            />
+                            <select class="set-input aia-effort" aria-label="Effort" disabled={ro()} onChange={(e) => st.edit((f) => editModel(f, i, j, { effort: e.currentTarget.value }))}>
+                              <For each={EFFORTS}>
+                                {(ef) => (
+                                  <option value={ef} selected={ef === m().effort}>
+                                    {ef === "" ? "effort: none" : `effort: ${ef}`}
+                                  </option>
+                                )}
+                              </For>
+                            </select>
+                            <input
+                              class="set-input aia-num aia-maxtokens"
+                              aria-label="Max tokens"
+                              inputmode="numeric"
+                              placeholder="max tokens"
+                              autocomplete="off"
+                              spellcheck={false}
+                              disabled={ro()}
+                              value={m().maxTokens}
+                              aria-invalid={bad(`providers.${i}.models.${j}.maxTokens`) !== ""}
+                              onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
+                            />
+                            <button
+                              type="button"
+                              class="tool aia-check-btn"
+                              disabled={ro() || res()?.state === "running"}
+                              title="Ask the provider with a tiny request (c)"
+                              onClick={() => void st.check(p().id.trim(), m().id.trim())}
+                            >
+                              check
+                            </button>
+                            <button type="button" class="tool aia-mdel" disabled={ro()} title="Remove the model (ctrl-d)" onClick={() => st.edit((f) => removeModel(f, i, j))}>
+                              remove
+                            </button>
+                            <span class="aia-check" classList={{ "aia-check-ok": res()?.state === "ok", "aia-check-err": res()?.state === "err" }} role="status">
+                              {resText()}
+                            </span>
+                            <Prob path={`providers.${i}.models.${j}.id`} />
+                            <Prob path={`providers.${i}.models.${j}.effort`} />
+                            <Prob path={`providers.${i}.models.${j}.maxTokens`} />
+                          </div>
+                        );
+                      }}
+                    </Index>
+                    <div class="aia-addmodel">
+                      <button type="button" class="tool aia-add-model" disabled={ro()} title="Add a model (m)" onClick={() => addModelRow(i)}>
+                        + model
+                      </button>
+                    </div>
+                  </div>
+                );
+              }}
+            </Index>
+            <div class="aia-addprov">
+              <button type="button" class="tool aia-add-provider" disabled={ro()} title="Add a provider (a)" onClick={addProviderRow}>
+                + provider
+              </button>
+            </div>
+          </section>
+
+          <section class="set-group aia-section aia-groups" aria-label="Who may use the assistant">
+            <h3 class="set-group-title">Who may use it</h3>
+            <div id="aia-row-groups" class="aia-row aia-grow" classList={{ "aia-sel": isSel("aia-row-groups") }} onClick={() => moveTo("aia-row-groups")}>
+              <span class="aia-mark" aria-hidden="true">
+                {isSel("aia-row-groups") ? "▶" : ""}
+              </span>
+              <For each={groups()}>
+                {(g, k) => (
+                  <label class="check aia-flag">
+                    <input
+                      type="checkbox"
+                      class={k() === 0 ? "aia-first" : undefined}
+                      disabled={ro()}
+                      checked={st.form().allowedGroups.includes(g)}
+                      onChange={(e) => st.edit((f) => toggleGroup(f, g, e.currentTarget.checked))}
+                    />
+                    <span>{g}</span>
+                  </label>
+                )}
+              </For>
+              <Prob path="allowedGroups" />
+            </div>
+            <p class="aia-dim aia-note">With none ticked, members of k9w:editor and k9w:admin may use it.</p>
+          </section>
+
+          <section class="set-group aia-section aia-limits" aria-label="Limits">
+            <h3 class="set-group-title">Limits</h3>
+            <p class="aia-dim aia-note">0 or empty means unlimited. The most specific row wins: user, then group (the most permissive of the user's groups), then global.</p>
+            <div id="aia-row-lim-global" class="aia-row aia-lrow" classList={{ "aia-sel": isSel("aia-row-lim-global") }} onClick={() => moveTo("aia-row-lim-global")}>
+              <span class="aia-mark" aria-hidden="true">
+                {isSel("aia-row-lim-global") ? "▶" : ""}
+              </span>
+              <span class="aia-name">global</span>
+              <LimitInputs
+                l={st.form().limits}
+                path="limits"
+                edit={(patch) => st.edit((f) => editLimits(f, patch))}
+                extra={
+                  <label class="aia-lim">
+                    <span class="aia-lim-name">tool calls/turn</span>
+                    <input
+                      class="set-input aia-num"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      spellcheck={false}
+                      placeholder={`default ${DEFAULT_TOOL_CALLS}`}
+                      disabled={ro()}
+                      value={st.form().limits.toolCallsPerTurn}
+                      aria-invalid={bad("limits.toolCallsPerTurn") !== ""}
+                      onInput={(e) => st.edit((f) => editLimits(f, { toolCallsPerTurn: e.currentTarget.value }))}
+                    />
+                    <span class="aia-lim-text">{limitText(st.form().limits.toolCallsPerTurn, `default ${DEFAULT_TOOL_CALLS}`)}</span>
+                    <Prob path="limits.toolCallsPerTurn" />
+                  </label>
+                }
+              />
+            </div>
+            <div id="aia-row-lim-own" class="aia-row aia-lrow" classList={{ "aia-sel": isSel("aia-row-lim-own") }} onClick={() => moveTo("aia-row-lim-own")}>
+              <span class="aia-mark" aria-hidden="true">
+                {isSel("aia-row-lim-own") ? "▶" : ""}
+              </span>
+              <span class="aia-name" title="Used when a person's own API key pays for the turn">
+                own key
+              </span>
+              <LimitInputs l={st.form().ownKeyLimits} path="ownKeyLimits" edit={(patch) => st.edit((f) => editOwnKeyLimits(f, patch))} />
+            </div>
+            <h4 class="aia-sub">Per group</h4>
+            <Index each={st.form().groupLimits}>{(_, i) => <LimitRow kind="groupLimits" i={i} />}</Index>
+            <div class="aia-addrow">
+              <select id="aia-add-group" class="set-input" aria-label="Group to add" disabled={ro()} onChange={(e) => setGroupPick(e.currentTarget.value)}>
+                <For each={freeGroups(st.form(), groups())}>{(g) => <option value={g}>{g}</option>}</For>
+              </select>
+              <button type="button" class="tool" disabled={ro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
+                + group limit
+              </button>
+            </div>
+            <h4 class="aia-sub">Per user</h4>
+            <Index each={st.form().userLimits}>{(_, i) => <LimitRow kind="userLimits" i={i} />}</Index>
+            <div class="aia-addrow">
+              <input id="aia-add-user" class="set-input" aria-label="User to add" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck={false} disabled={ro()} />
+              <button type="button" class="tool" disabled={ro()} title="Add a user limit (u)" onClick={(e) => addUserRow(e.currentTarget.parentElement!.querySelector("input")!)}>
+                + user limit
+              </button>
+            </div>
+          </section>
+
+          <section class="set-group aia-section aia-usage-sec" aria-label="Usage">
+            <h3 class="set-group-title">Usage</h3>
+            <Show when={usageLines(v()!).length > 0} fallback={<p class="aia-dim aia-note">Nobody has used the assistant since the start.</p>}>
+              <table class="aia-usage">
+                <thead>
+                  <tr>
+                    <th>user</th>
+                    <th>requests, last minute</th>
+                    <th>tokens today</th>
+                    <th>own-key tokens today</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={usageLines(v()!)}>
+                    {(u) => (
+                      <tr>
+                        <td>{u.user}</td>
+                        <td>{u.requests}</td>
+                        <td>{u.tokens}</td>
+                        <td>{u.ownTokens}</td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </Show>
+            <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince)}</p>
+          </section>
+        </div>
+      </Show>
+      <Show when={ro() && v() && !v()!.enabled}>
+        <Banner level="warn">The assistant is off, so this page is read-only. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai).</Banner>
+      </Show>
+      <Show when={v() && v()!.enabled && !v()!.writable}>
+        <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>
+      </Show>
+      <Show when={st.error()}>
+        <div class="auth-err set-error aia-error" role="alert">
+          {st.error()}{" "}
+          <Show when={st.conflict()}>
+            <button type="button" class="tool" onClick={() => void st.reload()}>
+              reload
+            </button>
+          </Show>
+        </div>
+      </Show>
+      <div class="set-bar aia-bar">
+        <button
+          type="button"
+          class="btn aia-save"
+          tabindex="-1"
+          disabled={!st.dirty() || st.busy() || ro()}
+          title="Save the configuration (s)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void doSave()}
+        >
+          &lt;Save&gt;
+        </button>
+        <button
+          type="button"
+          class="btn btn-dim aia-discard"
+          tabindex="-1"
+          disabled={!st.dirty()}
+          title="Discard the edits (d)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => act({ action: "aiaDiscard" } as Binding)}
+        >
+          &lt;Discard&gt;
+        </button>
+        <span
+          class="set-count aia-save-state"
+          role="status"
+          data-state={st.busy() ? "saving" : st.error() ? "error" : st.dirty() ? "dirty" : saved() ? "saved" : "clean"}
+          title={st.changes().join("\n")}
+        >
+          {st.busy() ? "saving…" : st.dirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
+        </span>
+      </div>
+      <Show when={ask()} keyed>
+        {(a) => (
+          <ConfirmDialog
+            title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : "Delete the provider"}
+            confirmLabel={a.kind === "reset" ? "Reset" : "Delete"}
+            danger
+            message={confirmBody(a)}
+            onConfirm={() => void confirmAsk()}
+            onCancel={() => (setAsk(null), focusList())}
+          />
+        )}
+      </Show>
+    </Frame>
+  );
+}

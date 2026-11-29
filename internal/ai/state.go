@@ -1,0 +1,161 @@
+package ai
+
+// Which API key a model call uses (ModelInfo.Key).
+const (
+	KeyOwn    = "own"    // the person's own key for the provider
+	KeyShared = "shared" // the key stored on the web, else the file's
+	KeyNone   = "none"   // no key: fine for a local openai server, not for anthropic
+)
+
+// Where a configuration or a shared key comes from (AdminView).
+const (
+	SourceWeb  = "web"
+	SourceFile = "file"
+	SourceNone = "none"
+)
+
+// state is the effective configuration of the Service with every key it may
+// use. It is never changed once built: Service.setState swaps the whole of it,
+// and a turn keeps the state it started with until it ends.
+type state struct {
+	cfg    *Config
+	source string
+	// gen numbers the states of one Service; the provider cache is only valid
+	// for the current one.
+	gen uint64
+	// shared is the shared key per provider id, web before file.
+	shared map[string]keyRef
+	// user is username -> provider id -> the person's own key.
+	user map[string]map[string]string
+	// userKeys is false when personal keys cannot exist (dev mode, no store).
+	userKeys bool
+}
+
+type keyRef struct{ key, source string }
+
+// fileState is the state of a file configuration alone (or of none).
+func fileState(cfg *Config) *state {
+	st := &state{cfg: cfg, source: SourceFile, shared: map[string]keyRef{}}
+	if len(cfg.Providers) == 0 {
+		st.source = SourceNone
+	}
+	for _, p := range cfg.Providers {
+		if p.key != "" {
+			st.shared[p.ID] = keyRef{p.key, SourceFile}
+		}
+	}
+	return st
+}
+
+// buildState combines the file configuration (nil when there is none) with
+// what the store holds. A stored document replaces the file configuration;
+// the file still gives the key of a provider with the same id.
+func buildState(file *Config, web stored, webCfg *Config, userKeys bool) *state {
+	st := &state{shared: map[string]keyRef{}, user: web.user, userKeys: userKeys}
+	switch {
+	case webCfg != nil:
+		st.cfg, st.source = webCfg, SourceWeb
+	case file != nil:
+		st.cfg, st.source = file, SourceFile
+	default:
+		st.cfg, st.source = EmptyConfig(), SourceNone
+	}
+	fileKeys := map[string]string{}
+	if file != nil {
+		for _, p := range file.Providers {
+			if p.key != "" {
+				fileKeys[p.ID] = p.key
+			}
+		}
+	}
+	for _, p := range st.cfg.Providers {
+		if k := web.shared[p.ID]; k != "" {
+			st.shared[p.ID] = keyRef{k, SourceWeb}
+		} else if k := fileKeys[p.ID]; k != "" {
+			st.shared[p.ID] = keyRef{k, SourceFile}
+		}
+	}
+	return st
+}
+
+// EmptyConfig is the configuration with no provider: the assistant is on but
+// offers no model until an admin adds one.
+func EmptyConfig() *Config {
+	c := &Config{AllowedGroups: append([]string(nil), DefaultAllowedGroups...)}
+	c.Limits.ToolCallsPerTurn = DefaultToolCallsPerTurn
+	return c
+}
+
+// keyFor is the key a call to pc made by user uses, and which kind it is.
+func (st *state) keyFor(pc *ProviderConfig, user string) (key, kind string) {
+	if st.userKeys && pc.AllowUserKeys {
+		if k := st.user[user][pc.ID]; k != "" {
+			return k, KeyOwn
+		}
+	}
+	if r, ok := st.shared[pc.ID]; ok {
+		return r.key, KeyShared
+	}
+	return "", KeyNone
+}
+
+// usable reports whether pc can be called with a key of this kind: only an
+// openai-type provider (a local server) works without a key.
+func usable(pc *ProviderConfig, kind string) bool {
+	return kind != KeyNone || pc.Type != "anthropic"
+}
+
+// limitsFor resolves the rate limits of one turn. A turn on the person's own
+// key has OwnKeyLimits. Otherwise UserLimits[user] if present, else for each
+// limit the most permissive value among the person's groups in GroupLimits
+// (0, no limit, beats any number), else Limits.
+func (c *Config) limitsFor(user string, groups []string, own bool) RateLimits {
+	if own {
+		return c.OwnKeyLimits
+	}
+	if l, ok := c.UserLimits[user]; ok {
+		return l
+	}
+	var out RateLimits
+	found := false
+	for _, g := range groups {
+		l, ok := c.GroupLimits[g]
+		if !ok {
+			continue
+		}
+		if !found {
+			out, found = l, true
+			continue
+		}
+		out.RequestsPerMinute = permissive(out.RequestsPerMinute, l.RequestsPerMinute)
+		out.TokensPerDay = permissive(out.TokensPerDay, l.TokensPerDay)
+	}
+	if found {
+		return out
+	}
+	return RateLimits{RequestsPerMinute: c.Limits.RequestsPerMinute, TokensPerDay: c.Limits.TokensPerDay}
+}
+
+func permissive(a, b int) int {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	return max(a, b)
+}
+
+// toolLimit is the tool-call cap of one turn.
+func (c *Config) toolLimit() int {
+	if n := c.Limits.ToolCallsPerTurn; n > 0 {
+		return n
+	}
+	return DefaultToolCallsPerTurn
+}
+
+// usageKey is the limiter key of user's usage; turns on the person's own key
+// are counted apart.
+func usageKey(user string, own bool) string {
+	if own {
+		return "o\x00" + user
+	}
+	return "s\x00" + user
+}

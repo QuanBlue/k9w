@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -49,12 +50,15 @@ type Options struct {
 // existing write handler carries it out (BeginProposal checks that request
 // against the proposal).
 type Service struct {
-	opt   Options
-	cfg   *Config
-	aud   audit.Auditor
-	log   *slog.Logger
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	opt     Options
+	aud     audit.Auditor
+	log     *slog.Logger
+	now     func() time.Time
+	sleep   func(context.Context, time.Duration) error
+	started time.Time
+
+	// st is the effective configuration and keys (see setState).
+	st atomic.Pointer[state]
 
 	mu      sync.Mutex
 	closed  bool
@@ -62,7 +66,10 @@ type Service struct {
 	running map[string]*conv // by identity key: the conversation with a running turn
 	lim     *limiter
 
+	// pmu guards gen and providers: the adapters built for state gen, by
+	// provider, key kind and (for an own key) username.
 	pmu       sync.Mutex
+	gen       uint64
 	providers map[string]Provider
 }
 
@@ -76,7 +83,6 @@ func NewService(o Options) (*Service, error) {
 	}
 	s := &Service{
 		opt:       o,
-		cfg:       o.Config,
 		aud:       o.Audit,
 		log:       o.Logger,
 		now:       o.Now,
@@ -95,8 +101,35 @@ func NewService(o Options) (*Service, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.started = s.now()
+	s.setState(fileState(o.Config))
 	return s, nil
 }
+
+// setState makes st the effective configuration. Turns that are running keep
+// the state, provider and key they started with; the provider cache starts
+// over, so no adapter outlives a change of configuration or key.
+func (s *Service) setState(st *state) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	s.gen++
+	st.gen = s.gen
+	s.providers = map[string]Provider{}
+	s.st.Store(st)
+}
+
+func (s *Service) state() *state { return s.st.Load() }
+
+// Usage is the usage of every person since UsageSince, most tokens first, at
+// most 200 rows. The counters live in memory only.
+func (s *Service) Usage() []UsageRow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lim.rows(s.now())
+}
+
+// UsageSince is when the usage counters started (the service was built).
+func (s *Service) UsageSince() time.Time { return s.started }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -111,27 +144,41 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 func (s *Service) record(e audit.Event) { s.aud.Record(e) }
 
-// toolLimit is the tool-call cap of one turn.
-func (s *Service) toolLimit() int {
-	if n := s.cfg.Limits.ToolCallsPerTurn; n > 0 {
-		return n
+// provider returns the adapter of pc with the given key for state st. It is
+// built once per state, provider and key kind; an adapter with a person's own
+// key is cached for that person only. An adapter for a state that is no
+// longer current is built but not cached.
+func (s *Service) provider(st *state, pc *ProviderConfig, user, key, kind string) (Provider, error) {
+	ck := pc.ID + "\x00" + kind
+	if kind == KeyOwn {
+		ck += "\x00" + user
 	}
-	return DefaultToolCallsPerTurn
-}
-
-// provider returns the adapter of pc, built once per provider id.
-func (s *Service) provider(pc *ProviderConfig) (Provider, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	if p, ok := s.providers[pc.ID]; ok {
+	current := st.gen == s.gen
+	if p, ok := s.providers[ck]; ok && current {
 		return p, nil
 	}
+	p, err := s.build(pc, key)
+	if err != nil {
+		return nil, err
+	}
+	if current {
+		s.providers[ck] = p
+	}
+	return p, nil
+}
+
+// build makes a new adapter for pc with key.
+func (s *Service) build(pc *ProviderConfig, key string) (Provider, error) {
+	withKey := *pc
+	withKey.key = key
 	var p Provider
 	var err error
 	if s.opt.NewProvider != nil {
-		p, err = s.opt.NewProvider(pc)
+		p, err = s.opt.NewProvider(&withKey)
 	} else {
-		p, err = pc.NewProvider(s.opt.HTTPClient)
+		p, err = withKey.NewProvider(s.opt.HTTPClient)
 	}
 	if err != nil {
 		return nil, err
@@ -139,7 +186,6 @@ func (s *Service) provider(pc *ProviderConfig) (Provider, error) {
 	if p == nil {
 		return nil, errors.New("ai: no provider")
 	}
-	s.providers[pc.ID] = p
 	return p, nil
 }
 
@@ -159,14 +205,30 @@ func (s *Service) Close() {
 }
 
 // Allowed reports whether id may use the assistant.
-func (s *Service) Allowed(id kube.Identity) bool { return s.cfg.Allowed(id.Groups, id.Dev) }
+func (s *Service) Allowed(id kube.Identity) bool { return s.state().cfg.Allowed(id.Groups, id.Dev) }
 
-// Info is what the browser needs to offer the assistant to id.
+// Info is what the browser needs to offer the assistant to id: each model
+// says which key a turn of id would use, and whether it can be used at all.
 func (s *Service) Info(id kube.Identity) (Info, error) {
-	if !s.Allowed(id) {
+	st := s.state()
+	if !st.cfg.Allowed(id.Groups, id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
-	return Info{Models: s.cfg.ModelList(), ReadOnly: s.opt.ReadOnly, ToolCallsPerTurn: s.toolLimit()}, nil
+	info := Info{Models: []ModelInfo{}, ReadOnly: s.opt.ReadOnly, ToolCallsPerTurn: st.cfg.toolLimit()}
+	for i := range st.cfg.Providers {
+		p := &st.cfg.Providers[i]
+		_, kind := st.keyFor(p, id.Username)
+		if st.userKeys && p.AllowUserKeys && !id.Dev {
+			info.UserKeys = true
+		}
+		for _, m := range p.Models {
+			info.Models = append(info.Models, ModelInfo{
+				Ref: p.ID + "/" + m.ID, Label: m.Label, Provider: p.ID, Redact: p.RedactOn(),
+				Key: kind, Unavailable: !usable(p, kind),
+			})
+		}
+	}
+	return info, nil
 }
 
 // Conversations lists id's conversations, newest first.
@@ -327,7 +389,8 @@ func (t *turn) abort(end endInfo) {
 func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	s := t.s
 	now := s.now()
-	if !s.cfg.Allowed(t.id.Groups, t.id.Dev) {
+	t.st = s.state()
+	if !t.st.cfg.Allowed(t.id.Groups, t.id.Dev) {
 		s.record(audit.Event{Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.FeatureDenied, Resource: "ai", Outcome: audit.Denied})
 		t.reject("forbidden", "The assistant is not available for your account.")
 		return false
@@ -372,25 +435,6 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		return &rejection{"internal", "The assistant is shutting down."}, nil, nil
 	}
 	s.sweepLocked(now)
-	lim := s.cfg.Limits
-	if lim.TokensPerDay > 0 && s.lim.tokensToday(t.key, now) >= int64(lim.TokensPerDay) {
-		return &rejection{"rate_limited", fmt.Sprintf(
-			"The daily limit of %d tokens is used up. It resets at 00:00 UTC; try again in about %s.",
-			lim.TokensPerDay, humanWait(untilMidnight(now)))}, nil, nil
-	}
-	if lim.RequestsPerMinute > 0 {
-		if w := s.lim.requestWait(t.key, now, lim.RequestsPerMinute); w > 0 {
-			return &rejection{"rate_limited", fmt.Sprintf(
-				"The limit of %d requests per minute is reached; try again in about %s.",
-				lim.RequestsPerMinute, humanWait(w))}, nil, nil
-		}
-	}
-	if s.running[t.key] != nil {
-		return &rejection{"busy", "Another request of yours is still running. Wait for it to finish or stop it."}, nil, nil
-	}
-	if lim.RequestsPerMinute > 0 {
-		s.lim.noteRequest(t.key, now)
-	}
 
 	// The conversation and the model.
 	fresh := ct.Conv == ""
@@ -412,10 +456,39 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 			model = c.model
 		}
 	}
-	pc, mc, ok := s.cfg.Model(model)
+	pc, mc, ok := t.st.cfg.Model(model)
 	if !ok {
 		return &rejection{"bad_request", "That model is not available."}, nil, nil
 	}
+	key, kind := t.st.keyFor(pc, t.id.Username)
+	if !usable(pc, kind) {
+		note := "This model needs an API key and none is set. Ask an admin to set a shared key for it."
+		if t.st.userKeys && pc.AllowUserKeys && !t.id.Dev {
+			note = "This model needs an API key and none is set. Add your own key (:aikeys) or ask an admin to set a shared key."
+		}
+		return &rejection{"no_key", note}, nil, nil
+	}
+	own := kind == KeyOwn
+	t.ukey = usageKey(t.id.Username, own)
+
+	lim := t.st.cfg.limitsFor(t.id.Username, t.id.Groups, own)
+	if lim.TokensPerDay > 0 && s.lim.tokensToday(t.ukey, now) >= int64(lim.TokensPerDay) {
+		return &rejection{"rate_limited", fmt.Sprintf(
+			"The daily limit of %d tokens is used up. It resets at 00:00 UTC; try again in about %s.",
+			lim.TokensPerDay, humanWait(untilMidnight(now)))}, nil, nil
+	}
+	if lim.RequestsPerMinute > 0 {
+		if w := s.lim.requestWait(t.ukey, now, lim.RequestsPerMinute); w > 0 {
+			return &rejection{"rate_limited", fmt.Sprintf(
+				"The limit of %d requests per minute is reached; try again in about %s.",
+				lim.RequestsPerMinute, humanWait(w))}, nil, nil
+		}
+	}
+	if s.running[t.key] != nil {
+		return &rejection{"busy", "Another request of yours is still running. Wait for it to finish or stop it."}, nil, nil
+	}
+	// Counted with or without a limit: the admin console shows the usage.
+	s.lim.noteRequest(t.ukey, now)
 
 	// What the message does to the history.
 	var (
@@ -478,6 +551,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	c.running, c.cancel = true, t.cancel
 	s.running[t.key] = c
 	t.c, t.pc, t.mc, t.acquired = c, pc, mc, true
+	t.apiKey, t.keyKind = key, kind
 
 	if decided != nil {
 		c.items[decided.itemIdx].Outcome = decision

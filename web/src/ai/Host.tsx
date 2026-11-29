@@ -21,6 +21,7 @@ export interface HostProps {
   onToggleSize: () => void;
   onFocusView: () => void;
   onFocusChange: (inside: boolean) => void;
+  onKeys?: () => void;
 }
 
 export default function AiHost(props: HostProps): JSX.Element {
@@ -37,6 +38,7 @@ export default function AiHost(props: HostProps): JSX.Element {
         onToggleSize={props.onToggleSize}
         onFocusView={props.onFocusView}
         onFocusChange={props.onFocusChange}
+        onKeys={props.onKeys}
       />
     </aside>
   );

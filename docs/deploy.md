@@ -36,7 +36,7 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 
-Install one release per namespace: the Secret names `k9w-users` and `k9w-keys` are fixed
+Install one release per namespace: the Secret names `k9w-users`, `k9w-keys` and `k9w-ai` are fixed
 in the binary. Cluster-scoped objects carry the namespace and release name
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.
@@ -102,7 +102,7 @@ second process in the pod. See [Memory](#memory).
 | `features.portForward` | `false` | Not available |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
-| `ai.config` | `{}` | The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. Needs at least one provider when `ai.enabled` |
+| `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
 | `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/k9w/ai/keys/` |
 | `ai.env` | `[]` | Extra container environment variables: a key for `apiKeyEnv`, or `HTTPS_PROXY` |
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
@@ -153,6 +153,11 @@ shared sub path (next section).
 
 The assistant reads the cluster with the user's identity, cannot write, and turns a fix into a proposal that a person confirms (ADR [0008](decisions/0008-ai-assistant.md), [security.md](security.md#ai-assistant)). **When it is on, cluster data a user can read is sent to the model provider.** It is off by default, and the chart renders nothing for it unless `ai.enabled=true`.
 
+There are two ways to set the assistant up. They can be mixed: the file gives the starting point, and a configuration saved in the admin console replaces it completely until an admin resets it.
+
+- **In the admin console (no `ai.config`).** Install with `--set ai.enabled=true`, sign in as an admin and open section AI (key `5` in the console, or `:aiadmin`). Add providers, models, allowed groups and limits, and set an API key per provider (or let users add their own). Nothing is restarted. The chart creates the Secret `k9w-ai` empty for this and lets k9w `get` and `update` it by name; k9w never creates it, so without the chart's Secret the page is read-only and says so. The key `5` and `feature-ai` are explained in [keybindings.md](keybindings.md#ai-admin-section-aiadmin-section-5).
+- **In the chart values (`ai.config`)**, the steps below.
+
 1. Put each API key in a Secret in the release namespace. Each key of the Secret becomes a file:
 
    ```sh
@@ -189,18 +194,20 @@ The assistant reads the cluster with the user's identity, cannot write, and turn
    kubectl -n k9w exec deploy/k9w -- k9w ai check
    ```
 
-   It sends one tiny request to every model and prints `ok` or `FAIL` with a reason for each. It reads `K9W_AI_CONFIG`, which the chart sets.
+   It sends one tiny request to every model and prints `ok` or `FAIL` with a reason for each. It reads `K9W_AI_CONFIG`, which the chart sets, so it checks the file configuration only; use the check button of the admin console for a configuration saved on the web.
 
 What the chart does when `ai.enabled=true`:
 
-- Creates the ConfigMap `<fullname>-ai` (`k9w-ai` for a release called `k9w`) with `ai.config`, mounted read-only at `/etc/k9w/ai/config.yaml`.
+- Creates the ConfigMap `<fullname>-ai` (`k9w-ai` for a release called `k9w`; not the Secret of the same name) with `ai.config`, mounted read-only at `/etc/k9w/ai/config.yaml`, only when `ai.config` is not empty.
 - Mounts `ai.existingSecret` read-only at `/etc/k9w/ai/keys/`, if set.
-- Sets `K9W_FEATURE_AI=true` and `K9W_AI_CONFIG=/etc/k9w/ai/config.yaml`, then your `ai.env`.
+- Sets `K9W_FEATURE_AI=true`, and `K9W_AI_CONFIG=/etc/k9w/ai/config.yaml` when `ai.config` is set, then your `ai.env`.
 - Adds a checksum of the ConfigMap to the pod annotations (`checksum/ai-config`), so a changed `ai.config` restarts the pod. A changed Secret value does not: run `kubectl -n k9w rollout restart deploy/k9w`.
-- Refuses to render without `ai.config.providers`. The configuration file itself is checked by k9w at start; a bad file, a missing key file or an empty environment variable stops the pod with a message that names the provider and the field, never the key.
+- Refuses to render an `ai.config` without `providers`. With no `ai.config` at all it renders: there is simply no provider until an admin adds one. The configuration file itself is checked by k9w at start; a bad file, a missing key file or an empty environment variable stops the pod with a message that names the provider and the field, never the key.
 
 Notes:
 
+- **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
+- **Usage numbers are in memory.** The counters shown in the admin console and used for limits start again at zero when the pod restarts.
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
@@ -338,21 +345,22 @@ The Deployment uses `strategy: Recreate`: the old pod stops before the new one s
 so a short outage on every upgrade is expected. Sessions survive it (the cookie is
 sealed with the key in `k9w-keys`); rate limits and lockouts start over.
 
-The two Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
+The three Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
 a new install in the same namespace (Helm or Kustomize) uses the same accounts and keys.
 To remove everything:
 
 ```sh
-kubectl -n k9w delete secret k9w-users k9w-keys
+kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai
 ```
 
 ## Backup
 
-All state is in the two Secrets. Back up both together; a users Secret without its keys
-Secret has TOTP secrets nobody can decrypt.
+All state is in the Secrets. Back up them together; a users Secret without its keys
+Secret has TOTP secrets nobody can decrypt, and the same holds for the API keys in
+`k9w-ai`, which are sealed with a key in `k9w-keys`.
 
 ```sh
-kubectl -n k9w get secret k9w-users k9w-keys -o yaml > k9w-backup.yaml   # contains key material
+kubectl -n k9w get secret k9w-users k9w-keys k9w-ai -o yaml > k9w-backup.yaml   # contains key material
 ```
 
 Store the file encrypted (for example with `age` or `sops`) and with the same care as
@@ -363,7 +371,8 @@ restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp
 
 `k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
 plain form; `k9w-users` holds password hashes and encrypted TOTP secrets. Someone with
-both can forge sessions. Enable
+both can forge sessions. `k9w-ai` holds the assistant's API keys encrypted with a key that
+is also in `k9w-keys`: someone who can read both can decrypt them. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
 namespace limited to the k9w ServiceAccount and cluster administrators.

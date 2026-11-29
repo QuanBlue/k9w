@@ -17,6 +17,8 @@ export type Command =
   | { kind: "admin"; section: AdminSection }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
+  /** "My API keys": the person's own keys for the assistant's providers (only parsed when the assistant is on). */
+  | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
   | { kind: "ai" }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
@@ -24,7 +26,7 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "passwd"];
+const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -69,6 +71,8 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "users" || cmd === "accounts") return { kind: "admin", section: "users" };
   if (cmd === "audit") return { kind: "admin", section: "audit" };
   if (cmd === "settings") return { kind: "admin", section: "security" };
+  if (cmd === "aiadmin") return { kind: "admin", section: "ai" };
+  if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (cmd === "theme") {
@@ -113,7 +117,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     const p = body.toLowerCase();
     const plurals = reg.list.map((r) => r.urlName).sort();
     const others = reg.names().sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
-    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...(opts.ai ? ["ai"] : []), ...others])];
+    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...(opts.ai ? ["ai", "aikeys"] : []), ...others])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
   }
   // Second word: namespaces for ":ns" and for namespaced resources.

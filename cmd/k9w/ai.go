@@ -141,13 +141,7 @@ func checkModel(ctx context.Context, stdout io.Writer, width int, ref string, m 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	resp, err := prov.Complete(ctx, ai.Request{
-		Model:     m.ID,
-		Effort:    m.Effort,
-		System:    "You are a connectivity check.",
-		Messages:  []ai.Message{{Role: ai.RoleUser, Text: "Reply with the single word: ok"}},
-		MaxTokens: 256,
-	}, nil)
+	resp, err := ai.Probe(ctx, prov, m)
 	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		var pe *ai.ProviderError

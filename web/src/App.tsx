@@ -38,6 +38,8 @@ const Guide = lazy(() => import("./guide/Guide"));
 const GUIDE_SEEN = "k9w.guide.seen";
 // The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
 const AiHost = lazy(() => import("./ai/Host"));
+// "My API keys" (:aikeys) is another chunk: most people never open it.
+const KeysDialog = lazy(() => import("./ai/keys/KeysDialog"));
 type AiMode = "off" | "panel" | "full";
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
@@ -75,6 +77,7 @@ export function App(props: AppProps): JSX.Element {
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [guideOpen, setGuideOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
+  const [keysOpen, setKeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [fullScreen, setFullScreen] = createSignal(false);
   // The assistant: closed, docked next to the view, or the whole page.
@@ -324,6 +327,13 @@ export function App(props: AppProps): JSX.Element {
         // Inside the console a section change replaces the entry, so Esc still leaves the console.
         router.navigate(adminRoute(c.section), route().resource === "admin" ? { replace: true } : { child: true });
         return;
+      case "aikeys":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no accounts, so there are no personal API keys", "warn");
+          return;
+        }
+        setKeysOpen(true);
+        return;
       case "passwd":
         if (props.me.mode !== "local") {
           setFlash("dev mode has no login, so there is no password to change", "warn");
@@ -555,6 +565,7 @@ export function App(props: AppProps): JSX.Element {
                 focusView();
               }}
               onFocusChange={setAiFocused}
+              onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
             />
           </Suspense>
         </Show>
@@ -632,6 +643,17 @@ export function App(props: AppProps): JSX.Element {
               return null;
             }}
           />
+        </Show>
+        <Show when={keysOpen()}>
+          <Suspense>
+            <KeysDialog
+              onClose={(changed) => {
+                setKeysOpen(false);
+                // A key can make a model usable (or not): the model list reads it again.
+                if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
+              }}
+            />
+          </Suspense>
         </Show>
         <Show when={themeOpen()}>
           <ThemePicker

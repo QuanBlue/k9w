@@ -1,0 +1,501 @@
+// Local mode with --feature-ai: the AI section of the admin console and the personal API keys,
+// against the real server and the scripted model provider (fake-llm.mjs). The tests build on
+// each other (the configuration saved on the web, the keys), so this file runs serially, and
+// the last test puts the configuration back to the file's: local-ai.spec.mjs runs after it on
+// the same server and expects the models of the file.
+//
+// It makes its own accounts with the CLI (the two accounts of run.sh belong to local-ai.spec.mjs,
+// which enrols them on first login): an admin, three editors and a viewer.
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { expect, test } from "@playwright/test";
+import { acceptNotice, ask, fake, gotoList, idle, ui } from "./ai-lib.mjs";
+import { api, BASE, command, enroll, expectClean, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
+
+test.describe.configure({ mode: "serial" });
+
+const env = (k) => {
+  const v = process.env[k];
+  if (!v) throw new Error(`${k} is not set; run hack/e2e/run.sh`);
+  return v;
+};
+const USERS = env("E2E_USERS_FILE");
+const FAKE = env("E2E_FAKE_LLM");
+const KEY = "sk-e2e-shared-KEY-8f3a91c27b"; // the shared key of provider web1
+const UKEY = "sk-e2e-personal-KEY-5d20e7aa41"; // the personal key of the first editor
+const SECRETS = [KEY, UKEY];
+
+// The accounts are made in beforeAll (this file is also loaded to list its tests).
+function addUser(u, groups) {
+  u.pw = `e2e-${randomBytes(12).toString("hex")}`;
+  u.secret = "";
+  u.recovery = [];
+  execFileSync(env("E2E_BIN"), ["user", "add", u.name, ...groups.flatMap((g) => ["--group", g]), "--users-file", USERS], { input: u.pw + String.fromCharCode(10), stdio: ["pipe", "pipe", "pipe"] });
+}
+const delUser = (name) => execFileSync(env("E2E_BIN"), ["user", "delete", name, "--users-file", USERS], { stdio: ["ignore", "pipe", "pipe"] });
+
+const adm = { u: { name: "e2e-ai-adm" }, groups: ["k9w:admin"] };
+const ed1 = { u: { name: "e2e-ai-ed1" }, groups: ["k9w:editor", "k9w:viewer"] };
+const ed2 = { u: { name: "e2e-ai-ed2" }, groups: ["k9w:editor", "k9w:viewer"] };
+const lim = { u: { name: "e2e-ai-lim" }, groups: ["k9w:editor", "k9w:viewer"] };
+const view = { u: { name: "e2e-ai-view" }, groups: ["k9w:viewer"] };
+const all = [adm, ed1, ed2, lim, view];
+
+test.beforeAll(async ({ browser }) => {
+  await fake.reset();
+  for (const s of all) {
+    try {
+      delUser(s.u.name);
+    } catch {
+      // not there yet
+    }
+    addUser(s.u, s.groups);
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 820 } });
+    s.page = await ctx.newPage();
+    s.w = watch(s.page);
+    await trackCsp(s.page);
+  }
+});
+test.afterAll(async () => {
+  // The server limits sign-in attempts per address (20 at once, one more every 3 s). This file used
+  // most of them, and local-ai.spec.mjs signs in next: let the allowance come back.
+  await new Promise((r) => setTimeout(r, 40_000));
+  for (const s of all) await s.page?.context().close();
+  for (const s of all) {
+    try {
+      delUser(s.u.name);
+    } catch {
+      // already gone
+    }
+  }
+});
+
+/** First sign-in enrols the account (the session stays); later ones use a recovery code. */
+async function login(s) {
+  const { page, u } = s;
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await signIn(page, u);
+  if (!u.secret) await enroll(page, u);
+  else {
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.getByRole("button", { name: "Use a recovery code" }).click();
+    await page.fill("#totp-recovery", u.recovery.shift());
+    await page.press("#totp-recovery", "Enter");
+  }
+  await expect(title(page)).toContainText("(");
+}
+
+/** Waits for `done`; answers the step-up dialog if the server asks for a code first. */
+async function settle(s, done) {
+  const code = s.page.locator("#stepup-code");
+  await code.or(done).first().waitFor({ timeout: 20_000 });
+  if (await code.isVisible()) {
+    await code.fill(await nextTotp(s.u.secret));
+    await s.page.press("#stepup-code", "Enter");
+    await expect(code).toHaveCount(0);
+  }
+  await expect(done).toBeVisible();
+}
+
+// ---- the AI section ----
+
+const aiPage = async (s) => {
+  await s.page.goto(`${BASE}/ns/_/admin/ai`);
+  await expect(s.page.locator("#aiadmin-list")).toBeVisible();
+  await expect(s.page.locator(".aia-source")).toBeVisible();
+};
+const prov = (s, id) => s.page.locator(`.aia-prov[data-provider="${id}"]`);
+const provIds = (s) => s.page.locator(".aia-prov .aia-id").evaluateAll((els) => els.map((e) => e.value));
+const savedState = (s) => s.page.locator('.aia-save-state[data-state="saved"]');
+const apiView = async (s) => (await api(s.page, "GET", "/api/admin/ai")).body;
+
+async function addProvider(s, p) {
+  const n = await s.page.locator(".aia-prov").count();
+  await s.page.locator(".aia-add-provider").click();
+  const el = s.page.locator(".aia-prov").nth(n);
+  await el.locator(".aia-id").fill(p.id);
+  await el.locator(".aia-label").fill(p.label);
+  await el.locator(".aia-type").selectOption(p.type);
+  if (p.baseURL) await el.locator(".aia-url").fill(p.baseURL);
+  if (p.http) await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
+  const m = el.locator(".aia-mrow").first();
+  await m.locator(".aia-mid").fill(p.model);
+  await m.locator(".aia-mlabel").fill(p.modelLabel);
+}
+
+async function save(s) {
+  await s.page.locator(".aia-save").click();
+  await settle(s, savedState(s));
+}
+
+async function setSharedKey(s, id, key) {
+  const input = prov(s, id).locator(".aia-key-input");
+  await input.fill(key);
+  await prov(s, id).locator(".aia-key-set").click();
+  await settle(s, prov(s, id).locator(".aia-keynote", { hasText: "key saved" }));
+  await expect(input).toHaveValue("");
+}
+
+const mrow = (s, id, model) => prov(s, id).locator(`.aia-mrow[data-model="${model}"]`);
+const checkLine = (s, id, model) => mrow(s, id, model).locator(".aia-check");
+async function checkModel(s, id, model) {
+  await mrow(s, id, model).locator(".aia-check-btn").click();
+  await expect(checkLine(s, id, model)).not.toHaveText(/^$|checking/);
+  return checkLine(s, id, model).innerText();
+}
+
+// ---- the assistant ----
+
+async function openAssistant(s) {
+  await gotoList(s.page, "pods");
+  await s.page.keyboard.press("a");
+  await acceptNotice(s.page);
+}
+const modelItem = (s, label) => s.page.locator(".ai-model-item", { hasText: label });
+async function pickModel(s, label) {
+  await s.page.locator(".ai-model").click();
+  await expect(modelItem(s, label)).toBeVisible();
+  await modelItem(s, label).click();
+  await expect(s.page.locator(".ai-models")).toHaveCount(0);
+  await expect(s.page.locator(".ai-status")).toContainText(label);
+}
+/** Sends a plain question and waits for the answer. */
+async function say(s, text = "who are you") {
+  await ask(s.page, `[scenario:plain:${text}]`);
+  await idle(s.page);
+}
+
+/** Nothing the page, the answers, the server log or the stored file shows may contain a key. */
+async function noLeak(s, secrets = SECRETS) {
+  const dom = await s.page.content();
+  const fields = await s.page.evaluate(() => [...document.querySelectorAll("input")].map((i) => i.value).join("\n"));
+  const stored = await s.page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  const aiFile = readFileSync(join(dirname(USERS), "ai.json"), "utf8");
+  const log = serverLog();
+  for (const k of secrets) {
+    expect(dom, "page DOM").not.toContain(k);
+    expect(fields, "input values").not.toContain(k);
+    expect(stored, "browser storage").not.toContain(k);
+    expect(s.w.received.join("\n"), "network answers").not.toContain(k);
+    expect(s.w.requests.join("\n"), "request lines").not.toContain(k);
+    expect(aiFile, "ai.json").not.toContain(k);
+    expect(log, "server output").not.toContain(k);
+  }
+}
+
+// =====================================================================================
+
+test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's configuration, adds a provider, and the model works without a restart", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await signIn(page, adm.u);
+  await enroll(page, adm.u);
+  await expect(title(page)).toContainText("(");
+
+  await command(page, "aiadmin");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/ai$/);
+  await expect(page.locator("#side-ai")).toHaveClass(/active/);
+  await expect(page.locator("#aiadmin-list")).toBeFocused();
+  // The file's configuration, read-only until it is saved here.
+  await expect(page.locator(".aia-source")).toHaveText("file");
+  await expect(page.locator(".aia-enabled")).toHaveText("on");
+  expect(await provIds(adm)).toEqual(["fake"]);
+  await expect(prov(adm, "fake").locator(".aia-mid").first()).toHaveValue("fake-small");
+  await expect(page.locator(".aia-reset")).toHaveCount(0); // nothing saved on the web: nothing to reset
+  const v0 = await apiView(adm);
+  expect(v0).toMatchObject({ enabled: true, source: "file", writable: true });
+  expect(v0.keys).toEqual({ fake: "none" });
+
+  // Key 5 from another section.
+  await page.keyboard.press("3");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  await page.keyboard.press("5");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/ai$/);
+  await expect(page.locator("#aiadmin-list")).toBeFocused();
+
+  await addProvider(adm, { id: "web1", label: "Web One", type: "openai", baseURL: `${FAKE}/v1`, http: true, model: "web-model", modelLabel: "Web Model" });
+  await expect(page.locator(".aia-save-state")).toContainText("change");
+  await save(adm);
+  await expect(page.locator(".aia-source")).toHaveText("web");
+  await expect(page.locator(".aia-reset")).toBeVisible();
+  expect(await provIds(adm)).toEqual(["fake", "web1"]);
+  await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");
+  const v1 = await apiView(adm);
+  expect(v1.source).toBe("web");
+  expect(v1.config.providers.map((p) => p.id)).toEqual(["fake", "web1"]);
+  expect(v1.config.providers[1]).toMatchObject({ type: "openai", allowInsecure: true, redact: true, allowUserKeys: false });
+  expect(serverLog()).toMatch(/"user":"e2e-ai-adm"[^\n]*"action":"ai_config_change"[^\n]*"outcome":"success"/);
+
+  // The assistant (no restart in between): the new model is in the picker and answers.
+  await openAssistant(adm);
+  await pickModel(adm, "Web Model");
+  await say(adm, "first question");
+  await expect(ui(page).md.last()).toContainText("Plain answer: first question");
+  const last = await fake.last();
+  expect(last.model).toBe("web-model");
+  expect(last.authorization).toBe(""); // no key set yet: an openai provider may go without
+});
+
+test("b: the shared key is set and never shown again; check says ok, and a rejected key shows a failure line", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  await aiPage(adm);
+  await setSharedKey(adm, "web1", KEY);
+  await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("web");
+  await expect(prov(adm, "web1").locator(".aia-key-input")).toHaveAttribute("placeholder", /replaces the stored one/);
+  expect((await apiView(adm)).keys.web1).toBe("web");
+  await noLeak(adm);
+  expect(serverLog()).toMatch(/"user":"e2e-ai-adm"[^\n]*"action":"ai_key_set"[^\n]*"name":"web1"[^\n]*scope=shared/);
+
+  // The key goes to the provider, as the bearer token.
+  expect(await checkModel(adm, "web1", "web-model")).toMatch(/^ok, \d+ ms$/);
+  expect((await fake.last()).authorization).toBe(`Bearer ${KEY}`);
+  await expect(checkLine(adm, "web1", "web-model")).toHaveClass(/aia-check-ok/);
+
+  // A key the provider refuses: a failure line that does not repeat the key.
+  await setSharedKey(adm, "web1", "sk-rejected");
+  const bad = await checkModel(adm, "web1", "web-model");
+  expect(bad).toMatch(/^failed: .+/);
+  expect(bad).not.toContain("sk-rejected");
+  await expect(checkLine(adm, "web1", "web-model")).toHaveClass(/aia-check-err/);
+  await xshot(page, "ai-admin-check-failed");
+  await setSharedKey(adm, "web1", KEY);
+  expect(await checkModel(adm, "web1", "web-model")).toMatch(/^ok, \d+ ms$/);
+  await noLeak(adm, [...SECRETS, "sk-rejected"]);
+  // No page shows it either: a fresh load of the section.
+  await aiPage(adm);
+  await noLeak(adm);
+});
+
+test("c: personal keys: an editor sets one in :aikeys and the model says own key; the provider gets that key for that person only; deleting it goes back to shared", async () => {
+  test.setTimeout(300_000);
+  const { page } = adm;
+  await aiPage(adm);
+  await prov(adm, "web1").locator("label.aia-flag", { hasText: "personal keys" }).locator("input").check();
+  await save(adm);
+  expect((await apiView(adm)).config.providers[1].allowUserKeys).toBe(true);
+
+  await login(ed1);
+  const p1 = ed1.page;
+  await command(p1, "aikeys");
+  const dlg = p1.getByRole("dialog");
+  await expect(dlg).toContainText("My API keys");
+  const row = dlg.locator('.aikeys-row[data-provider="web1"]');
+  await expect(row).toContainText("no key of yours: the shared key is used");
+  await expect(dlg.locator('.aikeys-row[data-provider="fake"] .aikeys-input')).toHaveCount(0); // that provider takes no personal key
+  await row.locator(".aikeys-input").fill(UKEY);
+  await p1.keyboard.press("Enter");
+  await settle(ed1, row.locator(".aikeys-state", { hasText: "your key is set and used" }));
+  await expect(row.locator(".aikeys-input")).toHaveValue("");
+  await expect(row.locator(".aikeys-msg")).toHaveText("key saved");
+  await xshot(p1, "ai-keys-dialog");
+  await noLeak(ed1, [UKEY]);
+  await p1.keyboard.press("Escape");
+  await expect(p1.getByRole("dialog")).toHaveCount(0);
+
+  // The model list says which key is used; the provider receives it for this person.
+  await openAssistant(ed1);
+  await p1.locator(".ai-model").click();
+  await expect(modelItem(ed1, "Web Model")).toContainText("own key");
+  await expect(modelItem(ed1, "Fake Small")).not.toContainText("own key");
+  await expect(p1.locator(".ai-models .dialog-foot")).toContainText("my API keys");
+  await xshot(p1, "ai-model-picker-own");
+  await modelItem(ed1, "Web Model").click();
+  await say(ed1, "mine");
+  expect((await fake.last()).authorization).toBe(`Bearer ${UKEY}`);
+  await noLeak(ed1, [UKEY]);
+
+  // Another person's turn on the same model uses the shared key.
+  await login(ed2);
+  await openAssistant(ed2);
+  await ed2.page.locator(".ai-model").click();
+  await expect(modelItem(ed2, "Web Model")).toContainText("shared key");
+  await modelItem(ed2, "Web Model").click();
+  await say(ed2, "theirs");
+  expect((await fake.last()).authorization).toBe(`Bearer ${KEY}`);
+
+  // The admin sees how many personal keys there are, and nothing of them.
+  await aiPage(adm);
+  await expect(prov(adm, "web1").locator(".aia-keyline")).toContainText("1 personal key");
+  expect((await apiView(adm)).userKeys).toEqual({ web1: 1 });
+  await noLeak(adm);
+
+  // Delete it: the model is shared again, and so is the next turn.
+  await p1.keyboard.press("Escape"); // out of the input
+  await p1.keyboard.press("Escape"); // closes the panel; : is the app's key again
+  await expect(ui(p1).dock).toHaveCount(0);
+  await command(p1, "aikeys");
+  const row1 = p1.getByRole("dialog").locator('.aikeys-row[data-provider="web1"]');
+  await expect(row1).toContainText("your key is set and used");
+  await row1.locator(".aikeys-delete").click();
+  await settle(ed1, row1.locator(".aikeys-state", { hasText: "the shared key is used" }));
+  await p1.keyboard.press("Escape");
+  await expect(p1.getByRole("dialog")).toHaveCount(0);
+  await openAssistant(ed1);
+  await p1.locator(".ai-model").click();
+  await expect(modelItem(ed1, "Web Model")).toContainText("shared key");
+  await modelItem(ed1, "Web Model").click();
+  await say(ed1, "again");
+  expect((await fake.last()).authorization).toBe(`Bearer ${KEY}`);
+  expect((await apiView(adm)).userKeys).toEqual({});
+  expect(serverLog()).toMatch(/"user":"e2e-ai-ed1"[^\n]*"action":"ai_key_set"[^\n]*scope=user/);
+  expect(serverLog()).toMatch(/"user":"e2e-ai-ed1"[^\n]*"action":"ai_key_delete"[^\n]*scope=user/);
+  await noLeak(ed1);
+});
+
+test("d: limits: a per-user limit of one request per minute refuses the second turn; the usage table shows the tokens", async () => {
+  test.setTimeout(300_000);
+  const { page } = adm;
+  await aiPage(adm);
+  // A user row and a group row.
+  await page.locator("#aia-add-user").fill(lim.u.name);
+  await page.getByRole("button", { name: "+ user limit" }).click();
+  const urow = page.locator(`.aia-lrow[data-name="${lim.u.name}"]`);
+  await expect(urow).toBeVisible();
+  await urow.locator(".aia-num").first().fill("1");
+  await page.locator("#aia-add-group").selectOption("k9w:viewer");
+  await page.getByRole("button", { name: "+ group limit" }).click();
+  const grow = page.locator('.aia-lrow[data-name="k9w:viewer"]');
+  await grow.locator(".aia-num").nth(1).fill("200000");
+  await expect(urow.locator(".aia-lim-text").first()).toHaveText("1");
+  await save(adm);
+  const v = await apiView(adm);
+  expect(v.config.userLimits[lim.u.name]).toEqual({ requestsPerMinute: 1, tokensPerDay: 0 });
+  expect(v.config.groupLimits["k9w:viewer"]).toEqual({ requestsPerMinute: 0, tokensPerDay: 200000 });
+
+  await login(lim);
+  await openAssistant(lim);
+  await pickModel(lim, "Web Model");
+  await say(lim, "one");
+  await expect(ui(lim.page).md.last()).toContainText("Plain answer: one");
+  const before = (await fake.requests()).length;
+  await ask(lim.page, "[scenario:plain:two]");
+  await expect(lim.page.locator(".ai-note").last()).toContainText("The limit of 1 requests per minute is reached");
+  await idle(lim.page);
+  expect((await fake.requests()).length).toBe(before); // refused before it reached the provider
+  await xshot(lim.page, "ai-limit-refused");
+
+  // The usage table: tokens of the one turn that ran (1000 in, 50 out).
+  await aiPage(adm);
+  const urowU = page.locator(".aia-usage tbody tr", { hasText: lim.u.name });
+  await expect(urowU.locator("td").nth(1)).toHaveText("1");
+  await expect(urowU.locator("td").nth(2)).toHaveText("1,050");
+  await expect(urowU.locator("td").nth(3)).toHaveText("0");
+  const ed1row = page.locator(".aia-usage tbody tr", { hasText: ed1.u.name });
+  await expect(ed1row.locator("td").nth(3)).toHaveText("1,050"); // the turn made with the personal key
+  await expect(page.locator(".aia-usage-note")).toContainText("kept in memory");
+  // Screenshots of the page as the admin sees it: providers, limits, usage.
+  await page.locator(".aia-prov").first().scrollIntoViewIfNeeded();
+  await xshot(page, "ai-admin-providers");
+  await page.locator(".aia-limits").scrollIntoViewIfNeeded();
+  await xshot(page, "ai-admin-limits");
+  await page.locator(".aia-usage-sec").scrollIntoViewIfNeeded();
+  await xshot(page, "ai-admin-usage");
+});
+
+test("f: a provider of type anthropic without a key: its models are greyed out with the reason, a turn is refused (no_key), and check says to set a key", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  await aiPage(adm);
+  await addProvider(adm, { id: "claude", label: "Claude", type: "anthropic", model: "claude-x", modelLabel: "Claude X" });
+  await save(adm);
+  await expect(prov(adm, "claude").locator(".aia-keystate")).toContainText("none");
+  expect(await checkModel(adm, "claude", "claude-x")).toBe("failed: no shared key: set one first");
+  await xshot(page, "ai-admin-nokey");
+
+  await openAssistant(ed2);
+  await ed2.page.locator(".ai-model").click();
+  const item = modelItem(ed2, "Claude X");
+  await expect(item).toHaveClass(/ai-model-off/);
+  await expect(item).toHaveAttribute("aria-disabled", "true");
+  await expect(item).toContainText("no API key");
+  await xshot(ed2.page, "ai-model-picker-nokey");
+  await item.click({ force: true }); // cannot be picked: the list stays open
+  await expect(ed2.page.locator(".ai-models")).toBeVisible();
+  const info = (await api(ed2.page, "GET", "/api/ai/config")).body;
+  expect(info.models.find((m) => m.ref === "claude/claude-x")).toMatchObject({ unavailable: true });
+  expect(info.models.find((m) => m.ref === "web1/web-model")).toMatchObject({ key: "shared" });
+  // Straight to the server: the turn ends with no_key and nothing reaches a provider.
+  const before = (await fake.requests()).length;
+  const frames = await ed2.page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://${location.host}/ws`);
+        const got = [];
+        ws.onopen = () => ws.send(JSON.stringify({ op: "ai", id: "7", ai: { conv: "", model: "claude/claude-x", kind: "ask", text: "[scenario:plain] hi" } }));
+        ws.onmessage = (m) => {
+          const f = JSON.parse(m.data);
+          if (f.id !== "7") return;
+          got.push(f);
+          if (f.t === "err" || f.ev === "done") (ws.close(), resolve(got));
+        };
+        ws.onerror = () => reject(new Error("socket error"));
+      }),
+  );
+  expect(frames.at(-1)).toMatchObject({ t: "ai", ev: "done", end: "error", code: "no_key" });
+  expect(frames.at(-1).note).toMatch(/needs an API key/);
+  expect((await fake.requests()).length).toBe(before);
+});
+
+test("e: reset to file brings the file's configuration back; accounts outside the admin group get 403 and no section", async () => {
+  test.setTimeout(240_000);
+  const { page } = adm;
+  await aiPage(adm);
+  await expect(page.locator(".aia-source")).toHaveText("web");
+  await page.locator(".aia-reset").click();
+  const dlg = page.getByRole("dialog");
+  await expect(dlg).toContainText("Reset to the file");
+  await dlg.getByRole("button", { name: "<Reset>" }).click();
+  await settle(adm, page.locator(".aia-source", { hasText: "file" }));
+  expect(await provIds(adm)).toEqual(["fake"]);
+  await expect(page.locator(".aia-reset")).toHaveCount(0);
+  const v = await apiView(adm);
+  expect(v).toMatchObject({ source: "file" });
+  expect(v.config.providers.map((p) => p.id)).toEqual(["fake"]);
+  expect(v.config.userLimits).toEqual({});
+  expect(serverLog()).toMatch(/"user":"e2e-ai-adm"[^\n]*"action":"ai_config_reset"[^\n]*"outcome":"success"/);
+  // The shared key of a provider that is gone is gone with it.
+  expect(v.keys).toEqual({ fake: "none" });
+  // The model list of the assistant follows at once.
+  const info = (await api(ed2.page, "GET", "/api/ai/config")).body;
+  expect(info.models.map((m) => m.ref)).toEqual(["fake/fake-small", "fake/fake-large"]);
+  expect(info.userKeys).toBeFalsy();
+
+  // A viewer and an editor: no section, 403 from the routes.
+  await login(view);
+  const pv = view.page;
+  for (const s of [view, ed2]) {
+    const p = s.page;
+    const g = await api(p, "GET", "/api/admin/ai");
+    expect(g.status, `${s.u.name} GET`).toBe(403);
+    expect(g.body.error.code).toBe("admin_required");
+    expect((await api(p, "PUT", "/api/admin/ai/config", { providers: [], allowedGroups: [], limits: {}, ownKeyLimits: {}, groupLimits: {}, userLimits: {} })).status).toBe(403);
+    expect((await api(p, "DELETE", "/api/admin/ai/config")).status).toBe(403);
+    expect((await api(p, "PUT", "/api/admin/ai/providers/fake/key", { key: "sk-nope" })).status).toBe(403);
+    expect((await api(p, "POST", "/api/admin/ai/providers/fake/check", { model: "fake-small" })).status).toBe(403);
+    await expect(p.locator(".toolbar .tool", { hasText: "Admin" })).toHaveCount(0);
+    await command(p, "aiadmin");
+    await expect(p.locator(".flash")).toContainText("the admin console is for members of k9w:admin");
+    await expect(p).not.toHaveURL(/\/admin\//);
+  }
+  // The viewer has no assistant at all, so no personal keys either.
+  const k = await api(pv, "GET", "/api/ai/keys");
+  expect(k.status).toBe(403);
+  expect(k.body.error.code).toBe("feature_disabled");
+  expect((await api(pv, "PUT", "/api/ai/keys/fake", { key: "sk-nope" })).status).toBe(403);
+  await command(pv, "aikeys");
+  await expect(pv.locator(".flash")).toContainText("unknown command");
+  // An editor may use the assistant, but the provider takes no personal key.
+  const e = await api(ed2.page, "PUT", "/api/ai/keys/fake", { key: "sk-nope" });
+  expect([401, 403, 404]).toContain(e.status);
+  expect((await api(ed2.page, "GET", "/api/ai/keys")).body.providers.map((p) => p.allowUserKeys)).toEqual([false]);
+  await noLeak(adm, [...SECRETS, "sk-nope"]);
+});
+
+test("no console errors and no CSP violations in the admin's page", async () => {
+  await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404)/]);
+  await expectClean(ed1.page, ed1.w, [/Failed to load resource: the server responded with a status of (401|403|404)/]);
+});

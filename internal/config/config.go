@@ -219,7 +219,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
-		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai (env K9W_AI_CONFIG)")
+		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
@@ -264,7 +264,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env K9W_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env K9W_FEATURE_PORT_FORWARD)")
-	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model provider in --ai-config (env K9W_FEATURE_AI)")
+	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env K9W_REQUIRE_2FA)")
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env K9W_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
@@ -416,8 +416,10 @@ func (c *Config) Validate() error {
 	if c.MaxSubscriptions < 1 || c.MaxExecSessions < 1 {
 		return errors.New("connection limits must be at least 1")
 	}
-	if c.Features.AI && c.AIConfig == "" {
-		return errors.New("--feature-ai requires --ai-config")
+	// With accounts an admin can configure the assistant on the web, so the
+	// file is optional; dev mode has no admin console.
+	if c.Features.AI && c.AIConfig == "" && c.Dev {
+		return errors.New("--feature-ai requires --ai-config in dev mode")
 	}
 	return validateFeatures(c.Features)
 }

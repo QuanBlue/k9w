@@ -97,7 +97,9 @@ describe("durations as days, hours, minutes and seconds", () => {
     expect(durationProblem("session-idle-timeout", 30)).toBe("at least 1 min");
     expect(durationProblem("session-idle-timeout", 60)).toBe("");
     expect(durationProblem("session-idle-timeout", 7200, () => 3600)).toContain("not longer than the absolute timeout (1 h)");
-    expect(durationProblem("session-absolute-timeout", 31 * 86400)).toBe("at most 30 days");
+    expect(durationProblem("session-absolute-timeout", 12 * 3600)).toBe("");
+    expect(durationProblem("session-absolute-timeout", 12 * 3600 + 1)).toContain("at most 12 h");
+    expect(durationProblem("session-absolute-timeout", 31 * 86400)).toContain("at most 12 h");
     expect(durationProblem("session-absolute-timeout", 600, () => 1800)).toContain("not shorter than the idle timeout");
     expect(durationProblem("exec-idle-timeout", 0)).toBe("between 1 s and 24 h");
     expect(durationProblem("exec-idle-timeout", 86401)).toBe("between 1 s and 24 h");
@@ -106,13 +108,17 @@ describe("durations as days, hours, minutes and seconds", () => {
   });
 
   it("flags the edited durations that the server would refuse, using the other edits", () => {
-    const all = [dur("session-idle-timeout", "30m0s"), dur("session-absolute-timeout", "12h0m0s"), dur("exec-idle-timeout", "15m0s")];
+    const all = [{ ...dur("session-idle-timeout", "30m0s"), source: "web" as const }, dur("session-absolute-timeout", "12h0m0s"), dur("exec-idle-timeout", "15m0s")];
     expect(durationProblems(all, {})).toEqual({});
     expect(Object.keys(durationProblems(all, { "session-idle-timeout": "5s", "exec-idle-timeout": "25h0m0s" }))).toEqual(["session-idle-timeout", "exec-idle-timeout"]);
     // idle against the edited absolute value
     expect(durationProblems(all, { "session-absolute-timeout": "10m0s" })["session-absolute-timeout"]).toContain("idle");
     expect(durationProblems(all, { "session-absolute-timeout": "2h0m0s" })).toEqual({});
     expect(durationProblems(all, { "session-idle-timeout": "2h0m0s", "session-absolute-timeout": "1h0m0s" })["session-idle-timeout"]).toContain("absolute");
+    // an idle timeout left at its default follows a lowered absolute one (the server does the same)
+    const dflt = [dur("session-idle-timeout", "12h0m0s"), dur("session-absolute-timeout", "12h0m0s")];
+    expect(durationProblems(dflt, { "session-absolute-timeout": "4h0m0s" })).toEqual({});
+    expect(durationProblems(dflt, { "session-absolute-timeout": "13h0m0s" })["session-absolute-timeout"]).toContain("12 h");
     // a reset has no value to check
     expect(durationProblems(all, { "session-idle-timeout": null })).toEqual({});
   });

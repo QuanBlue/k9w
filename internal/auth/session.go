@@ -24,6 +24,9 @@ const (
 	stageTOTP         // password accepted, TOTP code pending
 	stageEnroll       // password accepted, TOTP enrollment pending
 	stageFull         // session established
+	// stageChangePw: password accepted, but it is a temporary one (set by an
+	// admin); only POST /api/auth/password may follow, then TOTP.
+	stageChangePw
 )
 
 // payload is the cookie content. It is sealed with XChaCha20-Poly1305, so
@@ -153,10 +156,9 @@ func csrfToken(key []byte, sid string) string {
 // carry: logged-out and replaced session IDs, and the latest activity per
 // session so a long-lived WebSocket sees what later HTTP requests did.
 // Step-up is not kept here: only the cookie of a request proves it.
-// Losing it (restart, eviction) only makes sessions end sooner, except that
-// a logged-out or replaced cookie becomes usable again after a restart until
-// it expires (still without a later step-up); logout-all, which bumps the
-// stored epoch, has no such gap.
+// Losing it (restart, eviction) only makes sessions end sooner. Revoked IDs
+// are also written to the revocation list (store.Revocations) and loaded at
+// start, so a logged-out cookie stays refused after a restart.
 type sessionTable struct {
 	mu  sync.Mutex
 	max int
@@ -173,6 +175,15 @@ type sessionEntry struct {
 
 func newSessionTable(max int) *sessionTable {
 	return &sessionTable{max: max, m: map[string]*sessionEntry{}}
+}
+
+// load adds persisted revocations at start.
+func (t *sessionTable) load(m map[string]store.Revocation) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id, r := range m {
+		t.m[id] = &sessionEntry{revoked: true, rotated: r.Rotated, expires: r.Expires}
+	}
 }
 
 func (t *sessionTable) pruneLocked(now time.Time) {

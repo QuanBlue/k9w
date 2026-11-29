@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +39,21 @@ func newTOTPKey(issuer, account string) (secret, url string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	return k.Secret(), k.URL(), nil
+	return k.Secret(), otpauthURL(issuer, account, k.Secret()), nil
+}
+
+// otpauthURL builds the otpauth:// key URI. The label is issuer:account with
+// both parts percent-encoded (so ':' and '/' inside them cannot end the
+// label early); the issuer parameter repeats the issuer, spaces as %20.
+func otpauthURL(issuer, account, secret string) string {
+	esc := func(s string) string { return strings.ReplaceAll(url.PathEscape(s), ":", "%3A") }
+	q := url.Values{}
+	q.Set("secret", secret)
+	q.Set("issuer", issuer)
+	q.Set("algorithm", "SHA1")
+	q.Set("digits", "6")
+	q.Set("period", strconv.Itoa(totpPeriod))
+	return "otpauth://totp/" + esc(issuer) + ":" + esc(account) + "?" + strings.ReplaceAll(q.Encode(), "+", "%20")
 }
 
 func isDigits(s string, n int) bool {

@@ -74,8 +74,8 @@ spec:
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}
-            - name: K9W_REQUIRE_2FA
-              value: {{ .Values.auth.require2FA | quote }}
+            - name: K9W_TOTP_ISSUER
+              value: {{ .Values.auth.totpIssuer | quote }}
             - name: K9W_SESSION_IDLE_TIMEOUT
               value: {{ .Values.auth.sessionIdleTimeout | quote }}
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT

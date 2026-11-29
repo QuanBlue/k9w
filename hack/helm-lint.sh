@@ -61,7 +61,7 @@ good ingress-root "${url[@]}" --set ingress.enabled=true --set ingress.className
 good ingress-subpath --set externalURL=https://admin.example.com/a/k9w/ --set ingress.enabled=true --set ingress.tls.secretName=k9w-tls
 good httproute --set externalURL=https://admin.example.com/m/k9w --set httpRoute.enabled=true \
   --set 'httpRoute.parentRefs[0].name=public' --set 'httpRoute.parentRefs[0].namespace=gateway-system'
-good features "${url[@]}" --set features.exec=true --set features.readOnly=false --set auth.require2FA=false \
+good features "${url[@]}" --set features.exec=true --set features.readOnly=false --set auth.totpIssuer='Acme Corp' \
   --set execIdleTimeout=5m --set 'trustedProxies={10.244.0.0/16,10.0.0.1}'
 good no-netpol-no-bindings "${url[@]}" --set networkPolicy.enabled=false --set rbac.createDefaultBindings=false
 good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/32}' \
@@ -160,6 +160,8 @@ bad ftp-url "externalURL" --set externalURL=ftp://k9w.example.com
 bad dotdot-path "externalURL" --set externalURL=https://a.example.com/a/../k9w
 bad dot-path "path segments" --set externalURL=https://a.example.com/a/./k9w
 bad query-url "externalURL" --set 'externalURL=https://a.example.com/?x=1'
+bad require2fa-removed "require2FA" "${url[@]}" --set auth.require2FA=false
+bad issuer-colon "totpIssuer" "${url[@]}" --set auth.totpIssuer=a:b
 bad unknown-feature "features" "${url[@]}" --set features.shell=true
 bad system-group "groups" "${url[@]}" --set 'auth.groups={k9w:viewer,system:masters}'
 bad system-group-case "groups" "${url[@]}" --set 'auth.groups={SYSTEM:masters}'

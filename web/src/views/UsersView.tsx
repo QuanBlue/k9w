@@ -515,12 +515,13 @@ export function UsersView(): JSX.Element {
               initial={d.initial}
               existing={users().map((u) => u.username)}
               onCancel={close}
-              onSave={(name, gs) => {
+              onSave={(name, gs, typed) => {
                 setDlg(null);
                 void (async () => {
                   try {
-                    const r = await withStepUp(() => createUser(name, gs));
-                    setDlg({ k: "password", user: name, password: r.password, created: true });
+                    const r = await withStepUp(() => createUser(name, gs, typed));
+                    if (r.password) setDlg({ k: "password", user: name, password: r.password, created: true });
+                    else env.flash(`${name} created with the password you typed; they must change it at the first sign-in`);
                   } catch (e) {
                     env.flash(adminError("add user", e), "err");
                     focusGrid();

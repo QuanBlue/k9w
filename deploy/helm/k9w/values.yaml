@@ -16,9 +16,14 @@ image:
 imagePullSecrets: []
 
 auth:
-  # Force TOTP enrollment before any other API works.
-  require2FA: true
-  sessionIdleTimeout: 30m
+  # TOTP is always required; there is no setting for it. (auth.require2FA was removed: k9w
+  # refuses to start when K9W_REQUIRE_2FA=false.)
+  # The name authenticator apps show for the account: issuer:username.
+  totpIssuer: k9w
+  # One login lasts at most sessionAbsoluteTimeout (12h is also the cap). The idle timeout
+  # defaults to the same value, so a single login lasts the whole 12 hours; lower it to
+  # end idle sessions sooner. It cannot exceed the absolute timeout.
+  sessionIdleTimeout: 12h
   sessionAbsoluteTimeout: 12h
   # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
   # resourceNames of the impersonate ClusterRole. system:* groups are refused.

@@ -38,14 +38,15 @@ type CLIDeps struct {
 const userUsage = `usage: k9w user <command> [--users-file PATH] ...
 
 commands:
-  add <name> --group GROUP [--group GROUP ...]   create a user; password from stdin
+  add <name> --group GROUP [--group GROUP ...] [--temporary]   create a user; password from stdin
   list                                         list users
-  passwd <name>                                set a new password; password from stdin
+  passwd <name> [--temporary]                  set a new password; password from stdin
   disable <name>                               block login and end sessions
   enable <name>                                allow login again
   reset-2fa <name>                             remove TOTP and recovery codes; end sessions
   delete <name>                                delete the user
 
+With --temporary the user must choose a new password at the first login.
 The password is read from stdin: asked twice without echo on a terminal,
 read as one line otherwise. It is never accepted as a flag or variable.
 Without --users-file the Secret k9w-users in the pod's namespace is used.
@@ -56,6 +57,8 @@ type cliArgs struct {
 	name      string
 	groups    []string
 	usersFile string
+	// temporary: the user must change the password at the next login.
+	temporary bool
 }
 
 func parseUserArgs(args []string) (cliArgs, error) {
@@ -72,6 +75,17 @@ func parseUserArgs(args []string) (cliArgs, error) {
 			continue
 		}
 		key, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if key == "temporary" {
+			switch {
+			case !hasVal, val == "true":
+				a.temporary = true
+			case val == "false":
+				a.temporary = false
+			default:
+				return a, fmt.Errorf("flag --temporary: invalid value %q", val)
+			}
+			continue
+		}
 		switch key {
 		case "h", "help":
 			return a, errHelp
@@ -113,6 +127,9 @@ func parseUserArgs(args []string) (cliArgs, error) {
 	}
 	if len(a.groups) > 0 && a.cmd != "add" {
 		return a, errors.New("--group is only valid with add")
+	}
+	if a.temporary && a.cmd != "add" && a.cmd != "passwd" {
+		return a, errors.New("--temporary is only valid with add and passwd")
 	}
 	return a, nil
 }
@@ -240,6 +257,7 @@ func (c *cli) dispatch(a cliArgs) error {
 		}
 		return c.update(a.name, "password changed; existing sessions ended", func(u *store.User) {
 			u.PasswordHash = h
+			u.MustChangePassword = a.temporary
 			u.SessionEpoch++
 		})
 	case "disable":
@@ -289,7 +307,7 @@ func (c *cli) add(a cliArgs) error {
 	if err != nil {
 		return err
 	}
-	err = c.users.Create(c.ctx, store.User{Username: a.name, PasswordHash: h, Groups: a.groups})
+	err = c.users.Create(c.ctx, store.User{Username: a.name, PasswordHash: h, Groups: a.groups, MustChangePassword: a.temporary})
 	if errors.Is(err, store.ErrExists) {
 		return fmt.Errorf("user %q already exists", a.name)
 	}

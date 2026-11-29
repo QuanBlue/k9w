@@ -76,7 +76,7 @@ kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
 The groups must be in `auth.groups` (the CLI reads the same `K9W_GROUPS` as the server).
-The first login asks for TOTP enrollment (`auth.require2FA=true`). Each CLI action
+The first login asks for TOTP enrollment (TOTP is mandatory; `auth.totpIssuer` is the name the authenticator shows). Each CLI action
 writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
 Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
@@ -92,9 +92,9 @@ second process in the pod. See [Memory](#memory).
 | `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
-| `auth.require2FA` | `true` | Force TOTP enrollment before anything else works |
-| `auth.sessionIdleTimeout` | `30m` | Go duration |
-| `auth.sessionAbsoluteTimeout` | `12h` | At most 30 days |
+| `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
+| `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
+| `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart (needs a build with write actions) |
 | `features.exec` | `false` | Shell into containers |

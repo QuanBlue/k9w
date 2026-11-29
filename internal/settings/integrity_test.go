@@ -106,3 +106,45 @@ func TestMissingSettingsFileEndsTheGrace(t *testing.T) {
 		t.Fatalf("file planted after the first read: %v", err)
 	}
 }
+
+// A stored require-2fa (TOTP is mandatory now) is dropped with a warning, in
+// a signed file as well as an unsigned one, and never fails the load.
+func TestRetiredKeyIsDropped(t *testing.T) {
+	f := &File{Version: Version, Values: map[string]string{"require-2fa": "false", "groups": "k9w:viewer,ops"},
+		Pending: &Pending{Previous: map[string]string{"require-2fa": "true"}, Deadline: time.Now().Add(time.Minute), Keys: []string{"require-2fa", "groups"}}}
+
+	p := filepath.Join(t.TempDir(), "settings.json")
+	if err := save(p, f, testKey); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStore(p)
+	st.SetIntegrity(testKey, false)
+	got, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Values["require-2fa"]; ok || got.Values["groups"] != "k9w:viewer,ops" || len(got.Pending.Previous) != 0 || strings.Join(got.Pending.Keys, ",") != "groups" {
+		t.Fatalf("not dropped: %+v %+v", got, got.Pending)
+	}
+	if raw := mustRead(t, p); strings.Contains(string(raw), "require-2fa") {
+		t.Fatalf("file still has the key: %s", raw)
+	}
+	if _, err := st.Load(); err != nil {
+		t.Fatalf("rewritten file: %v", err)
+	}
+	if args := got.Overlay(); strings.Contains(strings.Join(args, " "), "require-2fa") {
+		t.Fatalf("overlay %v", args)
+	}
+
+	p2 := filepath.Join(t.TempDir(), "settings.json")
+	if err := save(p2, f, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Load(p2)
+	if err != nil || len(got.Values) != 1 {
+		t.Fatalf("unsigned: %+v %v", got, err)
+	}
+	if _, ok := Lookup("require-2fa"); ok {
+		t.Fatal("require-2fa is still an editable setting")
+	}
+}

@@ -201,13 +201,58 @@ func TestLoad(t *testing.T) {
 				if c.Mode != ModeLocal || c.Dev || c.Kubeconfig != "/home/x/kc" || c.UsersFile != "/tmp/users.json" || c.Context != "kind-x" {
 					t.Fatalf("got %+v", c)
 				}
-				if !c.Require2FA || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
+				if c.TOTPIssuer != "k9w" || c.SessionIdle != 12*time.Hour || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
 				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin" || len(c.TrustedProxies) != 0 {
 					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
 				}
 			},
+		},
+		{
+			name:    "require-2fa=false refuses to start",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--require-2fa=false"},
+			wantErr: "TOTP is mandatory",
+		},
+		{
+			name:    "K9W_REQUIRE_2FA=false refuses to start",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"},
+			env:     map[string]string{"K9W_REQUIRE_2FA": "false"},
+			wantErr: "TOTP is mandatory",
+		},
+		{
+			name:    "absolute timeout above 12h",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "13h"},
+			wantErr: "a login lasts at most 12h0m0s",
+		},
+		{
+			name:    "idle above absolute",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "4h", "--session-idle-timeout", "5h"},
+			wantErr: "--session-idle-timeout <=",
+		},
+		{
+			name: "idle follows a lowered absolute timeout",
+			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "4h"},
+			check: func(t *testing.T, c *Config) {
+				if c.SessionIdle != 4*time.Hour || c.SessionMax != 4*time.Hour {
+					t.Fatalf("idle %s max %s", c.SessionIdle, c.SessionMax)
+				}
+			},
+		},
+		{
+			name: "issuer from the environment",
+			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"},
+			env:  map[string]string{"K9W_TOTP_ISSUER": "Acme & Co"},
+			check: func(t *testing.T, c *Config) {
+				if c.TOTPIssuer != "Acme & Co" {
+					t.Fatalf("issuer %q", c.TOTPIssuer)
+				}
+			},
+		},
+		{
+			name:    "issuer with a colon",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--totp-issuer", "a:b"},
+			wantErr: "totp-issuer",
 		},
 		{
 			name:    "local mode needs users file",
@@ -242,11 +287,11 @@ func TestLoad(t *testing.T) {
 		{
 			name: "in-cluster",
 			args: []string{"--listen", "0.0.0.0:8080", "--trusted-proxies", "10.0.0.0/8, 192.168.1.7,fd00::/8",
-				"--groups", "k9w:viewer,team:ops", "--require-2fa=false", "--session-idle-timeout", "10m", "--exec-idle-timeout", "5m"},
+				"--groups", "k9w:viewer,team:ops", "--require-2fa=true", "--totp-issuer", "Acme Corp", "--session-idle-timeout", "10m", "--exec-idle-timeout", "5m"},
 			env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "KUBERNETES_SERVICE_PORT": "443", "K9W_EXTERNAL_URL": "https://k9w.example.com",
 				"K9W_SESSION_ABSOLUTE_TIMEOUT": "8h"},
 			check: func(t *testing.T, c *Config) {
-				if c.Mode != ModeInCluster || c.Origin() != "https://k9w.example.com" || c.Require2FA {
+				if c.Mode != ModeInCluster || c.Origin() != "https://k9w.example.com" || c.TOTPIssuer != "Acme Corp" {
 					t.Fatalf("got %+v", c)
 				}
 				if fmt.Sprint(c.TrustedProxies) != "[10.0.0.0/8 192.168.1.7/32 fd00::/8]" || fmt.Sprint(c.Groups) != "[k9w:viewer team:ops]" {

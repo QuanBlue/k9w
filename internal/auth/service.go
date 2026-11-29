@@ -34,9 +34,11 @@ const (
 	// withholds the idle-timeout extension; it grants nothing.
 	BackgroundHeader = "X-K9w-Background"
 
-	DefaultIdleTimeout     = 30 * time.Minute
+	DefaultIdleTimeout     = 12 * time.Hour
 	DefaultAbsoluteTimeout = 12 * time.Hour
-	DefaultUserCacheTTL    = 5 * time.Second
+	// MaxAbsoluteTimeout is the longest a login can last.
+	MaxAbsoluteTimeout  = 12 * time.Hour
+	DefaultUserCacheTTL = 5 * time.Second
 	// StepUpWindow is how long a TOTP verification counts as recent (spec 8.5).
 	StepUpWindow = 15 * time.Minute
 
@@ -61,11 +63,11 @@ type Options struct {
 	// name and path (docs/api.md D.1).
 	BasePath string
 
-	IdleTimeout     time.Duration // default 30 m
-	AbsoluteTimeout time.Duration // default 12 h
-	// TOTPOptional turns require2FA off. The zero value requires TOTP, which
-	// is the safe default.
-	TOTPOptional bool
+	IdleTimeout     time.Duration // default 12 h
+	AbsoluteTimeout time.Duration // default 12 h; at most MaxAbsoluteTimeout
+	// Revocations persists logged-out session IDs, so they stay refused after
+	// a restart. Nil keeps them in memory only (tests).
+	Revocations *store.Revocations
 	// AllowedGroups is the impersonation allowlist; nil means DefaultGroups.
 	AllowedGroups []string
 	// TrustedProxies are the peers whose X-Forwarded-For is believed.
@@ -99,6 +101,8 @@ type Service struct {
 	cookiePath string
 	idle       time.Duration
 	absolute   time.Duration
+	// require2FA is always true; tests of the paths a session without TOTP
+	// takes clear it (newOptionalHarness).
 	require2FA bool
 	groups     *GroupPolicy
 	proxies    []netip.Prefix
@@ -111,6 +115,7 @@ type Service struct {
 	ipLim      *ipLimiter
 	userLim    *userLimiter
 	table      *sessionTable
+	revoked    *store.Revocations
 	cache      *userCache
 	issuer     string
 }
@@ -124,6 +129,10 @@ type Session struct {
 	// StepUpValidUntil is when the last TOTP verification stops counting as
 	// recent; zero when there is none within the window.
 	StepUpValidUntil time.Time
+	// ExpiresAt is when the login ends whatever the user does (absolute
+	// timeout). IdleExpiresAt is when it ends if nothing else happens: the
+	// idle timeout after the last activity, never later than ExpiresAt.
+	ExpiresAt, IdleExpiresAt time.Time
 
 	p payload
 }
@@ -202,6 +211,9 @@ func New(o Options) (*Service, error) {
 	if o.IdleTimeout < 2*refreshAfter || o.AbsoluteTimeout < o.IdleTimeout {
 		return nil, errors.New("auth: need 2m <= idle timeout <= absolute timeout")
 	}
+	if o.AbsoluteTimeout > MaxAbsoluteTimeout {
+		return nil, fmt.Errorf("auth: absolute timeout %s is above the maximum of %s", o.AbsoluteTimeout, MaxAbsoluteTimeout)
+	}
 	gp, err := NewGroupPolicy(o.AllowedGroups)
 	if err != nil {
 		return nil, err
@@ -241,13 +253,23 @@ func New(o Options) (*Service, error) {
 		return nil, err
 	}
 	rl := o.RateLimits.withDefaults()
+	table := newSessionTable(maxSessions)
+	if o.Revocations != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		revoked, err := o.Revocations.Load(ctx, o.Now())
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("auth: loading revoked sessions: %w", err)
+		}
+		table.load(revoked)
+	}
 	return &Service{
 		users: o.Users, keys: o.Keys, codec: c, origin: origin, cookieName: name, cookiePath: cpath,
-		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: !o.TOTPOptional,
+		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: true,
 		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
 		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
 		dummyHash: dummy, ipLim: newIPLimiter(rl), userLim: newUserLimiter(rl),
-		table: newSessionTable(maxSessions), cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
+		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer,
 	}, nil
 }
@@ -339,7 +361,7 @@ func (s *Service) checkTimes(p payload, now time.Time) error {
 		if now.Sub(iat) >= s.absolute || now.Sub(seen) >= s.idle {
 			return ErrUnauthenticated
 		}
-	case stageTOTP, stageEnroll:
+	case stageTOTP, stageEnroll, stageChangePw:
 		if now.Sub(iat) >= pendingTTL {
 			return ErrUnauthenticated
 		}
@@ -347,6 +369,26 @@ func (s *Service) checkTimes(p payload, now time.Time) error {
 		return ErrUnauthenticated
 	}
 	return nil
+}
+
+// persistRevoked writes a revoked session ID to the revocation list, if there
+// is one. On an error the caller ends the account's sessions by epoch.
+func (s *Service) persistRevoked(ctx context.Context, sid string, expires time.Time, rotated bool, now time.Time) error {
+	if s.revoked == nil {
+		return nil
+	}
+	err := s.revoked.Revoke(ctx, sid, store.Revocation{Expires: expires, Rotated: rotated}, now)
+	if err != nil && !errors.Is(err, store.ErrRevocationsFull) {
+		s.log.Error("auth: persisting a revoked session", "err", err)
+	}
+	return err
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 func (s *Service) expiry(p payload) time.Time {
@@ -432,6 +474,8 @@ func (s *Service) authenticate(r *http.Request) (Session, error) {
 		return Session{}, ErrTOTPRequired
 	case stageEnroll:
 		return Session{}, ErrEnrollRequired
+	case stageChangePw:
+		return Session{}, ErrPasswordChangeRequired
 	}
 	return s.sessionFor(r.Context(), p, now, userActivity(r))
 }
@@ -455,8 +499,13 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 			return Session{}, ErrUnauthenticated
 		}
 	}
-	if _, revoked := s.table.get(p.SID); revoked {
+	seen, revoked := s.table.get(p.SID)
+	if revoked {
 		return Session{}, ErrUnauthenticated
+	}
+	last := time.Unix(p.Seen, 0)
+	if seen.After(last) {
+		last = seen
 	}
 	u, err := s.cachedUser(ctx, p.User, now)
 	if errors.Is(err, store.ErrNotFound) {
@@ -466,7 +515,9 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		s.log.Error("auth: reading user record", "err", err)
 		return Session{}, ErrUnavailable
 	}
-	if u.Disabled || !p.matches(u) {
+	// A full cookie of an account that must change its password is stale:
+	// a new login goes through the password step.
+	if u.Disabled || !p.matches(u) || u.MustChangePassword {
 		return Session{}, ErrUnauthenticated
 	}
 	if err := s.groups.Validate(u.Groups); err != nil {
@@ -476,7 +527,9 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 	if s.require2FA && !u.TOTP.Enabled {
 		return Session{}, ErrEnrollRequired
 	}
-	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p}
+	end := s.expiry(p)
+	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p,
+		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idle), end)}
 	if sess.Groups == nil {
 		sess.Groups = []string{}
 	}

@@ -6,7 +6,10 @@ import type { LoginNext, Me } from "../api";
 
 export type AuthState =
   | { s: "loading" }
-  | { s: "login"; notice?: string }
+  /** resume: the screen shows because the session ended or was missing, so the address is kept for after sign-in. */
+  | { s: "login"; notice?: string; resume?: boolean }
+  /** A temporary password (set by an admin) must be replaced before anything else. */
+  | { s: "changePw"; user?: string }
   | { s: "totp"; user?: string }
   | { s: "enroll"; user?: string }
   | { s: "recovery"; codes: string[] }
@@ -34,7 +37,8 @@ export type AuthEvent =
 function from401(code: string, notice?: string): AuthState {
   if (code === "totp_required") return { s: "totp" };
   if (code === "enroll_required") return { s: "enroll" };
-  return notice ? { s: "login", notice } : { s: "login" };
+  if (code === "password_change_required") return { s: "changePw" };
+  return notice ? { s: "login", notice, resume: true } : { s: "login", resume: true };
 }
 
 export function reduce(st: AuthState, ev: AuthEvent): AuthState {
@@ -51,6 +55,7 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
     case "denied":
       return { s: "denied", message: ev.message };
     case "login":
+      if (ev.next === "change_password") return ev.user ? { s: "changePw", user: ev.user } : { s: "changePw" };
       if (ev.next === "totp") return ev.user ? { s: "totp", user: ev.user } : { s: "totp" };
       if (ev.next === "enroll_totp") return ev.user ? { s: "enroll", user: ev.user } : { s: "enroll" };
       return { s: "loading" };
@@ -66,7 +71,7 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
     case "loggedOut":
       return { s: "login", notice: "Signed out." };
     case "switchAccount":
-      return st.s === "totp" || st.s === "enroll" ? { s: "login" } : st;
+      return st.s === "totp" || st.s === "enroll" || st.s === "changePw" ? { s: "login" } : st;
     case "retry":
       return { s: "loading" };
   }

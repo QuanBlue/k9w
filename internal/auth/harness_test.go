@@ -71,6 +71,9 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	o := Options{
 		Users: users, Keys: keys, ExternalOrigin: testOrigin,
 		Auditor: rec, Now: clk.Now, PasswordParams: testParams,
+		// The tests exercise the idle timeout with minutes; the default
+		// (12 h) is checked in TestNewDefaults.
+		IdleTimeout: 30 * time.Minute,
 	}
 	if mod != nil {
 		mod(&o)
@@ -115,6 +118,16 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 		writeJSON(w, http.StatusOK, struct{}{})
 	})
 	h.h = svc.Middleware(mux)
+	return h
+}
+
+// newOptionalHarness is newHarness with TOTP enrollment switched off, to test
+// the paths of a session that has no second factor. The service itself
+// always requires TOTP.
+func newOptionalHarness(t *testing.T, mod func(*Options)) *harness {
+	t.Helper()
+	h := newHarness(t, mod)
+	h.svc.require2FA = false
 	return h
 }
 

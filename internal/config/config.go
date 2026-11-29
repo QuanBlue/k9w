@@ -56,9 +56,13 @@ const (
 
 // Defaults for the auth settings (spec 11.3).
 const (
-	DefaultSessionIdle     = 30 * time.Minute
+	DefaultSessionIdle     = 12 * time.Hour
 	DefaultSessionAbsolute = 12 * time.Hour
-	DefaultExecIdle        = 15 * time.Minute
+	// MaxSessionAbsolute caps --session-absolute-timeout: one login lasts at most this long.
+	MaxSessionAbsolute = 12 * time.Hour
+	// DefaultTOTPIssuer is the name authenticator apps show.
+	DefaultTOTPIssuer = "k9w"
+	DefaultExecIdle   = 15 * time.Minute
 )
 
 // DefaultGroups is the default impersonation group allowlist.
@@ -94,9 +98,10 @@ type Config struct {
 	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
 	// own namespace; in dev and local mode it is empty.
 	ProtectedNamespaces []string
-	Require2FA          bool
-	SessionIdle         time.Duration
-	SessionMax          time.Duration
+	// TOTPIssuer is the issuer in the otpauth label, issuer:username.
+	TOTPIssuer  string
+	SessionIdle time.Duration
+	SessionMax  time.Duration
 	// Groups is the impersonation group allowlist.
 	Groups []string
 
@@ -249,6 +254,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if f.AI, err = envBool("K9W_FEATURE_AI", f.AI); err != nil {
 		return nil, err
 	}
+	// TOTP is mandatory with accounts. The flag and env var stay only to
+	// refuse a configuration that still turns it off.
 	require2FA, err := envBool("K9W_REQUIRE_2FA", true)
 	if err != nil {
 		return nil, err
@@ -261,6 +268,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	totpIssuer := env("K9W_TOTP_ISSUER", DefaultTOTPIssuer)
 	execIdle, err := envDur("K9W_EXEC_IDLE_TIMEOUT", DefaultExecIdle)
 	if err != nil {
 		return nil, err
@@ -270,9 +278,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env K9W_FEATURE_PORT_FORWARD)")
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
-	fs.BoolVar(&require2FA, "require-2fa", require2FA, "force TOTP enrollment before any other API works (env K9W_REQUIRE_2FA)")
-	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long (env K9W_SESSION_IDLE_TIMEOUT)")
-	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
+	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: TOTP is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
+	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
+	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 12h, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
+	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
 
 	if err := fs.Parse(args); err != nil {
@@ -281,13 +290,23 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("unexpected argument %q (use --dev-kubeconfig=PATH, with '=')", fs.Arg(0))
 	}
+	if !require2FA {
+		return nil, errors.New("--require-2fa=false (or K9W_REQUIRE_2FA=false) is no longer supported: TOTP is mandatory with accounts; remove the setting")
+	}
+	// An idle timeout nobody set follows the absolute one, so a single
+	// login lasts the whole session even when the absolute timeout is lowered.
+	idleSet := getenv("K9W_SESSION_IDLE_TIMEOUT") != ""
+	fs.Visit(func(f *flag.Flag) { idleSet = idleSet || f.Name == "session-idle-timeout" })
+	if !idleSet && absolute < idle {
+		idle = absolute
+	}
 
 	c := &Config{
 		Listen:           *listen,
 		Context:          *kubeCtx,
 		UsersFile:        ExpandHome(*usersFile, getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
-		Require2FA:       require2FA,
+		TOTPIssuer:       totpIssuer,
 		SessionIdle:      idle,
 		SessionMax:       absolute,
 		ExecIdleTimeout:  execIdle,
@@ -410,10 +429,13 @@ func (c *Config) Validate() error {
 		}
 	}
 	if c.SessionIdle < time.Minute || c.SessionMax < time.Minute || c.SessionIdle > c.SessionMax {
-		return errors.New("session timeouts: need 1m <= idle <= absolute")
+		return errors.New("session timeouts: need 1m <= --session-idle-timeout <= --session-absolute-timeout")
 	}
-	if c.SessionMax > 30*24*time.Hour {
-		return errors.New("session absolute timeout must not exceed 30 days")
+	if c.SessionMax > MaxSessionAbsolute {
+		return fmt.Errorf("--session-absolute-timeout %s is too long: a login lasts at most %s", c.SessionMax, MaxSessionAbsolute)
+	}
+	if len(c.TOTPIssuer) > 64 || strings.ContainsAny(c.TOTPIssuer, ":\x00\r\n") {
+		return errors.New("--totp-issuer must have at most 64 characters, without ':' or control characters")
 	}
 	if c.ExecIdleTimeout < time.Second || c.ExecIdleTimeout > 24*time.Hour {
 		return errors.New("--exec-idle-timeout must be between 1s and 24h")

@@ -164,6 +164,12 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 	return h(w, r, sess)
 }
 
+// CheckAdminStepUp is for a handler that needs the step-up only in some cases
+// (a request that uses a stored key or credential, but not one that carries its
+// own): ErrStepUpRequired unless sess verified a TOTP code within
+// AdminStepUpWindow.
+func (s *Service) CheckAdminStepUp(sess Session) error { return s.checkAdminStepUp(sess) }
+
 // checkAdminStepUp is CheckStepUp with the shorter AdminStepUpWindow.
 func (s *Service) checkAdminStepUp(sess Session) error {
 	if err := s.CheckStepUp(sess); err != nil {

@@ -64,7 +64,6 @@ func TestClusterDepsInACluster(t *testing.T) {
 	}
 }
 
-
 func TestClusterCommandHelpAndDispatch(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"cluster", "-h"}, nil, &out, &errb); code != 0 || !strings.Contains(out.String(), "k9w cluster") {

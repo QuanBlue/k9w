@@ -106,6 +106,11 @@ type Config struct {
 	// cluster may be dialed at (--cluster-allow-cidrs, --cluster-deny-cidrs).
 	// Link-local and unspecified addresses are refused whatever these say.
 	ClusterAllowCIDRs, ClusterDenyCIDRs []netip.Prefix
+	// AIAllowCIDRs and AIDenyCIDRs do the same for the model providers of the
+	// assistant (--ai-allow-cidrs, --ai-deny-cidrs). Private and, in local mode,
+	// loopback addresses are allowed by default there (self-hosted models);
+	// link-local, cloud metadata and k9w's own cluster are refused.
+	AIAllowCIDRs, AIDenyCIDRs []netip.Prefix
 	// Groups is the impersonation group allowlist.
 	Groups []string
 
@@ -237,6 +242,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
 		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
 		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses (env K9W_CLUSTER_DENY_CIDRS)")
+		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
+		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works (env K9W_AI_DENY_CIDRS)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		dev         devKubeconfig
 	)
@@ -365,6 +372,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.ClusterDenyCIDRs, err = ParseCIDRs(*denyCIDRs); err != nil {
 		return nil, fmt.Errorf("--cluster-deny-cidrs: %w", err)
+	}
+	if c.AIAllowCIDRs, err = ParseCIDRs(*aiAllow); err != nil {
+		return nil, fmt.Errorf("--ai-allow-cidrs: %w", err)
+	}
+	if c.AIDenyCIDRs, err = ParseCIDRs(*aiDeny); err != nil {
+		return nil, fmt.Errorf("--ai-deny-cidrs: %w", err)
 	}
 
 	if c.Dev {

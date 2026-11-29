@@ -83,6 +83,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
+        "allowCidrs": {"description": "Ranges a model provider may be in even where the default refuses them (loopback and k9w's own cluster in a cluster). Link-local and cloud metadata addresses stay refused.", "type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "denyCidrs": {"description": "Ranges a model provider must not be in (for example the pod and service networks). Private addresses are allowed by default.", "type": "array", "items": {"$ref": "#/definitions/cidr"}},
         "config": {
           "description": "Optional assistant configuration (--ai-config) without API keys. Empty: an admin configures the assistant on the web.",
           "type": "object",

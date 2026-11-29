@@ -234,7 +234,7 @@ func TestClusterMonitorInTheListings(t *testing.T) {
 func TestRemovingAClusterEndsItsStreams(t *testing.T) {
 	_, root, bob := adminEnv(t)
 	remote := newFakeKube(t)
-	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, "")); r.status != 201 {
+	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, `,"allowedGroups":["k9w:editor"]`)); r.status != 201 {
 		t.Fatalf("add: %d %s", r.status, r.body)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -34,21 +34,30 @@ const (
 // same identity; a section whose read fails is left out. Secret values are
 // never shown. Nothing is retained.
 func (c *Client) Describe(ctx context.Context, gvr GVR, ns, name string) (string, error) {
+	return c.DescribeHiding(ctx, gvr, ns, name, nil)
+}
+
+// DescribeHiding is Describe for a reader who must not learn what is in some
+// namespaces (the protected ones, for anyone but k9w:admin): the describers
+// that list objects across namespaces (the pods of a node) and the ones that
+// name another object's namespace (the claim of a PersistentVolume) leave out
+// what hide reports as hidden. A nil hide shows everything.
+func (c *Client) DescribeHiding(ctx context.Context, gvr GVR, ns, name string, hide func(namespace string) bool) (string, error) {
 	if gvr.Group == "autoscaling" && gvr.Version != "v2" && gvr.Resource == "horizontalpodautoscalers" {
 		// kubectl describes autoscaling/v2 first; v1 lacks the metrics.
 		if obj, err := c.GetObject(ctx, GVR{"autoscaling", "v2", gvr.Resource}, ns, name); err == nil {
-			return c.describeObject(ctx, gvr, obj), nil
+			return c.describeObject(ctx, gvr, obj, hide), nil
 		}
 	}
 	obj, err := c.GetObject(ctx, gvr, ns, name)
 	if err != nil {
 		return "", err
 	}
-	return c.describeObject(ctx, gvr, obj), nil
+	return c.describeObject(ctx, gvr, obj, hide), nil
 }
 
-func (c *Client) describeObject(ctx context.Context, gvr GVR, obj Object) string {
-	opts := describeOptions{now: time.Now(), loc: time.Local, src: &clientSource{ctx: ctx, c: c}}
+func (c *Client) describeObject(ctx context.Context, gvr GVR, obj Object, hide func(string) bool) string {
+	opts := describeOptions{now: time.Now(), loc: time.Local, src: &clientSource{ctx: ctx, c: c}, hideNS: hide}
 	if IsSecret(gvr, obj) {
 		opts.secretSizes = secretSizes(obj)
 	}
@@ -174,7 +183,13 @@ type describeOptions struct {
 	secretSizes map[string]int
 	// src reads related objects; nil reads nothing.
 	src describeSource
+	// hideNS reports namespaces whose objects the reader must not learn about;
+	// nil hides none.
+	hideNS func(namespace string) bool
 }
+
+// hidden reports whether namespace ns is hidden from the reader.
+func (o describeOptions) hidden(ns string) bool { return o.hideNS != nil && ns != "" && o.hideNS(ns) }
 
 // describeSource reads the related objects some describers show.
 type describeSource interface {

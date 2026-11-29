@@ -69,6 +69,7 @@ good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/
 good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --set 'clusters.denyCidrs={10.9.0.0/16,192.168.0.0/16}' \
   --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32,198.51.100.0/24}' --set 'networkPolicy.egressToClusters[0].ports={6443}' \
   --set 'networkPolicy.egressToClusters[1].cidrs={192.0.2.0/24}'
+good ai-cidrs "${url[@]}" --set 'ai.allowCidrs={127.0.0.0/8}' --set 'ai.denyCidrs={10.244.0.0/16,10.96.0.0/12}'
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
@@ -159,6 +160,9 @@ grep -q 'name: ai-keys' "$out/ai-web-only-secret.yaml" || { echo "FAIL  ai-web-o
 # networkPolicy.egressToClusters adds one egress rule per entry.
 grep -A1 'name: K9W_CLUSTER_ALLOW_CIDRS' "$out/clusters-netpol.yaml" | grep -q 'value: "10.96.0.0/12"' || { echo "FAIL  clusters-netpol: K9W_CLUSTER_ALLOW_CIDRS is not set"; fail=1; }
 grep -A1 'name: K9W_CLUSTER_DENY_CIDRS' "$out/clusters-netpol.yaml" | grep -q 'value: "10.9.0.0/16,192.168.0.0/16"' || { echo "FAIL  clusters-netpol: K9W_CLUSTER_DENY_CIDRS is not set"; fail=1; }
+grep -A1 'name: K9W_AI_ALLOW_CIDRS' "$out/ai-cidrs.yaml" | grep -q 'value: "127.0.0.0/8"' || { echo "FAIL  ai-cidrs: K9W_AI_ALLOW_CIDRS is not set"; fail=1; }
+grep -A1 'name: K9W_AI_DENY_CIDRS' "$out/ai-cidrs.yaml" | grep -q 'value: "10.244.0.0/16,10.96.0.0/12"' || { echo "FAIL  ai-cidrs: K9W_AI_DENY_CIDRS is not set"; fail=1; }
+grep -A1 'name: K9W_AI_ALLOW_CIDRS' "$out/defaults.yaml" | grep -q 'value: ""' || { echo "FAIL  defaults: K9W_AI_ALLOW_CIDRS is not empty"; fail=1; }
 grep -A1 'name: K9W_CLUSTER_ALLOW_CIDRS' "$out/defaults.yaml" | grep -q 'value: ""' || { echo "FAIL  defaults: K9W_CLUSTER_ALLOW_CIDRS is not empty"; fail=1; }
 for cidr in 203.0.113.10/32 198.51.100.0/24 192.0.2.0/24; do
   grep -q "cidr: $cidr" "$out/clusters-netpol.yaml" || { echo "FAIL  clusters-netpol: egress to $cidr missing"; fail=1; }
@@ -200,6 +204,7 @@ bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x
 bad ai-bad-secret-name "existingSecret" "${url[@]}" --set ai.existingSecret=Bad_Name
 bad ai-bad-group "allowedGroups" "${url[@]}" --set 'ai.config.allowedGroups={editor}'
 bad bad-duration "sessionIdleTimeout" "${url[@]}" --set auth.sessionIdleTimeout=30min
+bad ai-bad-cidr "denyCidrs" "${url[@]}" --set 'ai.denyCidrs={nope}'
 bad clusters-bad-cidr "allowCidrs" "${url[@]}" --set 'clusters.allowCidrs={nope}'
 bad clusters-unknown-key "additional properties" "${url[@]}" --set clusters.mode=all
 bad egress-no-cidrs "cidrs" "${url[@]}" --set 'networkPolicy.egressToClusters[0].ports={6443}'

@@ -64,8 +64,19 @@ ai:
   # Only needed for apiKeyFile in `config`.
   # A changed Secret value is read at the next pod start, not before.
   existingSecret: ""
+  # Where a model provider may be (SSRF protection; every provider request, chat or probe,
+  # is checked on the address that is dialed). Always refused: link-local addresses (the
+  # cloud metadata service), the Azure and Oracle metadata addresses, the unspecified ones
+  # and, in a cluster, loopback and k9w's own API server. Private addresses (10/8,
+  # 192.168/16, 100.64/10) are ALLOWED so that a model server such as Ollama or vLLM on the
+  # LAN works; list the pod and service networks in denyCidrs if no provider lives there.
+  # Feeds K9W_AI_ALLOW_CIDRS and K9W_AI_DENY_CIDRS.
+  allowCidrs: []
+  denyCidrs: []
   # Extra environment variables of the container (EnvVar list), for apiKeyEnv or for
-  # HTTPS_PROXY / NO_PROXY when the provider is reached through a proxy, e.g.
+  # HTTPS_PROXY / NO_PROXY when the provider is reached through a proxy (k9w honours the
+  # proxy of the environment; the address of the proxy and the destination are both
+  # checked against the ranges above), e.g.
   #   - name: ANTHROPIC_API_KEY
   #     valueFrom: {secretKeyRef: {name: my-keys, key: anthropic}}
   env: []

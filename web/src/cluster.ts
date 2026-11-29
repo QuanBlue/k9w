@@ -25,7 +25,8 @@ export function setCurrentCluster(id: string | undefined): void {
   sig[1](id ?? DEFAULT_CLUSTER);
 }
 
-/** Request paths that do not name a cluster (docs/api.md G.1). */
+/** Request paths that do not name a cluster (docs/api.md G.1). The assistant's conversations belong to a cluster; its configuration and keys do not. */
 export function isClusterScoped(path: string): boolean {
+  if (path.startsWith("/api/ai/conversations")) return true;
   return !(path.startsWith("/api/clusters") || path.startsWith("/api/auth/") || path.startsWith("/api/admin/") || path.startsWith("/api/ai/"));
 }

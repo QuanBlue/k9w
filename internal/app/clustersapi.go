@@ -27,7 +27,7 @@ const maxClusterBody = 512 << 10
 type clustersAPI struct {
 	reg *clusters.Registry
 	svc *auth.Service
-	// audit records cluster_add, cluster_update and cluster_remove.
+	// audit records cluster_add, cluster_update, cluster_remove and cluster_test.
 	audit audit.Auditor
 	now   func() time.Time
 	log   *slog.Logger
@@ -44,7 +44,10 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.AdminOnlyBody(maxClusterBody, c.update))
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
 	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
-	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminActionBody(maxClusterBody, c.testStored))
+	// A test of a stored cluster uses its stored credential, so like the update
+	// it needs the step-up; a test of a cluster that is not saved yet carries its
+	// own credential and does not.
+	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminOnlyBody(maxClusterBody, c.testStored))
 	// The RBAC manifest to apply to the cluster k9w is going to serve: one that
 	// does not exist yet (the Add dialog), or a stored one.
 	adm.Handle("GET /api/admin/clusters/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
@@ -178,7 +181,7 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	if err != nil {
 		return err
 	}
-	a, err := c.reg.Add(r.Context(), b.spec(""), b.Force)
+	a, err := c.reg.Add(actor(r, sess), b.spec(""), b.Force)
 	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
 	if err != nil {
 		return c.fail(w, err)
@@ -199,7 +202,7 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if b.ID != "" && b.ID != id {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
-	a, err := c.reg.Update(r.Context(), id, b.spec(id), b.Force)
+	a, err := c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
 	c.record(r, sess, audit.ClusterUpdate, auditID(id), err, detailOf(a, b.Force))
 	if err != nil {
 		return c.fail(w, err)
@@ -242,7 +245,7 @@ func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, sess auth.
 	if err != nil {
 		return err
 	}
-	return c.test(w, r, "", b)
+	return c.test(w, r, sess, "", b)
 }
 
 func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
@@ -253,16 +256,34 @@ func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess au
 	if err != nil {
 		return err
 	}
-	return c.test(w, r, r.PathValue("id"), b)
+	return c.test(w, r, sess, r.PathValue("id"), b)
 }
 
-func (c *clustersAPI) test(w http.ResponseWriter, r *http.Request, id string, b clusterBody) error {
-	res, err := c.reg.Test(r.Context(), id, b.spec(id))
+// test runs a connection test and audits it as cluster_test: who, from where,
+// which stored cluster (if any) and whether it worked. The server URL and the
+// credentials are not logged.
+func (c *clustersAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session, id string, b clusterBody) error {
+	res, err := c.reg.Test(actor(r, sess), id, b.spec(id))
+	if err == nil && !res.OK {
+		c.record(r, sess, audit.ClusterTest, auditID(id), errors.New("test failed"), "")
+	} else {
+		detail := "stored=false"
+		if id != "" {
+			detail = "stored=true"
+		}
+		c.record(r, sess, audit.ClusterTest, auditID(id), err, detail)
+	}
 	if err != nil {
 		return c.clusterError(err)
 	}
 	writeSettingsJSON(w, http.StatusOK, res)
 	return nil
+}
+
+// actor is the request's context carrying who is asking, so that the registry
+// can read the identity of the primary cluster as that administrator.
+func actor(r *http.Request, sess auth.Session) context.Context {
+	return clusters.WithActor(r.Context(), kube.Identity{Username: sess.Username, Groups: sess.Groups})
 }
 
 // auditID keeps what the audit log accepts: a valid id, or nothing.
@@ -318,6 +339,9 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 			if st, serr = clusters.NewStore(b, a.keys.TOTP, log); serr != nil {
 				problem = serr.Error()
 				st = nil
+			} else if _, merr := st.Migrate(ctx); merr != nil {
+				// Not fatal: the records stay readable; the migration runs again at the next start.
+				log.Warn("clusters store: cannot bind the stored records to their credentials", "err", merr.Error())
 			}
 		}
 	}

@@ -102,7 +102,8 @@ func TestClustersAdminAPI(t *testing.T) {
 		}
 		return ids
 	}
-	if got := strings.Join(list(bob), ","); got != "default,down,prod" {
+	// "down" was added without allowedGroups: administrators only.
+	if got := strings.Join(list(bob), ","); got != "default,prod" {
 		t.Fatalf("bob sees %s", got)
 	}
 	r = keep(root.do("PUT", clustersPath+"/down", `{"allowedGroups":["k9w:editor"]}`))

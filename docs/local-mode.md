@@ -239,7 +239,7 @@ k9w ai check --ai-config ai.yaml
 k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080 --feature-ai --ai-config ai.yaml
 ```
 
-A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
 
 ### Settings and API keys on the web
 

@@ -188,12 +188,53 @@ func resolve(spec Spec, base *Credentials) (Credentials, error) {
 		if manual {
 			c.FromKubeconfig = false
 		}
+		c.Insecure = insecure
+		if base != nil {
+			// The stored credential must not follow a changed destination: an
+			// edit (or a test) that points the cluster somewhere else, or weakens
+			// how it is verified, has to supply the credential again, or the
+			// token would be sent to wherever the new address leads.
+			if field := endpointChange(*base, c); field != "" && !spec.hasCredential() {
+				return c, invalid(field, "the %s changed, so the stored credential is not reused: enter the token, or the client certificate and key, again", endpointName(field))
+			}
+		}
 	}
 	c.Insecure = insecure
 	if err := c.validate(); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+// hasCredential reports whether the spec carries a credential of its own: a
+// token, or a client certificate with its key.
+func (s Spec) hasCredential() bool {
+	return s.Token != "" || (s.ClientCert != "" && s.ClientKey != "")
+}
+
+// endpointChange names the first thing that decides where the credential goes
+// or how the server is verified that differs between the stored credentials
+// and the resolved ones: "server", "insecure" or "caData" ("" when none does).
+func endpointChange(base, c Credentials) string {
+	switch {
+	case c.Server != base.Server:
+		return "server"
+	case c.Insecure != base.Insecure || c.SkipTLS != base.SkipTLS:
+		return "insecure"
+	case c.CAData != base.CAData || c.TLSServerName != base.TLSServerName:
+		return "caData"
+	}
+	return ""
+}
+
+func endpointName(field string) string {
+	switch field {
+	case "insecure":
+		return "TLS verification setting"
+	case "caData":
+		return "CA"
+	}
+	return field
 }
 
 func fromKubeconfig(kc, ctxName string, insecure bool) (Credentials, error) {

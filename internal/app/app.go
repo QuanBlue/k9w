@@ -12,11 +12,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,11 +29,13 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -150,7 +154,14 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: clusterNetPolicy(cfg, factory, os.Getenv)})
+	cnp := clusterNetPolicy(cfg, factory, os.Getenv)
+	if cfg.Mode == config.ModeInCluster && d.Factory == nil {
+		// More addresses of k9w's own cluster: its service name and the control
+		// plane endpoints behind it.
+		cnp.Own = append(cnp.Own, ownClusterAddrs(ctx, factory, net.DefaultResolver)...)
+	}
+	anp := aiNetPolicy(cfg, cnp.Own)
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp})
 	a := &App{Factory: factory, Clusters: reg}
 	auditOut := d.Audit
 	auditPath := ""
@@ -186,7 +197,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return fail(err)
 	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, reg, opts.Audit, log, now, aiFile)
+		svc, err := newAssistant(cfg, d, reg, opts.Audit, log, now, aiFile, anp)
 		if err != nil {
 			return fail(err)
 		}
@@ -256,8 +267,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			problem: a.setupClusters(ctx, cfg, d, reg, svc.GroupPolicy(), log),
 		}).mount(adm)
-		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now)
-		(&aiAdminAPI{admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
+		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp)
+		(&aiAdminAPI{
+			admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log,
+			limit: newNetLimiter(aiProbeLimitPerMinute, time.Minute),
+		}).mount(adm)
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
@@ -318,6 +332,64 @@ func clusterNetPolicy(cfg *config.Config, primary *kube.Factory, getenv func(str
 	return p
 }
 
+// aiNetPolicy is the address policy of the model providers (docs/security.md):
+// the same rules as the remote clusters' (link-local and cloud metadata always
+// refused, k9w's own cluster refused unless allowed), but private ranges are
+// open, and loopback is too outside a cluster, because the common provider that
+// is not a SaaS is a model server on localhost or the LAN. The --ai-deny-cidrs
+// close what an operator does not want reached (the pod and service networks).
+// The proxy of the environment is still honoured; its address and the
+// destination are both checked.
+func aiNetPolicy(cfg *config.Config, own []netip.Addr) *netguard.Policy {
+	return &netguard.Policy{
+		Allow: cfg.AIAllowCIDRs, Deny: cfg.AIDenyCIDRs,
+		AllowLoopback: cfg.Mode != config.ModeInCluster,
+		Own:           slices.Clone(own),
+		AllowFlag:     "--ai-allow-cidrs", DenyFlag: "--ai-deny-cidrs",
+	}
+}
+
+// ownClusterAddrs are addresses of the cluster k9w runs in, besides the one
+// of its service (KUBERNETES_SERVICE_HOST): what kubernetes.default.svc
+// resolves to and the control plane addresses of its EndpointSlice. They are
+// refused as a remote cluster and as a model provider. Best effort: without the
+// permission to read the EndpointSlice (k9w's own account may only impersonate)
+// only the service name is added.
+func ownClusterAddrs(ctx context.Context, f *kube.Factory, res netguard.Resolver) []netip.Addr {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var out []netip.Addr
+	if ips, err := res.LookupNetIP(ctx, "ip", "kubernetes.default.svc"); err == nil {
+		for _, ip := range ips {
+			out = append(out, ip.WithZone("").Unmap())
+		}
+	}
+	if cs, err := f.OwnClientset(); err == nil {
+		out = append(out, endpointAddrs(ctx, cs)...)
+	}
+	return out
+}
+
+// endpointAddrs reads the addresses of the "kubernetes" service of the default
+// namespace.
+func endpointAddrs(ctx context.Context, cs kubernetes.Interface) []netip.Addr {
+	list, err := cs.DiscoveryV1().EndpointSlices("default").List(ctx, metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=kubernetes"})
+	if err != nil {
+		return nil
+	}
+	var out []netip.Addr
+	for _, sl := range list.Items {
+		for _, ep := range sl.Endpoints {
+			for _, a := range ep.Addresses {
+				if ip, err := netip.ParseAddr(a); err == nil {
+					out = append(out, ip.Unmap())
+				}
+			}
+		}
+	}
+	return out
+}
+
 // loadAIFile reads the --ai-config file, nil when there is none. With the
 // assistant on, an error stops the start (it names the file, never a key);
 // with it off the file only feeds the admin console, so an error is logged.
@@ -343,7 +415,7 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy) (*ai.Service, error) {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
@@ -369,6 +441,7 @@ func newAssistant(cfg *config.Config, d Deps, reg *clusters.Registry, al audit.A
 		Logger:       log,
 		Now:          now,
 		NewProvider:  d.AIProvider,
+		Net:          anp,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assistant: %w", err)

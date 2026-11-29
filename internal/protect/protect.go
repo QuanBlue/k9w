@@ -130,6 +130,17 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 	return out
 }
 
+// HiddenNamespace returns the function that says whether a namespace must stay
+// out of what id reads (a node's pods, a volume's claim), or nil when nothing
+// is hidden from id. Protected namespaces name namespaces of the cluster k9w
+// runs in only.
+func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
+	if !p.Enabled() || IsAdmin(id) || !home(id) {
+		return nil
+	}
+	return p.IsProtected
+}
+
 // Hidden returns the row filter of a Table watch of gvr for id: it reports
 // whether the row (namespace and name) is in a protected namespace, or is the
 // Namespace object of one. It returns nil when nothing is hidden from id.

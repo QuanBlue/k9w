@@ -72,7 +72,7 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
       pctText(c.cpuPct),
       pctText(c.memPct),
       latencyText(c),
-      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "all",
+      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "admins only",
       c.primary ? "-" : ago(c.updatedAt, now),
       errorText(c),
     ],
@@ -198,8 +198,13 @@ export function splitFieldError(message: string): { field: FormField | null; tex
   return { field: null, text: message };
 }
 
+/** True when the form points the stored credential at a different endpoint or trust. */
+export function endpointChanged(f: ClusterForm, orig: AdminCluster): boolean {
+  return trim(f.server) !== orig.server || f.insecure !== !!orig.insecure || trim(f.caData) !== "";
+}
+
 /** What is wrong with the form before it is sent: field -> message. Only what the server would refuse for sure. */
-export function formProblems(f: ClusterForm, edit: boolean): Partial<Record<FormField, string>> {
+export function formProblems(f: ClusterForm, edit: boolean, orig?: AdminCluster): Partial<Record<FormField, string>> {
   const p: Partial<Record<FormField, string>> = {};
   const id = trim(f.id);
   if (!edit) {
@@ -218,6 +223,12 @@ export function formProblems(f: ClusterForm, edit: boolean): Partial<Record<Form
     }
   } else if (f.mode === "clientCert" && (trim(f.clientCert) === "") !== (trim(f.clientKey) === "")) {
     p.clientCert = "give both the certificate and the key, or neither";
+  }
+  // The stored credential is never sent to another endpoint: a new server, a toggled
+  // "insecure" or a new CA needs the credential typed again (the server enforces it too).
+  if (edit && orig && f.mode !== "kubeconfig" && endpointChanged(f, orig)) {
+    if (f.mode === "token" && trim(f.token) === "") p.token = "the server, CA or TLS check changed: enter the token again";
+    if (f.mode === "clientCert" && trim(f.clientCert) === "") p.clientCert = "the server, CA or TLS check changed: enter the certificate and key again";
   }
   return p;
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -69,6 +70,14 @@ func (g *guardedReader) Describe(ctx context.Context, gvr kube.GVR, ns, name str
 	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
 		return "", forbidden(msg)
 	}
+	// The node's pods and the claim of a volume come from other namespaces.
+	if hide := g.p.HiddenNamespace(g.id); hide != nil {
+		if d, ok := g.Reader.(interface {
+			DescribeHiding(ctx context.Context, gvr kube.GVR, ns, name string, hide func(string) bool) (string, error)
+		}); ok {
+			return d.DescribeHiding(ctx, gvr, ns, name, hide)
+		}
+	}
 	return g.Reader.Describe(ctx, gvr, ns, name)
 }
 
@@ -83,7 +92,25 @@ func (g *guardedReader) PodMetrics(ctx context.Context, ns string, sel kube.Sele
 	if err := g.deny(ns); err != nil {
 		return nil, err
 	}
-	return g.Reader.PodMetrics(ctx, ns, sel)
+	m, err := g.Reader.PodMetrics(ctx, ns, sel)
+	if err != nil || ns != "" {
+		return m, err
+	}
+	// All namespaces: the keys are "namespace/name"; drop the protected ones
+	// (of the cluster k9w runs in), as the rows of every other all-namespace
+	// list are.
+	hide := g.p.HiddenNamespace(g.id)
+	if hide == nil {
+		return m, nil
+	}
+	out := make(map[string]kube.Usage, len(m))
+	for k, u := range m {
+		if i := strings.IndexByte(k, '/'); i > 0 && hide(k[:i]) {
+			continue
+		}
+		out[k] = u
+	}
+	return out, nil
 }
 
 func (g *guardedReader) HelmReleases(ctx context.Context, ns string) ([]kube.HelmInfo, string, error) {

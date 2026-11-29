@@ -2,10 +2,15 @@ package clusters
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
 	authv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -20,8 +25,13 @@ type TestResult struct {
 	// which k9w needs to act as the signed-in user.
 	CanImpersonate bool     `json:"canImpersonate"`
 	Warnings       []string `json:"warnings"`
-	// Error says why OK is false, without credentials.
+	// Error says why OK is false, without credentials: a short class of failure,
+	// never the text the server sent.
 	Error string `json:"error,omitempty"`
+	// ClusterUID is the UID of the kube-system namespace as these credentials
+	// read it ("" when they may not). It tells whether the cluster is the one
+	// k9w runs in; it is not part of any answer.
+	ClusterUID string `json:"-"`
 }
 
 const testTimeout = 10 * time.Second
@@ -58,10 +68,13 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	defer cancel()
 	v, err := cs.Discovery().ServerVersion()
 	if err != nil {
-		res.Error = shorten("cannot read /version: " + err.Error())
+		res.Error = "cannot read /version: " + errorClass(err)
 		return res
 	}
 	res.OK, res.Version = true, v.GitVersion
+	if ns, err := cs.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{}); err == nil {
+		res.ClusterUID = string(ns.UID)
+	}
 	if c.Insecure {
 		res.Warnings = append(res.Warnings, "the connection is not verified (http or skipped TLS verification); credentials can be read or forged on the way")
 	}
@@ -72,7 +85,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	for _, resource := range []string{"users", "groups"} {
 		ok, err := canDo(ctx, cs, "impersonate", resource)
 		if err != nil {
-			res.Warnings = append(res.Warnings, shorten("cannot check the permission to impersonate "+resource+": "+err.Error()))
+			res.Warnings = append(res.Warnings, "cannot check the permission to impersonate "+resource+": "+errorClass(err))
 			can = false
 			continue
 		}
@@ -95,10 +108,44 @@ func canDo(ctx context.Context, cs kubernetes.Interface, verb, resource string) 
 	return r.Status.Allowed, nil
 }
 
-func shorten(s string) string {
-	const max = 240
-	if len(s) > max {
-		return s[:max] + "..."
+// errorClass names what went wrong with a request to an API server in a few
+// words: a class and, where there is one, the HTTP status. It never quotes the
+// error, because the text of a failed request can carry what the server sent
+// (up to a whole response body), and a test is a way to make k9w send a request
+// to an address the admin chose.
+func errorClass(err error) string {
+	var st apierrors.APIStatus
+	var ne net.Error
+	low := strings.ToLower(err.Error())
+	switch {
+	case IsBlocked(err):
+		// The text of the policy names the address that was refused and the
+		// rule, and nothing the server sent.
+		return err.Error()
+	case errors.As(err, &st):
+		code := int(st.Status().Code)
+		switch {
+		case code == http.StatusUnauthorized || code == http.StatusForbidden:
+			return fmt.Sprintf("the credentials were refused (HTTP %d)", code)
+		case code == http.StatusNotFound:
+			return "not found (HTTP 404); is this a Kubernetes API server?"
+		case code == http.StatusTooManyRequests:
+			return "the server asks to slow down (HTTP 429)"
+		case code >= 500:
+			return fmt.Sprintf("the server has a problem (HTTP %d)", code)
+		case code > 0:
+			return fmt.Sprintf("the server refused the request (HTTP %d)", code)
+		}
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return "no answer in time"
+	case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
+		return "the server certificate is not trusted"
+	case strings.Contains(low, "tls"), strings.Contains(low, "http: server gave http response"):
+		return "the TLS handshake failed"
+	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
+		return "the host name does not resolve"
+	case strings.Contains(low, "connection refused"):
+		return "connection refused"
 	}
-	return s
+	return "cannot reach the server"
 }

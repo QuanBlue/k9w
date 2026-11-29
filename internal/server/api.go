@@ -199,7 +199,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		return
 	}
-	text, err := c.Describe(r.Context(), gvr, ns, name)
+	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {
 		s.kubeError(w, err)
 		return

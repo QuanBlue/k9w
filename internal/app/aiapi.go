@@ -8,12 +8,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -27,17 +29,26 @@ type aiAdminAPI struct {
 	audit audit.Auditor
 	now   func() time.Time
 	log   *slog.Logger
+	// limit bounds the probes (models, check-draft, check) per administrator:
+	// each makes k9w connect to an address the admin typed. Nil: no limit.
+	limit *netLimiter
 }
 
+// aiProbeLimitPerMinute is how many probes one admin may start in a minute.
+const aiProbeLimitPerMinute = 20
+
 // mount adds the routes to the admin mux. Changes need the admin group,
-// Origin, CSRF and a TOTP step-up; the check needs all of it but the step-up.
+// Origin, CSRF and a TOTP step-up. The probes (models, check-draft) need all of
+// it but the step-up while the key is typed in the request; a probe that would
+// use a stored key (check, or a typed-less providerId) needs the step-up too.
+// Every probe is rate limited and audited as ai_probe.
 func (s *aiAdminAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/ai", s.svc.AdminOnly(false, s.get))
 	adm.Handle("PUT /api/admin/ai/config", s.svc.AdminOnlyBody(ai.MaxDocBytes, s.putConfig))
 	adm.Handle("DELETE /api/admin/ai/config", s.svc.AdminOnly(true, s.resetConfig))
 	adm.Handle("PUT /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.setKey))
 	adm.Handle("DELETE /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.deleteKey))
-	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminAction(s.check))
+	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminOnly(true, s.check))
 	adm.Handle("POST /api/admin/ai/models", s.svc.AdminAction(s.models))
 	adm.Handle("POST /api/admin/ai/check-draft", s.svc.AdminAction(s.checkDraft))
 }
@@ -74,6 +85,41 @@ func (s *aiAdminAPI) record(r *http.Request, sess auth.Session, action audit.Act
 		Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: action,
 		Resource: "ai", Name: name, Outcome: audit.Success, Detail: detail,
 	})
+}
+
+// probe applies the rate limit and the step-up rule to a request that makes k9w
+// connect to a provider, and returns the function that audits it.
+// storedKey says the request uses a key that is stored; then the step-up is
+// required, as for any use of a stored secret.
+func (s *aiAdminAPI) probe(r *http.Request, sess auth.Session, kind string, storedKey bool, host, port string) (done func(failed bool), err error) {
+	if storedKey {
+		if err := s.svc.CheckAdminStepUp(sess); err != nil {
+			return nil, err
+		}
+	}
+	if s.limit != nil {
+		if wait, ok := s.limit.allow(sess.Username, s.now()); !ok {
+			secs := int((wait + time.Second - 1) / time.Second)
+			return nil, &auth.Error{
+				Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
+				Message: "too many connection attempts to model providers (" + strconv.Itoa(aiProbeLimitPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s",
+			}
+		}
+	}
+	detail := "kind=" + kind
+	if port != "" {
+		detail += " port=" + port
+	}
+	return func(failed bool) {
+		o := audit.Success
+		if failed {
+			o = audit.Failure
+		}
+		s.audit.Record(audit.Event{
+			Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.AIProbe,
+			Resource: "ai", Name: host, Outcome: o, Detail: detail,
+		})
+	}, nil
 }
 
 func (s *aiAdminAPI) view(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +200,7 @@ func (s *aiAdminAPI) deleteKey(w http.ResponseWriter, r *http.Request, sess auth
 	return nil
 }
 
-func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	var req struct {
 		Model string `json:"model"`
 	}
@@ -163,10 +209,18 @@ func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	if err := dec.Decode(&req); err != nil || dec.More() || req.Model == "" {
 		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"model":"<model id>"}`)
 	}
+	host, port := s.admin.ProviderTarget(r.PathValue("id"))
+	// The check uses the stored key; the route already required the step-up.
+	done, err := s.probe(r, sess, "check", false, host, port)
+	if err != nil {
+		return err
+	}
 	res, err := s.admin.Check(r.Context(), r.PathValue("id"), req.Model)
 	if err != nil {
+		done(true)
 		return aiError(s.log, err)
 	}
+	done(!res.OK)
 	if res.OK {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "ms": res.Took.Milliseconds()})
 	} else {
@@ -179,7 +233,7 @@ func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 // nothing stored, so like check it needs the CSRF token but no step-up (the
 // console calls it while the person types the base URL). The key comes from
 // the body or from the provider's stored shared key and is never echoed.
-func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	var req struct {
 		Type          string `json:"type"`
 		BaseURL       string `json:"baseURL"`
@@ -192,9 +246,15 @@ func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	if err := dec.Decode(&req); err != nil || dec.More() {
 		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"type","baseURL","allowInsecure","apiKey"?,"providerId"?}`)
 	}
+	host, port := ai.ProbeTarget(req.Type, req.BaseURL)
+	done, err := s.probe(r, sess, "models", req.APIKey == "" && req.ProviderID != "", host, port)
+	if err != nil {
+		return err
+	}
 	list, err := s.admin.ListModels(r.Context(), ai.ModelsQuery{
 		Type: req.Type, BaseURL: req.BaseURL, AllowInsecure: req.AllowInsecure, APIKey: req.APIKey, ProviderID: req.ProviderID,
 	})
+	done(err != nil)
 	if err != nil {
 		var me *ai.ModelsError
 		if errors.As(err, &me) {
@@ -213,7 +273,7 @@ func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 // not be saved yet (the console's "check & add"). Same guard and key rules as
 // models; the key comes from the body or from the stored shared key of the
 // provider, and is never echoed or logged.
-func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	var req struct {
 		Type          string `json:"type"`
 		BaseURL       string `json:"baseURL"`
@@ -229,10 +289,16 @@ func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, _ auth.S
 	if err := dec.Decode(&req); err != nil || dec.More() {
 		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}`)
 	}
+	host, port := ai.ProbeTarget(req.Type, req.BaseURL)
+	done, err := s.probe(r, sess, "check_draft", req.APIKey == "" && req.ProviderID != "", host, port)
+	if err != nil {
+		return err
+	}
 	res, err := s.admin.CheckDraft(r.Context(), ai.DraftCheck{
 		ModelsQuery: ai.ModelsQuery{Type: req.Type, BaseURL: req.BaseURL, AllowInsecure: req.AllowInsecure, APIKey: req.APIKey, ProviderID: req.ProviderID},
 		Model:       req.Model, Effort: req.Effort, MaxTokens: req.MaxTokens,
 	})
+	done(err != nil || !res.OK)
 	if err != nil {
 		var me *ai.ModelsError
 		if errors.As(err, &me) {
@@ -291,8 +357,8 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 // A store that is missing or unreadable does not stop the start: the
 // assistant then runs from its file configuration and the admin console
 // says why it cannot save.
-func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time) *ai.Admin {
-	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: groups, Logger: log, Now: now}
+func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time, anp *netguard.Policy) *ai.Admin {
+	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: groups, Logger: log, Now: now, Net: anp}
 	b, problem := aiBackend(cfg, d)
 	if b != nil {
 		lctx, cancel := context.WithTimeout(ctx, startupTimeout)

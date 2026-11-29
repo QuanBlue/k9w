@@ -1110,12 +1110,18 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await signOut();
 });
 
-test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, switched to with :ctx, back with the picker, and deleted", async () => {
+// The cluster k9w runs against cannot be added again under an alias (it would escape the
+// protection of its namespaces), so the rest of the flow needs a second cluster:
+// E2E_SECOND_KUBECONFIG, a kind cluster that run.sh gives the same fixtures. Without it only
+// the refusal is checked.
+test("admin: the primary cluster is refused under an alias; a second cluster (E2E_SECOND_KUBECONFIG) is added, tested, switched to with :ctx, back with the picker, and deleted", async () => {
   test.setTimeout(240_000);
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
   const id = "e2e-same";
-  const kubeconfig = readFileSync(env("E2E_KUBECONFIG"), "utf8");
+  const primaryKubeconfig = readFileSync(env("E2E_KUBECONFIG"), "utf8");
+  const second = process.env.E2E_SECOND_KUBECONFIG;
+  const kubeconfig = second ? readFileSync(second, "utf8") : primaryKubeconfig;
   // The backend refuses an exec plugin; the kind kubeconfig has a client certificate in the file itself.
   expect(kubeconfig).not.toMatch(/^\s*exec:/m);
   const ctxName = /^current-context:\s*(\S+)/m.exec(kubeconfig)[1];
@@ -1169,6 +1175,22 @@ test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, 
   await dialog().last().getByRole("button", { name: "<Close>" }).click();
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
+
+  // Add: the cluster k9w itself uses, under another id, is refused (its namespaces would lose their protection).
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.fill("#cl-id", "alias");
+  await page.fill("#cl-kc", primaryKubeconfig);
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(dialog()).toContainText(/already the primary cluster/, { timeout: 15_000 });
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  await expect(row(page, "alias")).toHaveCount(0);
+  if (!second) {
+    test.info().annotations.push({ type: "skipped-rest", description: "E2E_SECOND_KUBECONFIG is not set" });
+    await signOut();
+    return;
+  }
 
   // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
   await bar.getByRole("button", { name: /Add cluster/ }).click();

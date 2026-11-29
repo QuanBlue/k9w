@@ -57,6 +57,8 @@ func ProbeError(err error, timeout time.Duration) string {
 		return "timeout" + status + ": the provider did not answer in time"
 	case "network":
 		switch {
+		case strings.Contains(low, "ssrf protection"):
+			return "network: the address is refused by the network policy (SSRF protection); see --ai-allow-cidrs and --ai-deny-cidrs"
 		case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
 			return "dns: the provider's host name does not resolve"
 		case strings.Contains(low, "connection refused"):

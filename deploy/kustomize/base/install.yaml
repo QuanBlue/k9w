@@ -446,6 +446,11 @@ spec:
               value: ""
             - name: K9W_CLUSTER_DENY_CIDRS
               value: ""
+            # Where a model provider of the assistant may be (see `ai.allowCidrs` in values.yaml).
+            - name: K9W_AI_ALLOW_CIDRS
+              value: ""
+            - name: K9W_AI_DENY_CIDRS
+              value: ""
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL

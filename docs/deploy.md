@@ -96,6 +96,7 @@ second process in the pod. See [Memory](#memory).
 | `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
+| `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart (needs a build with write actions) |

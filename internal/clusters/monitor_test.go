@@ -304,12 +304,14 @@ func TestMonitorPollsAndSuppressesOnDemandChecks(t *testing.T) {
 func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	api := newMonitorAPI(t)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
-	if _, err := r.Add(context.Background(), api.spec("prod"), false); err != nil {
+	spec := api.spec("prod")
+	spec.AllowedGroups = &[]string{"k9w:viewer"}
+	if _, err := r.Add(context.Background(), spec, false); err != nil {
 		t.Fatal(err)
 	}
 	r.probe(r.lookup("prod"))
 	var prod Info
-	for _, i := range r.Visible(nil) {
+	for _, i := range r.Visible([]string{"k9w:viewer"}) {
 		if i.ID == "prod" {
 			prod = i
 		}
@@ -322,6 +324,14 @@ func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	}
 	if prod.Status != StatusOK || prod.Version != "v1.34.1" {
 		t.Fatalf("%+v", prod)
+	}
+	if prod.Server != "" {
+		t.Fatalf("a regular user sees the server URL: %+v", prod)
+	}
+	for _, i := range r.Visible([]string{AdminGroup}) {
+		if i.ID == "prod" && i.Server == "" {
+			t.Fatalf("an administrator does not see the server URL: %+v", i)
+		}
 	}
 }
 

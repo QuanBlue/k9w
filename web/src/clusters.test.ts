@@ -28,7 +28,7 @@ describe("cluster rows", () => {
   it("says all for a cluster without groups, and colours the status", () => {
     const row = clusterRows([{ ...prod, allowedGroups: [], fromKubeconfig: true, authKind: "clientCert" }])[0]!;
     expect(row.cells.slice(3, 6)).toEqual(["kubeconfig (cert)", "unreachable", "-"]);
-    expect(row.cells[10]).toBe("all");
+    expect(row.cells[10]).toBe("admins only");
     expect([statusClass("ok"), statusClass("unreachable"), statusClass("unknown"), statusClass("x")]).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
   });
 
@@ -155,6 +155,16 @@ describe("the form checks and errors", () => {
   it("an update needs no credentials, but a certificate comes with its key", () => {
     expect(formProblems(formOf(prod), true)).toEqual({});
     expect(formProblems({ ...formOf(prod), mode: "clientCert", clientCert: "C" }, true).clientCert).toBeTruthy();
+  });
+
+  it("an edit that moves the stored credential to another endpoint asks for it again", () => {
+    const tok = { ...prod, fromKubeconfig: false, authKind: "token" as const };
+    const base = formOf(tok);
+    expect(formProblems(base, true, tok)).toEqual({});
+    expect(formProblems({ ...base, server: "https://evil.example" }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, insecure: !base.insecure }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, caData: "PEM" }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, server: "https://evil.example", token: "t" }, true, tok)).toEqual({});
   });
 
   it("finds the field in an invalid_cluster message", () => {

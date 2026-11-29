@@ -30,10 +30,19 @@ const (
 type Info struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"displayName"`
-	Server      string `json:"server"`
+	Server      string `json:"server,omitempty"`
 	Primary     bool   `json:"primary"`
 	Status      string `json:"status"`
 	Version     string `json:"version,omitempty"`
+}
+
+// hideServer blanks the API server URL of every cluster for a user who is not
+// an administrator: it is topology they do not need.
+func hideServer(in Info, groups []string) Info {
+	if !slices.Contains(groups, AdminGroup) {
+		in.Server = ""
+	}
+	return in
 }
 
 // AdminInfo is what an admin sees of a cluster. There is no credential in it.
@@ -75,6 +84,9 @@ type Options struct {
 	MonitorMaxBackoff time.Duration
 	// OnState is told once when a cluster goes down or comes back.
 	OnState StateChange
+	// HomeUID replaces the lookup of the UID of the kube-system namespace of the
+	// cluster k9w runs in, for tests. "" means unknown.
+	HomeUID func(context.Context) string
 	// NoBackgroundChecks stops listing clusters from starting health checks
 	// (the CLI, which does not wait for them).
 	NoBackgroundChecks bool
@@ -119,6 +131,8 @@ type Registry struct {
 	primary *entry
 
 	wmu sync.Mutex // one change at a time
+
+	homeUID atomic.Pointer[string] // the UID of kube-system of the primary cluster, once read
 
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
@@ -251,9 +265,12 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 	return f, nil
 }
 
-// visible reports whether a user in groups may see e.
+// visible reports whether a user in groups may see e. The primary cluster is
+// visible to everyone; a stored one to the members of k9w:admin and of its
+// allowedGroups. An empty allowedGroups therefore means administrators only
+// (fail closed): forgetting to pick a group never exposes a cluster.
 func visible(e *entry, groups []string) bool {
-	if e.primary || len(e.stored.AllowedGroups) == 0 || slices.Contains(groups, AdminGroup) {
+	if e.primary || slices.Contains(groups, AdminGroup) {
 		return true
 	}
 	for _, g := range e.stored.AllowedGroups {
@@ -291,7 +308,7 @@ func (r *Registry) Cluster(id kube.Identity) (*kube.Factory, Info, error) {
 	if e == nil || (!e.primary && (id.Dev || !visible(e, id.Groups))) {
 		return nil, Info{}, ErrUnknown
 	}
-	return e.factory, r.info(e, false), nil
+	return e.factory, hideServer(r.info(e, false), id.Groups), nil
 }
 
 func (r *Registry) info(e *entry, refresh bool) Info {
@@ -307,10 +324,10 @@ func (r *Registry) info(e *entry, refresh bool) Info {
 // The status is the cached result of the last health check; a stale one is
 // refreshed in the background.
 func (r *Registry) Visible(groups []string) []Info {
-	out := []Info{r.info(r.primary, true)}
+	out := []Info{hideServer(r.info(r.primary, true), groups)}
 	for _, e := range r.sorted() {
 		if visible(e, groups) {
-			out = append(out, r.info(e, true))
+			out = append(out, hideServer(r.info(e, true), groups))
 		}
 	}
 	return out
@@ -392,6 +409,11 @@ func (r *Registry) refreshIfStale(e *entry) {
 
 // Test connects with the credentials a spec resolves to. With id set, the
 // stored credentials of that cluster fill what the spec leaves out.
+//
+// The stored credential of a cluster is only used for the address it was stored
+// for: when the spec changes the server, the TLS settings or the CA, it must
+// bring a credential of its own (resolve refuses otherwise), so a test cannot
+// be used to send the stored token to another server.
 func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, error) {
 	var base *Credentials
 	if id != "" {
@@ -408,7 +430,11 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 	if err := r.checkServer(ctx, c); err != nil {
 		return TestResult{}, err
 	}
-	return r.test(ctx, c), nil
+	res := r.test(ctx, c)
+	if r.isHome(ctx, res) {
+		res.Warnings = append(res.Warnings, ErrHomeCluster.Error())
+	}
+	return res, nil
 }
 
 // checkServer refuses a server whose host is an address k9w must not connect
@@ -459,7 +485,7 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if r.lookup(spec.ID) != nil {
 		return AdminInfo{}, ErrExists
 	}
-	if err := r.mustPass(ctx, creds, force); err != nil {
+	if err := r.vet(ctx, creds, force); err != nil {
 		return AdminInfo{}, err
 	}
 	now := r.opt.Now().UTC()
@@ -515,7 +541,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		if err := r.checkServer(ctx, creds); err != nil {
 			return AdminInfo{}, err
 		}
-		if err := r.mustPass(ctx, creds, force); err != nil {
+		if err := r.vet(ctx, creds, force); err != nil {
 			return AdminInfo{}, err
 		}
 	}
@@ -581,12 +607,85 @@ func (e *UnreachableError) Error() string {
 }
 func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
 
-func (r *Registry) mustPass(ctx context.Context, c Credentials, force bool) error {
-	if force {
-		return nil
+// vet runs the connection test of a cluster that is about to be saved. It
+// refuses the cluster k9w itself runs in (it is the primary cluster, and
+// registering it again under another id would escape the protected-namespace
+// rules and the allowed groups of the primary one), and, unless force is set, a
+// cluster that does not answer. The test runs with force as well: the identity
+// of the cluster is checked either way.
+func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
+	res := r.test(ctx, c)
+	if r.isHome(ctx, res) {
+		return invalid("server", "%s", ErrHomeCluster)
 	}
-	if res := r.test(ctx, c); !res.OK {
+	if !force && !res.OK {
 		return &UnreachableError{Result: res}
 	}
 	return nil
+}
+
+// ErrHomeCluster is why a cluster is refused when it is the one k9w runs in.
+var ErrHomeCluster = errors.New("this is the cluster k9w runs in; it is already the primary cluster")
+
+// isHome reports whether the tested cluster is the primary one: both answer
+// with the same UID for the kube-system namespace. A UID that cannot be read on
+// either side means "not known to be", never a refusal.
+func (r *Registry) isHome(ctx context.Context, res TestResult) bool {
+	if res.ClusterUID == "" {
+		return false
+	}
+	home := r.primaryUID(ctx)
+	return home != "" && home == res.ClusterUID
+}
+
+type actorKey struct{}
+
+// WithActor tells the registry who is asking, so that the UID of the primary
+// cluster is read as that person (an administrator, who can read kube-system)
+// when k9w's own credentials may not.
+func WithActor(ctx context.Context, id kube.Identity) context.Context {
+	return context.WithValue(ctx, actorKey{}, id)
+}
+
+var kubeSystem = kube.GVR{Version: "v1", Resource: "namespaces"}
+
+// primaryUID is the UID of kube-system of the primary cluster, "" when it
+// cannot be read. A UID that was read is kept: it never changes.
+func (r *Registry) primaryUID(ctx context.Context) string {
+	if p := r.homeUID.Load(); p != nil {
+		return *p
+	}
+	var uid string
+	if r.opt.HomeUID != nil {
+		uid = r.opt.HomeUID(ctx)
+	} else {
+		uid = r.readPrimaryUID(ctx)
+	}
+	if uid != "" {
+		r.homeUID.Store(&uid)
+	}
+	return uid
+}
+
+func (r *Registry) readPrimaryUID(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	read := func(c *kube.Client, err error) string {
+		if err != nil {
+			return ""
+		}
+		o, err := c.GetObject(ctx, kubeSystem, "", "kube-system")
+		if err != nil {
+			return ""
+		}
+		meta, _ := o["metadata"].(map[string]any)
+		uid, _ := meta["uid"].(string)
+		return uid
+	}
+	if id, ok := ctx.Value(actorKey{}).(kube.Identity); ok {
+		if uid := read(r.primary.factory.For(id)); uid != "" {
+			return uid
+		}
+	}
+	return read(r.primary.factory.Own())
 }

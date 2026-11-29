@@ -7,11 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -35,6 +37,9 @@ type AdminOptions struct {
 	Groups func() []string
 	Logger *slog.Logger
 	Now    func() time.Time
+	// Net is the address policy of the probes (model list, checks); nil is
+	// DefaultNetPolicy. Service has its own for chat.
+	Net *netguard.Policy
 }
 
 // Admin is the assistant's configuration as the admin console and the
@@ -50,6 +55,9 @@ type Admin struct {
 	groups   func() []string
 	log      *slog.Logger
 	created  time.Time
+	// hc is the client of the probes: the service's own when it has one, else a
+	// guarded one. It never connects to an address the policy refuses.
+	hc *http.Client
 
 	// mu serialises writes and reloads; the store's compare-and-swap guards
 	// against other processes.
@@ -71,6 +79,11 @@ func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.Service != nil && o.Service.opt.HTTPClient != nil {
+		a.hc = o.Service.opt.HTTPClient
+	} else {
+		a.hc = GuardedClient(o.Net)
 	}
 	now := o.Now
 	if now == nil {
@@ -386,6 +399,42 @@ func (a *Admin) UserKeys(user string) ([]UserKeyInfo, error) {
 	return out, nil
 }
 
+// ProbeTarget is the host and port a probe of a provider of this type and base
+// URL connects to ("" when the URL does not parse): the only thing the audit
+// log says about the target.
+func ProbeTarget(typ, baseURL string) (host, port string) {
+	if baseURL == "" {
+		switch typ {
+		case "anthropic":
+			baseURL = anthropicDefaultBase
+		case "openai":
+			baseURL = openAIDefaultBase
+		}
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" {
+		return "", ""
+	}
+	port = u.Port()
+	if port == "" && u.Scheme == "https" {
+		port = "443"
+	} else if port == "" && u.Scheme == "http" {
+		port = "80"
+	}
+	return strings.ToLower(u.Hostname()), port
+}
+
+// ProviderTarget is ProbeTarget of a saved provider.
+func (a *Admin) ProviderTarget(id string) (host, port string) {
+	a.mu.Lock()
+	st := a.st
+	a.mu.Unlock()
+	if p := providerOf(st, id); p != nil {
+		return ProbeTarget(p.Type, p.BaseURL)
+	}
+	return "", ""
+}
+
 // CheckTimeout bounds one check.
 const CheckTimeout = 20 * time.Second
 
@@ -504,11 +553,7 @@ func (a *Admin) ListModels(ctx context.Context, q ModelsQuery) ([]ListedModel, e
 	if err != nil {
 		return nil, err
 	}
-	var hc *http.Client
-	if a.svc != nil {
-		hc = a.svc.opt.HTTPClient
-	}
-	out, err := ListModels(ctx, q.Type, q.BaseURL, q.AllowInsecure, key, hc)
+	out, err := ListModels(ctx, q.Type, q.BaseURL, q.AllowInsecure, key, a.hc)
 	if err != nil {
 		a.log.Info("ai model list failed", "type", q.Type, "provider", q.ProviderID)
 	}
@@ -549,11 +594,7 @@ func (a *Admin) CheckDraft(ctx context.Context, q DraftCheck) (CheckResult, erro
 		return CheckResult{Error: "no key: type one, or set the shared key first"}, nil
 	}
 	pc.key = key
-	var hc *http.Client
-	if a.svc != nil {
-		hc = a.svc.opt.HTTPClient
-	}
-	prov, err := pc.NewProvider(hc)
+	prov, err := pc.NewProvider(a.hc)
 	if err != nil {
 		return CheckResult{Error: "the provider is not set up correctly"}, nil
 	}

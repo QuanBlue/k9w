@@ -579,3 +579,24 @@ func TestValidateRequiresMode(t *testing.T) {
 		t.Fatal("Dev flag with in-cluster mode accepted")
 	}
 }
+
+func TestAICIDRFlags(t *testing.T) {
+	base := []string{"--kubeconfig=/k", "--users-file=/tmp/u.json", "--external-url", "http://localhost:8080"}
+	load := func(args []string, e map[string]string) (*Config, error) {
+		return Load(append(append([]string{}, base...), args...), env(e), io.Discard)
+	}
+	c, err := load([]string{"--ai-allow-cidrs=10.1.0.0/16", "--ai-deny-cidrs=10.2.0.0/16,192.168.0.0/16"}, nil)
+	if err != nil || len(c.AIAllowCIDRs) != 1 || len(c.AIDenyCIDRs) != 2 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	c, err = load(nil, map[string]string{"K9W_AI_DENY_CIDRS": "10.0.0.0/8"})
+	if err != nil || len(c.AIDenyCIDRs) != 1 {
+		t.Fatalf("env: %v %+v", err, c)
+	}
+	if _, err := load([]string{"--ai-deny-cidrs=nonsense"}, nil); err == nil || !strings.Contains(err.Error(), "--ai-deny-cidrs") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := load([]string{"--ai-allow-cidrs=nonsense"}, nil); err == nil || !strings.Contains(err.Error(), "--ai-allow-cidrs") {
+		t.Fatalf("%v", err)
+	}
+}

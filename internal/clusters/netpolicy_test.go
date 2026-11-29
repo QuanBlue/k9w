@@ -214,13 +214,13 @@ func TestDialDefeatsDNSRebinding(t *testing.T) {
 // The socket's own Control hook checks the address that is connected.
 func TestControlHook(t *testing.T) {
 	np := &NetPolicy{AllowLoopback: true}
-	if err := np.control("tcp", "169.254.169.254:443", nil); !IsBlocked(err) {
+	if err := np.Control("tcp", "169.254.169.254:443", nil); !IsBlocked(err) {
 		t.Fatalf("%v", err)
 	}
-	if err := np.control("tcp", "[fe80::1]:443", nil); !IsBlocked(err) {
+	if err := np.Control("tcp", "[fe80::1]:443", nil); !IsBlocked(err) {
 		t.Fatalf("%v", err)
 	}
-	if err := np.control("tcp", "127.0.0.1:443", nil); err != nil {
+	if err := np.Control("tcp", "127.0.0.1:443", nil); err != nil {
 		t.Fatalf("%v", err)
 	}
 }

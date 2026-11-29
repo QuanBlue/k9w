@@ -685,6 +685,7 @@ hexadecimal characters; anything else is `404 not_found`.
 | Request | Answer |
 |---|---|
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
+| `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"}}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
@@ -767,7 +768,7 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | PUT | `/api/admin/ai/providers/{id}/key` | `{"key":"..."}` | `204` |
 | DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
 | POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
-| POST | `/api/admin/ai/models` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
+| POST | `/api/admin/ai/models` (limited to 20 a minute per admin with check-draft and check; audited as `ai_probe`; the stored key is used, and a step-up is needed, only when no `apiKey` is sent and a `providerId` is) | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
 | POST | `/api/admin/ai/check-draft` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}` | `{"ok":true,"latencyMs":412}` or `{"ok":false,"error":"<short message>"}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
@@ -978,8 +979,9 @@ of that cluster.
 ### G.2 `GET /api/clusters`
 
 Any signed-in user (in dev mode too, where only the primary cluster exists).
-The clusters the user may see: the primary one, then the stored ones that have no `allowedGroups`
-or one of the user's groups (members of `k9w:admin` see all).
+The clusters the user may see: the primary one, then the stored ones that have one of the user's
+groups in `allowedGroups` (members of `k9w:admin` see all). A cluster with no `allowedGroups` is
+visible to admins only. `server` is returned to admins only; for everyone else it is empty.
 
 ```jsonc
 {"clusters":[
@@ -1007,7 +1009,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
 | `DELETE /api/admin/clusters/{id}` | `204` |
 | `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
-| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster |
+| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a TOTP step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
 | `GET /api/admin/clusters/{id}/rbac.yaml` | the same, with the stored cluster's `allowedGroups` (and the cluster id in a comment); `404 unknown_cluster` |
 
@@ -1021,7 +1023,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "server":"https://k8s.example.com:6443", "caData":"-----BEGIN CERTIFICATE-----...",
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
- "allowedGroups":["k9w:ops"],    // empty or absent: every group. PUT: absent keeps, [] clears
+ "allowedGroups":["k9w:ops"],    // empty or absent: admins only. PUT: absent keeps, [] clears
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails
 
@@ -1093,7 +1095,7 @@ without Secrets. A comment block says how to make a token and read the CA. It ho
 Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
 `RBAC YAML` in the Add dialog), with copy and download.
 
-**Audit.** `cluster_add`, `cluster_update` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
+**Audit.** `cluster_add`, `cluster_update`, `cluster_test` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
 `resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is
 logged too). `detail` on success: `auth=token groups=2` and ` force=true`.
 

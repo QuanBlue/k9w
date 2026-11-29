@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -71,7 +74,10 @@ type scopeEnv struct {
 
 // newScopeEnv serves a primary cluster and two stored ones: "prod" for
 // everyone and "ops" for the group k9w:ops only.
-func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv {
+func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv { return newScopeEnvWith(t, id, nil) }
+
+// newScopeEnvWith is newScopeEnv with the assistant on (nil: off).
+func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service) *scopeEnv {
 	t.Helper()
 	e := &scopeEnv{primary: newRecordingAPI(t, "primary"), prod: newRecordingAPI(t, "prod"), ops: newRecordingAPI(t, "ops")}
 	cfg, err := config.Load([]string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}, func(string) string { return "" }, io.Discard)
@@ -90,11 +96,12 @@ func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv {
 	e.reg = clusters.New(f, st, clusters.Options{Groups: groups, Net: &clusters.NetPolicy{AllowLoopback: true}, Test: func(context.Context, clusters.Credentials) clusters.TestResult { return clusters.TestResult{OK: true} }})
 	yes := true
 	opsOnly := []string{"k9w:ops"}
+	everyone := []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}
 	for _, c := range []struct {
 		id     string
 		api    *recordingAPI
 		groups *[]string
-	}{{"prod", e.prod, nil}, {"ops", e.ops, &opsOnly}} {
+	}{{"prod", e.prod, &everyone}, {"ops", e.ops, &opsOnly}} {
 		if _, err := e.reg.Add(context.Background(), clusters.Spec{ID: c.id, DisplayName: strings.ToUpper(c.id), Server: c.api.srv.URL, Token: "t", Insecure: &yes, AllowedGroups: c.groups}, false); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +109,7 @@ func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv {
 	hub := ws.NewHub(ws.ClusterSource(e.reg.FactoryFor), ws.HubOptions{})
 	t.Cleanup(hub.Close)
 	e.auth = &fakeAuth{id: id}
-	e.s, err = New(Options{Config: cfg, Kube: f, Clusters: e.reg, Auth: e.auth, Hub: hub, Version: "v0.1.0",
+	e.s, err = New(Options{Config: cfg, Kube: f, Clusters: e.reg, Auth: e.auth, Hub: hub, Version: "v0.1.0", AI: svc, Audit: &audit.Recorder{},
 		AuthMiddleware: func(h http.Handler) http.Handler { return h },
 		AuthHandler:    http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })})
 	if err != nil {
@@ -195,8 +202,11 @@ func TestClustersList(t *testing.T) {
 	w := e.get("/api/clusters")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `"id":"default"`) || !strings.Contains(body, `"primary":true`) || !strings.Contains(body, `"id":"prod"`) ||
-		!strings.Contains(body, `"displayName":"PROD"`) || !strings.Contains(body, `"status":`) || !strings.Contains(body, `"server":"`+e.prod.srv.URL+`"`) {
+		!strings.Contains(body, `"displayName":"PROD"`) || !strings.Contains(body, `"status":`) {
 		t.Fatalf("%d %s", w.Code, body)
+	}
+	if strings.Contains(body, e.prod.srv.URL) || strings.Contains(body, e.primary.srv.URL) || strings.Contains(body, `"server"`) {
+		t.Fatalf("a user who is not an admin sees the API server URLs: %s", body)
 	}
 	if strings.Contains(body, `"id":"ops"`) || strings.Contains(body, e.ops.srv.URL) {
 		t.Fatalf("a hidden cluster is listed: %s", body)
@@ -205,8 +215,8 @@ func TestClustersList(t *testing.T) {
 		t.Fatalf("admin details in the user list: %s", body)
 	}
 	e.auth.id = kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
-	if body := e.get("/api/clusters").Body.String(); !strings.Contains(body, `"id":"ops"`) {
-		t.Fatalf("admin does not see every cluster: %s", body)
+	if body := e.get("/api/clusters").Body.String(); !strings.Contains(body, `"id":"ops"`) || !strings.Contains(body, `"server":"`+e.prod.srv.URL+`"`) {
+		t.Fatalf("admin does not see every cluster with its server: %s", body)
 	}
 	e.auth.id = kube.Identity{}
 	e.auth.err = &AuthError{Status: 401, Code: "unauthenticated"}
@@ -263,5 +273,65 @@ func TestWebSocketClusterSelector(t *testing.T) {
 	// as a failed upgrade, not as an unknown cluster).
 	if w := e.get("/ws?cluster=prod", "Origin", "http://127.0.0.1:8080"); w.Code == 404 {
 		t.Fatalf("prod: %d %s", w.Code, w.Body)
+	}
+}
+
+// The conversations of the assistant belong to the cluster they were started on:
+// the HTTP routes take the same selector as every other API.
+func TestAIConversationsFollowTheClusterSelector(t *testing.T) {
+	svc := newTestService(t, testAIConfig(t, ""), &audit.Recorder{})
+	alice := kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}
+	e := newScopeEnvWith(t, alice, svc)
+	onProd := alice
+	onProd.Cluster = "prod"
+	conv := startConversation(t, svc, onProd)
+
+	list := func(hdr ...string) (int, []string) {
+		w := e.get("/api/ai/conversations", hdr...)
+		var out struct{ Conversations []ai.Summary }
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		var ids []string
+		for _, c := range out.Conversations {
+			ids = append(ids, c.ID)
+		}
+		return w.Code, ids
+	}
+	if code, ids := list(); code != 200 || len(ids) != 0 {
+		t.Fatalf("the primary cluster shows a conversation of prod: %d %v", code, ids)
+	}
+	if code, ids := list(ClusterHeader, "prod"); code != 200 || len(ids) != 1 || ids[0] != conv {
+		t.Fatalf("header: %d %v", code, ids)
+	}
+	w := e.get("/api/ai/conversations?cluster=prod")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), conv) {
+		t.Fatalf("query: %d %s", w.Code, w.Body)
+	}
+	if w := e.get("/api/ai/conversations/" + conv); w.Code != 404 {
+		t.Fatalf("a conversation of prod is readable on the primary cluster: %d", w.Code)
+	}
+	if w := e.get("/api/ai/conversations/"+conv, ClusterHeader, "prod"); w.Code != 200 {
+		t.Fatalf("the conversation on its cluster: %d %s", w.Code, w.Body)
+	}
+	if w := e.get("/api/ai/conversations", ClusterHeader, "nope"); w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
+		t.Fatalf("unknown cluster: %d %s", w.Code, w.Body)
+	}
+	if w := e.get("/api/ai/conversations?cluster=prod", ClusterHeader, "default"); w.Code != 400 {
+		t.Fatalf("a selector named twice: %d", w.Code)
+	}
+	del := func(hdr ...string) int {
+		return do(e.s, "DELETE", "/api/ai/conversations/"+conv, "127.0.0.1:8080", append([]string{"X-CSRF-Token", "tok"}, hdr...)...).Code
+	}
+	if code := del(); code != 404 {
+		t.Fatalf("delete on the wrong cluster: %d", code)
+	}
+	if code := del(ClusterHeader, "prod"); code != 204 {
+		t.Fatalf("delete on its cluster: %d", code)
+	}
+	if _, ids := list(ClusterHeader, "prod"); len(ids) != 0 {
+		t.Fatalf("the conversation survived its deletion: %v", ids)
+	}
+	// The configuration of the assistant is not tied to a cluster.
+	if w := e.get("/api/ai/config", ClusterHeader, "nope"); w.Code != 200 {
+		t.Fatalf("config: %d %s", w.Code, w.Body)
 	}
 }

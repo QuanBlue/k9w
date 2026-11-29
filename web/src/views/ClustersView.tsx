@@ -155,7 +155,7 @@ export function ClustersView(): JSX.Element {
 
   async function runTest(c: AdminCluster) {
     try {
-      const t = await testStoredCluster(c.id);
+      const t = await withStepUp(() => testStoredCluster(c.id));
       showTest(c.id, t);
     } catch (e) {
       env.flash(adminError(`test ${c.id}`, e), "err");
@@ -204,7 +204,7 @@ export function ClustersView(): JSX.Element {
     const body = clusterBody(f, !!dlgCluster());
     delete body.id;
     const c = dlgCluster();
-    return c ? testStoredCluster(c.id, body) : testNewCluster(body);
+    return c ? withStepUp(() => testStoredCluster(c.id, body)) : testNewCluster(body);
   }
   const dlgCluster = (): AdminCluster | undefined => {
     const d = dlg();

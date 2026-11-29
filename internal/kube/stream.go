@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/util/exec"
 	"k8s.io/streaming/pkg/httpstream"
@@ -91,12 +92,31 @@ func (c *Client) Exec(ctx context.Context, ns, pod string, o ExecOptions) (int, 
 	}
 	u.RawQuery = q.Encode()
 
+	// A remote cluster's dial-time address policy does not reach the executors
+	// of client-go; the session goes through a checked forwarder (execdial.go).
+	cfg, u, fwd, err := execTransport(ctx, c.cfg, u)
+	if err != nil {
+		return -1, err
+	}
+	if fwd != nil {
+		defer fwd.close()
+	}
+	n, err := c.runExec(ctx, cfg, u, o)
+	if err != nil && fwd != nil {
+		if derr := fwd.dialErr(); derr != nil {
+			return -1, derr
+		}
+	}
+	return n, err
+}
+
+func (c *Client) runExec(ctx context.Context, cfg *rest.Config, u *url.URL, o ExecOptions) (int, error) {
 	opts := remotecommand.StreamOptions{Stdin: o.Stdin, Stdout: o.Stdout, Tty: true}
 	if o.Resize != nil {
 		opts.TerminalSizeQueue = sizeQueue(o.Resize)
 	}
 	// Executors are not safe for concurrent use; build them per session.
-	wsExec, err := remotecommand.NewWebSocketExecutor(c.cfg, http.MethodGet, u.String())
+	wsExec, err := remotecommand.NewWebSocketExecutor(cfg, http.MethodGet, u.String())
 	if err != nil {
 		return -1, err
 	}
@@ -107,7 +127,7 @@ func (c *Client) Exec(ctx context.Context, ns, pod string, o ExecOptions) (int, 
 		if se := upgradeStatus(err); se != nil && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden || se.Code == http.StatusNotFound) {
 			return -1, se
 		}
-		spdyExec, serr := remotecommand.NewSPDYExecutor(c.cfg, http.MethodPost, u)
+		spdyExec, serr := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, u)
 		if serr != nil {
 			return -1, serr
 		}

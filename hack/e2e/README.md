@@ -41,7 +41,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
 5. fails a mode whose server output (logs and audit lines) contains any of
    the fake Secret values or YAML markers the specs use.
 
-Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`),
+Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECOND_KUBECONFIG` (optional: a second kind cluster for the multi-cluster flow of the local mode, since the primary cluster cannot be added under an alias; without it only the refusal is checked),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/k9w`), `E2E_SHOTS` (screenshot directory,
 `/tmp`; files are `i-k9w-<name>.png`, and `x-k9w-<name>.png` for the write
 actions), `E2E_PATH` (serve under a base path,

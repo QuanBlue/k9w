@@ -59,7 +59,7 @@ func (r *Registry) probe(e *entry) {
 	rcancel()
 	if err != nil {
 		status = StatusUnreachable
-		h.LastError, h.LastErrorAt = shorten(err.Error()), &now
+		h.LastError, h.LastErrorAt = errorClass(err), &now
 	} else {
 		h.LatencyMs = time.Since(start).Milliseconds()
 		if v, err := e.factory.ServerVersion(ctx); err == nil {

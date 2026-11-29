@@ -154,8 +154,10 @@ subjects:
     name: "k9w:editor"
 ---
 # ... and change things only where you bind k9w-edit: the built-in "edit" role without
-# Secrets, serviceaccounts/token and impersonation (an editor must not read the Secrets
-# of a namespace, nor mint tokens).
+# Secrets, serviceaccounts/token and impersonation. This removes the direct read of
+# Secrets, not every way to them: an editor who may create pods and use pods/exec in a
+# namespace can still read that namespace's Secrets through a pod that mounts them.
+# Bind k9w-edit only in namespaces where that is acceptable.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

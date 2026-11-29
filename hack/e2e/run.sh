@@ -38,6 +38,14 @@ fi
 
 echo "== fixtures"
 kc apply -f "$here/fixtures.yaml" >/dev/null
+if [ -n "${E2E_SECOND_KUBECONFIG:-}" ]; then
+  # A second cluster for the multi-cluster flow (the primary cannot be added under an alias).
+  export E2E_SECOND_KUBECONFIG
+  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" apply -f "$here/fixtures.yaml" >/dev/null 2>&1 || true # the custom resources need their CRDs first
+  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
+  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" apply -f "$here/fixtures.yaml" >/dev/null
+  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" -n k9w-e2e wait --for=condition=Ready pod/multi --timeout=180s >/dev/null
+fi
 kc -n k9w-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/web --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/scaler --timeout=180s >/dev/null

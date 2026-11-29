@@ -15,6 +15,7 @@ const COMMANDS: [string, string][] = [
   [":ns [name]", "Namespaces / switch namespace"],
   [":helm [ns]", "Helm releases (also :chart, :charts)"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
+  [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],
   [":aikeys", "My API keys for the assistant (when the server has it on)"],

@@ -13,18 +13,24 @@ import type { Action, Binding } from "../../keys";
 import { useEnv } from "../../views/env";
 import { LeaveDialog } from "../../views/SettingsView";
 import {
+  addListedModels,
   addModel,
   addProvider,
   addRow,
   cursorRows,
   DEFAULT_TOOL_CALLS,
+  COMPAT,
   EFFORTS,
+  editGuard,
   editLimits,
   editModel,
   editOwnKeyLimits,
   editProvider,
   editRow,
   freeGroups,
+  GUARD_TEXT,
+  GUARDS,
+  guardOf,
   hasProblemUnder,
   keyStateText,
   limitText,
@@ -37,6 +43,7 @@ import {
   statusLine,
   toggleGroup,
   TYPES,
+  typeLabel,
   usageLines,
   usageNote,
   type Cursor,
@@ -44,6 +51,8 @@ import {
   type RowsKind,
 } from "./form";
 import type { AiKeep } from "./keep";
+import { ModelCombo } from "./ModelCombo";
+import { createModelList, loadedModels, modelsStatus, planList, type ModelList } from "./models";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
@@ -67,6 +76,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const [saved, setSaved] = createSignal(false);
   const [groupPick, setGroupPick] = createSignal("");
   const [leave, setLeave] = createSignal<Leave | null>(null);
+  /** The model listing of each provider row, for the keys L (load the list) and A (add all). */
+  const lists = new Map<number, { list: ModelList; addAll: () => void }>();
 
   const v = () => st.view();
   const ro = () => st.readOnly();
@@ -248,6 +259,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       { key: "Enter", label: "Edit row", disabled: !c, title: "Put the cursor in the row's first field", onClick: run("aiaEdit") },
       { key: "w", label: "Set key", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Set or replace the shared key (w)", onClick: run("aiaKey") },
       { key: "W", label: "Delete key", disabled: ro() || !hasWebKey, danger: true, title: hasWebKey ? "Delete the shared key (W)" : "No key is stored on the web for this provider", onClick: run("aiaKeyDelete") },
+      { key: "L", label: "Load models", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Ask the provider for its model list (L)", onClick: () => loadModels(p) },
       { key: "c", label: "Check", disabled: p < 0, title: p < 0 ? "Move to a model first" : "Check the model (c)", onClick: run("aiaCheck") },
       { key: "l", label: "Group limit", disabled: ro(), title: "Go to the field that adds a group limit (l)", onClick: run("aiaGroupRow") },
       { key: "u", label: "User limit", disabled: ro(), title: "Go to the field that adds a user limit (u)", onClick: run("aiaUserRow") },
@@ -267,7 +279,17 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   /** Keys typed in a control of the section stay there; Esc and Enter bring the focus back to the list. */
   function onFieldKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
-    if (t === list) return;
+    if (t === list) {
+      if ((e.key === "L" || e.key === "A") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const p = provOf(current());
+        if (p < 0) return void env.flash("move to a provider first", "warn");
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "L") loadModels(p);
+        else lists.get(p)?.addAll();
+      }
+      return;
+    }
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
@@ -278,6 +300,11 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     if (t.classList.contains("aia-key-input")) return void submitKey(Number(t.dataset.p), t);
     if (t.id === "aia-add-user") return addUserRow(t);
     focusList();
+  }
+
+  function loadModels(p: number) {
+    if (!editable()) return;
+    lists.get(p)?.list.refresh();
   }
 
   async function submitKey(p: number, input: HTMLInputElement) {
@@ -468,6 +495,26 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 const note = () => st.keyNote()[p().id.trim()] ?? "";
                 const savedProv = () => (v()?.config.providers ?? []).some((x) => x.id === p().id.trim());
                 const nUser = () => v()?.userKeys[p().id.trim()] ?? 0;
+                // The model list of this provider: asked for when the base URL and the key are there.
+                const keyEl = () => document.getElementById(`aia-key-p${i}`) as HTMLInputElement | null;
+                const [typed, setTyped] = createSignal(false);
+                const [tick, setTick] = createSignal(0);
+                const plan = createMemo(() =>
+                  planList(p(), { typedKey: typed(), tick: tick(), saved: (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()), keyState: keyOf(p().id) }),
+                );
+                const list = createModelList({ plan, run: (req) => st.listModels(req, keyEl()) });
+                const listed = () => loadedModels(list.state());
+                // After a key is sent its field is empty again.
+                createEffect(on(st.keyBusy, () => setTyped((keyEl()?.value.trim() ?? "") !== ""), { defer: true }));
+                function addAll() {
+                  if (!editable()) return;
+                  const r = addListedModels(st.form(), i, listed());
+                  if (r.added === 0) return env.flash(listed().length === 0 ? "no model is listed yet: press L to load them" : "every listed model is in the list already (or the 32-model limit is reached)", "warn");
+                  st.edit(() => r.form);
+                  env.flash(`${r.added} ${r.added === 1 ? "model" : "models"} added`);
+                }
+                lists.set(i, { list, addAll });
+                onCleanup(() => lists.delete(i));
                 return (
                   <div class="aia-prov" classList={{ "aia-prov-bad": hasProblemUnder(probs(), `providers.${i}`) }} data-provider={p().id}>
                     <div id={rid} class="aia-row aia-prow" classList={{ "aia-sel": isSel(rid) }} onClick={() => moveTo(rid)}>
@@ -506,7 +553,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                           <For each={TYPES}>
                             {(t) => (
                               <option value={t} selected={t === p().type}>
-                                {t}
+                                {typeLabel(t)}
                               </option>
                             )}
                           </For>
@@ -529,10 +576,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       </div>
                     </div>
                     <div class="aia-detail">
-                      <Fld label="base URL" cls="aia-f-url" path={`providers.${i}.baseURL`}>
+                      <Fld label={p().type === COMPAT ? "base URL (required)" : "base URL"} cls="aia-f-url" path={`providers.${i}.baseURL`}>
                         <input
                           class="set-input aia-url"
-                          placeholder={p().type === "openai" ? "https://api.openai.com/v1 (default)" : "default"}
+                          placeholder={p().type === COMPAT ? "http://localhost:11434/v1" : p().type === "openai" ? "https://api.openai.com/v1 (default)" : "default"}
                           autocomplete="off"
                           autocapitalize="off"
                           spellcheck={false}
@@ -569,8 +616,18 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         spellcheck={false}
                         maxlength="600"
                         aria-label={`Shared API key of ${p().id || "the provider"}`}
-                        placeholder={keyOf(p().id) === "web" ? "new key (replaces the stored one)" : "paste the key (never shown again)"}
+                        placeholder={
+                          keyOf(p().id) === "web"
+                            ? "new key (replaces the stored one)"
+                            : p().type === COMPAT
+                              ? "optional: paste the key if the server needs one"
+                              : "paste the key (never shown again)"
+                        }
                         disabled={ro() || st.keyBusy() !== null}
+                        onInput={(e) => {
+                          setTyped(e.currentTarget.value.trim() !== "");
+                          setTick((n) => n + 1);
+                        }}
                       />
                       <button
                         type="button"
@@ -601,6 +658,27 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         </span>
                       </Show>
                     </div>
+                    <div class="aia-modelbar">
+                      <span class="aia-lim-name">models</span>
+                      <button
+                        type="button"
+                        class="tool aia-load-models"
+                        tabindex="-1"
+                        disabled={ro() || !plan().req || list.state().kind === "loading"}
+                        title={plan().req ? "Ask the provider for its model list (L)" : plan().hint || "Enter the base URL first"}
+                        onClick={() => list.refresh()}
+                      >
+                        ↻ load models
+                      </button>
+                      <span class="aia-models-state" classList={{ "aia-models-err": list.state().kind === "err", "aia-models-ok": list.state().kind === "ok" }} role="status" data-state={list.state().kind}>
+                        {modelsStatus(list.state())}
+                      </span>
+                      <Show when={listed().length > 0}>
+                        <button type="button" class="tool aia-add-all" tabindex="-1" disabled={ro()} title="Add every listed model that is not in the list yet (A)" onClick={addAll}>
+                          add all ({listed().length})
+                        </button>
+                      </Show>
+                    </div>
                     <Prob path={`providers.${i}.models`} />
                     <Index each={p().models}>
                       {(m, j) => {
@@ -616,17 +694,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                               {isSel(mid) ? "▶" : ""}
                             </span>
                             <Fld label="model id" cls="aia-f-mid" path={`providers.${i}.models.${j}.id`}>
-                              <input
-                                class="set-input aia-mid aia-first"
-                                aria-label="Model id"
-                                placeholder="model id"
-                                autocomplete="off"
-                                autocapitalize="off"
-                                spellcheck={false}
-                                disabled={ro()}
+                              <ModelCombo
                                 value={m().id}
-                                aria-invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
-                                onInput={(e) => st.edit((f) => editModel(f, i, j, { id: e.currentTarget.value }))}
+                                models={listed}
+                                disabled={ro()}
+                                invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
+                                onOpen={() => list.ensure()}
+                                onInput={(id) => st.edit((f) => editModel(f, i, j, { id }))}
+                                onPick={(lm) =>
+                                  st.edit((f) => editModel(f, i, j, { id: lm.id, ...(lm.label && f.providers[i]?.models[j]?.label.trim() === "" ? { label: lm.label } : {}) }))
+                                }
                               />
                             </Fld>
                             <Fld label="label" cls="aia-f-mlabel">
@@ -727,6 +804,45 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               <Prob path="allowedGroups" />
             </div>
             <p class="aia-dim aia-note">With none ticked, members of k9w:editor and k9w:admin may use it.</p>
+          </section>
+
+          <section class="set-group aia-section aia-guard" aria-label="Guardrails">
+            <h3 class="set-group-title">Guardrails</h3>
+            <p class="aia-dim aia-note">What the assistant does with each message before it reaches the model. It applies at once when saved.</p>
+            <div
+              id="aia-row-guard"
+              class="aia-row aia-guardrow"
+              classList={{ "aia-sel": isSel("aia-row-guard") }}
+              role="radiogroup"
+              aria-label="Guard mode"
+              onClick={() => moveTo("aia-row-guard")}
+            >
+              <span class="aia-mark" aria-hidden="true">
+                {isSel("aia-row-guard") ? "▶" : ""}
+              </span>
+              <For each={GUARDS}>
+                {(g) => (
+                  <label class="aia-guard-opt" classList={{ "aia-guard-on": st.form().guard === g, "aia-guard-off": g === "off" }}>
+                    <input
+                      type="radio"
+                      name="aia-guard"
+                      value={g}
+                      class={st.form().guard === g ? "aia-first" : undefined}
+                      disabled={ro()}
+                      checked={st.form().guard === g}
+                      onChange={() => st.edit((f) => editGuard(f, guardOf(g)))}
+                    />
+                    <span class="aia-guard-name">{GUARD_TEXT[g].label}</span>
+                    <span class="aia-guard-text">{GUARD_TEXT[g].text}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+            <Show when={st.form().guard === "off"}>
+              <p class="aia-guard-warn" role="alert">
+                Guardrails are off: nothing checks what people type before it reaches the model, so anyone who may use the assistant can try to make it ignore its instructions or help with harmful requests. Use this only on a closed, trusted install.
+              </p>
+            </Show>
           </section>
 
           <section class="set-group aia-section aia-limits" aria-label="Limits">

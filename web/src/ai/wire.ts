@@ -87,7 +87,8 @@ export interface AiEvent {
   code?: string;
 }
 
-export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note";
+/** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending. */
+export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice";
 export type ItemOutcome = Outcome | "expired";
 
 export interface Item {

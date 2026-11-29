@@ -1,6 +1,6 @@
 // :admin — the admin console for members of k9w:admin (local mode): a sidebar of sections
-// (Users, Audit log, Security, Server, AI) and the section on the right, inside the main frame.
-// 1-5 jump to a section, Tab moves between the sidebar and the content, j/k move in the
+// (Users, Audit log, Security, Server, AI, Clusters) and the section on the right, inside the main frame.
+// 1-6 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
@@ -12,6 +12,7 @@ import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
 import type { Binding, KeyCtx } from "../keys";
 import { AuditView } from "./AuditView";
+import { ClustersView } from "./ClustersView";
 import { EnvCtx, useEnv, type Env, type ViewHandle } from "./env";
 import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
 import { createSettingsStore } from "./settingsStore";
@@ -156,6 +157,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             </Match>
             <Match when={section() === "server"}>
               <SettingsSection store={store} section="server" />
+            </Match>
+            <Match when={section() === "clusters"}>
+              <ClustersView />
             </Match>
             <Match when={section() === "ai"}>
               <Suspense

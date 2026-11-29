@@ -5,7 +5,8 @@ import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { ApiError, errorText, getMe, lastRequestAt, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type Me } from "./api";
-import { App } from "./App";
+import { ClusterHost } from "./ClusterHost";
+import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
@@ -19,7 +20,7 @@ import "./themes.css";
 const router = createRouter(window.history, window.location.pathname, window.location.search, BASE);
 window.addEventListener("popstate", (e) => router.sync(window.location.pathname, window.location.search, e.state));
 
-const ws = new WsClient(wsURL(window.location, BASE));
+const ws = new WsClient(wsURL(window.location, BASE, currentCluster()));
 window.addEventListener("online", () => ws.retryNow());
 setSessionRotatedHandler(() => ws.restart());
 
@@ -30,10 +31,24 @@ function Root(): JSX.Element {
   const isDenied = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 403 && e.code === "forbidden";
   const deniedText = (e: ApiError) => `${e.message || "this account may not use k9w"}. Ask a k9w administrator to check your account.`;
 
+  /** The cluster of the URL answered 404 unknown_cluster when the page loaded. */
+  const [missing, setMissing] = createSignal<string | undefined>();
+
   async function loadMe() {
     try {
       dispatch({ e: "me", me: await getMe() });
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster") {
+        // Signed in, but the cluster in the address is not there for this user: the app shows a notice with a way back.
+        try {
+          const me = await getMe({ cluster: DEFAULT_CLUSTER });
+          setMissing(currentCluster());
+          dispatch({ e: "me", me });
+          return;
+        } catch (e2) {
+          e = e2;
+        }
+      }
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) dispatch({ e: "me401", code: e.code });
       else if (isDenied(e)) dispatch({ e: "denied", message: deniedText(e) });
       else dispatch({ e: "meFailed", message: errorText(e) });
@@ -57,6 +72,8 @@ function Root(): JSX.Element {
         dispatch({ e: "denied", message: deniedText(e) });
         return "stop";
       }
+      // The cluster of this socket is gone (the app shows the notice): no new socket for it.
+      if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster") return "stop";
       return "retry"; // server unreachable: try again after the backoff
     }
   }
@@ -101,7 +118,7 @@ function Root(): JSX.Element {
           </div>
         </Match>
         <Match when={st().s === "app" && (st() as { me: Me }).me}>
-          {(me) => <App router={router} ws={ws} me={me()} onLoggedOut={() => dispatch({ e: "loggedOut" })} />}
+          {(me) => <ClusterHost router={router} ws={ws} me={me()} missing={missing()} onLoggedOut={() => dispatch({ e: "loggedOut" })} onDenied={(e) => dispatch({ e: "denied", message: deniedText(e) })} />}
         </Match>
         <Match when={st().s === "login"}>
           <LoginScreen dispatch={dispatch} notice={(st() as { notice?: string }).notice} />

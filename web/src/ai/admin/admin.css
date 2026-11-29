@@ -127,7 +127,7 @@
   width: 30ch;
 }
 .aia-type {
-  width: 16ch;
+  width: 22ch;
 }
 .aia-effort {
   width: 14ch;
@@ -297,4 +297,108 @@
 .aia-bar {
   padding-top: 8px;
   gap: 2ch;
+}
+
+/* the model list of a provider: the button, its state, add all */
+.aia-modelbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 2ch;
+  padding: 10px 1ch 2px 3ch;
+}
+.aia-models-state {
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aia-models-state:empty {
+  display: none;
+}
+.aia-models-ok {
+  color: var(--on);
+}
+.aia-models-err {
+  color: var(--error);
+}
+/* the model id combobox: the list sits under the input, over the rows below */
+.aia-combo {
+  position: relative;
+  display: block;
+}
+.aia-combo-list {
+  position: fixed; /* placed by ModelCombo.tsx: under the input, or above it */
+  z-index: 60;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(64ch, 80vw);
+  max-height: calc(var(--row-h) * 9);
+  overflow-y: auto;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--input-border);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--bg) 40%, black);
+}
+.aia-combo-opt {
+  display: flex;
+  gap: 2ch;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 1px 1ch;
+  height: var(--row-h);
+  line-height: var(--row-h);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aia-combo-hi {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.aia-combo-label {
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aia-combo-hi .aia-combo-label {
+  color: inherit;
+}
+.aia-combo-more {
+  padding: 2px 1ch;
+  color: var(--dim);
+}
+/* guardrails: three choices, each with its one-line meaning */
+.aia-guardrow {
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.aia-guard-opt {
+  display: grid;
+  grid-template-columns: auto 10ch 1fr;
+  align-items: baseline;
+  column-gap: 1.5ch;
+  cursor: pointer;
+}
+.aia-guard-name {
+  font-weight: bold;
+  color: var(--std);
+}
+.aia-guard-text {
+  color: var(--dim);
+}
+.aia-guard-on .aia-guard-text {
+  color: var(--text);
+}
+.aia-guard-off.aia-guard-on .aia-guard-name {
+  color: var(--error);
+}
+.aia-guard-warn {
+  margin: 6px 0 4px 3ch;
+  padding: 4px 1ch;
+  border-left: 3px solid var(--error);
+  color: var(--error);
+  max-width: 90ch;
 }

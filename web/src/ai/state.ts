@@ -33,6 +33,9 @@ export type Act =
   /** The person pressed stop. */
   | { type: "stopped" };
 
+/** done.code of a turn the input guard refused, or that fell in the cooldown after repeated refusals. */
+export const BLOCKED = "blocked";
+
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
@@ -121,7 +124,7 @@ function onEvent(s: ConvState, ev: AiEvent): ConvState {
       const end = ev.end ?? "answer";
       let items = settle(s.items);
       const text = end === "answer" || end === "question" || end === "proposal" ? "" : ev.note || defaultNote(end);
-      if (text) items = [...items, { kind: "note", text }];
+      if (text) items = [...items, { kind: ev.code === BLOCKED ? "notice" : "note", text }];
       const usage = ev.usage ? { in: s.usage.in + ev.usage.in, out: s.usage.out + ev.usage.out } : s.usage;
       const waiting: Waiting = end === "question" ? "question" : end === "proposal" ? "proposal" : "";
       return { ...s, items, running: false, waiting, usage };

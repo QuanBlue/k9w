@@ -1,10 +1,15 @@
-// History router for /ns/<namespace>/<resource>[/<name>[/<view>]][?c=<container>&prev=1].
+// History router for [/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]][?c=<container>&prev=1].
+// The optional /c/<cluster> prefix names a remote cluster; without it the primary one ("default")
+// is meant, so every older URL keeps working. Navigation keeps the cluster you are in unless a
+// route names another. The admin console is cluster-independent but keeps the prefix too, so
+// Esc and the breadcrumbs stay in the cluster you came from.
 // Namespace segment: a namespace name, "_all" for all namespaces, "_" for
 // cluster-scoped resources. The navigation stack (for Esc and breadcrumbs)
 // travels in history.state, so back/forward restore it; deep links derive it.
 
 import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
+import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
 import { isNamespace, isResourceName } from "./names";
 
 export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values"] as const;
@@ -14,6 +19,8 @@ export const ALL_NS = "_all";
 export const CLUSTER_NS = "_";
 
 export interface Route {
+  /** A remote cluster's id; absent: the primary cluster ("default"). */
+  cluster?: string;
   ns: string;
   resource: string;
   name?: string;
@@ -36,7 +43,15 @@ export function isNsSegment(s: string): boolean {
 }
 
 export function parseRoute(pathname: string, search = ""): Route | null {
-  const segs = pathname.split("/").filter(Boolean);
+  let segs = pathname.split("/").filter(Boolean);
+  let cluster: string | undefined;
+  if (segs[0] === "c") {
+    // /c/<cluster>/ns/...; "default" is the same as no prefix (resolve() redirects to the short form).
+    const id = segs[1];
+    if (id === undefined || !isClusterId(id)) return null;
+    cluster = clusterOfRoute(id);
+    segs = segs.slice(2);
+  }
   if (segs.length < 3 || segs.length > 5 || segs[0] !== "ns") return null;
   let dec: string[];
   try {
@@ -47,6 +62,7 @@ export function parseRoute(pathname: string, search = ""): Route | null {
   const [, ns, resource, name, view] = dec as [string, string, string, string?, string?];
   if (!isNsSegment(ns) || !isResourceName(resource)) return null;
   const r: Route = { ns, resource };
+  if (cluster) r.cluster = cluster;
   if (name !== undefined) {
     if (!OBJECT_NAME.test(name)) return null;
     r.name = name;
@@ -74,8 +90,13 @@ export function parseRoute(pathname: string, search = ""): Route | null {
   return r;
 }
 
+function clusterPrefix(id: string | undefined): string {
+  const c = clusterOfRoute(id);
+  return c ? `/c/${encodeURIComponent(c)}` : "";
+}
+
 export function formatRoute(r: Route): string {
-  let p = `/ns/${encodeURIComponent(r.ns)}/${encodeURIComponent(r.resource)}`;
+  let p = `${clusterPrefix(r.cluster)}/ns/${encodeURIComponent(r.ns)}/${encodeURIComponent(r.resource)}`;
   if (r.name !== undefined) {
     p += `/${encodeURIComponent(r.name)}`;
     if (r.view) p += `/${r.view}`;
@@ -97,7 +118,7 @@ export function resolve(pathname: string, search = ""): { route: Route; redirect
 
 /** The list a route belongs to. */
 export function listOf(r: Route): Route {
-  return { ns: r.ns, resource: r.resource };
+  return r.cluster ? { cluster: r.cluster, ns: r.ns, resource: r.resource } : { ns: r.ns, resource: r.resource };
 }
 
 /** Ancestors for a route that arrived without history state (deep link, reload). */
@@ -105,7 +126,7 @@ export function deriveStack(r: Route): string[] {
   if (r.name === undefined) return [];
   const list = formatRoute(listOf(r));
   if ((r.view === "logs" || r.view === "shell") && r.container && r.resource === "pods") {
-    return [list, formatRoute({ ns: r.ns, resource: r.resource, name: r.name, view: "containers" })];
+    return [list, formatRoute({ ...listOf(r), name: r.name, view: "containers" })];
   }
   return [list];
 }
@@ -157,6 +178,9 @@ export type LeaveGuard = (to: Route, proceed: () => void) => boolean;
 export interface Router {
   loc: Accessor<Loc>;
   route: Accessor<Route>;
+  /** The cluster of the current route: "default" for the primary one. */
+  cluster: Accessor<string>;
+  /** Moves to a route; one without a cluster stays in the current one (cluster: "default" leaves it). */
   navigate(r: Route, opts?: NavOpts): void;
   /** Esc: pop one level. Returns false at the top of the stack. */
   back(): boolean;
@@ -181,6 +205,12 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
   const firstState: HState = { k9w: 1, stack: stack0, child: prior?.child ?? false };
   history.replaceState(firstState, "", url(first.redirect ?? formatRoute(first.route)));
   const [loc, setLoc] = createSignal<Loc>({ route: first.route, stack: stack0 });
+  setCurrentCluster(first.route.cluster);
+  /** Every move goes through here, so the API client always reads the cluster of the URL. */
+  const put = (l: Loc) => {
+    setCurrentCluster(l.route.cluster);
+    setLoc(l);
+  };
   let child = firstState.child;
   let guard: LeaveGuard | null = null;
   /** The next popstate is the one back() asked for after the guard said yes. */
@@ -198,21 +228,26 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
     const stack = s && !res.redirect ? s.stack : deriveStack(res.route);
     child = s?.child ?? false;
     if (force || res.redirect || !s) history.replaceState({ k9w: 1, stack, child } satisfies HState, "", url(res.redirect ?? formatRoute(res.route)));
-    setLoc({ route: res.route, stack });
+    put({ route: res.route, stack });
   }
 
   const router: Router = {
     loc,
     route: () => loc().route,
+    cluster: () => loc().route.cluster ?? DEFAULT_CLUSTER,
     setGuard(g) {
       guard = g;
       return () => {
         if (guard === g) guard = null;
       };
     },
-    navigate(r, opts = {}) {
-      const path = formatRoute(r);
+    navigate(to, opts = {}) {
       const cur = loc();
+      // A route that does not name a cluster stays in the one we are in; "default" names the primary one.
+      const cluster = to.cluster === undefined ? cur.route.cluster : clusterOfRoute(to.cluster);
+      const { cluster: _drop, ...rest } = to;
+      const r: Route = cluster ? { cluster, ...rest } : rest;
+      const path = formatRoute(r);
       const curPath = formatRoute(cur.route);
       if (curPath === path && !opts.replace) return;
       guarded(r, () => {
@@ -225,7 +260,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
         if (opts.replace) history.replaceState(st, "", url(path));
         else history.pushState(st, "", url(path));
         child = isChild;
-        setLoc({ route: r, stack });
+        put({ route: r, stack });
       });
     },
     back() {
@@ -243,7 +278,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
         const stack = cur.stack.slice(0, -1);
         history.replaceState({ k9w: 1, stack, child: false } satisfies HState, "", url(parentPath));
         child = false;
-        setLoc({ route: parent, stack });
+        put({ route: parent, stack });
       });
       return true;
     },
@@ -261,7 +296,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
         const stack = cur.stack.slice(0, i);
         history.pushState({ k9w: 1, stack, child: false } satisfies HState, "", url(path));
         child = false;
-        setLoc({ route: target, stack });
+        put({ route: target, stack });
       });
     },
     sync(pathname, search, state) {

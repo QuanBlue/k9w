@@ -2620,7 +2620,7 @@ button.link:hover {
 .adm-row-acts {
   display: none;
   position: absolute;
-  right: 0;
+  right: var(--vis-right, 0px);
   top: 0;
   height: 100%;
   align-items: center;
@@ -2657,4 +2657,169 @@ button.link:hover {
   color: var(--dim);
   border-color: color-mix(in srgb, var(--dim) 30%, transparent);
   cursor: default;
+}
+
+/* clusters: status colours, the :ctx picker, the Clusters section and its Add/Edit dialog */
+.cl-ok {
+  color: var(--on);
+}
+.cl-bad {
+  color: var(--error);
+}
+.cl-dim {
+  color: var(--dim);
+}
+.tr.sel .td.cl-ok,
+.tr.sel .td.cl-bad,
+.tr.sel .td.cl-dim,
+.picker-item.sel .cl-ok,
+.picker-item.sel .cl-bad,
+.picker-item.sel .cl-dim {
+  color: inherit;
+}
+.cl-status {
+  white-space: nowrap;
+}
+.cluster-picker {
+  width: min(960px, 100%);
+}
+.cp-row {
+  display: grid;
+  grid-template-columns: 2ch minmax(8ch, 14ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1.3fr);
+  column-gap: 2ch;
+  white-space: nowrap;
+}
+.cp-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-head {
+  padding: 4px 8px 0;
+  color: var(--info-label);
+  font-weight: bold;
+}
+.cp-list {
+  max-height: min(60vh, calc(var(--row-h) * 14));
+  min-height: calc(var(--row-h) * 3);
+  overflow-y: auto;
+}
+.cp-id {
+  font-weight: bold;
+}
+.cp-server {
+  color: var(--dim);
+}
+.picker-item.sel .cp-server {
+  color: inherit;
+}
+.cl-readonly {
+  flex: none;
+  padding: 2px 0 4px;
+  color: var(--pending);
+}
+.cluster-gone {
+  padding: 6px 12px 12px;
+}
+.dialog-confirm:has(.cl-form) {
+  width: min(780px, 100%);
+}
+.cl-form {
+  gap: 8px;
+  min-width: 0;
+}
+.cl-grid {
+  display: grid;
+  grid-template-columns: 12ch minmax(0, 1fr);
+  gap: 10px 2ch;
+  align-items: start;
+}
+.cl-grid > label,
+.cl-grid > .cl-label {
+  margin-top: 0;
+  padding-top: 4px;
+  color: var(--info-label);
+  font-weight: bold;
+}
+.cl-ctl {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cl-ctl > input:not([type="checkbox"]):not([type="radio"]),
+.cl-ctl > select,
+.cl-area {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 0;
+  padding: 3px 8px;
+}
+.cl-ctl > select {
+  height: 28px;
+}
+.cl-area {
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.cl-ctl > input:focus-visible,
+.cl-ctl > select:focus-visible,
+.cl-area:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.cl-ctl [aria-invalid="true"] {
+  border-color: var(--error);
+}
+.cl-form input::placeholder,
+.cl-area::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+.cl-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 3ch;
+}
+.cl-modes .check {
+  align-items: center;
+  margin-top: 0;
+}
+.cl-form .check {
+  margin-top: 0;
+}
+.cl-hint {
+  color: var(--dim);
+}
+.cl-err {
+  color: var(--error);
+}
+.cl-warn {
+  color: var(--pending);
+  border-left: 2px solid var(--pending);
+  padding-left: 1ch;
+}
+.cl-test {
+  padding: 4px 8px;
+  border: 1px solid var(--input-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cl-test-bad {
+  border-color: var(--error);
+}
+.cl-test-k {
+  color: var(--dim);
+}
+.cl-test-warn {
+  color: var(--pending);
 }

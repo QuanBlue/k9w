@@ -40,6 +40,8 @@ export interface AIConfigDoc {
   ownKeyLimits: RateLimits;
   groupLimits: Record<string, RateLimits>;
   userLimits: Record<string, RateLimits>;
+  /** The input guard: "standard" (also when missing), "strict" or "off". */
+  guard: string;
 }
 
 export type KeySource = "web" | "file" | "none";
@@ -73,7 +75,20 @@ export type CheckResult = { ok: true; ms: number } | { ok: false; error: string 
 // ---- limits of the document ----
 
 export const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-export const TYPES = ["anthropic", "openai"] as const;
+export const TYPES = ["anthropic", "openai", "openai-compatible"] as const;
+/** How a provider type is named on the page. */
+export const TYPE_LABEL: Record<string, string> = { anthropic: "anthropic", openai: "openai", "openai-compatible": "OpenAI compatible" };
+export const typeLabel = (t: string): string => TYPE_LABEL[t] ?? t;
+export const COMPAT = "openai-compatible";
+
+export const GUARDS = ["standard", "strict", "off"] as const;
+export type Guard = (typeof GUARDS)[number];
+export const GUARD_TEXT: Record<Guard, { label: string; text: string }> = {
+  standard: { label: "standard", text: "Blocks attempts to override the assistant's instructions, to get around k9w's controls, and clearly harmful requests, before they reach the model." },
+  strict: { label: "strict", text: "Standard, and also blocks messages that are plainly off topic (poems, jokes, homework) and say nothing about Kubernetes." },
+  off: { label: "off", text: "No check of what people type. The instructions to the model and the check of its answers stay." },
+};
+export const guardOf = (s: string | undefined | null): Guard => (GUARDS.includes(s as Guard) ? (s as Guard) : "standard");
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 export const MAX_PROVIDERS = 16;
 export const MAX_MODELS = 32;
@@ -119,6 +134,7 @@ export interface FForm {
   ownKeyLimits: FLimits;
   groupLimits: FRow[];
   userLimits: FRow[];
+  guard: Guard;
 }
 
 const num = (n: number | undefined | null): string => (n ? String(n) : "");
@@ -149,6 +165,7 @@ export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
     ownKeyLimits: fLimits(d.ownKeyLimits),
     groupLimits: fRows(d.groupLimits),
     userLimits: fRows(d.userLimits),
+    guard: guardOf(d.guard),
   };
 }
 
@@ -187,6 +204,7 @@ export function toDoc(f: FForm): AIConfigDoc {
     ownKeyLimits: rate(f.ownKeyLimits),
     groupLimits: rowsToMap(f.groupLimits),
     userLimits: rowsToMap(f.userLimits),
+    guard: f.guard,
   };
 }
 
@@ -222,6 +240,27 @@ export const removeModel = (f: FForm, i: number, j: number): FForm => ({ ...f, p
 export const editModel = (f: FForm, i: number, j: number, patch: Partial<FModel>): FForm =>
   ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: at(p.models, j, (m) => ({ ...m, ...patch })) })) });
 
+export const editGuard = (f: FForm, guard: Guard): FForm => ({ ...f, guard });
+
+/**
+ * Adds listed models to provider i: the ones it has already are skipped, a blank row is
+ * replaced, and the 32-model limit is kept. `added` is how many came in.
+ */
+export function addListedModels(f: FForm, i: number, list: readonly { id: string; label?: string }[]): { form: FForm; added: number } {
+  const p = f.providers[i];
+  if (!p) return { form: f, added: 0 };
+  const kept = p.models.filter((m) => m.id.trim() !== "" || m.label.trim() !== "" || m.effort !== "" || m.maxTokens.trim() !== "");
+  const have = new Set(kept.map((m) => m.id.trim()));
+  const fresh: FModel[] = [];
+  for (const m of list) {
+    if (have.has(m.id) || kept.length + fresh.length >= MAX_MODELS) continue;
+    have.add(m.id);
+    fresh.push({ ...emptyModel(), id: m.id, label: m.label ?? "" });
+  }
+  if (fresh.length === 0) return { form: f, added: 0 };
+  return { form: { ...f, providers: at(f.providers, i, (q) => ({ ...q, models: [...kept, ...fresh] })) }, added: fresh.length };
+}
+
 export const toggleGroup = (f: FForm, g: string, on: boolean): FForm => ({
   ...f,
   allowedGroups: on ? (f.allowedGroups.includes(g) ? f.allowedGroups : [...f.allowedGroups, g]) : f.allowedGroups.filter((x) => x !== g),
@@ -254,6 +293,7 @@ export type Cursor =
   | { kind: "provider"; p: number; id: string }
   | { kind: "model"; p: number; m: number; id: string }
   | { kind: "groups"; id: string }
+  | { kind: "guard"; id: string }
   | { kind: "limit"; which: "global" | "own"; id: string }
   | { kind: "row"; rows: RowsKind; i: number; id: string };
 
@@ -265,6 +305,7 @@ export function cursorRows(f: FForm): Cursor[] {
     p.models.forEach((_, j) => out.push({ kind: "model", p: i, m: j, id: `aia-row-p${i}m${j}` }));
   });
   out.push({ kind: "groups", id: "aia-row-groups" });
+  out.push({ kind: "guard", id: "aia-row-guard" });
   out.push({ kind: "limit", which: "global", id: "aia-row-lim-global" });
   out.push({ kind: "limit", which: "own", id: "aia-row-lim-own" });
   f.groupLimits.forEach((_, i) => out.push({ kind: "row", rows: "groupLimits", i, id: `aia-row-lg${i}` }));
@@ -309,9 +350,10 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
     if (!PROVIDER_ID.test(id)) bad(`${at}.id`, "lowercase letters, digits and '-', starting with a letter or digit, at most 32");
     else if (ids.has(id)) bad(`${at}.id`, "this id is used twice");
     ids.add(id);
-    if (!TYPES.includes(p.type as (typeof TYPES)[number])) bad(`${at}.type`, "anthropic or openai");
+    if (!TYPES.includes(p.type as (typeof TYPES)[number])) bad(`${at}.type`, "anthropic, openai or OpenAI compatible");
     const url = baseURLProblem(p.baseURL.trim(), p.allowInsecure);
     if (url) bad(`${at}.baseURL`, url);
+    else if (p.type === COMPAT && p.baseURL.trim() === "") bad(`${at}.baseURL`, "required: the address of the server, usually ending in /v1");
     if (p.models.length === 0) bad(`${at}.models`, "at least one model is required");
     if (p.models.length > MAX_MODELS) bad(`${at}.models`, `at most ${MAX_MODELS} models`);
     const mids = new Set<string>();
@@ -373,6 +415,7 @@ export function changeSummary(before: FForm, after: FForm): string[] {
   if (canon(b.ownKeyLimits) !== canon(a.ownKeyLimits)) out.push("change the own-key limits");
   if (canon(b.groupLimits) !== canon(a.groupLimits)) out.push("change the group limits");
   if (canon(b.userLimits) !== canon(a.userLimits)) out.push("change the user limits");
+  if (b.guard !== a.guard) out.push(`set the guardrails to ${a.guard}`);
   return out;
 }
 
@@ -486,6 +529,9 @@ export function aiErrorText(e: unknown): string {
       return `invalid configuration: ${e.message}`;
     case "unknown_provider":
       return "this provider is not in the saved configuration: save the configuration first";
+    case "models_failed":
+    case "bad_request":
+      return e.message;
     case "invalid_key":
       return `the key was refused: ${e.message}`;
     case "user_keys_disabled":

@@ -120,7 +120,6 @@ describe("parseCommand", () => {
     ["nodes default", "not namespaced"],
     ["certificates", "ambiguous"],
     ["bogus", "unknown command"],
-    ["ctx", "context switching"],
   ])("%j is an error", (input, msg) => {
     const c = parseCommand(input, reg);
     expect(c?.kind).toBe("error");
@@ -177,5 +176,25 @@ describe(":theme", () => {
     expect(completions("theme ", reg, [])).toContain("theme auto");
     expect(completions("theme gr", reg, [])).toEqual(["theme gruvbox-dark", "theme gruvbox-light"]);
     expect(completions("theme dracula", reg, [])).toEqual([]);
+  });
+});
+
+describe(":ctx", () => {
+  it("opens the picker without an argument, and switches with one", () => {
+    for (const w of ["ctx", "context", "contexts", "cluster"]) expect(parseCommand(w, reg)).toEqual({ kind: "ctx" });
+    expect(parseCommand("ctx prod", reg)).toEqual({ kind: "ctx", id: "prod" });
+    expect(parseCommand("context Prod", reg)).toEqual({ kind: "ctx", id: "prod" });
+    expect(parseCommand("ctx default", reg)).toEqual({ kind: "ctx", id: "default" });
+  });
+  it("refuses a bad id and extra words", () => {
+    expect(parseCommand("ctx a_b", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("invalid cluster id") });
+    expect(parseCommand("ctx a b", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
+  });
+  it("completes the cluster ids", () => {
+    const o = { clusters: ["default", "prod", "staging"] };
+    expect(completions("ctx ", reg, [], o)).toEqual(["ctx default", "ctx prod", "ctx staging"]);
+    expect(completions("ctx pr", reg, [], o)).toEqual(["ctx prod"]);
+    expect(completions("ctx", reg, [])).toEqual([]);
+    expect(completions("co", reg, [])).toContain("context");
   });
 });

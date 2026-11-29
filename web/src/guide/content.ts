@@ -107,6 +107,8 @@ const en: Section[] = [
               [":<resource> <ns>", "In namespace `<ns>`; `all` or `-A` for all namespaces"],
               [":ns", "The namespaces list"],
               [":ns <name>", "Switch namespace, staying on the same resource"],
+              [":ctx", "Cluster picker: the clusters with their status and version (also `:context`, `:cluster`)"],
+              [":ctx <id>", "Switch to that cluster"],
               [":helm", "Helm releases"],
               [":theme", "Theme picker"],
               [":help", "Help overlay"],
@@ -122,7 +124,8 @@ const en: Section[] = [
             ],
           },
           { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
-          { tip: "The address bar follows the view (`/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
+          { p: "`:ctx` is the k9s contexts view for clusters: it lists the clusters you may use (the one k9w runs with, `default`, and the ones an admin added), each with its status (ok, unreachable, unknown) and version. `j` `k` or the arrows move, `/` filters, `Enter` or a click on a row switches, `Esc` closes; `:ctx prod` switches straight away. The cluster is part of the address, `/c/<id>/ns/...` (the default one has no prefix), so every tab can show its own cluster and a bookmark keeps it. The header shows the cluster's name and status; a click on the name opens the picker. Switching closes the live connection and opens another one for the new cluster, and the lists, namespaces and resource names are read again from it." },
+          { tip: "The address bar follows the view (`[/c/<cluster>]/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
         ],
       },
     ],
@@ -285,7 +288,7 @@ const en: Section[] = [
     id: "admin",
     title: "Admin console",
     blocks: [
-      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists five sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings` and `:aiadmin` open a section directly." },
+      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists six sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings` and `:aiadmin` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
     ],
     children: [
       {
@@ -319,6 +322,14 @@ const en: Section[] = [
           { p: "AI (`:aiadmin`, `5`): the assistant's providers and models, shared API keys, who may use it and the limits, with the usage since the start. If it says the assistant is off, turn on `feature-ai` in the Server section; until then the page is read-only. `j` `k` move over the rows (provider, model, groups, limits), `Enter` edits the row and `Esc` comes back, `a` adds a provider, `m` a model, `Ctrl-d` deletes the provider, model or limit row (deleting a provider deletes its shared and personal keys when you save), `c` checks a model with a tiny request, `l` and `u` add a group or user limit row, `s` saves, `d` discards, `r` drops the web configuration and goes back to the file. The edits are local until you save: one save sends the whole configuration, asks for an authenticator code and applies at once, with no restart. A shared key is typed with `w`, goes to the server at once and is never shown again; `W` deletes it. A saved configuration replaces the `--ai-config` file completely. 0 or an empty limit is unlimited." },
         ],
       },
+      {
+        id: "clusters",
+        title: "Clusters",
+        blocks: [
+          { p: "Clusters (`:admin clusters`, `6`): the cluster k9w runs with (`default`, marked primary, listed first, never changed here) and the remote clusters you add. k9w connects to each directly and, as on its own cluster, acts as the signed-in user (it impersonates the user and their groups), so each cluster's own RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there, and the test says whether they have it. The table shows ID, NAME, SERVER, AUTH, STATUS, VERSION, GROUPS (empty means everyone) and UPDATED. `a` adds a cluster, `e` edits, `t` tests the connection, `Ctrl-d` deletes (type the id), `Enter` opens it, and every key has a toolbar button." },
+          { p: "The form takes an id (it becomes `/c/<id>/` in the address), a name, the groups that may use it, and the credentials in one of three ways: a pasted kubeconfig, whose context you choose from a list (only that context's cluster and user are used; `exec` and `auth-provider` plugins, file paths and `proxy-url` are refused), a token with the server URL and CA, or a client certificate and key with the server URL and CA. On an edit the credential fields are empty and mean keep the stored ones; a credential is never shown again. `Test` checks the connection without saving. `Save` tests first: if the cluster does not answer, you see why and can `Save anyway`. `insecure` accepts an http:// server or skips TLS verification: only for a throwaway cluster. A change needs an authenticator code. If the page says it is read-only, k9w has nowhere to store the clusters (the reason is shown)." },
+        ],
+      },
     ],
   },
   {
@@ -335,7 +346,7 @@ const en: Section[] = [
     blocks: [
       { p: "Why does `Esc` say there is nothing to go back to? The view was opened with `:`, a namespace key or a URL, which starts a new stack. Use the browser's Back button, or open another view with `:`." },
       { p: "How do I quit? Close the browser tab; `:q` only reminds you. To end your session use `:logout`." },
-      { p: "Can I switch cluster with `:ctx`? No: one k9w serves one cluster. Open the k9w of the other cluster." },
+      { p: "Can I switch cluster with `:ctx`? Yes, among the clusters an admin added (Admin console, Clusters) that your groups may use; `:ctx` lists them, `:ctx <id>` switches. Each browser tab can show a different cluster." },
       { p: "Why is a key missing from the header? The server turned the feature off (read-only, no shell, no reveal), or the resource does not support it. `?` lists it as disabled on this server." },
       { p: "Why `w` and not `ctrl-w` for wide? Browsers use `ctrl-w` to close the tab." },
       { p: "Which version is this, and where is the code? `:about` shows the version, license and repository (https://github.com/QuanBlue/k9w); `s` there opens it so you can star it." },
@@ -424,6 +435,8 @@ const vi: Section[] = [
               [":<resource> <ns>", "Trong namespace `<ns>`; `all` hoặc `-A` cho mọi namespace"],
               [":ns", "Danh sách namespace"],
               [":ns <name>", "Đổi namespace, giữ nguyên loại tài nguyên"],
+              [":ctx", "Bộ chọn cluster: các cluster kèm trạng thái và phiên bản (cũng là `:context`, `:cluster`)"],
+              [":ctx <id>", "Chuyển sang cluster đó"],
               [":helm", "Các Helm release"],
               [":theme", "Chọn giao diện"],
               [":help", "Bảng trợ giúp"],
@@ -439,7 +452,8 @@ const vi: Section[] = [
             ],
           },
           { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
-          { tip: "Thanh địa chỉ đi theo màn hình (`/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
+          { p: "`:ctx` giống màn hình contexts của k9s nhưng cho các cluster: liệt kê những cluster bạn được dùng (cluster k9w đang chạy, `default`, và các cluster admin đã thêm), mỗi cái kèm trạng thái (ok, unreachable, unknown) và phiên bản. `j` `k` hoặc phím mũi tên di chuyển, `/` lọc, `Enter` hoặc nhấp vào một dòng để chuyển, `Esc` đóng; `:ctx prod` chuyển ngay. Cluster nằm trong địa chỉ, `/c/<id>/ns/...` (cluster mặc định không có tiền tố), nên mỗi tab có thể xem một cluster riêng và dấu trang giữ nguyên cluster. Phần đầu trang hiện tên và trạng thái của cluster; nhấp vào tên để mở bộ chọn. Khi chuyển, k9w đóng kết nối trực tiếp và mở kết nối khác cho cluster mới, danh sách, namespace và tên tài nguyên được đọc lại từ cluster đó." },
+          { tip: "Thanh địa chỉ đi theo màn hình (`[/c/<cluster>]/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
         ],
       },
     ],
@@ -602,7 +616,7 @@ const vi: Section[] = [
     id: "admin",
     title: "Bảng quản trị",
     blocks: [
-      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có năm mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings` và `:aiadmin` mở thẳng một mục." },
+      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có sáu mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings` và `:aiadmin` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
     ],
     children: [
       {
@@ -636,6 +650,14 @@ const vi: Section[] = [
           { p: "AI (`:aiadmin`, `5`): nhà cung cấp và model của trợ lý, khoá API dùng chung, ai được dùng và các giới hạn, kèm mức dùng từ lúc khởi động. Nếu trang báo trợ lý đang tắt, hãy bật `feature-ai` ở mục Server; trước đó trang chỉ để xem. `j` `k` di chuyển giữa các dòng (nhà cung cấp, model, nhóm, giới hạn), `Enter` sửa dòng và `Esc` quay lại, `a` thêm nhà cung cấp, `m` thêm model, `Ctrl-d` xoá nhà cung cấp, model hoặc dòng giới hạn (xoá nhà cung cấp sẽ xoá khoá dùng chung và khoá cá nhân của nó khi bạn lưu), `c` kiểm tra model bằng một yêu cầu rất nhỏ, `l` và `u` thêm dòng giới hạn theo nhóm hoặc người dùng, `s` lưu, `d` bỏ các sửa đổi, `r` bỏ cấu hình trên web và quay về tệp. Các sửa đổi chỉ nằm trên trang cho đến khi bạn lưu: một lần lưu gửi toàn bộ cấu hình, hỏi mã xác thực và có hiệu lực ngay, không khởi động lại. Khoá dùng chung được gõ bằng `w`, gửi lên máy chủ ngay và không bao giờ hiện lại; `W` xoá nó. Cấu hình đã lưu thay hoàn toàn tệp `--ai-config`. Giới hạn 0 hoặc để trống nghĩa là không giới hạn." },
         ],
       },
+      {
+        id: "clusters",
+        title: "Clusters",
+        blocks: [
+          { p: "Clusters (`:admin clusters`, `6`): cluster k9w đang chạy (`default`, đánh dấu primary, ở đầu danh sách, không sửa ở đây) và các cluster từ xa bạn thêm vào. k9w kết nối thẳng tới từng cluster và, như với cluster của chính nó, hành động nhân danh người dùng đang đăng nhập (impersonate người dùng và nhóm của họ), nên RBAC của từng cluster quyết định; thông tin xác thực bạn đưa cần quyền `impersonate` trên `users` và `groups` ở đó, và bước kiểm tra cho biết có hay không. Bảng có ID, NAME, SERVER, AUTH, STATUS, VERSION, GROUPS (để trống là mọi người) và UPDATED. `a` thêm cluster, `e` sửa, `t` kiểm tra kết nối, `Ctrl-d` xoá (gõ id), `Enter` mở, và phím nào cũng có nút trên thanh công cụ." },
+          { p: "Biểu mẫu gồm id (thành `/c/<id>/` trong địa chỉ), tên, các nhóm được dùng, và thông tin xác thực theo một trong ba cách: dán kubeconfig rồi chọn context từ danh sách (chỉ cluster và user của context đó được dùng; plugin `exec` và `auth-provider`, đường dẫn tệp và `proxy-url` bị từ chối), token kèm URL máy chủ và CA, hoặc chứng chỉ khách và khoá kèm URL máy chủ và CA. Khi sửa, các ô thông tin xác thực để trống nghĩa là giữ nguyên giá trị đã lưu; thông tin xác thực không bao giờ hiện lại. `Test` kiểm tra kết nối mà không lưu. `Save` kiểm tra trước: nếu cluster không trả lời, bạn thấy lý do và có thể `Save anyway`. `insecure` chấp nhận máy chủ http:// hoặc bỏ qua kiểm tra TLS: chỉ dùng cho cluster thử nghiệm. Mỗi thay đổi hỏi mã xác thực. Nếu trang báo chỉ đọc, k9w không có nơi lưu các cluster (lý do được hiện ra)." },
+        ],
+      },
     ],
   },
   {
@@ -652,7 +674,7 @@ const vi: Section[] = [
     blocks: [
       { p: "Vì sao `Esc` báo không có gì để quay lại? Màn hình được mở bằng `:`, phím namespace hoặc URL, nên bắt đầu một chồng mới. Dùng nút Back của trình duyệt, hoặc mở màn hình khác bằng `:`." },
       { p: "Thoát thế nào? Đóng tab trình duyệt; `:q` chỉ nhắc điều đó. Để kết thúc phiên, dùng `:logout`." },
-      { p: "Có đổi cụm bằng `:ctx` được không? Không: mỗi k9w phục vụ một cụm. Hãy mở k9w của cụm kia." },
+      { p: "Có đổi cụm bằng `:ctx` được không? Được, giữa các cụm admin đã thêm (bảng quản trị, Clusters) mà nhóm của bạn được dùng; `:ctx` liệt kê, `:ctx <id>` chuyển. Mỗi tab trình duyệt có thể xem một cụm khác nhau." },
       { p: "Vì sao header thiếu một phím? Server đã tắt tính năng đó (chỉ đọc, không shell, không reveal), hoặc tài nguyên không hỗ trợ. `?` vẫn liệt kê phím đó kèm ghi chú bị tắt trên server này." },
       { p: "Vì sao dùng `w` thay vì `ctrl-w` cho wide? Trình duyệt dùng `ctrl-w` để đóng tab." },
       { p: "Đây là phiên bản nào, mã nguồn ở đâu? `:about` hiện phiên bản, giấy phép và kho mã (https://github.com/QuanBlue/k9w); nhấn `s` ở đó để mở và gắn sao." },

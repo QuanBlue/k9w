@@ -1,7 +1,7 @@
 // Shared helpers for the browser e2e suite.
 import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 
 /** Base path the server runs under ("" or "/a/k9w"), and the app URL without a trailing slash. */
@@ -120,10 +120,34 @@ export function natural(a, b) {
  * Edits a user record in the file store behind k9w's back (as an operator
  * editing the backing store would), writing a new version atomically.
  */
+/** The integrity key next to a users file (users.json -> users.keys.json), if any. */
+function integrityKey(file) {
+  const kf = file.replace(/\.json$/, "") + ".keys.json";
+  if (!existsSync(kf)) return null;
+  const v = JSON.parse(readFileSync(kf, "utf8")).data?.["integrity-key"];
+  return v ? Buffer.from(v, "base64") : null;
+}
+
+/** internal/integrity.Canonical: JSON with the object keys sorted, as Go marshals a map. */
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object")
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(v);
+}
+
 export function editUserRecord(file, name, fn) {
   const ff = JSON.parse(readFileSync(file, "utf8"));
   const user = JSON.parse(Buffer.from(ff.data[name], "base64").toString("utf8"));
   fn(user);
+  // Sign the record as the server would: an unsigned or stale MAC is a tampered
+  // record, which the server turns into a disabled account.
+  delete user.mac;
+  const key = integrityKey(file);
+  if (key) user.mac = createHmac("sha256", key).update(`user/${name}\0`).update(canonical(user)).digest("base64").replace(/=+$/, "");
   ff.data[name] = Buffer.from(JSON.stringify(user)).toString("base64");
   ff.version += 1;
   const tmp = `${file}.e2e-tmp`;

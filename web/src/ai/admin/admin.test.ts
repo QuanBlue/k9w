@@ -65,6 +65,7 @@ const doc = (o: Partial<AIConfigDoc> = {}): AIConfigDoc => ({
   ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
   groupLimits: { "k9w:viewer": { requestsPerMinute: 5, tokensPerDay: 200000 } },
   userLimits: { alice: { requestsPerMinute: 0, tokensPerDay: 0 } },
+  guard: "standard",
   ...o,
 });
 
@@ -140,6 +141,7 @@ describe("form <-> document", () => {
       "aia-row-p0m0",
       "aia-row-p0m1",
       "aia-row-groups",
+      "aia-row-guard",
       "aia-row-lim-global",
       "aia-row-lim-own",
       "aia-row-lg0",
@@ -397,6 +399,7 @@ describe("the store", () => {
       setKey: async (p, k) => void calls.push(`setKey ${p} ${k}`),
       deleteKey: async (p) => void calls.push(`deleteKey ${p}`),
       check: async (p, m): Promise<CheckResult> => (calls.push(`check ${p}/${m}`), { ok: true, ms: 412 }),
+      models: async () => [],
       ...over,
     };
     return { calls, api, st: createRoot(() => createAiAdminStore(api)) };

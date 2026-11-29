@@ -12,7 +12,10 @@
 //   GET  /_requests  every request body received, oldest first
 //   GET  /_last     the newest request as { authorization, model, scenario } (an empty object when none):
 //                   which API key the server sent for the last turn
+//   GET  /_models   every GET .../models received, oldest first, as { path, authorization }
 //   POST /_reset     forget them (and re-arm the one-time 500 of "error")
+// GET {base}/models lists three models (fake-alpha, fake-beta, fake-gamma), the way a provider does.
+// Under the path prefix /locked it wants the key "sk-e2e-list-key" and answers 401 to any other.
 // An API key equal to "sk-rejected" is answered with 401, as a provider does for a wrong key.
 //
 // Env: FAKE_LLM_PORT (0 = pick one), FAKE_LLM_PORT_FILE (the chosen port is written
@@ -26,6 +29,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Every request received: { n, path, body, scenario, step, aborted }. */
 let requests = [];
+/** Every model-list request received: { path, authorization }. */
+let modelLists = [];
 let errorServed = false;
 let nextId = 1;
 
@@ -247,8 +252,18 @@ const server = http.createServer(async (req, res) => {
     const r = requests.at(-1);
     return json(res, 200, r ? { authorization: r.authorization, model: r.body.model ?? "", scenario: r.scenario } : {});
   }
+  if (req.method === "GET" && url.pathname === "/_models") return json(res, 200, modelLists);
+  if (req.method === "GET" && url.pathname.endsWith("/models")) {
+    const authorization = req.headers.authorization ?? "";
+    modelLists.push({ path: url.pathname, authorization });
+    if (url.pathname.startsWith("/locked/") && authorization !== "Bearer sk-e2e-list-key") {
+      return json(res, 401, { error: { message: "incorrect API key provided: " + authorization, type: "authentication_error" } });
+    }
+    return json(res, 200, { object: "list", data: ["fake-gamma", "fake-alpha", "fake-beta"].map((id) => ({ id, object: "model", created: 0, owned_by: "fake" })) });
+  }
   if (req.method === "POST" && url.pathname === "/_reset") {
     requests = [];
+    modelLists = [];
     errorServed = false;
     return json(res, 200, { ok: true });
   }

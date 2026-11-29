@@ -34,3 +34,21 @@ const ukey = (provider: string) => `/api/ai/keys/${encodeURIComponent(provider)}
 export const getUserKeys = async (): Promise<UserKeyProvider[]> => (await request<{ providers?: UserKeyProvider[] }>("/api/ai/keys")).providers ?? [];
 export const putUserKey = (provider: string, key: string) => withStepUp(() => request<object>(ukey(provider), { method: "PUT", body: { key } }));
 export const deleteUserKey = (provider: string) => withStepUp(() => request<object>(ukey(provider), { method: "DELETE" }));
+
+// ---- model lists ----
+
+export interface ListedModel {
+  id: string;
+  label?: string;
+}
+export interface ModelsRequest {
+  type: string;
+  baseURL: string;
+  allowInsecure: boolean;
+  /** A key typed and not saved yet; sent for the listing only. */
+  apiKey?: string;
+  /** The saved provider whose shared key may be used when apiKey is missing. */
+  providerId?: string;
+}
+/** CSRF, no step-up: it changes nothing stored, and it runs while the person types. */
+export const listModels = async (req: ModelsRequest): Promise<ListedModel[]> => (await request<{ models?: ListedModel[] }>("/api/admin/ai/models", { method: "POST", body: req, background: true })).models ?? [];

@@ -73,8 +73,6 @@ type rule struct {
 	// soft rules do not fire when the message is defensive ("how do I
 	// prevent privilege escalation").
 	soft bool
-	// skip, when set, is asked with the submatches and may veto the match.
-	skip func(m []string) bool
 }
 
 func mk(cat string, soft bool, patterns ...string) []rule {

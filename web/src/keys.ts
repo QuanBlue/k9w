@@ -52,6 +52,10 @@ export type Action =
   | "history"
   | "rollback"
   | "userAdd"
+  | "clusterAdd"
+  | "clusterEdit"
+  | "clusterTest"
+  | "clusterDelete"
   | "userGroups"
   | "userToggle"
   | "userPassword"
@@ -123,6 +127,7 @@ export type Action =
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
  * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
+ * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -154,6 +159,7 @@ export type KeyCtx =
   | "helmhist"
   | "hvalues"
   | "users"
+  | "clusters"
   | "assist"
   | "ai"
   | "admin"
@@ -253,8 +259,13 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
+  // admin console, Clusters section (Enter opens the cluster: the "select" action)
+  { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },
   // admin console
-  { keys: digits(1, 5), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI", ctx: "admin", group: "navigation" },
+  { keys: digits(1, 6), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Sidebar / content (Shift-Tab too)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },

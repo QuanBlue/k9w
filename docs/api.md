@@ -755,6 +755,7 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | PUT | `/api/admin/ai/providers/{id}/key` | `{"key":"..."}` | `204` |
 | DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
 | POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
+| POST | `/api/admin/ai/models` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
 the same field names and the same validation (`baseURL` is checked as in the file). Unknown
@@ -776,6 +777,12 @@ fields are refused, and so is a body above 64 KiB:
 }
 ```
 
+- `type` is `anthropic`, `openai` or `openai-compatible`. The last one speaks the OpenAI Chat
+  Completions format to any server (vLLM, Ollama, LM Studio, OpenRouter, LiteLLM, Groq, ...): its
+  `baseURL` is required (https, or http with `allowInsecure`, like the others), the key is optional,
+  and the request carries only fields such servers know: the cap is sent as `max_tokens` (not
+  `max_completion_tokens`), and `reasoning_effort` only for a model that has an `effort`. `openai` is
+  unchanged.
 - At most 16 providers and 32 models each. A provider `id` matches `^[a-z0-9][a-z0-9-]{0,31}$`
   (stored keys are named after it). `allowedGroups` and the keys of `groupLimits` must be in
   the server's group allowlist as it is at the time of the request (the list changes live when
@@ -844,7 +851,7 @@ here and in F.7 answers `501 ai_unavailable`.
 Errors: `409 ai_disabled`, `400 invalid_config` (the message names the field), `404
 unknown_provider` (`{id}` is not a provider of the configuration in effect), `400
 invalid_key`, `409 store_conflict` (changed at the same time; reload and try again), `501
-ai_unavailable`, `400 bad_request` (a `check` body that is not `{"model":"..."}`), `413
+ai_unavailable`, `400 bad_request` (a `check` body that is not `{"model":"..."}`, or a wrong `models` request), `502 models_failed`, `413
 body_too_large`, `503 unavailable` (the store cannot be read or written).
 
 - **Key.** `{"key":"..."}` with no other field: 1 to 512 printable ASCII characters,
@@ -854,6 +861,25 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
 - **Check.** One small request to the model with the shared key, at most 20 s. A failed call
   is `200 {"ok":false,"error":...}`; the text is short and never contains a key or the
   provider's body.
+- **Models.** `POST /api/admin/ai/models` asks a provider that may not be saved yet for its model
+  list, for the "load models" button and the model id field of the console. It needs the session in
+  `k9w:admin`, the `Origin`, `X-CSRF-Token` and a JSON body like the `check`; it changes nothing, so it
+  needs no step-up. Body: `type` (as above), `baseURL` (required for `openai-compatible`; empty means
+  the default of `openai` and `anthropic`; checked as in the file), `allowInsecure`, `apiKey` (optional,
+  a key typed and not saved yet) and `providerId` (optional). The key is `apiKey` if given; else the
+  stored shared key of `providerId`, but only when `type` and `baseURL` are those of that saved provider
+  (the stored key is never sent to another address); else none. `GET {baseURL}/models` is asked for
+  `openai` and `openai-compatible` (`Authorization: Bearer` only when there is a key), and
+  `GET {baseURL}/v1/models` with `x-api-key` and `anthropic-version` for `anthropic` (which needs a
+  key). Redirects are not followed; the whole call takes at most 10 s. The answer is
+  `{"models":[{"id":"gpt-x","label":"GPT X"}]}` sorted by id, without duplicates, at most 500 (`label`
+  only when the provider gives a display name). Errors: `400 bad_request` (a wrong body, type or base
+  URL, or the stored key withheld as above) and `502 models_failed` with a short message that never
+  contains a key or the provider's body: `the key was refused (HTTP 401)`, `the server has no model list
+  at this URL (HTTP 404)`, `the server asks to slow down (HTTP 429)`, `the server has a problem (HTTP
+  5xx)`, `the server answered with a redirect`, `the answer is not a model list`, `the host name does
+  not resolve`, `cannot reach the server: connection refused`, `no answer within 10s`. `403
+  admin_required` and `403 csrf_failed` as for every admin call.
 - **Audit.** `ai_config_change` (resource `ai`, detail like
   `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
   `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.
@@ -881,8 +907,8 @@ user as the caller, the provider id as the name and detail `scope=user`.
 
 **Which key a call uses**, the first that exists: the user's own key for the provider (only
 if it has `allowUserKeys`), the shared key stored on the web, the key the `--ai-config` file
-gives to the provider with the same id, none. Without a key only a provider of type `openai`
-(for example Ollama) works; the models of an `anthropic` provider without a key are listed
+gives to the provider with the same id, none. Without a key only a provider of type `openai` or
+`openai-compatible` (for example Ollama) works; the models of an `anthropic` provider without a key are listed
 with `unavailable: true`. A turn on the user's own key is limited by `ownKeyLimits`.
 
 ## Appendix G. Several clusters

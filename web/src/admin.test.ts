@@ -33,7 +33,9 @@ describe("admin routes", () => {
     expect(stepSection("users", -1)).toBe("users");
     expect(stepSection("users", 1)).toBe("audit");
     expect(stepSection("server", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("ai");
+    expect(stepSection("ai", 1)).toBe("clusters");
+    expect(stepSection("clusters", 1)).toBe("clusters");
+    expect(parseSection("Clusters")).toBe("clusters");
   });
   it("has a crumb for the section", () => {
     const loc = { route: adminRoute("audit"), stack: [] };
@@ -78,9 +80,9 @@ describe("admin keys", () => {
     const all = bindingsFor(ctxs).flatMap((b) => b.keys);
     expect(new Set(all).size).toBe(all.length);
   });
-  it("1-5 jump, Tab switches focus, the section keys work", () => {
-    for (const k of ["1", "2", "3", "4", "5"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
-    expect(actionFor(ev("6"), views.audit)).toBeNull();
+  it("1-6 jump, Tab switches focus, the section keys work", () => {
+    for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
+    expect(actionFor(ev("7"), views.audit)).toBeNull();
     expect(actionFor(ev("Tab"), views.side)).toBe("adminFocus");
     expect(actionFor(ev("j"), views.side)).toBe("down");
     expect(actionFor(ev("Enter"), views.side)).toBe("select");

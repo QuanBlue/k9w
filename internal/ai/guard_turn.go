@@ -94,6 +94,17 @@ func wrapUntrusted(s string) string {
 	return toolDataOpen + "\n" + s + "\n" + toolDataClose
 }
 
+// unwrapToolData removes the data delimiters a model copied along with a tool
+// result (a proposal built from get_yaml), so the YAML is the object again.
+func unwrapToolData(s string) string {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, toolDataOpen) || !strings.HasSuffix(t, toolDataClose) {
+		return s
+	}
+	t = strings.TrimSuffix(strings.TrimPrefix(t, toolDataOpen), toolDataClose)
+	return strings.Trim(t, "\n") + "\n"
+}
+
 // ---- answers ----
 
 // leakIn reports whether m carries the canary of the system prompt, in its

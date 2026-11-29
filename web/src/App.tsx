@@ -2,7 +2,9 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createEffect, createMemo, createSignal, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
-import { changePassword, errorText, getNamespaces, getResources, isAdmin, logout, logoutAll, type Me } from "./api";
+import { ApiError, changePassword, errorText, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
+import { DEFAULT_CLUSTER } from "./cluster";
+import { ClusterPicker } from "./components/ClusterPicker";
 import { ChangePasswordDialog } from "./components/AccountDialogs";
 import { completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
@@ -68,6 +70,8 @@ export interface AppProps {
   ws: WsClient;
   me: Me;
   onLoggedOut: () => void;
+  /** A background call was answered 403 forbidden: the account's groups left the allowlist (the denied screen). */
+  onDenied?: (e: ApiError) => void;
 }
 
 export function App(props: AppProps): JSX.Element {
@@ -82,6 +86,10 @@ export function App(props: AppProps): JSX.Element {
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
+  // The clusters the user may use (GET /api/clusters): the header's status and the :ctx picker.
+  const [clusters, setClusters] = createSignal<ClusterInfo[] | null>(null);
+  const [clustersErr, setClustersErr] = createSignal<string | null>(null);
+  const [ctxOpen, setCtxOpen] = createSignal(false);
   const [fullScreen, setFullScreen] = createSignal(false);
   // The assistant: closed, docked next to the view, or the whole page.
   const [aiMode, setAiMode] = createSignal<AiMode>("off");
@@ -116,7 +124,39 @@ export function App(props: AppProps): JSX.Element {
   }
   onCleanup(() => clearTimeout(flashTimer));
 
+  /** Reads the clusters again; the server answers from its cached health check, so this is cheap. */
+  async function loadClusters(background = true): Promise<ClusterInfo[] | null> {
+    try {
+      const r = await listClusters({ background });
+      setClusters(r.clusters);
+      setClustersErr(null);
+      return r.clusters;
+    } catch (e) {
+      // The first call after the groups changed is answered 403 and the session ends: say so, as /api/me does.
+      if (e instanceof ApiError && e.status === 403 && e.code === "forbidden") props.onDenied?.(e);
+      setClustersErr(errorText(e));
+      return null;
+    }
+  }
+  const clusterTimer = setInterval(() => void loadClusters(), 30_000);
+  onCleanup(() => clearInterval(clusterTimer));
+  /** The cluster this page shows. */
+  const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
+  const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());
+
+  /** Switches cluster: the URL changes, and the host rebuilds the app on the new one. */
+  function switchCluster(id: string) {
+    if (id === clusterNow()) {
+      setCtxOpen(false);
+      setFlash(`already on cluster ${id}`);
+      return;
+    }
+    setCtxOpen(false);
+    router.navigate({ cluster: id, ns: "default", resource: "pods" });
+  }
+
   onMount(async () => {
+    void loadClusters(false);
     ws.start();
     try {
       setReg(new Registry(await getResources()));
@@ -316,6 +356,21 @@ export function App(props: AppProps): JSX.Element {
         if (c.name !== undefined) switchNs(c.name);
         else router.navigate({ ns: CLUSTER_NS, resource: rg.byGroupResource("", "namespaces")?.urlName ?? "namespaces" });
         return;
+      case "ctx":
+        if (!c.id) {
+          setCtxOpen(true);
+          void loadClusters(false);
+          return;
+        }
+        void (async () => {
+          const list = (await loadClusters(false)) ?? clusters() ?? [];
+          const id = c.id!;
+          const byName = list.filter((x) => x.displayName.toLowerCase() === id);
+          const found = list.find((x) => x.id === id) ?? (byName.length === 1 ? byName[0] : undefined);
+          if (!found) return setFlash(`unknown cluster "${id}": :ctx lists the clusters you may use`, "err");
+          switchCluster(found.id);
+        })();
+        return;
       case "help":
         setHelpOpen(true);
         return;
@@ -419,7 +474,7 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     if (document.querySelector("[data-modal]")) return; // a confirmation dialog handles its own keys
-    if (themeOpen()) return; // the picker handles its own keys
+    if (themeOpen() || ctxOpen()) return; // the pickers handle their own keys
     if (guideOpen()) return; // so does the guide
     if (prompt()) {
       // Normally the prompt's input has focus and handles keys. If focus is elsewhere, Esc closes it.
@@ -486,14 +541,14 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
+        <Header me={props.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn() }) : []) : undefined}
+              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -666,6 +721,18 @@ export function App(props: AppProps): JSX.Element {
               const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
               if (term) queueMicrotask(() => term.focus());
               else focusView();
+            }}
+          />
+        </Show>
+        <Show when={ctxOpen()}>
+          <ClusterPicker
+            clusters={clusters()}
+            error={clustersErr()}
+            current={clusterNow()}
+            onPick={switchCluster}
+            onClose={() => {
+              setCtxOpen(false);
+              focusView();
             }}
           />
         </Show>

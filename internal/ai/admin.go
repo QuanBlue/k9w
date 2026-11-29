@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -434,6 +435,71 @@ func (a *Admin) Check(ctx context.Context, provider, model string) (CheckResult,
 		return CheckResult{Error: ProbeError(err, CheckTimeout)}, nil
 	}
 	return CheckResult{OK: true, Took: time.Since(start)}, nil
+}
+
+// ModelsQuery is the input of Admin.ListModels.
+type ModelsQuery struct {
+	Type          string
+	BaseURL       string
+	AllowInsecure bool
+	// APIKey is a key typed in the console and not saved yet; it wins over the
+	// stored one.
+	APIKey string
+	// ProviderID names a provider whose stored shared key is used when APIKey
+	// is empty and BaseURL is that provider's saved base URL.
+	ProviderID string
+}
+
+// sameBase reports whether two base URLs of one type are the same server.
+func sameBase(typ, a, b string) bool {
+	def := func(s string) string {
+		s = strings.TrimRight(s, "/")
+		if s == "" {
+			switch typ {
+			case "openai":
+				return openAIDefaultBase
+			case "anthropic":
+				return anthropicDefaultBase
+			}
+		}
+		return s
+	}
+	return strings.EqualFold(def(a), def(b))
+}
+
+// ListModels lists the models of a provider that may not be saved yet. The
+// stored key is only ever sent to the base URL it was stored for, so this
+// call, which needs no step-up, cannot be used to send it elsewhere.
+func (a *Admin) ListModels(ctx context.Context, q ModelsQuery) ([]ListedModel, error) {
+	key := strings.TrimSpace(q.APIKey)
+	if key != "" {
+		if _, err := CleanKey(key); err != nil {
+			return nil, &ModelsError{Invalid: true, Message: ErrInvalidKey.Error()}
+		}
+	}
+	if key == "" && q.ProviderID != "" {
+		a.mu.Lock()
+		st := a.st
+		a.mu.Unlock()
+		if p := providerOf(st, q.ProviderID); p != nil {
+			if r := st.shared[q.ProviderID]; r.key != "" {
+				if p.Type == q.Type && sameBase(q.Type, p.BaseURL, q.BaseURL) {
+					key = r.key
+				} else {
+					return nil, &ModelsError{Invalid: true, Message: "the saved key is only used with the saved type and base URL; save the provider first, or type the key"}
+				}
+			}
+		}
+	}
+	var hc *http.Client
+	if a.svc != nil {
+		hc = a.svc.opt.HTTPClient
+	}
+	out, err := ListModels(ctx, q.Type, q.BaseURL, q.AllowInsecure, key, hc)
+	if err != nil {
+		a.log.Info("ai model list failed", "type", q.Type, "provider", q.ProviderID)
+	}
+	return out, err
 }
 
 // ConfigSummary is the audit detail of a configuration: "providers=2 models=5

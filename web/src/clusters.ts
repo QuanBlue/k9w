@@ -1,0 +1,197 @@
+// The cluster pieces that need no DOM: table rows of the admin section, the form's request
+// body and checks, and the filter of the picker. Credentials never come back from the API, so
+// nothing here has one except the form being typed.
+
+import type { AdminCluster, ClusterBody, ClusterInfo } from "./api";
+import { DEFAULT_CLUSTER, isClusterId } from "./cluster";
+import type { Col, Row } from "./ws/protocol";
+
+export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "GROUPS", "UPDATED"].map((name) => ({ name, priority: 0 }));
+
+/** "3m", "5h", "2d" since an RFC 3339 time; "-" when unknown. */
+export function ago(iso: string | undefined, now = Date.now()): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(t)) return "-";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+export const authText = (c: AdminCluster): string => {
+  if (c.primary) return "kubeconfig";
+  if (c.fromKubeconfig) return c.authKind === "clientCert" ? "kubeconfig (cert)" : "kubeconfig (token)";
+  return c.authKind === "clientCert" ? "client cert" : c.authKind === "token" ? "token" : "-";
+};
+
+/** The ID cell: the primary cluster says so. */
+export const idText = (c: ClusterInfo): string => (c.primary ? `${c.id} (primary)` : c.id);
+
+/** Table rows; the row name is the cluster id. */
+export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[] {
+  return cs.map((c) => ({
+    uid: c.id,
+    ns: "",
+    name: c.id,
+    cells: [
+      idText(c),
+      c.displayName,
+      c.server,
+      authText(c),
+      c.status,
+      c.version ?? "-",
+      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "all",
+      c.primary ? "-" : ago(c.updatedAt, now),
+    ],
+  }));
+}
+
+/** CSS class of a STATUS cell. */
+export function statusClass(text: string): string | undefined {
+  return text === "ok" ? "cl-ok" : text === "unreachable" ? "cl-bad" : text === "unknown" ? "cl-dim" : undefined;
+}
+
+/** True when the letters of q appear in text in order. */
+function fuzzy(text: string, q: string): boolean {
+  const n = text.toLowerCase();
+  let at = 0;
+  for (const c of q.toLowerCase().replace(/\s+/g, "")) {
+    at = n.indexOf(c, at);
+    if (at < 0) return false;
+    at++;
+  }
+  return true;
+}
+
+/** The picker's filter: the id, the display name or the server. */
+export function matchClusters(list: readonly ClusterInfo[], q: string): ClusterInfo[] {
+  if (q.trim() === "") return [...list];
+  return list.filter((c) => fuzzy(c.id, q) || fuzzy(c.displayName, q) || fuzzy(c.server, q));
+}
+
+// ---- the add / edit form ----
+
+export type AuthMode = "kubeconfig" | "token" | "clientCert";
+
+export interface ClusterForm {
+  id: string;
+  displayName: string;
+  mode: AuthMode;
+  kubeconfig: string;
+  context: string;
+  server: string;
+  caData: string;
+  token: string;
+  clientCert: string;
+  clientKey: string;
+  insecure: boolean;
+  allowedGroups: string[];
+}
+
+export const emptyForm = (): ClusterForm => ({
+  id: "",
+  displayName: "",
+  mode: "kubeconfig",
+  kubeconfig: "",
+  context: "",
+  server: "",
+  caData: "",
+  token: "",
+  clientCert: "",
+  clientKey: "",
+  insecure: false,
+  allowedGroups: [],
+});
+
+/** The form of an existing cluster: no credential, the server and the groups it has. */
+export function formOf(c: AdminCluster): ClusterForm {
+  return {
+    ...emptyForm(),
+    id: c.id,
+    displayName: c.displayName,
+    mode: c.fromKubeconfig ? "kubeconfig" : c.authKind === "clientCert" ? "clientCert" : "token",
+    server: c.server,
+    insecure: !!c.insecure,
+    allowedGroups: [...(c.allowedGroups ?? [])],
+  };
+}
+
+const trim = (s: string) => s.trim();
+
+/**
+ * The request body. On an add (`edit` false) it carries the credentials of the chosen mode. On an
+ * update, a credential field that is empty is left out: the server keeps the stored one.
+ */
+export function clusterBody(f: ClusterForm, edit: boolean, force = false): ClusterBody {
+  const b: ClusterBody = { allowedGroups: [...f.allowedGroups], insecure: f.insecure };
+  if (!edit) b.id = trim(f.id);
+  if (trim(f.displayName) !== "") b.displayName = trim(f.displayName);
+  const put = (k: "context" | "server" | "caData" | "token" | "clientCert" | "clientKey", v: string, always = false) => {
+    if (always || trim(v) !== "") b[k] = trim(v);
+  };
+  switch (f.mode) {
+    case "kubeconfig":
+      // A context only goes with a kubeconfig: on an update without a new one, nothing is sent.
+      if (trim(f.kubeconfig) !== "") {
+        b.kubeconfig = f.kubeconfig;
+        put("context", f.context);
+      }
+      break;
+    case "token":
+      put("server", f.server, !edit);
+      put("caData", f.caData);
+      put("token", f.token);
+      break;
+    case "clientCert":
+      put("server", f.server, !edit);
+      put("caData", f.caData);
+      put("clientCert", f.clientCert);
+      put("clientKey", f.clientKey);
+      break;
+  }
+  if (force) b.force = true;
+  return b;
+}
+
+/** The fields of the form, as the API names them in "field: message". */
+export type FormField = "id" | "displayName" | "kubeconfig" | "context" | "server" | "caData" | "token" | "clientCert" | "clientKey" | "allowedGroups" | "insecure" | "auth";
+
+const FIELDS: readonly string[] = ["id", "displayName", "kubeconfig", "context", "server", "caData", "token", "clientCert", "clientKey", "allowedGroups", "insecure", "auth"];
+
+/** An invalid_cluster message is "<field>: <text>": which field it is about, and the text. */
+export function splitFieldError(message: string): { field: FormField | null; text: string } {
+  const m = /^([A-Za-z]+): ([\s\S]*)$/.exec(message.trim());
+  if (m && FIELDS.includes(m[1]!)) return { field: m[1] as FormField, text: m[2]! };
+  return { field: null, text: message };
+}
+
+/** What is wrong with the form before it is sent: field -> message. Only what the server would refuse for sure. */
+export function formProblems(f: ClusterForm, edit: boolean): Partial<Record<FormField, string>> {
+  const p: Partial<Record<FormField, string>> = {};
+  const id = trim(f.id);
+  if (!edit) {
+    if (id === "") p.id = "an id is required";
+    else if (id === DEFAULT_CLUSTER) p.id = `"${DEFAULT_CLUSTER}" is reserved for the primary cluster`;
+    else if (!isClusterId(id)) p.id = "lowercase letters, digits and '-', at most 40 characters";
+  }
+  if (f.displayName.length > 64) p.displayName = "at most 64 characters";
+  if (!edit) {
+    if (f.mode === "kubeconfig" && trim(f.kubeconfig) === "") p.kubeconfig = "paste the kubeconfig";
+    if (f.mode !== "kubeconfig" && trim(f.server) === "") p.server = "the API server URL is required";
+    if (f.mode === "token" && trim(f.token) === "") p.token = "a token is required";
+    if (f.mode === "clientCert") {
+      if (trim(f.clientCert) === "") p.clientCert = "the client certificate is required";
+      if (trim(f.clientKey) === "") p.clientKey = "the client key is required";
+    }
+  } else if (f.mode === "clientCert" && (trim(f.clientCert) === "") !== (trim(f.clientKey) === "")) {
+    p.clientCert = "give both the certificate and the key, or neither";
+  }
+  return p;
+}
+
+/** One line for a connection test result: "ok v1.34.0, can impersonate users and groups". */
+export function testSummary(t: { ok: boolean; version?: string; canImpersonate: boolean; error?: string }): string {
+  if (!t.ok) return `failed: ${t.error ?? "no answer"}`;
+  return `ok${t.version ? ` ${t.version}` : ""}, ${t.canImpersonate ? "can impersonate users and groups" : "CANNOT impersonate"}`;
+}

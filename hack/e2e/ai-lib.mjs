@@ -10,6 +10,8 @@ if (!FAKE) throw new Error("E2E_FAKE_LLM is not set; run hack/e2e/run.sh dev-ai"
 /** The fake model provider: what it received, and a reset. */
 export const fake = {
   requests: async () => (await fetch(`${FAKE}/_requests`)).json(),
+  /** The model-list requests (GET .../models): [{ path, authorization }]. */
+  models: async () => (await fetch(`${FAKE}/_models`)).json(),
   /** The newest request: { authorization, model, scenario }, or {}. */
   last: async () => (await fetch(`${FAKE}/_last`)).json(),
   reset: async () => void (await fetch(`${FAKE}/_reset`, { method: "POST" })),
@@ -36,6 +38,8 @@ export const ui = (page) => ({
   tools: page.locator(".ai-tool"),
   cards: page.locator(".ai-card"),
   notes: page.locator(".ai-note"),
+  /** A polite refusal of the input guard (done.code "blocked"). */
+  sysnotes: page.locator(".ai-sysnote"),
   md: page.locator(".ai-md"),
   hints: () => page.locator(".menu .ml").allInnerTexts(),
 });

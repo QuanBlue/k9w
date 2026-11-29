@@ -29,6 +29,7 @@ vi.mock("./ws/client", () => ({
       h.ws = this;
     }
     stop() {}
+    rebind() {}
   },
 }));
 

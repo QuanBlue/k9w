@@ -4,6 +4,7 @@
 
 import { auditQueryString } from "./adminAudit";
 import { withBase } from "./base";
+import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 
 export interface Features {
   readOnly: boolean;
@@ -20,7 +21,10 @@ export interface Me {
   features: Features;
   csrfToken: string;
   mode?: "dev" | "local";
+  /** Display name of the selected cluster. */
   cluster?: string;
+  /** Id of the selected cluster ("default" for the primary one). */
+  clusterId?: string;
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
@@ -47,6 +51,8 @@ export class ApiError extends Error {
     message: string,
     /** Seconds from a Retry-After header (429). */
     readonly retryAfter?: number,
+    /** The parsed error body, for answers that carry more than the error (a failed cluster test). */
+    readonly detail?: unknown,
   ) {
     super(message);
   }
@@ -62,6 +68,7 @@ let username = "";
 let rotating: Promise<unknown> | undefined;
 let onSessionRotated: (() => void) | undefined;
 let onSessionLost: ((code: string) => void) | undefined;
+let onClusterGone: ((id: string) => void) | undefined;
 let lastRequest = 0;
 
 /** Epoch ms of the last answered request that the server counts as session activity. */
@@ -82,6 +89,11 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
   onSessionLost = fn;
 }
 
+/** Installed by the app: a cluster-scoped call was answered 404 unknown_cluster (removed, or hidden from this user). */
+export function setClusterGoneHandler(fn: ((id: string) => void) | undefined) {
+  onClusterGone = fn;
+}
+
 interface ReqOpts {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -89,6 +101,8 @@ interface ReqOpts {
   auth?: boolean;
   /** Sent by the page on its own, not by the user: it must not slide the idle timeout. */
   background?: boolean;
+  /** Asks another cluster than the URL's (the check that the primary one still answers). */
+  cluster?: string;
   /** Extra request headers (X-K9w-AI-Proposal). */
   headers?: Record<string, string>;
 }
@@ -139,6 +153,7 @@ export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
     }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) onSessionLost?.(e.code);
+    if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster" && isClusterScoped(path)) onClusterGone?.(currentCluster());
     throw e;
   }
 }
@@ -147,6 +162,9 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const method = o.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json", ...o.headers };
   if (o.background) headers["X-K9w-Background"] = "1";
+  // Every cluster-scoped call names the cluster of the URL; none means the primary one.
+  const cluster = o.cluster ?? currentCluster();
+  if (cluster !== DEFAULT_CLUSTER && isClusterScoped(path)) headers["X-K9w-Cluster"] = cluster;
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -167,21 +185,23 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   if (!res.ok) {
     let code = String(res.status);
     let message = res.statusText;
+    let detail: unknown;
     try {
       const body = (await res.json()) as { error?: { code?: string; message?: string }; message?: string };
+      detail = body;
       code = body.error?.code ?? code;
       message = body.error?.message ?? body.message ?? message;
     } catch {
       // non-JSON error body; keep the status text
     }
-    throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")));
+    throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")), detail);
   }
   if (res.status === 204) return {} as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : {}) as T;
 }
 
-export async function getMe(o: { background?: boolean } = {}): Promise<Me> {
+export async function getMe(o: { background?: boolean; cluster?: string } = {}): Promise<Me> {
   const me = await request<Me>("/api/me", { ...o, auth: true });
   setCsrfToken(me.csrfToken ?? "");
   username = me.username;
@@ -426,3 +446,73 @@ export const confirmSettings = () => request<object>("/api/admin/settings/confir
 /** Changes the caller's password; every session of the account ends, this one too. */
 export const changePassword = (current: string, next: string) =>
   request<object>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
+
+// ---- clusters (appendix G) ----
+
+export type ClusterStatus = "ok" | "unreachable" | "unknown";
+
+/** A cluster the signed-in user may use (GET /api/clusters): no credential or auth detail. */
+export interface ClusterInfo {
+  id: string;
+  displayName: string;
+  server: string;
+  primary: boolean;
+  status: ClusterStatus;
+  version?: string;
+}
+
+export const listClusters = (o: { background?: boolean } = {}) => request<{ clusters: ClusterInfo[] }>("/api/clusters", o);
+
+/** A cluster as the admin API shows it: never a credential. */
+export interface AdminCluster extends ClusterInfo {
+  authKind?: "token" | "clientCert";
+  fromKubeconfig?: boolean;
+  /** "sha256:ab12...", "" without a CA. */
+  caFingerprint?: string;
+  insecure?: boolean;
+  allowedGroups?: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** The body of an add (POST) or update (PUT); on PUT every field is optional and an absent credential is kept. */
+export interface ClusterBody {
+  id?: string;
+  displayName?: string;
+  kubeconfig?: string;
+  context?: string;
+  server?: string;
+  caData?: string;
+  token?: string;
+  clientCert?: string;
+  clientKey?: string;
+  allowedGroups?: string[];
+  insecure?: boolean;
+  force?: boolean;
+}
+
+export interface ClusterTest {
+  ok: boolean;
+  version?: string;
+  canImpersonate: boolean;
+  warnings: string[];
+  error?: string;
+}
+
+const clusterPath = (id: string) => `/api/admin/clusters/${encodeURIComponent(id)}`;
+
+export const listAdminClusters = (o: { background?: boolean } = {}) =>
+  request<{ clusters: AdminCluster[]; writable: boolean; storeProblem?: string }>("/api/admin/clusters", o);
+export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster }>("/api/admin/clusters", { method: "POST", body });
+export const updateCluster = (id: string, body: ClusterBody) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body });
+export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });
+/** Tests the credentials of an add form. */
+export const testNewCluster = (body: ClusterBody) => request<ClusterTest>("/api/admin/clusters/test", { method: "POST", body });
+/** Tests a stored cluster; fields in the body override the stored ones for this test. */
+export const testStoredCluster = (id: string, body: ClusterBody = {}) => request<ClusterTest>(`${clusterPath(id)}/test`, { method: "POST", body });
+
+/** The connection test an add or update carried in a 502 cluster_unreachable answer. */
+export function failedTest(e: unknown): ClusterTest | undefined {
+  if (!(e instanceof ApiError) || e.code !== "cluster_unreachable") return undefined;
+  return (e.detail as { test?: ClusterTest } | undefined)?.test;
+}

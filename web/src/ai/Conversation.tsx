@@ -439,6 +439,14 @@ export function Conversation(props: ConversationProps): JSX.Element {
         <Show when={it().kind === "note"}>
           <div class="ai-note">! {visible(it().text ?? "")}</div>
         </Show>
+        <Show when={it().kind === "notice"}>
+          <div class="ai-sysnote" role="status">
+            <span class="ai-sysnote-mark" aria-hidden="true">
+              ⊘
+            </span>
+            <span class="ai-sysnote-text">{visible(it().text ?? "")}</span>
+          </div>
+        </Show>
       </>
     );
   }

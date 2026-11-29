@@ -1,8 +1,9 @@
 // Local mode (local accounts + TOTP) with --feature-exec. The steps build on
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -970,6 +971,174 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await signOut();
 });
 
+test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, switched to with :ctx, back with the picker, and deleted", async () => {
+  test.setTimeout(240_000);
+  const flash = () => page.locator(".flash").first();
+  const dialog = () => page.getByRole("dialog");
+  const id = "e2e-same";
+  const kubeconfig = readFileSync(env("E2E_KUBECONFIG"), "utf8");
+  // The backend refuses an exec plugin; the kind kubeconfig has a client certificate in the file itself.
+  expect(kubeconfig).not.toMatch(/^\s*exec:/m);
+  const ctxName = /^current-context:\s*(\S+)/m.exec(kubeconfig)[1];
+  const keyData = /client-key-data:\s*(\S+)/.exec(kubeconfig)?.[1];
+  const sockets = [];
+  page.on("websocket", (ws) => sockets.push(ws.url()));
+
+  await signIn(admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await loaded(page);
+  await expect(page.locator("dl.info")).toContainText(/Cluster:\s*\S+\s*\[ok\]/);
+
+  // Section 6: the primary cluster first, marked, and not editable.
+  await command(page, "admin clusters");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/clusters$/);
+  await expect(page.locator("#side-clusters")).toHaveClass(/active/);
+  await expect(title(page)).toContainText("Clusters");
+  await loaded(page, 1);
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*AUTH.*STATUS.*VERSION.*GROUPS.*UPDATED/);
+  await expect(rows(page).first()).toContainText("default (primary)");
+  const bar = page.getByRole("toolbar", { name: "Clusters actions" });
+  for (const b of [/Add cluster/, /Edit/, /Test/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
+  await expect(bar.getByRole("button", { name: /Edit/ })).toBeDisabled(); // the primary cluster cannot be edited
+  await page.keyboard.press("e");
+  await expect(flash()).toContainText("primary cluster");
+
+  // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await expect(dialog()).toContainText("Add cluster");
+  await page.fill("#cl-id", "Bad_Id");
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  await expect(dialog().locator("#cl-err-id")).toBeVisible();
+  await page.fill("#cl-id", id);
+  await page.fill("#cl-name", "Same kind");
+  await page.fill("#cl-kc", kubeconfig);
+  await expect(page.locator("#cl-ctx")).toHaveValue(ctxName);
+  await expect(page.locator("#cl-ctx option")).toHaveText([`${ctxName} (current)`]);
+  await page.locator("#cl-groups").click();
+  await page.locator(".set-opt", { hasText: "k9w:viewer" }).click();
+  await page.locator(".set-opt", { hasText: "k9w:admin" }).click();
+  await page.keyboard.press("Escape"); // closes the list, not the dialog
+  await expect(dialog()).toBeVisible();
+  await expect(page.locator("#cl-groups")).toContainText("k9w:viewer");
+  await page.screenshot({ path: "/tmp/clusters-dialog.png" });
+  await dialog().getByRole("button", { name: "<Test>" }).click();
+  await expect(dialog().locator(".cl-test")).toContainText("ok");
+  await expect(dialog().locator(".cl-test")).toContainText("canImpersonate yes");
+  await expect(dialog().locator(".cl-test")).toContainText(/v\d+\.\d+/);
+  // Save: the step-up if asked, then the row.
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`cluster ${id} added`);
+  await expect(dialog()).toHaveCount(0);
+  await expect(row(page, id)).toHaveCount(1);
+  await expect(row(page, id)).toContainText("Same kind");
+  await expect(row(page, id)).toContainText("kubeconfig (cert)");
+  await expect(row(page, id)).toContainText("k9w:admin,k9w:viewer");
+  await expect(row(page, id)).toContainText("https://127.0.0.1");
+  await row(page, id).click();
+  await bar.getByRole("button", { name: /Refresh/ }).click();
+  await expect(row(page, id)).toContainText("ok", { timeout: 20_000 });
+  await page.screenshot({ path: "/tmp/clusters-admin.png" });
+
+  // Test again from the table (the key and the button), and an edit leaves the credentials empty.
+  await bar.getByRole("button", { name: /Test/ }).click();
+  await expect(flash()).toContainText(`${id}: ok`);
+  await page.keyboard.press("t");
+  await expect(flash()).toContainText(`${id}: ok`);
+  await page.keyboard.press("e");
+  await expect(dialog()).toContainText(`Edit cluster ${id}`);
+  await expect(page.locator("#cl-id")).toBeDisabled();
+  await expect(page.locator("#cl-kc")).toHaveValue("");
+  await expect(page.locator("#cl-kc")).toHaveAttribute("placeholder", /unchanged, leave empty to keep/);
+  await page.fill("#cl-name", "Same kind (edited)");
+  await dialog().getByRole("button", { name: "<Save>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`cluster ${id} saved`);
+  await expect(row(page, id)).toContainText("Same kind (edited)");
+
+  // :ctx <id>: the address, the header, the socket and the list are those of the new cluster.
+  const before = sockets.length;
+  await command(page, `ctx ${id}`);
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/default/pods`);
+  await expect(page.locator("dl.info")).toContainText("Same kind (edited)");
+  await expect.poll(() => sockets.length).toBeGreaterThan(before);
+  expect(sockets[sockets.length - 1]).toMatch(new RegExp(`/ws\\?cluster=${id}$`));
+  await command(page, `pods ${NS}`);
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText(`Pods(${NS})`);
+  await loaded(page);
+  expect(await names(page)).toContain("multi");
+  // Navigation keeps the cluster: a describe view and Esc, and the console.
+  await selectRow(page, "multi");
+  await page.keyboard.press("d");
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods/multi/describe`);
+  await expect(page.locator(".text-view")).toContainText("multi");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
+  await page.reload();
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
+  await loaded(page);
+  expect(await names(page)).toContain("multi");
+
+  // The picker, with the mouse: both clusters with their status and version; a click on a row switches back.
+  await command(page, "ctx");
+  const picker = page.getByRole("dialog", { name: "Clusters" });
+  await expect(picker).toBeVisible();
+  await expect(picker.locator(".cp-row[role=option]")).toHaveCount(2);
+  await expect(picker.locator(`#cluster-opt-${id}`)).toContainText("ok");
+  await expect(picker.locator("#cluster-opt-default")).toContainText(/v\d+\.\d+/);
+  await expect(picker.locator(`#cluster-opt-${id}`)).toHaveAttribute("aria-selected", "true"); // the one in use
+  await page.screenshot({ path: "/tmp/clusters-picker.png" });
+  await picker.locator("#cluster-opt-default").click();
+  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator("dl.info")).not.toContainText("Same kind");
+  // The keyboard: j/k and /, Enter.
+  await command(page, "ctx");
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("/");
+  await page.keyboard.type("same");
+  await expect(picker.locator(".cp-row[role=option]")).toHaveCount(1);
+  await page.keyboard.press("Enter"); // back to the list
+  await page.keyboard.press("Enter"); // switch
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/default/pods`);
+  await command(page, "ctx default");
+  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
+  await command(page, "ctx nope");
+  await expect(flash()).toContainText('unknown cluster "nope"');
+
+  // Delete: the id is typed; the console keeps the cluster of the URL.
+  await command(page, "admin clusters");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/clusters$/);
+  await loaded(page, 2);
+  await row(page, id).click();
+  await page.keyboard.press("Control+d");
+  await expect(dialog()).toContainText("Delete cluster");
+  await expect(dialog().getByRole("button", { name: "<Delete>" })).toBeDisabled();
+  await page.fill("#confirm-name", id);
+  await dialog().getByRole("button", { name: "<Delete>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`cluster ${id} deleted`);
+  await expect(row(page, id)).toHaveCount(0);
+
+  // A deep link to the deleted cluster says so, and the button leads back to the default one.
+  await page.goto(`${BASE}/c/${id}/ns/default/pods`);
+  await expect(page.locator(".cluster-missing")).toContainText(`Unknown cluster "${id}"`);
+  await shot(page, "cluster-missing");
+  await page.getByRole("button", { name: "<Back to the default cluster>" }).click();
+  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
+  await expect(title(page)).toContainText("Pods(default)");
+  // The next test signs in again and expects the fixtures' namespace.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+
+  // No credential came out of the API.
+  if (keyData) expect(w.received.some((t) => t.includes(keyData)), "the client key in an answer").toBe(false);
+  expect(w.received.some((t) => t.includes("BEGIN"))).toBe(false);
+  await signOut();
+});
+
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {
   test.setTimeout(150_000);
   await signIn(admin);
@@ -988,5 +1157,6 @@ test("an account whose groups left the allowlist gets an access-denied message, 
 
 test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|409)/]);
+  // 404: the deep link to a deleted cluster (the clusters test) answers unknown_cluster.
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409)/]);
 });

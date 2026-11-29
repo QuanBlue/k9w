@@ -12,6 +12,7 @@ export const SECTIONS = [
   { id: "security", title: "Security" },
   { id: "server", title: "Server" },
   { id: "ai", title: "AI" },
+  { id: "clusters", title: "Clusters" },
 ] as const;
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];

@@ -19,6 +19,21 @@ type openAI struct {
 	base string
 	key  string
 	hc   *http.Client
+	// compat is the "openai-compatible" type: a server of unknown make, so the
+	// request carries only fields every such server knows (max_tokens rather
+	// than max_completion_tokens).
+	compat bool
+}
+
+// NewOpenAICompatible returns a Provider for any server that speaks the Chat
+// Completions wire format (vLLM, Ollama, LM Studio, OpenRouter, LiteLLM, Groq).
+// baseURL is required. It differs from NewOpenAI in the request body only: the
+// token cap is sent as max_tokens, and reasoning_effort only when the model
+// configures an effort.
+func NewOpenAICompatible(baseURL, apiKey string, hc *http.Client) Provider {
+	p := NewOpenAI(baseURL, apiKey, hc).(*openAI)
+	p.compat = true
+	return p
 }
 
 // NewOpenAI returns a Provider for the Chat Completions API. baseURL "" means
@@ -80,6 +95,7 @@ type oRequest struct {
 	Stream              bool           `json:"stream"`
 	StreamOptions       oStreamOptions `json:"stream_options"`
 	MaxCompletionTokens int            `json:"max_completion_tokens,omitempty"`
+	MaxTokens           int            `json:"max_tokens,omitempty"`
 	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
 }
 
@@ -91,6 +107,9 @@ func (o *openAI) buildBody(req Request) ([]byte, error) {
 		StreamOptions:       oStreamOptions{IncludeUsage: true},
 		MaxCompletionTokens: max(req.MaxTokens, 0),
 		ReasoningEffort:     req.Effort,
+	}
+	if o.compat {
+		body.MaxTokens, body.MaxCompletionTokens = body.MaxCompletionTokens, 0
 	}
 	for _, t := range req.Tools {
 		schema := t.Schema

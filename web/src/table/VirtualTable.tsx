@@ -79,6 +79,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     m.setViewport(top, height);
     setVp({ top, height });
     setRoom({ avail: el.clientWidth, ch: probe.getBoundingClientRect().width / 50 });
+    // Row action buttons stick to the visible right edge, also when the row is
+    // wider than the view (see .adm-row-acts).
+    el.style.setProperty("--vis-right", `${Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft)}px`);
   }
 
   const wheelStep = createWheelStepper();

@@ -38,6 +38,7 @@ func (s *aiAdminAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.setKey))
 	adm.Handle("DELETE /api/admin/ai/providers/{id}/key", s.svc.AdminOnly(true, s.deleteKey))
 	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminAction(s.check))
+	adm.Handle("POST /api/admin/ai/models", s.svc.AdminAction(s.models))
 }
 
 // aiError maps the errors of internal/ai to the API's error codes. Messages
@@ -170,6 +171,40 @@ func (s *aiAdminAPI) check(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	} else {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": false, "error": res.Error})
 	}
+	return nil
+}
+
+// models lists the models of a provider that may not be saved yet. It changes
+// nothing stored, so like check it needs the CSRF token but no step-up (the
+// console calls it while the person types the base URL). The key comes from
+// the body or from the provider's stored shared key and is never echoed.
+func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	var req struct {
+		Type          string `json:"type"`
+		BaseURL       string `json:"baseURL"`
+		AllowInsecure bool   `json:"allowInsecure"`
+		APIKey        string `json:"apiKey"`
+		ProviderID    string `json:"providerId"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"type","baseURL","allowInsecure","apiKey"?,"providerId"?}`)
+	}
+	list, err := s.admin.ListModels(r.Context(), ai.ModelsQuery{
+		Type: req.Type, BaseURL: req.BaseURL, AllowInsecure: req.AllowInsecure, APIKey: req.APIKey, ProviderID: req.ProviderID,
+	})
+	if err != nil {
+		var me *ai.ModelsError
+		if errors.As(err, &me) {
+			if me.Invalid {
+				return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
+			}
+			return settingsErr(http.StatusBadGateway, "models_failed", me.Message)
+		}
+		return aiError(s.log, err)
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{"models": list})
 	return nil
 }
 

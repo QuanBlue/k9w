@@ -161,6 +161,19 @@
 .ai-note {
   color: var(--pending);
 }
+/* a polite refusal of the input guard: a quiet system line, not an error */
+.ai-sysnote {
+  display: flex;
+  gap: 1ch;
+  margin: 6px 0;
+  padding: 2px 0 2px 1ch;
+  color: var(--dim);
+  border-left: 2px solid var(--sep);
+  white-space: pre-wrap;
+}
+.ai-sysnote-mark {
+  flex: none;
+}
 
 /* questions */
 .ai-question {

@@ -1,0 +1,433 @@
+// Add or edit a cluster (Admin > Clusters): id and name, the groups that may use it, and the
+// credentials in one of three forms: a pasted kubeconfig (its context chosen from a list read
+// out of the paste), a token, or a client certificate. On an edit the credential fields are
+// empty and mean "keep what is stored". Test runs the connection test without saving; Save
+// answers with per-field errors, or with the failed test and a "Save anyway".
+
+import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
+import { errorText, type AdminCluster, type ClusterTest } from "../api";
+import { emptyForm, formOf, formProblems, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
+import { parseKubeconfig } from "../kubeconfig";
+import { MultiSelect } from "../views/SettingFields";
+import { Modal } from "./Dialogs";
+
+/** What a save that did not happen leaves for the dialog to show. */
+export interface SaveFailure {
+  field?: FormField | null;
+  text: string;
+  /** The connection test of a 502 cluster_unreachable: offers "Save anyway". */
+  test?: ClusterTest;
+}
+
+const MODES: { id: AuthMode; label: string; note: string }[] = [
+  { id: "kubeconfig", label: "kubeconfig", note: "paste a kubeconfig; its chosen context is used" },
+  { id: "token", label: "token", note: "API server URL, CA and a bearer token" },
+  { id: "clientCert", label: "client certificate", note: "API server URL, CA, certificate and key" },
+];
+
+const KEEP = "unchanged, leave empty to keep";
+
+export function ClusterDialog(props: {
+  /** The cluster being edited; absent: add one. */
+  cluster?: AdminCluster;
+  /** Every k9w group, for the allowed-groups list. */
+  groups: readonly string[];
+  /** Runs the connection test with the form's credentials. Throws the API error. */
+  onTest: (f: ClusterForm) => Promise<ClusterTest>;
+  /** Saves; null when it is done (the caller closes the dialog). */
+  onSave: (f: ClusterForm, force: boolean) => Promise<SaveFailure | null>;
+  onCancel: () => void;
+}): JSX.Element {
+  const edit = !!props.cluster;
+  const [f, setF] = createSignal<ClusterForm>(props.cluster ? formOf(props.cluster) : emptyForm());
+  const [errs, setErrs] = createSignal<Partial<Record<FormField, string>>>({});
+  // Typing in a field takes back its error: it was about the old text.
+  const set = <K extends keyof ClusterForm>(k: K, v: ClusterForm[K]) => {
+    setF((x) => ({ ...x, [k]: v }));
+    if (errs()[k as FormField]) setErrs((e) => ({ ...e, [k]: undefined }));
+  };
+  const [general, setGeneral] = createSignal("");
+  const [test, setTest] = createSignal<ClusterTest | null>(null);
+  const [unreachable, setUnreachable] = createSignal(false);
+  const [busy, setBusy] = createSignal<"" | "test" | "save">("");
+  const [picking, setPicking] = createSignal(false);
+  let first!: HTMLInputElement;
+  onMount(() => first.focus());
+
+  /** The contexts of the pasted kubeconfig; null when it cannot be read (the user types the name). */
+  const info = createMemo(() => parseKubeconfig(f().kubeconfig));
+  const contexts = () => info()?.contexts ?? [];
+  // A new paste picks its current context unless the chosen one is still in it.
+  createEffect(
+    on(info, (i) => {
+      if (!i || i.contexts.length === 0) return;
+      if (!i.contexts.includes(f().context)) set("context", i.current && i.contexts.includes(i.current) ? i.current : i.contexts[0]!);
+    }),
+  );
+
+  const groupOptions = () => [...new Set([...props.groups, ...f().allowedGroups])].sort();
+
+  function clearOutcome() {
+    setErrs({});
+    setGeneral("");
+    setTest(null);
+    setUnreachable(false);
+  }
+
+  /** The problems the form has before it is sent. `connection` leaves out the ones a test does not need. */
+  function problems(connection: boolean): boolean {
+    const p = formProblems(f(), edit);
+    if (connection) {
+      delete p.id;
+      delete p.displayName;
+    }
+    setErrs(p);
+    return Object.keys(p).length > 0;
+  }
+
+  async function runTest() {
+    if (busy()) return;
+    clearOutcome();
+    if (problems(true)) return;
+    setBusy("test");
+    try {
+      setTest(await props.onTest(f()));
+    } catch (e) {
+      showError(e);
+    }
+    setBusy("");
+  }
+
+  function showError(e: unknown) {
+    const msg = errorText(e).replace(/^\d+ /, "");
+    const s = splitFieldError(msg);
+    if (s.field) setErrs({ [s.field]: s.text });
+    else setGeneral(msg);
+  }
+
+  async function save(force: boolean) {
+    if (busy()) return;
+    clearOutcome();
+    if (problems(false)) return;
+    setBusy("save");
+    const fail = await props.onSave(f(), force);
+    setBusy("");
+    if (!fail) return;
+    if (fail.test) {
+      setTest(fail.test);
+      setUnreachable(true);
+    }
+    if (fail.field) setErrs({ [fail.field]: fail.text });
+    else setGeneral(fail.text);
+  }
+
+  const Err = (p: { field: FormField }): JSX.Element => (
+    <Show when={errs()[p.field]}>
+      <div class="cl-err" id={`cl-err-${p.field}`} role="alert">
+        {errs()[p.field]}
+      </div>
+    </Show>
+  );
+  const bad = (field: FormField) => !!errs()[field];
+
+  return (
+    <Modal title={edit ? `Edit cluster ${props.cluster!.id}` : "Add cluster"} onCancel={props.onCancel} danger={f().insecure}>
+      <form
+        class="auth-form cl-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(false);
+        }}
+      >
+        <div class="cl-grid">
+          <label for="cl-id">ID</label>
+          <div class="cl-ctl">
+            <input
+              ref={first}
+              id="cl-id"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              maxlength="40"
+              disabled={edit}
+              aria-invalid={bad("id")}
+              placeholder="prod"
+              value={f().id}
+              onInput={(e) => set("id", e.currentTarget.value.trim().toLowerCase())}
+            />
+            <Show when={!bad("id")}>
+              <div class="cl-hint">{edit ? "the id cannot be changed" : "a-z, 0-9 and '-', at most 40; it is the /c/<id>/ of the address"}</div>
+            </Show>
+            <Err field="id" />
+          </div>
+
+          <label for="cl-name">Name</label>
+          <div class="cl-ctl">
+            <input
+              id="cl-name"
+              autocomplete="off"
+              spellcheck={false}
+              maxlength="64"
+              aria-invalid={bad("displayName")}
+              placeholder={f().id || "Production"}
+              value={f().displayName}
+              onInput={(e) => set("displayName", e.currentTarget.value)}
+            />
+            <Err field="displayName" />
+          </div>
+
+          <label for="cl-groups">Groups</label>
+          <div class="cl-ctl">
+            <MultiSelect
+              id="cl-groups"
+              label="allowed groups"
+              options={groupOptions()}
+              selected={f().allowedGroups}
+              required={[]}
+              disabled={false}
+              open={picking()}
+              describedBy="cl-groups-hint"
+              onFocus={() => {}}
+              onToggle={(o) => set("allowedGroups", f().allowedGroups.includes(o) ? f().allowedGroups.filter((g) => g !== o) : [...f().allowedGroups, o])}
+              onOpen={() => setPicking(true)}
+              onClose={() => setPicking(false)}
+            />
+            <div class="cl-hint" id="cl-groups-hint">
+              {f().allowedGroups.length === 0 ? "none chosen: every group may use it (k9w:admin always can)" : "only these groups (and k9w:admin) see it"}
+            </div>
+            <Err field="allowedGroups" />
+          </div>
+
+          <span class="cl-label" id="cl-auth-label">
+            Credentials
+          </span>
+          <div class="cl-ctl">
+            <div class="cl-modes" role="radiogroup" aria-labelledby="cl-auth-label">
+              <For each={MODES}>
+                {(m) => (
+                  <label class="check" title={m.note}>
+                    <input
+                      type="radio"
+                      name="cl-mode"
+                      checked={f().mode === m.id}
+                      onChange={() => {
+                        set("mode", m.id);
+                        clearOutcome();
+                      }}
+                    />
+                    <span class="acct-group">{m.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+            <div class="cl-hint">{MODES.find((m) => m.id === f().mode)!.note}</div>
+            <Show when={edit}>
+              <div class="cl-hint">credentials are never shown: leave a field empty to keep the stored one</div>
+            </Show>
+            <Err field="auth" />
+          </div>
+
+          <Show when={f().mode === "kubeconfig"}>
+            <label for="cl-kc">Kubeconfig</label>
+            <div class="cl-ctl">
+              <textarea
+                id="cl-kc"
+                class="cl-area cl-area-kc"
+                rows="7"
+                spellcheck={false}
+                autocomplete="off"
+                aria-invalid={bad("kubeconfig")}
+                placeholder={edit ? KEEP : "apiVersion: v1\nkind: Config\nclusters: ..."}
+                value={f().kubeconfig}
+                onInput={(e) => set("kubeconfig", e.currentTarget.value)}
+              />
+              <Err field="kubeconfig" />
+            </div>
+            <label for="cl-ctx">Context</label>
+            <div class="cl-ctl">
+              <Show
+                when={contexts().length > 0}
+                fallback={
+                  <input
+                    id="cl-ctx"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    aria-invalid={bad("context")}
+                    placeholder="empty: the file's current-context"
+                    value={f().context}
+                    onInput={(e) => set("context", e.currentTarget.value.trim())}
+                  />
+                }
+              >
+                <select id="cl-ctx" aria-invalid={bad("context")} onChange={(e) => set("context", e.currentTarget.value)}>
+                  <For each={contexts()}>
+                    {(c) => (
+                      <option value={c} selected={c === f().context}>
+                        {c}
+                        {c === info()?.current ? " (current)" : ""}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </Show>
+              <Show when={!bad("context")}>
+                <div class="cl-hint">
+                  {contexts().length > 0
+                    ? `${contexts().length} context${contexts().length === 1 ? "" : "s"} in the paste; its cluster and user are used`
+                    : f().kubeconfig.trim() !== "" && info() === null
+                      ? "the paste could not be read here; type the context name (the server checks it)"
+                      : "filled from the paste; or type a name"}
+                </div>
+              </Show>
+              <Err field="context" />
+            </div>
+          </Show>
+
+          <Show when={f().mode !== "kubeconfig"}>
+            <label for="cl-server">Server</label>
+            <div class="cl-ctl">
+              <input
+                id="cl-server"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                aria-invalid={bad("server")}
+                placeholder="https://k8s.example.com:6443"
+                value={f().server}
+                onInput={(e) => set("server", e.currentTarget.value.trim())}
+              />
+              <Err field="server" />
+            </div>
+            <label for="cl-ca">CA</label>
+            <div class="cl-ctl">
+              <textarea
+                id="cl-ca"
+                class="cl-area"
+                rows="3"
+                spellcheck={false}
+                autocomplete="off"
+                aria-invalid={bad("caData")}
+                placeholder={edit ? KEEP : "-----BEGIN CERTIFICATE-----  (PEM; empty: the system roots)"}
+                value={f().caData}
+                onInput={(e) => set("caData", e.currentTarget.value)}
+              />
+              <Err field="caData" />
+            </div>
+          </Show>
+
+          <Show when={f().mode === "token"}>
+            <label for="cl-token">Token</label>
+            <div class="cl-ctl">
+              <input
+                id="cl-token"
+                type="password"
+                autocomplete="new-password"
+                autocapitalize="off"
+                spellcheck={false}
+                aria-invalid={bad("token")}
+                placeholder={edit ? KEEP : "a bearer token that may impersonate users and groups"}
+                value={f().token}
+                onInput={(e) => set("token", e.currentTarget.value)}
+              />
+              <Err field="token" />
+            </div>
+          </Show>
+
+          <Show when={f().mode === "clientCert"}>
+            <label for="cl-cert">Certificate</label>
+            <div class="cl-ctl">
+              <textarea
+                id="cl-cert"
+                class="cl-area"
+                rows="3"
+                spellcheck={false}
+                autocomplete="off"
+                aria-invalid={bad("clientCert")}
+                placeholder={edit ? KEEP : "-----BEGIN CERTIFICATE-----"}
+                value={f().clientCert}
+                onInput={(e) => set("clientCert", e.currentTarget.value)}
+              />
+              <Err field="clientCert" />
+            </div>
+            <label for="cl-key">Key</label>
+            <div class="cl-ctl">
+              <textarea
+                id="cl-key"
+                class="cl-area"
+                rows="3"
+                spellcheck={false}
+                autocomplete="off"
+                aria-invalid={bad("clientKey")}
+                placeholder={edit ? KEEP : "-----BEGIN PRIVATE KEY-----"}
+                value={f().clientKey}
+                onInput={(e) => set("clientKey", e.currentTarget.value)}
+              />
+              <Err field="clientKey" />
+            </div>
+          </Show>
+
+          <span class="cl-label">TLS</span>
+          <div class="cl-ctl">
+            <label class="check">
+              <input type="checkbox" checked={f().insecure} onChange={(e) => set("insecure", e.currentTarget.checked)} />
+              <span class="acct-group">insecure</span>
+              <span class="acct-note">accept an http:// server, or skip TLS verification</span>
+            </label>
+            <Show when={f().insecure}>
+              <div class="cl-warn" role="alert">
+                Warning: traffic and the credentials above can be read or changed on the way. Use it for a throwaway test cluster only.
+              </div>
+            </Show>
+            <Err field="insecure" />
+          </div>
+        </div>
+
+        <Show when={test()}>
+          {(t) => (
+            <div class="cl-test" classList={{ "cl-test-bad": !t().ok }} role="status" aria-label="Connection test">
+              <div>
+                <span class={t().ok ? "cl-ok" : "cl-bad"}>{t().ok ? "ok" : "failed"}</span>
+                <Show when={t().ok}>
+                  <span class="cl-test-k"> version </span>
+                  <span>{t().version ?? "-"}</span>
+                  <span class="cl-test-k"> · canImpersonate </span>
+                  <span class={t().canImpersonate ? "cl-ok" : "cl-bad"}>{t().canImpersonate ? "yes" : "NO"}</span>
+                </Show>
+                <Show when={!t().ok}>
+                  <span> {t().error ?? "no answer"}</span>
+                </Show>
+              </div>
+              <For each={t().warnings ?? []}>{(w) => <div class="cl-test-warn">! {w}</div>}</For>
+            </div>
+          )}
+        </Show>
+        <Show when={general()}>
+          <div class="cl-err" role="alert">
+            {general()}
+          </div>
+        </Show>
+        <Show when={unreachable()}>
+          <div class="cl-hint">The cluster did not answer with these credentials. Fix them, or save it anyway (its users get errors until it answers).</div>
+        </Show>
+
+        <div class="row">
+          <button type="submit" class="btn" disabled={!!busy()}>
+            &lt;{busy() === "save" ? "Saving…" : edit ? "Save" : "Add"}&gt;
+          </button>
+          <button type="button" class="btn" disabled={!!busy()} onClick={() => void runTest()}>
+            &lt;{busy() === "test" ? "Testing…" : "Test"}&gt;
+          </button>
+          <Show when={unreachable()}>
+            <button type="button" class="btn btn-danger" disabled={!!busy()} onClick={() => void save(true)}>
+              &lt;Save anyway&gt;
+            </button>
+          </Show>
+          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+            &lt;Cancel&gt;
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

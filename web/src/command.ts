@@ -1,6 +1,7 @@
 // Parser and autocomplete for the ":" command bar.
 
 import { SECTIONS, parseSection, type AdminSection } from "./admin";
+import { isClusterId } from "./cluster";
 import { isNamespace } from "./names";
 import type { Registry, ResourceInfo } from "./resources";
 import { THEMES, themeById, themeId } from "./themes";
@@ -22,12 +23,14 @@ export type Command =
   | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
   | { kind: "ai" }
+  /** Switch cluster (k9s contexts): no id opens the picker. */
+  | { kind: "ctx"; id?: string }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
   | { kind: "theme"; id?: string; auto?: string[] }
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd", "ctx", "context", "cluster"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -44,6 +47,8 @@ function nsArg(arg: string): { ns: string } | { error: string } {
 export interface CommandOpts {
   /** The server has the assistant on: ":ai" exists. Off, it is an ordinary (unknown) word. */
   ai?: boolean;
+  /** Ids of the clusters the user may use, for the completion of ":ctx <id>". */
+  clusters?: readonly string[];
 }
 
 /** Returns null for an empty input (the bar just closes). */
@@ -90,8 +95,11 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     }
     return { kind: "theme", id, auto: auto as string[] };
   }
-  if (cmd === "ctx" || cmd === "context" || cmd === "contexts") {
-    return { kind: "error", message: "context switching is not available: one k9w serves one cluster" };
+  if (cmd === "ctx" || cmd === "context" || cmd === "contexts" || cmd === "cluster") {
+    if (args.length === 0) return { kind: "ctx" };
+    if (args.length > 1) return { kind: "error", message: "usage: :ctx [cluster]" };
+    const id = args[0]!.toLowerCase();
+    return isClusterId(id) ? { kind: "ctx", id } : { kind: "error", message: `invalid cluster id: ${args[0]}` };
   }
 
   const r = reg.resolve(cmd);
@@ -129,6 +137,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   const prefix = lead + body.slice(0, body.length - rest.length);
   const p = rest.toLowerCase();
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
+  if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   const isNs = head === "ns" || head === "namespace" || head === "namespaces";
   const r = isNs ? null : reg.resolve(head);

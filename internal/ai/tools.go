@@ -299,7 +299,7 @@ func ParseAction(call ToolCall) (Action, error) {
 			if len(a.YAML) > maxActionYAML {
 				return Action{}, errors.New("yaml is larger than 256 KiB")
 			}
-			act.YAML = a.YAML
+			act.YAML = unwrapToolData(a.YAML)
 		}
 	case ActionHelmRollback:
 		if a.Namespace == "" {

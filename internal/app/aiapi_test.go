@@ -343,3 +343,76 @@ func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
 		t.Fatalf("the deleted group is still shown: %d %s", r.status, r.body)
 	}
 }
+
+// A fake provider with a model list: 401 unless the key is "good" (when a key
+// is required), and it counts what it saw.
+func TestAIAdminModels(t *testing.T) {
+	const good = "sk-models-good-key-0123456789"
+	var sawAuth string
+	prov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth = r.Header.Get("authorization")
+		if r.URL.Path == "/locked/models" && sawAuth != "Bearer "+good {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":{"message":"bad key `+sawAuth+`"}}`)
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"zeta"},{"id":"alpha"}]}`)
+	}))
+	defer prov.Close()
+
+	e, _, logs := newAILocalEnv(t)
+	e.addUser("root", "k9w:admin")
+	e.addUser("bob", "k9w:editor")
+	root := e.client()
+	root.enroll("root")
+	bob := e.client()
+	bob.enroll("bob")
+
+	body := func(base, extra string) string {
+		return `{"type":"openai-compatible","baseURL":"` + base + `","allowInsecure":true` + extra + `}`
+	}
+	expect(t, bob.post("/api/admin/ai/models", body(prov.URL, "")), 403, "admin_required")
+	expect(t, root.post("/api/admin/ai/models", body(prov.URL, ""), "X-CSRF-Token", ""), 403, "csrf_failed")
+	expect(t, root.post("/api/admin/ai/models", `{"nope":1}`), 400, "bad_request")
+	expect(t, root.post("/api/admin/ai/models", `{"type":"openai-compatible","baseURL":""}`), 400, "bad_request")
+
+	// No key needed.
+	r := root.post("/api/admin/ai/models", body(prov.URL, ""))
+	if r.status != 200 || !strings.Contains(string(r.body), `"models":[{"id":"alpha"},{"id":"zeta"}]`) {
+		t.Fatalf("list %d %s", r.status, r.body)
+	}
+	if sawAuth != "" {
+		t.Fatalf("auth sent without a key: %q", sawAuth)
+	}
+
+	// A refused key: a clear message, the key is not echoed.
+	r = root.post("/api/admin/ai/models", body(prov.URL+"/locked", `,"apiKey":"sk-wrong-key-0123456789"`))
+	expect(t, r, 502, "models_failed")
+	if !strings.Contains(string(r.body), "the key was refused") || strings.Contains(string(r.body), "sk-wrong-key") {
+		t.Fatalf("401 %s", r.body)
+	}
+	r = root.post("/api/admin/ai/models", body(prov.URL+"/locked", `,"apiKey":"`+good+`"`))
+	if r.status != 200 || !strings.Contains(string(r.body), `"alpha"`) {
+		t.Fatalf("good key %d %s", r.status, r.body)
+	}
+
+	// The stored shared key of a saved provider is the fallback.
+	doc := `{"providers":[{"id":"lm","type":"openai-compatible","baseURL":"` + prov.URL + `/locked","allowInsecure":true,"models":[{"id":"alpha"}]}]}`
+	if r := root.do("PUT", "/api/admin/ai/config", doc); r.status != 200 {
+		t.Fatalf("put %d %s", r.status, r.body)
+	}
+	if r := root.do("PUT", "/api/admin/ai/providers/lm/key", `{"key":"`+good+`"}`); r.status != 204 {
+		t.Fatalf("key %d %s", r.status, r.body)
+	}
+	r = root.post("/api/admin/ai/models", body(prov.URL+"/locked", `,"providerId":"lm"`))
+	if r.status != 200 || !strings.Contains(string(r.body), `"zeta"`) {
+		t.Fatalf("stored key %d %s", r.status, r.body)
+	}
+	// ... but only for its own base URL.
+	r = root.post("/api/admin/ai/models", body(prov.URL+"/other", `,"providerId":"lm"`))
+	expect(t, r, 400, "bad_request")
+
+	if strings.Contains(logs.String()+e.audit.String(), good) {
+		t.Fatal("a key leaked into the log or the audit")
+	}
+}

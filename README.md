@@ -109,12 +109,14 @@ providers:
 allowedGroups: [k9w:editor, k9w:admin]   # the default
 ```
 
-A local OpenAI-compatible endpoint (Ollama, vLLM, LiteLLM, ...):
+A local OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, Groq, ...). Use the type
+`openai-compatible`: `baseURL` is required and the key is optional. In the admin console (AI section), the
+models are loaded from the server as soon as the base URL (and key) are entered:
 
 ```yaml
 providers:
   - id: local
-    type: openai
+    type: openai-compatible
     baseURL: http://ollama.ai.svc:11434/v1
     allowInsecure: true      # http:// needs this
     redact: false            # your own model; the secret filter is optional

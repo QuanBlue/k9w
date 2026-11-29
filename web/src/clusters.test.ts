@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import type { AdminCluster } from "./api";
+import { rowState, stateCols } from "./table/status";
+import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, formOf, formProblems, matchClusters, splitFieldError, statusClass, testSummary } from "./clusters";
+
+const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", status]);
+
+const primary: AdminCluster = { id: "default", displayName: "kind-k9w", server: "https://127.0.0.1:6443", primary: true, status: "ok", version: "v1.34.0" };
+const prod: AdminCluster = {
+  id: "prod",
+  displayName: "Production",
+  server: "https://k8s.example.com:6443",
+  primary: false,
+  status: "unreachable",
+  authKind: "token",
+  allowedGroups: ["k9w:ops", "k9w:dev"],
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+
+describe("cluster rows", () => {
+  it("lists the primary cluster first, marked, with no groups or age", () => {
+    const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
+    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "k9w:ops,k9w:dev", "2h"]);
+    expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
+  });
+
+  it("says all for a cluster without groups, and colours the status", () => {
+    const row = clusterRows([{ ...prod, allowedGroups: [], fromKubeconfig: true, authKind: "clientCert" }])[0]!;
+    expect(row.cells.slice(3, 7)).toEqual(["kubeconfig (cert)", "unreachable", "-", "all"]);
+    expect([statusClass("ok"), statusClass("unreachable"), statusClass("unknown"), statusClass("x")]).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
+  });
+
+  it("shows ages", () => {
+    const now = Date.parse("2026-01-02T00:00:00Z");
+    expect([ago("2026-01-01T23:59:30Z", now), ago("2026-01-01T23:00:00Z", now), ago("2025-12-30T00:00:00Z", now), ago(undefined, now), ago("x", now)]).toEqual([
+      "30s",
+      "1h",
+      "3d",
+      "-",
+      "-",
+    ]);
+  });
+});
+
+describe("the row colour of the STATUS column", () => {
+  it("colours ok as healthy and unreachable as an error, as the table does for every STATUS column", () => {
+    expect(rowStateOf("ok")).toBe("st-ok");
+    expect(rowStateOf("unreachable")).toBe("st-err");
+  });
+});
+
+describe("the picker filter", () => {
+  const list = [primary, prod];
+  it("matches the id, name or server, by the order of the letters", () => {
+    expect(matchClusters(list, "").length).toBe(2);
+    expect(matchClusters(list, "prd").map((c) => c.id)).toEqual(["prod"]);
+    expect(matchClusters(list, "kind").map((c) => c.id)).toEqual(["default"]);
+    expect(matchClusters(list, "example").map((c) => c.id)).toEqual(["prod"]);
+    expect(matchClusters(list, "zzz")).toEqual([]);
+  });
+});
+
+describe("the request body", () => {
+  const f = () => ({ ...emptyForm(), id: " prod ", displayName: "Production", allowedGroups: ["k9w:ops"] });
+
+  it("an add with a kubeconfig carries it with the context", () => {
+    expect(clusterBody({ ...f(), kubeconfig: "apiVersion: v1\n", context: "kind-a" }, false)).toEqual({
+      id: "prod",
+      displayName: "Production",
+      allowedGroups: ["k9w:ops"],
+      insecure: false,
+      kubeconfig: "apiVersion: v1\n",
+      context: "kind-a",
+    });
+  });
+
+  it("an add with a token or a certificate carries only that mode's fields", () => {
+    expect(clusterBody({ ...f(), mode: "token", server: "https://x", caData: "CA", token: "T", kubeconfig: "ignored", clientCert: "ignored" }, false)).toEqual({
+      id: "prod",
+      displayName: "Production",
+      allowedGroups: ["k9w:ops"],
+      insecure: false,
+      server: "https://x",
+      caData: "CA",
+      token: "T",
+    });
+    expect(clusterBody({ ...f(), mode: "clientCert", server: "https://x", clientCert: "C", clientKey: "K", token: "ignored" }, false, true)).toEqual({
+      id: "prod",
+      displayName: "Production",
+      allowedGroups: ["k9w:ops"],
+      insecure: false,
+      server: "https://x",
+      clientCert: "C",
+      clientKey: "K",
+      force: true,
+    });
+  });
+
+  it("an update leaves empty credentials out, so the server keeps them, and never sends the id", () => {
+    const e = formOf(prod);
+    expect(clusterBody(e, true)).toEqual({ displayName: "Production", allowedGroups: ["k9w:ops", "k9w:dev"], insecure: false, server: "https://k8s.example.com:6443" });
+    expect(clusterBody({ ...e, token: "NEW" }, true)).toMatchObject({ token: "NEW" });
+    // A context without a new kubeconfig is not sent: the server refuses it.
+    expect(clusterBody({ ...formOf({ ...prod, fromKubeconfig: true }), context: "x" }, true)).toEqual({
+      displayName: "Production",
+      allowedGroups: ["k9w:ops", "k9w:dev"],
+      insecure: false,
+    });
+    expect(clusterBody({ ...e, allowedGroups: [] }, true).allowedGroups).toEqual([]);
+  });
+});
+
+describe("the form checks and errors", () => {
+  it("checks an add before it is sent", () => {
+    expect(Object.keys(formProblems(emptyForm(), false)).sort()).toEqual(["id", "kubeconfig"]);
+    expect(formProblems({ ...emptyForm(), id: "default", kubeconfig: "x" }, false).id).toContain("reserved");
+    expect(formProblems({ ...emptyForm(), id: "Bad_Id", kubeconfig: "x" }, false).id).toBeTruthy();
+    expect(formProblems({ ...emptyForm(), id: "ok", kubeconfig: "x" }, false)).toEqual({});
+    expect(Object.keys(formProblems({ ...emptyForm(), id: "ok", mode: "token" }, false)).sort()).toEqual(["server", "token"]);
+    expect(Object.keys(formProblems({ ...emptyForm(), id: "ok", mode: "clientCert", server: "https://x" }, false)).sort()).toEqual(["clientCert", "clientKey"]);
+  });
+
+  it("an update needs no credentials, but a certificate comes with its key", () => {
+    expect(formProblems(formOf(prod), true)).toEqual({});
+    expect(formProblems({ ...formOf(prod), mode: "clientCert", clientCert: "C" }, true).clientCert).toBeTruthy();
+  });
+
+  it("finds the field in an invalid_cluster message", () => {
+    expect(splitFieldError("server: http is refused; use https")).toEqual({ field: "server", text: "http is refused; use https" });
+    expect(splitFieldError('kubeconfig: the user of context "a" uses an exec plugin')).toMatchObject({ field: "kubeconfig" });
+    expect(splitFieldError("something else: x")).toEqual({ field: null, text: "something else: x" });
+    expect(splitFieldError("no colon").field).toBeNull();
+  });
+
+  it("sums up a test", () => {
+    expect(testSummary({ ok: true, version: "v1.34.0", canImpersonate: true })).toBe("ok v1.34.0, can impersonate users and groups");
+    expect(testSummary({ ok: true, canImpersonate: false })).toContain("CANNOT");
+    expect(testSummary({ ok: false, canImpersonate: false, error: "x509" })).toBe("failed: x509");
+  });
+});

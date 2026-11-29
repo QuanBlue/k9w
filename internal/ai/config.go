@@ -45,7 +45,7 @@ type ProviderConfig struct {
 	ID string `json:"id"`
 	// Label is shown in the UI; it defaults to ID.
 	Label string `json:"label"`
-	// Type is "anthropic" or "openai".
+	// Type is "anthropic", "openai" or "openai-compatible".
 	Type string `json:"type"`
 	// BaseURL is optional for anthropic. For openai it defaults to
 	// https://api.openai.com/v1 and is set to a local server for self-hosting.
@@ -102,6 +102,10 @@ const (
 	maxConfigBytes   = 1 << 20
 	configOpenAIBase = "https://api.openai.com/v1"
 )
+
+// TypeOpenAICompatible is the provider type for any Chat Completions server:
+// baseURL is required and the key is optional.
+const TypeOpenAICompatible = "openai-compatible"
 
 var providerIDRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
@@ -304,9 +308,12 @@ func (p *ProviderConfig) resolve(getenv func(string) string, readFile func(strin
 func (p *ProviderConfig) check() error {
 	name := fmt.Sprintf("ai config: provider %q", p.ID)
 	switch p.Type {
-	case "anthropic", "openai":
+	case "anthropic", "openai", TypeOpenAICompatible:
 	default:
-		return fmt.Errorf("%s: type: %q is not one of anthropic, openai", name, p.Type)
+		return fmt.Errorf("%s: type: %q is not one of anthropic, openai, openai-compatible", name, p.Type)
+	}
+	if p.Type == TypeOpenAICompatible && p.BaseURL == "" {
+		return fmt.Errorf("%s: baseURL: required for type openai-compatible", name)
 	}
 	if p.BaseURL == "" && p.Type == "openai" {
 		p.BaseURL = configOpenAIBase
@@ -419,6 +426,8 @@ func (p *ProviderConfig) NewProvider(hc *http.Client) (Provider, error) {
 		return NewAnthropic(p.BaseURL, p.key, hc), nil
 	case "openai":
 		return NewOpenAI(p.BaseURL, p.key, hc), nil
+	case TypeOpenAICompatible:
+		return NewOpenAICompatible(p.BaseURL, p.key, hc), nil
 	}
 	return nil, fmt.Errorf("provider %q: unknown type %q", p.ID, p.Type)
 }

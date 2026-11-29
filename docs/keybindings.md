@@ -175,13 +175,15 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
+| `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
+| `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
 | `:passwd` `:password` | Change your password (local mode); every session of the account ends |
-| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai` |
+| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
 | `:settings` | Admin console, Security section |
@@ -189,17 +191,16 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
-| `:ctx` `:context` `:contexts` | Refused: one k9w serves one cluster |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. In local mode a `[logout]` link in the header does the same as `:logout`.
 
 ### Admin console (`:admin`)
 
-The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`) and the section on its right. Its address is `/ns/_/admin/<section>`; the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4` `5` | Jump to a section |
+| `1` `2` `3` `4` `5` `6` | Jump to a section |
 | `Tab` `Shift-Tab` | Move the focus between the sidebar and the content |
 | `j` `k` `↓` `↑` `g` `G` | In the sidebar: previous or next section, first, last |
 | `Enter` | In the sidebar: open the section (the focus goes to the content) |
@@ -221,6 +222,20 @@ Every key also has a button, so the mouse reaches the same actions. A toolbar ab
 | `Ctrl-d` | Delete (type the name to confirm) |
 
 Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
+
+### Clusters (`:admin clusters`, section 6)
+
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, AUTH, STATUS (`ok`, `unreachable`, `unknown`, from the server's cached health check), VERSION, GROUPS (`all` when none are set) and UPDATED. A toolbar has a button for each key (`<a> Add cluster`, `<e> Edit`, `<t> Test`, `<ctrl-d> Delete`, `<Enter> Open`, `</> Filter`, `Refresh`); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
+
+| Key | Action |
+|---|---|
+| `a` | Add a cluster: the form below |
+| `e` | Edit the cluster (credentials stay unless you fill them) |
+| `t` | Test the connection of the cluster: version, whether the credentials can impersonate, warnings |
+| `Ctrl-d` | Delete (type the id to confirm) |
+| `Enter` | Open the cluster: switch to it (pods of `default`) |
+
+The form has the id (add only), the display name, the allowed groups (a multi-select; none: everyone), the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
 
 ### AI admin section (`:aiadmin`, section 5)
 
@@ -273,6 +288,19 @@ One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`)
 
 Network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
 
+### Cluster picker (`:ctx`)
+
+`:ctx` lists the clusters you may use, like the contexts view of k9s: `*` marks the one you are on, then ID, NAME, STATUS (`ok` green, `unreachable` red, `unknown` dim: the server's cached health check, at most 30 seconds old), VERSION and SERVER. The header's Context and Cluster lines show the name and status of the current cluster; a click on the name opens the picker.
+
+| Key | Action |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` | Move the cursor |
+| `/` | Filter by id, name or server (`Enter` returns to the list, `Esc` clears it) |
+| `Enter` or a click on a row | Switch to the cluster: the address becomes `/c/<id>/ns/default/pods` (`/ns/default/pods` for `default`) |
+| `Esc` `q` | Close |
+
+The cluster is part of the address, so a tab keeps its cluster across reloads and several tabs may show different clusters. Switching rebuilds the page for the new cluster: the live connection is closed and opened again for it (a connection belongs to one cluster), and the namespaces, resource list, header information and lists are read again. A cluster that is gone, or that your groups may not use, shows `Unknown cluster` with a button back to the default cluster. The admin console and its address keep the prefix of the cluster you came from, but manage the clusters of the whole k9w.
+
 ### Themes
 
 Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`. `auto` is the default: k9s on a dark OS, k9w Light on a light one.
@@ -306,7 +334,7 @@ A few k9s aliases that Kubernetes does not advertise are built in:
 
 Examples: `:svc`, `:no`, `:deploy kube-system`, `:dp all`, `:events.events.k8s.io`, `:crontabs.stable.example.com`.
 
-The address bar mirrors the view as `/ns/<namespace>/<resource>[/<name>[/<view>]]`, so views can be bookmarked and the back button works. `_all` stands for all namespaces and `_` for cluster-scoped resources.
+The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]` (`/c/<cluster>` only for a cluster other than the default), so views can be bookmarked and the back button works. `_all` stands for all namespaces and `_` for cluster-scoped resources.
 
 ## Write actions
 
@@ -407,7 +435,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 |---|---|
 | `w` toggles wide columns | k9s uses `Ctrl-w`, which browsers reserve for closing the tab |
 | `:q` does not quit | A web page cannot close its own tab; k9w says so and points at `:logout` |
-| `:ctx` is refused | One k9w process serves one cluster, chosen at start with `--context` |
+| `:ctx` switches among the clusters an admin added in the console | k9s switches among the contexts of a kubeconfig on your machine; k9w serves the clusters its admins configured, and each browser tab can show another (`/c/<id>/...`) |
 | Keys `2`-`9` are your recently visited namespaces | There is no configuration file for favourites; the list is kept in the browser |
 | Logs and describe are plain scrolling views, not a pager or terminal | They are virtualized lists, which keeps the page light. xterm.js is loaded only for the shell |
 | Describe is generic | k9w does not depend on `kubectl` code; see [ADR 0002](decisions/0002-m1-m3-contract.md) |

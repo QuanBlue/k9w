@@ -251,7 +251,9 @@ A provider with `allowUserKeys: true` lets each user add a key of their own (`:a
 
 An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). An admin can restrict a cluster to some k9w groups.
 
-The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`. API: [api.md](api.md#appendix-g-several-clusters).
+The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`.
+
+In the browser an admin adds, tests, edits and deletes clusters in the admin console (`:admin clusters`, section 6). Everyone switches with `:ctx` (a picker with each cluster's status and version) or `:ctx <id>`; the address then starts with `/c/<id>/` (the primary cluster has no prefix), so several tabs can show different clusters. See [keybindings.md](keybindings.md#clusters-admin-clusters-section-6). API: [api.md](api.md#appendix-g-several-clusters).
 
 ## Settings saved in the admin console
 

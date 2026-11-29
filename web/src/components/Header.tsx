@@ -2,7 +2,7 @@
 // rows, and the logo on the right. Columns that do not fit are dropped from the right.
 
 import { For, Show, type JSX } from "solid-js";
-import type { Me } from "../api";
+import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
@@ -25,6 +25,10 @@ export interface Usage {
 
 export interface HeaderProps {
   me: Me | null;
+  /** The selected cluster as GET /api/clusters lists it (status, version); undefined until it is read. */
+  cluster?: ClusterInfo;
+  /** Opens the cluster picker (a click on the cluster name). */
+  onCluster?: () => void;
   usage?: Usage;
   /** Cluster usage samples, oldest first, for the pulse charts. */
   usageHistory?: readonly Usage[];
@@ -101,14 +105,28 @@ export function Header(props: HeaderProps): JSX.Element {
   return (
     <header class="header">
       <dl class="info" aria-label="Cluster info">
-        {/* The server reports one name: its kubeconfig context ("in-cluster" inside a pod). */}
+        {/* The name of the selected cluster: for the primary one, its kubeconfig context ("in-cluster" inside a pod). */}
         <dt>Context:</dt>
         <dd>
           {me()?.cluster || "n/a"}
           {access()}
         </dd>
         <dt>Cluster:</dt>
-        <dd>{me()?.cluster || "n/a"}</dd>
+        <dd>
+          <Show when={props.onCluster} fallback={me()?.cluster || "n/a"}>
+            <button type="button" class="link" tabindex="-1" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
+              {me()?.cluster || "n/a"}
+            </button>
+          </Show>
+          <Show when={props.cluster}>
+            {(c) => (
+              <span class={`cl-status cl-${c().status === "ok" ? "ok" : c().status === "unreachable" ? "bad" : "dim"}`} title={`${c().server}${c().version ? ` ${c().version}` : ""}`}>
+                {" "}
+                [{c().status}]
+              </span>
+            )}
+          </Show>
+        </dd>
         <dt>User:</dt>
         <dd>
           {me()?.username ?? "…"}

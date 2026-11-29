@@ -6,8 +6,8 @@
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { ApiError } from "../../api";
-import { checkModel, deleteAiConfig, deleteSharedKey, getAdminAi, putAiConfig, putSharedKey } from "../adminApi";
-import { sendKey, type KeyField } from "../keyinput";
+import { checkModel, deleteAiConfig, deleteSharedKey, getAdminAi, listModels, putAiConfig, putSharedKey, type ListedModel, type ModelsRequest } from "../adminApi";
+import { sendKey, takeKey, type KeyField } from "../keyinput";
 import { aiErrorText, changeSummary, fromDoc, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type FForm, type Problem } from "./form";
 
 /** Everything the store asks of the server; tests give fakes. */
@@ -18,9 +18,10 @@ export interface AiAdminApi {
   setKey(provider: string, key: string): Promise<unknown>;
   deleteKey(provider: string): Promise<unknown>;
   check(provider: string, model: string): Promise<CheckResult>;
+  models(req: ModelsRequest): Promise<ListedModel[]>;
 }
 
-export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel };
+export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel, models: listModels };
 
 /** The result of the last check of a model, by "<provider>/<model>". */
 export type CheckState = { state: "running" } | { state: "ok"; ms: number } | { state: "err"; error: string };
@@ -51,6 +52,11 @@ export interface AiAdminStore {
   deleteKey(provider: string): Promise<boolean>;
   checks: Accessor<Record<string, CheckState>>;
   check(provider: string, model: string): Promise<void>;
+  /**
+   * Lists the models of a provider that may not be saved yet. A key typed in `field` goes in
+   * this one request only (the field is left as it is, and nothing keeps the key).
+   */
+  listModels(req: Omit<ModelsRequest, "apiKey">, field?: KeyField | null): Promise<ListedModel[]>;
   /** Read-only: the assistant is off (feature-ai) or the settings cannot be stored. */
   readOnly: Accessor<boolean>;
 }
@@ -203,6 +209,11 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       } finally {
         setKeyBusy(null);
       }
+    },
+    listModels(req, field) {
+      const k = field && field.value.trim() !== "" ? takeKey(field) : null;
+      if (k && "problem" in k) return Promise.reject(new Error(`the key: ${k.problem}`));
+      return api.models(k ? { ...req, apiKey: k.key } : req);
     },
     checks,
     async check(provider, model) {

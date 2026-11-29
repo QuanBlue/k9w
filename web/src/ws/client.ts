@@ -70,8 +70,10 @@ export function backoffDelay(attempt: number, rand: () => number = Math.random):
   return Math.round(base * (0.8 + 0.4 * rand()));
 }
 
-export function wsURL(loc: { protocol: string; host: string }, base = ""): string {
-  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws`;
+/** The socket of one cluster: /ws?cluster=<id> (no query for the primary one, docs/api.md G.1). */
+export function wsURL(loc: { protocol: string; host: string }, base = "", cluster = "default"): string {
+  const q = cluster && cluster !== "default" ? `?cluster=${encodeURIComponent(cluster)}` : "";
+  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws${q}`;
 }
 
 type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<AiMsg, "id">;
@@ -126,6 +128,16 @@ export class WsClient {
     this.streams.clear();
     this.setState("closed");
     this.setRetryAt(null);
+  }
+
+  /**
+   * Binds the client to another socket URL (another cluster). A socket belongs to one cluster, so
+   * this closes it and forgets every subscription and stream; the caller starts it again.
+   */
+  rebind(url: string) {
+    if (url === this.url) return;
+    this.stop();
+    this.url = url;
   }
 
   /** Skip the backoff wait, e.g. when the browser comes back online. */

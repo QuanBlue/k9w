@@ -89,6 +89,15 @@ var (
 	AIConfigReset  = Action{"ai_config_reset"}
 	AIKeySet       = Action{"ai_key_set"}
 	AIKeyDelete    = Action{"ai_key_delete"}
+
+	// AIBlocked is a message of the assistant that the input guard refused (or
+	// refused because the person is in the cooldown after repeated blocks);
+	// Resource "ai", Detail "category=jailbreak hash=<12 hex>" (the category
+	// is jailbreak, abuse, harmful, cooldown or repeat_offender). The text is
+	// never logged. AILeakBlocked is an answer withheld because it contained
+	// the assistant's own instructions.
+	AIBlocked     = Action{"ai_blocked"}
+	AILeakBlocked = Action{"ai_leak_blocked"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -98,7 +107,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete}
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIBlocked, AILeakBlocked}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

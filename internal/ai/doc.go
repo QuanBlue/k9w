@@ -21,6 +21,8 @@ type ConfigDoc struct {
 	OwnKeyLimits  RateLimits            `json:"ownKeyLimits"`
 	GroupLimits   map[string]RateLimits `json:"groupLimits"`
 	UserLimits    map[string]RateLimits `json:"userLimits"`
+	// Guard is "strict", "standard" or "off"; missing or empty means standard.
+	Guard string `json:"guard"`
 }
 
 // ProviderDoc is one provider of a ConfigDoc; the fields mean what they mean
@@ -120,6 +122,7 @@ func (d ConfigDoc) Config(allowlist []string) (*Config, error) {
 		OwnKeyLimits:  d.OwnKeyLimits,
 		GroupLimits:   cloneLimits(d.GroupLimits),
 		UserLimits:    cloneLimits(d.UserLimits),
+		Guard:         d.Guard,
 	}
 	seen := map[string]bool{}
 	for i, pd := range d.Providers {
@@ -147,6 +150,9 @@ func (d ConfigDoc) Config(allowlist []string) (*Config, error) {
 		c.Providers = append(c.Providers, p)
 	}
 	if err := c.validateLimits(); err != nil {
+		return nil, bad("%s", strings.TrimPrefix(err.Error(), "ai config: "))
+	}
+	if err := c.validateGuard(); err != nil {
 		return nil, bad("%s", strings.TrimPrefix(err.Error(), "ai config: "))
 	}
 	if len(c.AllowedGroups) == 0 {
@@ -206,6 +212,7 @@ func (c *Config) Doc() ConfigDoc {
 		OwnKeyLimits:  c.OwnKeyLimits,
 		GroupLimits:   cloneLimits(c.GroupLimits),
 		UserLimits:    cloneLimits(c.UserLimits),
+		Guard:         c.GuardMode(),
 	}
 	if len(d.AllowedGroups) == 0 {
 		d.AllowedGroups = slices.Clone(DefaultAllowedGroups)

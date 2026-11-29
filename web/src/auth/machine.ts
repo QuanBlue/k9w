@@ -7,8 +7,8 @@ import type { LoginNext, Me } from "../api";
 export type AuthState =
   | { s: "loading" }
   | { s: "login"; notice?: string }
-  | { s: "totp" }
-  | { s: "enroll" }
+  | { s: "totp"; user?: string }
+  | { s: "enroll"; user?: string }
   | { s: "recovery"; codes: string[] }
   | { s: "app"; me: Me }
   | { s: "error"; message: string }
@@ -20,13 +20,15 @@ export type AuthEvent =
   | { e: "me401"; code: string }
   | { e: "meFailed"; message: string }
   | { e: "denied"; message: string }
-  | { e: "login"; next: LoginNext }
+  | { e: "login"; next: LoginNext; user?: string }
   | { e: "totpOk" }
   | { e: "enrolled"; codes: string[] }
   | { e: "codesSaved" }
   /** A 401 from any call, or /api/me failing after the socket was closed. */
   | { e: "expired"; code: string }
   | { e: "loggedOut" }
+  /** "Not you?" on a half-authenticated step: the pending session is already ended; back to an empty login form. */
+  | { e: "switchAccount" }
   | { e: "retry" };
 
 function from401(code: string, notice?: string): AuthState {
@@ -49,8 +51,8 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
     case "denied":
       return { s: "denied", message: ev.message };
     case "login":
-      if (ev.next === "totp") return { s: "totp" };
-      if (ev.next === "enroll_totp") return { s: "enroll" };
+      if (ev.next === "totp") return ev.user ? { s: "totp", user: ev.user } : { s: "totp" };
+      if (ev.next === "enroll_totp") return ev.user ? { s: "enroll", user: ev.user } : { s: "enroll" };
       return { s: "loading" };
     case "totpOk":
       return { s: "loading" };
@@ -63,6 +65,8 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
       return from401(ev.code, "Your session ended. Sign in again to continue.");
     case "loggedOut":
       return { s: "login", notice: "Signed out." };
+    case "switchAccount":
+      return st.s === "totp" || st.s === "enroll" ? { s: "login" } : st;
     case "retry":
       return { s: "loading" };
   }

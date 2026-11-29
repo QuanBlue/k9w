@@ -356,7 +356,7 @@ body {
 }
 .pulse-stack {
   flex: 1 1 auto;
-  max-width: 78ch;
+  max-width: 56ch;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -380,26 +380,16 @@ body {
 .pl-na {
   --pl: var(--dim);
 }
-.pulse-side {
-  flex: none;
-  width: 26ch;
-}
-.pulse-row {
-  height: var(--row-h);
-  line-height: var(--row-h);
-  white-space: pre;
-  overflow: hidden;
-}
-/* htop meter: CPU[||||||||       12%] */
-.pulse-meter {
-  display: flex;
+/* htop meter in the header info: CPU:  [||||||||       12%] (Pulse.tsx Meter) */
+.meter {
+  display: inline-flex;
   align-items: center;
+  width: 22ch;
+  height: var(--row-h);
+  vertical-align: top;
   color: var(--text);
   font-weight: bold;
-}
-.pulse-name {
-  width: 3ch;
-  color: var(--title);
+  white-space: nowrap;
 }
 .pulse-track {
   flex: 1;
@@ -424,10 +414,6 @@ body {
   color: var(--pl);
   padding-left: 0.5ch;
   background: var(--bg);
-}
-.pulse-stat {
-  padding-left: 4ch;
-  color: var(--dim);
 }
 /* btop-style dot graph, coloured per sample by the same thresholds as the values. */
 .pulse-plot {
@@ -749,7 +735,7 @@ body {
   flex-direction: column;
   overflow: hidden;
 }
-/* « / » on each line cut at an edge (top and height come from EdgeCues.tsx). */
+/* Â« / Â» on each line cut at an edge (top and height come from EdgeCues.tsx). */
 .edge {
   position: absolute;
   width: 3ch;
@@ -985,6 +971,28 @@ body {
   min-width: 440px;
   box-shadow: 0 0 0 1px var(--bg), 0 0 0 4px var(--sep);
 }
+/* The list scrolls: dozens of themes must not push the picker off the screen. */
+.theme-list {
+  max-height: min(70vh, calc(100vh - var(--row-h) * 9 - var(--sp-page) - var(--row-h) * 6));
+  min-height: calc(var(--row-h) * 4);
+  overflow-y: auto;
+}
+.theme-filter {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 0;
+  outline: none;
+}
+.theme-filter:focus {
+  border-color: var(--border-focus);
+}
 .picker-group {
   padding: 6px 8px 0;
   color: var(--info-label);
@@ -1126,9 +1134,27 @@ button.link.guide-lang-on {
   min-height: 0;
   padding: 10px 0;
 }
+/* The two panes: the border lights up on the one with the focus, as .frame does. */
+.guide-pane {
+  border: 1px solid var(--border);
+  padding: 4px 1ch;
+}
+.guide-pane.focus {
+  border-color: var(--border-focus);
+}
 .guide-toc {
   flex: none;
-  width: 30ch;
+  width: 34ch;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.guide-toc.focus .help-h {
+  color: var(--title);
+}
+.guide-toc-scroll {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 .guide-toc ol {
@@ -1158,18 +1184,45 @@ button.link.guide-lang-on {
 .guide-toc-item.sel .mk-num {
   color: var(--cursor-fg);
 }
+.guide-toc-item.here:not(.sel) {
+  color: var(--title);
+  font-weight: bold;
+}
+.guide-toc-child.cur {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.guide-toc-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* A subsection in the contents: indented under its section, dim, no key of its own. */
+.guide-toc-child {
+  padding-left: 4ch;
+  color: var(--dim);
+}
+.guide-toc-child:hover {
+  color: var(--text);
+}
+.guide-toc-child.on {
+  color: var(--title);
+  font-weight: bold;
+}
 .guide-body {
   flex: 1;
   min-width: 0;
   overflow: auto;
   outline: none;
-  padding-right: 8px;
   color: var(--std);
 }
 .guide-h {
   font-size: inherit;
   margin: 0 0 8px;
   color: var(--title);
+}
+.guide-sub {
+  margin-top: 18px;
 }
 .guide-p,
 .guide-tip,
@@ -1190,6 +1243,32 @@ button.link.guide-lang-on {
   font: inherit;
   color: var(--menu-key);
   font-weight: bold;
+}
+/* The footer hints: key and label pairs like the header's, wrapping on narrow screens. */
+.guide-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 3ch;
+  row-gap: 4px;
+  padding-top: 6px;
+}
+.guide-hint {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0 2px;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.guide-hint:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
+.guide-hint:disabled {
+  cursor: default;
 }
 .guide-keys {
   margin: 0 0 10px;
@@ -1223,8 +1302,8 @@ button.link:hover {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 0 2px;
+  gap: 6px;
+  padding: 4px 2px 0;
 }
 .footer-row {
   display: flex;
@@ -1263,6 +1342,7 @@ button.link:hover {
 }
 .tool-logout {
   flex: none;
+  margin-left: auto;
   color: var(--kill);
   border-color: color-mix(in srgb, var(--kill) 45%, transparent);
   white-space: nowrap;
@@ -1276,8 +1356,11 @@ button.link:hover {
 .th [role="columnheader"]:hover {
   text-decoration: underline;
 }
+/* Its own row: when the crumbs overflow, the oldest are cut off and the last stays in view. */
 .crumbs {
   display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
   flex: 1 1 auto;
   min-width: 0;
   gap: 1ch;
@@ -1285,6 +1368,9 @@ button.link:hover {
   align-items: center;
   overflow: hidden;
   user-select: none;
+}
+.crumb:last-child {
+  margin-right: auto;
 }
 .crumb {
   flex: none;
@@ -1364,26 +1450,113 @@ button.link:hover {
 }
 
 /* ---- Auth screens ---- */
-/* A terminal window on a faint dot grid. */
+/* The page is a shade off the theme background so the terminal windows (var(--bg)) stand out:
+   a little darker in dark schemes, a little greyer in light ones. */
 .auth {
   min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: calc(var(--sp-page) * 2);
-  background:
-    radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--title) 9%, transparent), transparent 60%),
-    radial-gradient(circle, color-mix(in srgb, var(--dim) 22%, transparent) 1px, transparent 1.5px) 0 0 / 22px 22px;
+  background: light-dark(color-mix(in srgb, var(--bg) 92%, black), color-mix(in srgb, var(--bg) 82%, black));
+}
+.auth-layout {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4ch;
+  width: 100%;
 }
 .auth-box {
   width: min(520px, 100%);
+  flex: none;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
-  border: 1px solid var(--body);
+  border: 1px solid var(--border);
   border-radius: 6px;
+  box-shadow: 0 12px 32px light-dark(color-mix(in srgb, black 16%, transparent), color-mix(in srgb, black 50%, transparent));
   overflow: hidden;
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--body) 12%, transparent),
-    0 18px 60px color-mix(in srgb, var(--title) 14%, transparent);
+}
+.auth-body {
+  flex: 1;
+}
+.auth-box.auth-intro {
+  display: none;
+  flex: 0 1 76ch;
+  width: auto;
+  min-width: 0;
+  color: var(--text);
+}
+@media (min-width: 1100px) {
+  .auth-box.auth-intro {
+    display: flex;
+  }
+}
+.intro-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--row-h) * 0.5);
+  padding: 22px 28px 18px;
+  line-height: var(--row-h);
+}
+.intro-cmd {
+  color: var(--text);
+  font-weight: bold;
+}
+.intro-cmd .ps {
+  color: var(--title);
+}
+.intro-dim,
+.intro-out {
+  color: var(--dim);
+  font-weight: normal;
+}
+.intro-out {
+  margin-top: calc(var(--row-h) * -0.5);
+}
+.intro-help {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 3ch;
+  padding-left: 2ch;
+}
+.intro-k {
+  color: var(--menu-key);
+  white-space: nowrap;
+}
+.intro-pods {
+  display: grid;
+  grid-template-columns: minmax(14ch, 1.6fr) 1fr 1fr 1fr;
+  column-gap: 2ch;
+  padding-left: 2ch;
+}
+.intro-th {
+  color: var(--dim);
+  font-weight: bold;
+}
+.st-running {
+  color: var(--on);
+}
+.st-pending {
+  color: var(--pending);
+}
+.intro-cmd:last-child {
+  margin-top: auto;
+}
+.auth-caret {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: var(--title);
+  animation: code-blink 1.1s steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-caret {
+    animation: none;
+  }
 }
 .auth-box.wide {
   width: min(760px, 100%);
@@ -1394,8 +1567,8 @@ button.link:hover {
   gap: 12px;
   height: calc(var(--row-h) + 12px);
   padding: 0 12px;
-  background: color-mix(in srgb, var(--body) 14%, var(--bg));
-  border-bottom: 1px solid color-mix(in srgb, var(--body) 45%, transparent);
+  background: color-mix(in srgb, var(--body) 12%, var(--bg));
+  border-bottom: 1px solid var(--border);
 }
 .auth-dots {
   display: flex;
@@ -1414,7 +1587,8 @@ button.link:hover {
 .auth-dots i:nth-child(3) {
   background: var(--on);
 }
-.auth-title {
+.auth-title,
+.intro-title {
   flex: 1;
   margin: 0;
   text-align: center;
@@ -1552,6 +1726,91 @@ button.link:hover {
   display: flex;
   gap: 10px;
 }
+.code-input {
+  position: relative;
+  margin: 2px 0;
+}
+.code-boxes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.code-box {
+  min-width: 0;
+  height: calc(var(--row-h) * 2.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--text);
+  font-size: 1.6em;
+  font-weight: bold;
+}
+.code-dot {
+  color: var(--dim);
+  font-weight: normal;
+}
+.code-box.cur {
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+/* A filled active box: the digit inverted, like a terminal cursor sitting on a character. */
+.code-box.cur.filled {
+  background: var(--title);
+  color: var(--bg);
+}
+.code-caret {
+  width: 0.6em;
+  height: 1.2em;
+  background: var(--title);
+  animation: code-blink 1.1s steps(1) infinite;
+}
+@keyframes code-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-caret {
+    animation: none;
+  }
+}
+.code-input.invalid .code-box,
+.code-input.invalid .code-box.cur {
+  border-color: var(--error);
+  box-shadow: none;
+}
+.code-input.invalid .code-box.cur.filled {
+  background: var(--error);
+}
+.code-input.disabled {
+  opacity: 0.5;
+}
+.auth-form input.code-field:not([type="checkbox"]) {
+  position: absolute;
+  inset: 0 0 auto 0;
+  width: 100%;
+  height: calc(var(--row-h) * 2.4);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  opacity: 0.01;
+  cursor: text;
+}
+.code-field::selection {
+  background: transparent;
+}
+.auth-form input.code-field:focus-visible {
+  box-shadow: none;
+}
+.code-hint {
+  min-height: var(--row-h);
+  color: var(--dim);
+}
 .auth-err {
   color: var(--error);
   min-height: var(--row-h);
@@ -1685,8 +1944,11 @@ button.link:hover {
 }
 
 /* ---- Account administration (:users, :passwd) ---- */
+.dialog-confirm:has(.acct-form) {
+  width: min(640px, 100%);
+}
 .acct-form {
-  min-width: min(520px, 80vw);
+  min-width: 0;
 }
 .acct-hint {
   margin: 0;
@@ -1709,15 +1971,74 @@ button.link:hover {
   font-weight: bold;
 }
 .acct-groups .check {
-  flex-wrap: wrap;
+  align-items: baseline;
+}
+.acct-groups .check input {
+  flex: none;
+  align-self: center;
 }
 .acct-group {
+  flex: none;
   color: var(--title);
   font-weight: bold;
   min-width: 11ch;
 }
 .acct-note {
+  flex: 1;
+  min-width: 0;
   color: var(--dim);
+}
+.acct-danger {
+  color: var(--error);
+}
+.acct-groups input[type="radio"] {
+  flex: none;
+  align-self: center;
+}
+.acct-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 1ch;
+}
+.acct-chip {
+  padding: 0 1ch;
+  border: 1px solid var(--input-border);
+  color: var(--title);
+}
+.acct-chip.acct-bad {
+  color: var(--error);
+  border-color: var(--error);
+}
+.acct-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+.acct-preview code {
+  overflow-wrap: anywhere;
+}
+.acct-members {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+/* The groups tree (Admin > Users): group rows bold, users indented under them. */
+.td.grp {
+  font-weight: bold;
+}
+.td.grp-dim {
+  color: var(--dim);
+}
+.td.tree-user {
+  padding-left: 3ch;
+}
+.td.tree-user::before {
+  content: "\2514\00a0";
+  color: var(--dim);
+}
+.tr.sel .td.grp-dim,
+.tr.sel .td.tree-user::before {
+  color: inherit;
 }
 .acct-password {
   display: block;
@@ -1885,8 +2206,10 @@ button.link:hover {
 }
 .set-row {
   display: grid;
-  grid-template-columns: 2ch 28ch minmax(16ch, 1fr) 9ch 8ch;
+  /* mark, key, editor (grows to 56ch), source badge, actions; the help line is the second row. */
+  grid-template-columns: 2ch 26ch minmax(16ch, 56ch) 8ch 11ch;
   column-gap: 1ch;
+  min-width: min(100%, 110ch);
   align-items: center;
   padding: 2px 0 4px;
   border-left: 2px solid transparent;
@@ -1949,11 +2272,133 @@ button.link:hover {
 .set-src-env {
   color: var(--info-label);
 }
+.set-sub {
+  grid-column: 2 / 5;
+  grid-row: 2;
+  min-width: 0;
+}
 .set-act {
-  text-align: right;
+  grid-column: 5;
+  grid-row: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5ch;
+}
+.set-ico.tool {
+  width: 3ch;
+  padding: 0;
+  text-align: center;
+  height: calc(var(--row-h) + 4px);
 }
 .set-help {
-  grid-column: 2 / -1;
+  color: var(--dim);
+}
+.set-default {
+  color: var(--dim);
+}
+.set-dur {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1ch;
+}
+.set-dur-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5ch;
+}
+.set-input.set-num {
+  width: 5ch;
+  box-sizing: content-box;
+  text-align: right;
+  padding: 0 4px;
+}
+.set-dur-unit {
+  color: var(--dim);
+}
+.set-dur-human {
+  color: var(--dim);
+  margin-left: 1ch;
+}
+.set-multi {
+  position: relative;
+}
+.set-multi-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1ch;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 0 6px;
+  min-height: calc(var(--row-h) + 4px);
+  cursor: pointer;
+}
+.set-multi-btn:disabled {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.set-multi-btn[aria-expanded="true"] {
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.set-chip {
+  color: var(--std);
+  white-space: nowrap;
+}
+.set-chip-req,
+.set-chip-none {
+  color: var(--dim);
+}
+.set-chip-x {
+  color: var(--menu-key);
+}
+.set-chip-x:hover {
+  color: var(--error);
+}
+.set-multi-caret {
+  margin-left: auto;
+  color: var(--dim);
+}
+.set-pop {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  min-width: 100%;
+  margin-top: 2px;
+  background: var(--bg);
+  border: 1px solid var(--title);
+}
+.set-pick {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0;
+  max-height: 14em;
+  overflow: auto;
+  outline: none;
+}
+.set-opt {
+  padding: 0 1ch;
+  cursor: pointer;
+}
+.set-opt-active {
+  background: color-mix(in srgb, var(--cursor-bg) 30%, transparent);
+}
+.set-opt-req {
+  cursor: default;
+  color: var(--dim);
+}
+.set-opt-note {
+  color: var(--pending);
+}
+.set-pick-foot {
+  margin: 0;
+  padding: 2px 1ch;
+  border-top: 1px solid var(--sep);
   color: var(--dim);
 }
 .set-confirm {
@@ -2025,4 +2470,58 @@ button.link:hover {
 }
 .set-secs {
   font-variant-numeric: tabular-nums;
+}
+
+/* ---- About (:about) ---- */
+.about {
+  outline: none;
+}
+.about-cmd {
+  color: var(--dim);
+  margin: 6px 0;
+}
+.about-logo {
+  margin: 0 0 8px;
+}
+.about-rows {
+  margin: 0;
+}
+.about-row {
+  display: flex;
+  gap: 2ch;
+}
+.about-row dt {
+  color: var(--dim);
+  flex: none;
+  width: 12ch;
+}
+.about-row dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.about-row a,
+.about-btn {
+  color: var(--title);
+}
+.about-star {
+  color: var(--logo);
+  font-weight: bold;
+  margin-top: 12px;
+}
+.about-actions {
+  margin: 8px 0;
+}
+.about-btn {
+  display: inline-block;
+  border: 1px solid var(--logo);
+  padding: 0 1.5ch;
+  text-decoration: none;
+}
+.about-btn:hover {
+  background: var(--logo);
+  color: var(--bg);
+}
+.about-foot {
+  margin-top: 8px;
 }

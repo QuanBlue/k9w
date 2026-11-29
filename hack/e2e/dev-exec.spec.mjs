@@ -64,8 +64,8 @@ test("default view is pods; header shows the kubeconfig context", async () => {
   const info = await page.locator(".info").innerText();
   expect(info).toMatch(new RegExp(`Context:\\s*${ctxName} \\[RO\\+shell\\]`));
   expect(info).toMatch(new RegExp(`Cluster:\\s*${ctxName}`));
-  expect(info).toMatch(/CPU:\s*(\d+%|n\/a)/);
-  expect(info).toMatch(/MEM:\s*(\d+%|n\/a)/);
+  expect(info).toMatch(/CPU:\s*(\[\s*\d+%\s*\]|n\/a)/);
+  expect(info).toMatch(/MEM:\s*(\[\s*\d+%\s*\]|n\/a)/);
   // Header: columns of at most six rows, key hints sorted by name like k9s, seven rows tall.
   const hints = await page.locator(".menu-col:not(:first-child) .ml").allInnerTexts();
   expect(hints).toEqual([...hints].sort((a, b) => a.localeCompare(b, "en")));

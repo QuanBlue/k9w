@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
@@ -22,8 +23,10 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/server"
+	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
+	"k8s.io/client-go/kubernetes"
 )
 
 // Deps are the optional inputs of New. Zero values select production
@@ -60,6 +63,9 @@ type Deps struct {
 	// ClusterCheck replaces the kubeconfig reachability check of the settings
 	// API, for tests.
 	ClusterCheck func(context.Context, *config.Config) error
+	// RBAC replaces the client with k9w's own identity that manages the
+	// bindings of groups, for tests.
+	RBAC kubernetes.Interface
 }
 
 // App is an assembled server.
@@ -187,6 +193,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		// The group allowlist is live: the groups API changes it without a restart.
+		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
 		opts.AuthHandler = svc.Handler()
 		adm := http.NewServeMux()
@@ -198,10 +206,30 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if cfg.UsersFile != "" {
 			(&settingsAPI{
 				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now,
-				version: d.Version, checkCluster: d.ClusterCheck,
+				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(),
+			}).mount(adm)
+			rbac := d.RBAC
+			var rbacOnce sync.Once
+			var rbacErr error
+			(&groupsAPI{
+				svc: svc, users: a.users, policy: svc.GroupPolicy(),
+				store: func() *settings.Store {
+					if d.Supervisor == nil {
+						return nil
+					}
+					return d.Supervisor.Store()
+				},
+				rbac: func() (kubernetes.Interface, error) {
+					rbacOnce.Do(func() {
+						if rbac == nil {
+							rbac, rbacErr = factory.OwnClientset()
+						}
+					})
+					return rbac, rbacErr
+				},
 			}).mount(adm)
 		}
-		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, aiFile, log, now)
+		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now)
 		(&aiAdminAPI{admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin

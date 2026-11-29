@@ -40,7 +40,6 @@ async function signInTotp(u) {
   await signIn(page, u);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(u.secret));
-  await page.press("#totp-code", "Enter");
   await expect(title(page)).toContainText("(");
 }
 
@@ -114,9 +113,8 @@ test("admin: after a recovery-code login a confirmed proposal asks for the step-
   await expect(su).toBeVisible();
   expect(replicas()).toBe(1);
   await xshot(page, "ai-local-stepup");
-  // Keys typed into the dialog are its own: they do not reach the assistant.
+  // Keys typed into the dialog are its own: they do not reach the assistant. Six digits submit by themselves.
   await page.fill("#stepup-code", await nextTotp(admin.secret));
-  await page.press("#stepup-code", "Enter");
   await expect(card.locator(".ai-card-state")).toHaveText("done");
   await idle(page);
   expect(replicas()).toBe(2);

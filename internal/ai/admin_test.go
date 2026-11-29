@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,10 @@ func (f *keyedProvs) lastCall(t *testing.T) modelCall {
 }
 
 type adminEnv struct {
-	t     *testing.T
+	t *testing.T
+	// allow is the live group allowlist the Admin reads; a test changes it
+	// like the groups API does.
+	allow []string
 	svc   *Service
 	adm   *Admin
 	b     *store.MemoryBackend
@@ -109,7 +113,7 @@ func newKey(t *testing.T) []byte {
 // is the --ai-config configuration (nil: none).
 func newAdminEnv(t *testing.T, file *Config) *adminEnv {
 	t.Helper()
-	e := &adminEnv{t: t, b: store.NewMemoryBackend(), provs: &keyedProvs{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{}, key: newKey(t)}
+	e := &adminEnv{t: t, allow: slices.Clone(testAllowlist), b: store.NewMemoryBackend(), provs: &keyedProvs{}, logs: &bytes.Buffer{}, logMu: &sync.Mutex{}, key: newKey(t)}
 	log := slog.New(slog.NewTextHandler(lockedWriter{e.logMu, e.logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	start := file
 	if start == nil {
@@ -130,7 +134,7 @@ func newAdminEnv(t *testing.T, file *Config) *adminEnv {
 		t.Fatal(err)
 	}
 	e.svc = svc
-	e.adm = NewAdmin(context.Background(), AdminOptions{Service: svc, File: file, FilePath: "/etc/k9w/ai.yaml", Store: st, Groups: testAllowlist, Logger: log})
+	e.adm = NewAdmin(context.Background(), AdminOptions{Service: svc, File: file, FilePath: "/etc/k9w/ai.yaml", Store: st, Groups: func() []string { return e.allow }, Logger: log})
 	return e
 }
 
@@ -235,7 +239,7 @@ func TestStoreKeysAreBoundToTheirEntry(t *testing.T) {
 
 	// Another encryption key: everything counts as unset, the start goes on.
 	s3, _ := NewStore(e.b, newKey(t), nil)
-	adm := NewAdmin(ctx, AdminOptions{Store: s3, Groups: testAllowlist})
+	adm := NewAdmin(ctx, AdminOptions{Store: s3, Groups: func() []string { return testAllowlist }})
 	if v := adm.View(ctx); v.Source != SourceWeb || len(v.UserKeys) != 0 {
 		t.Fatalf("view %+v", v)
 	}
@@ -639,7 +643,7 @@ func TestDeleteUserDeletesTheirKeys(t *testing.T) {
 
 func TestAdminWithoutServiceOrStore(t *testing.T) {
 	ctx := context.Background()
-	off := NewAdmin(ctx, AdminOptions{Groups: testAllowlist, StoreProblem: "Secret k9w-ai does not exist"})
+	off := NewAdmin(ctx, AdminOptions{Groups: func() []string { return testAllowlist }, StoreProblem: "Secret k9w-ai does not exist"})
 	v := off.View(ctx)
 	if v.Enabled || v.Source != SourceNone || v.Writable || v.StoreProblem == "" || v.Usage == nil || v.UsageSince == "" {
 		t.Fatalf("view %+v", v)
@@ -655,7 +659,7 @@ func TestAdminWithoutServiceOrStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	noStore := NewAdmin(ctx, AdminOptions{Service: svc, Groups: testAllowlist, StoreProblem: "Secret k9w-ai does not exist"})
+	noStore := NewAdmin(ctx, AdminOptions{Service: svc, Groups: func() []string { return testAllowlist }, StoreProblem: "Secret k9w-ai does not exist"})
 	for name, err := range map[string]error{
 		"put":   func() error { _, err := noStore.PutConfig(ctx, ConfigDoc{}); return err }(),
 		"key":   noStore.SetSharedKey(ctx, "p", "k"),
@@ -718,4 +722,55 @@ func TestProbeErrorNeverQuotesTheProvider(t *testing.T) {
 			t.Errorf("%v: %q", tt.err, got)
 		}
 	}
+}
+
+// ---- the group allowlist is live ----
+
+func TestDeletedGroupStopsMatchingWithoutBreakingTheAdmin(t *testing.T) {
+	ctx := context.Background()
+	e := newAdminEnv(t, nil)
+	e.allow = append(e.allow, "team-a:dev")
+	// A custom group, without the k9w: prefix, is valid while it is in the allowlist.
+	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],
+		"allowedGroups":["k9w:admin","team-a:dev"],"groupLimits":{"team-a:dev":{"requestsPerMinute":3,"tokensPerDay":0}}}`)
+	dev := kube.Identity{Username: "dora", Groups: []string{"team-a:dev"}}
+	if !e.svc.Allowed(dev) {
+		t.Fatal("a member of an allowed custom group is refused")
+	}
+	if v := e.adm.View(ctx); !slices.Contains(v.Groups, "team-a:dev") || !slices.Contains(v.Config.AllowedGroups, "team-a:dev") {
+		t.Fatalf("the group is missing from the view: %v %v", v.Groups, v.Config.AllowedGroups)
+	}
+
+	// The group is deleted in Admin > Users while the stored configuration still names it.
+	e.allow = slices.DeleteFunc(slices.Clone(e.allow), func(g string) bool { return g == "team-a:dev" })
+	v := e.adm.View(ctx)
+	if slices.Contains(v.Groups, "team-a:dev") || slices.Contains(v.Config.AllowedGroups, "team-a:dev") {
+		t.Fatalf("the deleted group is still offered or allowed: %v %v", v.Groups, v.Config.AllowedGroups)
+	}
+	if _, ok := v.Config.GroupLimits["team-a:dev"]; ok {
+		t.Fatal("the limit row of the deleted group is still shown")
+	}
+	if e.svc.Allowed(dev) {
+		t.Fatal("the deleted group still matches")
+	}
+	if !e.svc.Allowed(kube.Identity{Username: "ada", Groups: []string{"k9w:admin"}}) {
+		t.Fatal("the other groups stopped matching")
+	}
+	if n := strings.Count(e.log(), "no longer allowed"); n != 1 {
+		t.Fatalf("the dropped group was logged %d times, want once: %s", n, e.log())
+	}
+	e.adm.View(ctx)
+	if n := strings.Count(e.log(), "no longer allowed"); n != 1 {
+		t.Fatalf("a second read logged again (%d)", n)
+	}
+
+	// Saving the group again is now refused, naming the field; the rest still saves.
+	d, err := DecodeDoc([]byte(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":["team-a:dev"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.adm.PutConfig(ctx, d); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "allowedGroups") {
+		t.Fatalf("a deleted group was accepted on save: %v", err)
+	}
+	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":["k9w:admin"]}`)
 }

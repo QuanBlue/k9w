@@ -107,10 +107,10 @@ function Root(): JSX.Element {
           <LoginScreen dispatch={dispatch} notice={(st() as { notice?: string }).notice} />
         </Match>
         <Match when={st().s === "totp"}>
-          <TotpScreen dispatch={dispatch} />
+          <TotpScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
         </Match>
         <Match when={st().s === "enroll"}>
-          <EnrollScreen dispatch={dispatch} />
+          <EnrollScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
         </Match>
         <Match when={st().s === "recovery" && (st() as { codes: string[] }).codes}>
           {(codes) => <RecoveryScreen codes={codes()} dispatch={dispatch} />}

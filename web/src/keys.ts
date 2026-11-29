@@ -71,6 +71,13 @@ export type Action =
   | "aiChip"
   | "aiInput"
   | "aiView"
+  | "groupAdd"
+  | "groupMembers"
+  | "memberRemove"
+  | "groupDelete"
+  | "treeToggle"
+  | "collapse"
+  | "expand"
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
@@ -81,6 +88,7 @@ export type Action =
   | "auditMore"
   | "settingEdit"
   | "settingReset"
+  | "settingUndo"
   | "settingSave"
   | "settingDiscard"
   | "aiaEdit"
@@ -114,7 +122,7 @@ export type Action =
  * - reveal: a Secret view waiting for the user to ask for the values
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
- * - users: account administration (:users, members of k9w:admin)
+ * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -237,6 +245,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
   { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
+  // "n" (new group), not "g": "g" is "top" in the nav context and a key may be bound once per view.
+  { keys: ["n"], action: "groupAdd", help: "Add group", ctx: "users", group: "resource", hint: true },
+  { keys: ["m"], action: "groupMembers", help: "Add members to group", ctx: "users", group: "resource", hint: true },
+  { keys: ["-"], action: "memberRemove", help: "Remove from group", ctx: "users", group: "resource", hint: true },
+  { keys: ["D"], action: "groupDelete", help: "Delete group", ctx: "users", group: "resource", hint: true },
+  { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource", hint: true },
+  { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
+  { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
   // admin console
   { keys: digits(1, 5), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Sidebar / content (Shift-Tab too)", ctx: "admin", group: "navigation", hint: true },
@@ -249,7 +265,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["x"], action: "auditClear", help: "Clear the filters", ctx: "audit", group: "resource", hint: true },
   { keys: ["m"], action: "auditMore", help: "Load older events", ctx: "audit", group: "resource", hint: true },
   { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle", ctx: "settings", group: "resource", hint: true },
-  { keys: ["r"], action: "settingReset", help: "Reset to default (remove the web value)", ctx: "settings", group: "resource", hint: true },
+  { keys: ["r"], action: "settingReset", help: "Remove the web value (flag, environment or default applies again)", ctx: "settings", group: "resource", hint: true },
+  { keys: ["u"], action: "settingUndo", help: "Undo this row's edit", ctx: "settings", group: "resource", hint: true },
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "settings", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },

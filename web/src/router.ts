@@ -147,6 +147,13 @@ export interface NavOpts {
   replace?: boolean;
 }
 
+/**
+ * Asked before the router leaves the current view, by any route: navigate, Esc, a breadcrumb,
+ * the browser's back and forward. true: go ahead. false: stay; the guard may call proceed()
+ * later (after a dialog) to make the same move, which is then not asked again.
+ */
+export type LeaveGuard = (to: Route, proceed: () => void) => boolean;
+
 export interface Router {
   loc: Accessor<Loc>;
   route: Accessor<Route>;
@@ -157,6 +164,8 @@ export interface Router {
   popTo(i: number): void;
   /** Call on popstate. */
   sync(pathname: string, search: string, state: unknown): void;
+  /** Installs the guard (one at a time); the returned function removes it, unless another took its place. */
+  setGuard(g: LeaveGuard): () => void;
 }
 
 /**
@@ -173,40 +182,69 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
   history.replaceState(firstState, "", url(first.redirect ?? formatRoute(first.route)));
   const [loc, setLoc] = createSignal<Loc>({ route: first.route, stack: stack0 });
   let child = firstState.child;
+  let guard: LeaveGuard | null = null;
+  /** The next popstate is the one back() asked for after the guard said yes. */
+  let popAllowed = false;
+
+  /** Runs go now, or once the guard allows a move to `to` (not asked when `to` is where we are). */
+  function guarded(to: Route, go: () => void): void {
+    if (!guard || sameRoute(to, loc().route)) return go();
+    if (guard(to, go)) go();
+  }
+
+  function applySync(pathname: string, search: string, state: unknown, force: boolean) {
+    const res = resolve(inner(pathname), search);
+    const s = readState(state);
+    const stack = s && !res.redirect ? s.stack : deriveStack(res.route);
+    child = s?.child ?? false;
+    if (force || res.redirect || !s) history.replaceState({ k9w: 1, stack, child } satisfies HState, "", url(res.redirect ?? formatRoute(res.route)));
+    setLoc({ route: res.route, stack });
+  }
 
   const router: Router = {
     loc,
     route: () => loc().route,
+    setGuard(g) {
+      guard = g;
+      return () => {
+        if (guard === g) guard = null;
+      };
+    },
     navigate(r, opts = {}) {
       const path = formatRoute(r);
       const cur = loc();
       const curPath = formatRoute(cur.route);
       if (curPath === path && !opts.replace) return;
-      let stack: string[];
-      if (opts.replace) stack = cur.stack;
-      else if (opts.child) stack = [...cur.stack, curPath];
-      else stack = [];
-      const isChild = opts.replace ? child : !!opts.child;
-      const st: HState = { k9w: 1, stack, child: isChild };
-      if (opts.replace) history.replaceState(st, "", url(path));
-      else history.pushState(st, "", url(path));
-      child = isChild;
-      setLoc({ route: r, stack });
+      guarded(r, () => {
+        let stack: string[];
+        if (opts.replace) stack = cur.stack;
+        else if (opts.child) stack = [...cur.stack, curPath];
+        else stack = [];
+        const isChild = opts.replace ? child : !!opts.child;
+        const st: HState = { k9w: 1, stack, child: isChild };
+        if (opts.replace) history.replaceState(st, "", url(path));
+        else history.pushState(st, "", url(path));
+        child = isChild;
+        setLoc({ route: r, stack });
+      });
     },
     back() {
       const cur = loc();
       if (cur.stack.length === 0) return false;
-      if (child) {
-        history.back(); // popstate restores the parent with its own stack
-        return true;
-      }
       const parentPath = cur.stack[cur.stack.length - 1]!;
       const [p, q] = parentPath.split("?") as [string, string?];
       const parent = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
-      const stack = cur.stack.slice(0, -1);
-      history.replaceState({ k9w: 1, stack, child: false } satisfies HState, "", url(parentPath));
-      child = false;
-      setLoc({ route: parent, stack });
+      guarded(parent, () => {
+        if (child) {
+          popAllowed = true;
+          history.back(); // popstate restores the parent with its own stack
+          return;
+        }
+        const stack = cur.stack.slice(0, -1);
+        history.replaceState({ k9w: 1, stack, child: false } satisfies HState, "", url(parentPath));
+        child = false;
+        setLoc({ route: parent, stack });
+      });
       return true;
     },
     popTo(i) {
@@ -219,18 +257,28 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const path = cur.stack[i]!;
       const [p, q] = path.split("?") as [string, string?];
       const target = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
-      const stack = cur.stack.slice(0, i);
-      history.pushState({ k9w: 1, stack, child: false } satisfies HState, "", url(path));
-      child = false;
-      setLoc({ route: target, stack });
+      guarded(target, () => {
+        const stack = cur.stack.slice(0, i);
+        history.pushState({ k9w: 1, stack, child: false } satisfies HState, "", url(path));
+        child = false;
+        setLoc({ route: target, stack });
+      });
     },
     sync(pathname, search, state) {
-      const res = resolve(inner(pathname), search);
-      const s = readState(state);
-      const stack = s && !res.redirect ? s.stack : deriveStack(res.route);
-      child = s?.child ?? false;
-      if (res.redirect || !s) history.replaceState({ k9w: 1, stack, child } satisfies HState, "", url(res.redirect ?? formatRoute(res.route)));
-      setLoc({ route: res.route, stack });
+      const allowed = popAllowed;
+      popAllowed = false;
+      if (guard && !allowed) {
+        const res = resolve(inner(pathname), search);
+        if (!sameRoute(res.route, loc().route)) {
+          const cur = loc();
+          if (!guard(res.route, () => applySync(pathname, search, state, true))) {
+            // The browser already moved: put the page we stay on back as the newest entry.
+            history.pushState({ k9w: 1, stack: cur.stack, child } satisfies HState, "", url(formatRoute(cur.route)));
+            return;
+          }
+        }
+      }
+      applySync(pathname, search, state, false);
     },
   };
   return router;

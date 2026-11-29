@@ -212,6 +212,22 @@ Other limits: 2 shells at once per browser tab, and a shell with no input for 15
 
 Run with `--feature-exec` only on clusters you are willing to give that power.
 
+### Managing groups from the console
+
+The admin console can create and delete groups (`:users`, then `g`): k9w creates the `ClusterRoleBinding` or `RoleBinding`s of the group with the kubeconfig identity, and the allowlist changes without a restart (API: B.9 in [api.md](api.md)). So that identity also needs to create, delete and list `clusterrolebindings` and `rolebindings`, and `bind` on the `ClusterRole`s it hands out (`view`, `edit`, `admin`, `cluster-admin`). The usual kubeconfig (cluster-admin) has this. For a narrower one add:
+
+```yaml
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterrolebindings", "rolebindings"]
+  verbs: ["get", "list", "create", "delete"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  verbs: ["bind"]
+  resourceNames: ["view", "edit", "admin", "cluster-admin"]
+```
+
+and `impersonate` on the new groups (the `groups` rule above lists only the default three). Without these rights the group list still works, and shows the reason as `rbacError`. Group management is not available in the Helm (in-cluster) mode, where the allowlist is a chart value.
+
 ## Enable the AI assistant
 
 Add `--feature-ai` (or `K9W_FEATURE_AI=true`, or turn `feature-ai` on in the admin console, Server section). With accounts the configuration can come from a file, `--ai-config PATH` (or `K9W_AI_CONFIG`), or from the admin console, section AI; both are optional, and without either the assistant is on but has no provider. The file names the model providers, their models and keys; the README has an Anthropic example and a local OpenAI-compatible one:

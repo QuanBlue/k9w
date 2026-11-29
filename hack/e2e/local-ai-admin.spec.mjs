@@ -93,7 +93,6 @@ async function settle(s, done) {
   await code.or(done).first().waitFor({ timeout: 20_000 });
   if (await code.isVisible()) {
     await code.fill(await nextTotp(s.u.secret));
-    await s.page.press("#stepup-code", "Enter");
     await expect(code).toHaveCount(0);
   }
   await expect(done).toBeVisible();

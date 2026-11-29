@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // DefaultGroups is the default allowlist (spec 9).
@@ -16,8 +17,11 @@ const maxGroupLen = 128
 // GroupPolicy decides which groups may be impersonated. It is checked when a
 // user is created and again every time a session becomes an identity, so a
 // record edited behind k9w's back still cannot reach a privileged group.
+//
+// The allowlist can be replaced while the server runs (Set): it is shared with
+// the Kubernetes client factory, so both see a change at once.
 type GroupPolicy struct {
-	allowed map[string]bool
+	allowed atomic.Pointer[map[string]bool]
 }
 
 var errReservedGroup = errors.New("groups starting with \"system:\" can never be used")
@@ -51,26 +55,41 @@ func NewGroupPolicy(allowed []string) (*GroupPolicy, error) {
 	if len(allowed) == 0 {
 		allowed = DefaultGroups
 	}
-	p := &GroupPolicy{allowed: map[string]bool{}}
-	for _, g := range allowed {
-		if err := checkGroupName(g); err != nil {
-			return nil, fmt.Errorf("auth: allowlist: %w", err)
-		}
-		p.allowed[g] = true
+	p := &GroupPolicy{}
+	if err := p.Set(allowed); err != nil {
+		return nil, err
 	}
 	return p, nil
+}
+
+// Set replaces the allowlist, atomically. An empty list or a bad name is an
+// error and leaves the allowlist unchanged.
+func (p *GroupPolicy) Set(groups []string) error {
+	if len(groups) == 0 {
+		return errors.New("auth: allowlist: empty")
+	}
+	m := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		if err := checkGroupName(g); err != nil {
+			return fmt.Errorf("auth: allowlist: %w", err)
+		}
+		m[g] = true
+	}
+	p.allowed.Store(&m)
+	return nil
 }
 
 // Validate accepts groups only if each is allowlisted, not reserved, and
 // listed once. An empty list is valid (the user gets no group rights).
 func (p *GroupPolicy) Validate(groups []string) error {
+	allowed := *p.allowed.Load()
 	seen := make(map[string]bool, len(groups))
 	for _, g := range groups {
 		// Checked independently of the allowlist on purpose.
 		if err := checkGroupName(g); err != nil {
 			return err
 		}
-		if !p.allowed[g] {
+		if !allowed[g] {
 			return fmt.Errorf("group %q is not in the allowlist", g)
 		}
 		if seen[g] {
@@ -83,8 +102,9 @@ func (p *GroupPolicy) Validate(groups []string) error {
 
 // Allowed returns the allowlist, sorted.
 func (p *GroupPolicy) Allowed() []string {
-	out := make([]string, 0, len(p.allowed))
-	for g := range p.allowed {
+	allowed := *p.allowed.Load()
+	out := make([]string, 0, len(allowed))
+	for g := range allowed {
 		out = append(out, g)
 	}
 	slices.Sort(out)

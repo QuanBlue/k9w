@@ -97,6 +97,8 @@ describe("parseCommand", () => {
     ["help", { kind: "help" }],
     ["guide", { kind: "guide" }],
     [":manual", { kind: "guide" }],
+    ["about", { kind: "about" }],
+    [":version", { kind: "about" }],
     ["q", { kind: "quit" }],
     ["quit", { kind: "quit" }],
     ["logout", { kind: "logout", all: false }],

@@ -166,7 +166,6 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   await expect(su).toBeVisible();
   await xshot(page, "stepup");
   await page.fill("#stepup-code", await nextTotp(admin.secret));
-  await page.press("#stepup-code", "Enter");
   await expect(flash()).toContainText(`deleted ConfigMap ${NS}/lw-delete`);
   await expect(row(page, "lw-delete")).toHaveCount(0);
 

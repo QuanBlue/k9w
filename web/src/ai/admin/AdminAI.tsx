@@ -4,11 +4,13 @@
 // rows (provider, model, groups, limits), Enter edits the row, and Esc comes back to the list.
 // While the assistant is off (--feature-ai) the page is read-only.
 
-import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { adminSpec } from "../../admin";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
 import type { Binding } from "../../keys";
 import { useEnv } from "../../views/env";
+import { LeaveDialog } from "../../views/SettingsView";
 import {
   addModel,
   addProvider,
@@ -44,6 +46,7 @@ import type { AiKeep } from "./keep";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
+type Leave = { go: () => void };
 type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string };
 
 const OFF = 'the assistant is off: turn on "feature-ai" in the Server section';
@@ -62,7 +65,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const [ask, setAsk] = createSignal<Ask | null>(null);
   const [saved, setSaved] = createSignal(false);
   const [groupPick, setGroupPick] = createSignal("");
-  let warned = false;
+  const [leave, setLeave] = createSignal<Leave | null>(null);
 
   const v = () => st.view();
   const ro = () => st.readOnly();
@@ -78,12 +81,29 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   onMount(() => {
     if (!st.view() || !st.dirty()) void st.reload();
   });
-  createEffect(
-    on(st.form, () => {
-      warned = false;
-      setSaved(false);
-    }),
-  );
+  createEffect(on(st.form, () => setSaved(false)));
+
+  // Leaving the console with unsaved edits, by any route (Esc, a command, a breadcrumb, the
+  // browser's back), asks first, like the Security and Server sections. Moving to another
+  // section of the console does not: the store keeps the edits.
+  onMount(() => {
+    const off = env.router.setGuard((to, go) => {
+      if (!st.dirty() || adminSpec(to)?.kind === "admin") return true;
+      setAsk(null);
+      setLeave({ go });
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (!st.dirty()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", unload);
+    onCleanup(() => {
+      off();
+      window.removeEventListener("beforeunload", unload);
+    });
+  });
 
   const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
   const editable = (): boolean => {
@@ -209,10 +229,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         if (!status()?.canReset) return env.flash(v()?.source === "file" ? "the configuration is the file already" : "no configuration was saved on the web: nothing to reset", "warn");
         return setAsk({ kind: "reset" });
       case "escape":
-        if (st.dirty() && !warned) {
-          warned = true;
-          return env.flash(`${nChanges()} unsaved ${nChanges() === 1 ? "change" : "changes"}: s saves, d discards, Esc again leaves`, "warn");
-        }
         return env.back();
     }
   }
@@ -786,6 +802,24 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           {st.busy() ? "saving…" : st.dirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
         </span>
       </div>
+      <Show when={leave()} keyed>
+        {(l) => (
+          <LeaveDialog
+            title={`Unsaved changes in AI: ${nChanges()} ${nChanges() === 1 ? "change" : "changes"}`}
+            keys={st.changes()}
+            onSave={() => {
+              setLeave(null);
+              void st.save().then((ok) => ok && l.go());
+            }}
+            onDiscard={() => {
+              setLeave(null);
+              st.discard();
+              l.go();
+            }}
+            onCancel={() => (setLeave(null), focusList())}
+          />
+        )}
+      </Show>
       <Show when={ask()} keyed>
         {(a) => (
           <ConfirmDialog

@@ -1,15 +1,33 @@
 // Admin console, Security and Server: the serve flags an admin can change from the web,
-// as a form with one row per setting. j/k pick a row, Enter or Space edits (a bool toggles),
-// r removes the web value, s saves (after a summary), d discards. Saving restarts k9w;
-// network settings roll back unless confirmed in time (see settingsStore).
+// as a form with one row per setting. j/k pick a row, Enter or Space edits (a bool toggles,
+// a duration has days/hours/minutes/seconds fields, groups open a checklist), r removes the
+// web value, u undoes the row, s saves (after a summary), d discards. Saving restarts k9w;
+// network settings roll back unless confirmed in time (see settingsStore). Leaving with
+// unsaved edits, by any route, asks first (the router's leave guard).
 
-import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
-import type { SettingInfo, SettingSource } from "../api";
-import { groupsOf, GROUP_TITLES, needsConfirm, normalize, showValue, valueProblem, type SettingsSection as SectionId } from "../adminSettings";
-import { ConfirmDialog } from "../components/Dialogs";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "../api";
+import {
+  cidrListProblem,
+  durationProblems,
+  groupOptions,
+  groupsOf,
+  GROUP_TITLES,
+  needsConfirm,
+  normalize,
+  parseList,
+  sameValue,
+  showValue,
+  toggleOption,
+  unsavedTitle,
+  valueProblem,
+  type SettingsSection as SectionId,
+} from "../adminSettings";
+import { ConfirmDialog, Modal } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { useEnv } from "./env";
+import { DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import type { SettingsStore } from "./settingsStore";
 
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server" };
@@ -18,18 +36,26 @@ const SOURCE_TITLES: Record<SettingSource, string> = {
   default: "the built-in default: no flag, environment variable or web value sets it",
   env: "set by an environment variable",
   flag: "set by a command-line flag",
-  web: "set from this page (settings.json); reset removes it",
+  web: "set from this page (settings.json); removing it brings back the flag, environment or default",
 };
 
 const inputId = (key: string) => `set-in-${key}`;
 const rowId = (key: string) => `set-row-${key}`;
+
+/** The settings whose values come from a known set: the options, and the ones that cannot be turned off. */
+function knownOptions(s: SettingInfo, fromUsers: readonly string[]): { options: string[]; required: string[] } | null {
+  if (s.key !== "groups") return null;
+  return { options: groupOptions(parseList(s.value), parseList(s.default), fromUsers, [ADMIN_GROUP]), required: [ADMIN_GROUP] };
+}
 
 export function SettingsSection(props: { store: SettingsStore; section: SectionId }): JSX.Element {
   const env = useEnv();
   const st = props.store;
   let list!: HTMLDivElement;
   const [sel, setSel] = createSignal(0);
-  let warned = false;
+  const [picking, setPicking] = createSignal<string | null>(null);
+  const [userGroups, setUserGroups] = createSignal<string[]>([]);
+  const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
 
   const groups = createMemo(() => groupsOf(props.section, st.state()?.settings ?? []));
   const flat = createMemo(() => groups().flatMap((g) => g.items));
@@ -43,13 +69,40 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
   };
   const isOn = (s: SettingInfo) => normalize("bool", valueOf(s)) === "true";
   const count = () => st.changes().length;
+  const durProblems = createMemo(() => durationProblems(st.state()?.settings ?? [], st.edits()));
 
   const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
   onMount(focusList);
-  // A new edit starts a new "unsaved edits" warning for Esc.
-  createEffect(() => {
-    count();
-    warned = false;
+
+  // The groups users have are choices for the allowlist; the allowlist itself is what the server lists.
+  onMount(async () => {
+    try {
+      const r = await listUsers({ background: true });
+      setUserGroups([...r.groups, ...r.users.flatMap((u) => u.groups)]);
+    } catch {
+      // the allowlist and the defaults are still offered
+    }
+  });
+
+  // Leaving with unsaved edits, by any route (section, Esc, a command, the browser's back and
+  // forward) asks first; closing or reloading the tab gets the browser's own prompt.
+  onMount(() => {
+    const off = env.router.setGuard((_to, go) => {
+      if (count() === 0) return true;
+      setPicking(null);
+      setLeave({ go });
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (count() === 0) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", unload);
+    onCleanup(() => {
+      off();
+      window.removeEventListener("beforeunload", unload);
+    });
   });
 
   function move(to: number) {
@@ -67,6 +120,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
   function editRow(s: SettingInfo) {
     if (s.kind === "bool") return toggle(s);
     if (edited(s) === null) st.unedit(s.key);
+    if (knownOptions(s, userGroups())) return setPicking(s.key);
     queueMicrotask(() => {
       const el = document.getElementById(inputId(s.key)) as HTMLInputElement | null;
       el?.focus();
@@ -76,8 +130,19 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
 
   function toggleReset(s: SettingInfo) {
     if (edited(s) === null) return st.unedit(s.key);
-    if (s.source !== "web") return env.flash(`${s.key} has no web value to remove: it comes from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : "a flag"}`, "warn");
+    if (s.source !== "web") {
+      const from = s.source === "default" ? "the default" : s.source === "env" ? "the environment" : "a flag";
+      return env.flash(`${s.key} has no web value to remove: it comes from ${from}. ↺ default sets the default instead`, "warn");
+    }
     st.edit(s, null);
+  }
+
+  const atDefault = (s: SettingInfo) => edited(s) !== null && sameValue(s.kind, valueOf(s), s.default);
+
+  function undo(s: SettingInfo) {
+    if (!dirty(s)) return env.flash(`${s.key} has no edit to undo`, "warn");
+    st.unedit(s.key);
+    if (picking() === s.key) setPicking(null);
   }
 
   function act(b: Binding) {
@@ -99,6 +164,8 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         return s && editRow(s);
       case "settingReset":
         return s && toggleReset(s);
+      case "settingUndo":
+        return s && undo(s);
       case "settingSave":
         return st.requestSave();
       case "settingDiscard":
@@ -106,10 +173,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         st.discard();
         return env.flash("edits discarded");
       case "escape":
-        if (count() > 0 && !warned) {
-          warned = true;
-          return env.flash(`${count()} unsaved ${count() === 1 ? "edit" : "edits"}: s saves, d discards, Esc again leaves`, "warn");
-        }
+        // With unsaved edits the router's guard asks first.
         return env.back();
     }
   }
@@ -122,6 +186,23 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       act,
     }),
   );
+
+  /** What is wrong with the row's edited value, as a sentence; "" when nothing. The server decides on save. */
+  const problemOf = (s: SettingInfo): string => {
+    const e = edited(s);
+    if (e === undefined || e === null) return "";
+    if (s.kind === "duration") {
+      const limit = durProblems()[s.key];
+      if (limit) return `Must be ${limit}.`;
+      const p = fitsFields(s.value) ? "" : valueProblem(s, e);
+      return p ? `Expected ${p}.` : "";
+    }
+    if (s.key === "trusted-proxies") {
+      const p = cidrListProblem(e);
+      return p ? `${p}.` : "";
+    }
+    return "";
+  };
 
   return (
     <Frame title={{ name: TITLES[props.section], count: count() > 0 ? `${count()} edited` : undefined }}>
@@ -151,7 +232,10 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                 {(s) => {
                   const i = () => index(s);
                   const reset = () => edited(s) === null;
-                  const problem = () => (s.kind === "duration" && !reset() ? valueProblem(s, valueOf(s)) : "");
+                  const problem = () => problemOf(s);
+                  const known = () => knownOptions(s, userGroups());
+                  const helpId = `${rowId(s.key)}-help`;
+                  const selectRow = () => setSel(i());
                   return (
                     <div
                       id={rowId(s.key)}
@@ -161,7 +245,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                       classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s) }}
                       onClick={(e) => {
                         setSel(i());
-                        if (!(e.target as HTMLElement).closest("input, button")) focusList();
+                        if (!(e.target as HTMLElement).closest("input, button, .set-pop")) focusList();
                       }}
                     >
                       <span class="set-mark" aria-hidden="true">
@@ -172,86 +256,169 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                       </label>
                       <span class="set-edit">
                         <Show
-                          when={s.kind === "bool"}
+                          when={s.kind !== "bool"}
                           fallback={
-                            <input
-                              id={inputId(s.key)}
-                              class="set-input"
-                              value={valueOf(s)}
-                              disabled={reset()}
-                              autocomplete="off"
-                              autocapitalize="off"
-                              spellcheck={false}
-                              placeholder={s.kind === "list" ? "comma-separated" : ""}
-                              aria-describedby={`${rowId(s.key)}-help`}
-                              aria-invalid={problem() !== ""}
-                              onFocus={() => setSel(i())}
-                              onInput={(e) => st.edit(s, e.currentTarget.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
-                                  e.preventDefault();
-                                  focusList();
-                                }
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={isOn(s)}
+                              aria-labelledby={`${rowId(s.key)}-name`}
+                              class="set-bool"
+                              tabindex="-1"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setSel(i());
+                                toggle(s);
+                                focusList();
                               }}
-                            />
+                            >
+                              {isOn(s) ? "[x]" : "[ ]"} {isOn(s) ? "on" : "off"}
+                            </button>
                           }
                         >
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={isOn(s)}
-                            aria-labelledby={`${rowId(s.key)}-name`}
-                            class="set-bool"
-                            tabindex="-1"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              setSel(i());
-                              toggle(s);
-                              focusList();
-                            }}
+                          <Show
+                            when={s.kind === "duration" && fitsFields(s.value)}
+                            fallback={
+                              <Show
+                                when={known()}
+                                fallback={
+                                  <input
+                                    id={inputId(s.key)}
+                                    class="set-input"
+                                    value={valueOf(s)}
+                                    disabled={reset()}
+                                    autocomplete="off"
+                                    autocapitalize="off"
+                                    spellcheck={false}
+                                    placeholder={s.kind === "list" ? "comma-separated" : ""}
+                                    aria-describedby={helpId}
+                                    aria-invalid={problem() !== ""}
+                                    onFocus={selectRow}
+                                    onInput={(e) => st.edit(s, e.currentTarget.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
+                                        e.preventDefault();
+                                        focusList();
+                                      }
+                                    }}
+                                  />
+                                }
+                              >
+                                {(k) => (
+                                  <MultiSelect
+                                    id={inputId(s.key)}
+                                    label={s.key}
+                                    options={k().options}
+                                    selected={toggleOption(k().options, parseList(valueOf(s)), "", k().required)}
+                                    required={k().required}
+                                    disabled={reset()}
+                                    open={picking() === s.key}
+                                    describedBy={helpId}
+                                    onFocus={selectRow}
+                                    onToggle={(o) => {
+                                      selectRow();
+                                      if (k().required.includes(o)) return;
+                                      st.edit(s, toggleOption(k().options, parseList(valueOf(s)), o, k().required).join(","));
+                                    }}
+                                    onOpen={() => {
+                                      selectRow();
+                                      setPicking(s.key);
+                                    }}
+                                    onClose={() => {
+                                      setPicking(null);
+                                      focusList();
+                                    }}
+                                  />
+                                )}
+                              </Show>
+                            }
                           >
-                            {isOn(s) ? "[x]" : "[ ]"} {isOn(s) ? "on" : "off"}
-                          </button>
+                            <DurationField
+                              id={inputId(s.key)}
+                              value={valueOf(s)}
+                              disabled={reset()}
+                              describedBy={helpId}
+                              invalid={problem() !== ""}
+                              onChange={(v) => st.edit(s, v)}
+                              onFocus={selectRow}
+                              onDone={focusList}
+                            />
+                          </Show>
                         </Show>
                       </span>
                       <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
                         {s.source}
                       </span>
-                      <span class="set-act">
-                        <Show when={s.source === "web" || reset()}>
+                        <span class="set-act">
                           <button
                             type="button"
-                            class="tool"
+                            class="tool set-ico"
                             tabindex="-1"
-                            title={reset() ? "Keep the web value" : "Remove the web value: back to the flag, environment or default (r)"}
+                            disabled={reset() || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                            title={`Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
+                            aria-label={`Reset ${s.key} to default`}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => {
-                              setSel(i());
-                              toggleReset(s);
+                              selectRow();
+                              st.edit(s, s.default);
                             }}
                           >
-                            {reset() ? "undo" : "reset"}
+                            ↺
                           </button>
-                        </Show>
-                      </span>
-                      <span id={`${rowId(s.key)}-help`} class="set-help">
-                        {s.help}
-                        <Show when={s.confirm}>
-                          <span class="set-confirm"> Needs confirmation after the restart.</span>
-                        </Show>
-                        <Show when={reset()}>
-                          <span class="set-was"> Will fall back to the flag, environment or default.</span>
-                        </Show>
-                        <Show when={dirty(s) && !reset()}>
-                          <span class="set-was"> Was: {showValue(s.kind, s.value)}.</span>
-                        </Show>
-                        <Show when={problem()}>
-                          <span class="set-problem" role="alert">
-                            {" "}
-                            Expected {problem()}.
-                          </span>
-                        </Show>
-                      </span>
+                          <Show when={dirty(s)}>
+                            <button
+                              type="button"
+                              class="tool set-ico"
+                              tabindex="-1"
+                              title="Undo: drop the edit of this row (u)"
+                              aria-label={`Undo the edit of ${s.key}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                selectRow();
+                                undo(s);
+                              }}
+                            >
+                              ↶
+                            </button>
+                          </Show>
+                          <Show when={s.source === "web" && !reset()}>
+                            <button
+                              type="button"
+                              class="tool set-ico"
+                              tabindex="-1"
+                              title="Remove the web value: back to the flag, environment or default (r)"
+                              aria-label={`Remove the web value of ${s.key}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                selectRow();
+                                toggleReset(s);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </Show>
+                        </span>
+                      <div class="set-sub">
+                        <span id={helpId} class="set-help">
+                          {s.help}
+                          <Show when={s.confirm}>
+                            <span class="set-confirm"> Needs confirmation after the restart.</span>
+                          </Show>
+                          <span class="set-default"> default: {showValue(s.kind, s.default)}.</span>
+                          <Show when={reset()}>
+                            <span class="set-was"> Will fall back to the flag, environment or default.</span>
+                          </Show>
+                          <Show when={dirty(s) && !reset()}>
+                            <span class="set-was"> Was: {showValue(s.kind, s.value)}.</span>
+                          </Show>
+                          <Show when={problem()}>
+                            <span class="set-problem" role="alert">
+                              {" "}
+                              {problem()}
+                            </span>
+                          </Show>
+                        </span>
+                      </div>
                     </div>
                   );
                 }}
@@ -281,7 +448,49 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
           </span>
         </Show>
       </div>
+      <Show when={leave()} keyed>
+        {(l) => (
+          <LeaveDialog
+            title={unsavedTitle(TITLES[props.section], count())}
+            keys={st.changes().map((c) => c.key)}
+            onSave={() => {
+              setLeave(null);
+              st.requestSave(l.go);
+            }}
+            onDiscard={() => {
+              setLeave(null);
+              st.discard();
+              l.go();
+            }}
+            onCancel={() => setLeave(null)}
+          />
+        )}
+      </Show>
     </Frame>
+  );
+}
+
+/** Asked when the admin leaves with unsaved edits: Save (then leave), Discard (and leave) or Cancel (stay). */
+export function LeaveDialog(props: { title: string; keys: string[]; onSave: () => void; onDiscard: () => void; onCancel: () => void }): JSX.Element {
+  let save!: HTMLButtonElement;
+  onMount(() => save.focus());
+  return (
+    <Modal title={props.title} onCancel={props.onCancel}>
+      <div class="confirm-msg">
+        <p>Leaving drops what you changed here: {props.keys.join(", ")}.</p>
+      </div>
+      <div class="row">
+        <button ref={save} type="button" class="btn" onClick={() => props.onSave()}>
+          &lt;Save&gt;
+        </button>
+        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
+          &lt;Discard&gt;
+        </button>
+        <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          &lt;Cancel&gt;
+        </button>
+      </div>
+    </Modal>
   );
 }
 

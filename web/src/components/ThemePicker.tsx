@@ -1,21 +1,37 @@
 // ":theme" picker: themes grouped Dark / Light / Auto, each with a swatch strip. Moving
 // previews the theme on the whole app; Enter keeps it, Esc goes back to the previous one.
+// The list scrolls (there are dozens of themes); "/" filters it by name.
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { autoPair, previewTheme, setTheme, themePref, type AutoPair } from "../theme";
 import { THEMES, themeById } from "../themes";
 
 type Row = { group: string } | { id: string };
 
-const ROWS: Row[] = [
-  { group: "Dark" },
-  ...THEMES.filter((t) => t.scheme === "dark").map((t) => ({ id: t.id })),
-  { group: "Light" },
-  ...THEMES.filter((t) => t.scheme === "light").map((t) => ({ id: t.id })),
-  { group: "Auto (follows the OS)" },
-  { id: "auto" },
-];
-const IDS = ROWS.flatMap((r) => ("id" in r ? [r.id] : []));
+const AUTO_NAME = "auto";
+
+/** True when the letters of q appear in name in order (a substring is the tight case). */
+function fuzzy(name: string, q: string): boolean {
+  const n = name.toLowerCase();
+  let at = 0;
+  for (const c of q.toLowerCase().replace(/\s+/g, "")) {
+    at = n.indexOf(c, at);
+    if (at < 0) return false;
+    at++;
+  }
+  return true;
+}
+
+function rowsFor(q: string): Row[] {
+  const pick = (scheme: "dark" | "light") => THEMES.filter((t) => t.scheme === scheme && fuzzy(t.name, q)).map((t) => ({ id: t.id }));
+  const dark = pick("dark");
+  const light = pick("light");
+  return [
+    ...(dark.length ? [{ group: "Dark" }, ...dark] : []),
+    ...(light.length ? [{ group: "Light" }, ...light] : []),
+    ...(fuzzy(AUTO_NAME, q) ? [{ group: "Auto (follows the OS)" }, { id: "auto" }] : []),
+  ];
+}
 
 /** Swatch strip: the theme's background with its main colours; the colours come from the
  *  theme's own CSS block, which the data-theme attribute applies to this element. */
@@ -36,17 +52,35 @@ function Swatch(props: { id: string }): JSX.Element {
 
 export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.Element {
   let list!: HTMLDivElement;
+  let filterInput!: HTMLInputElement;
   const start = themePref();
-  const [i, setI] = createSignal(Math.max(0, IDS.indexOf(start)));
+  const [q, setQ] = createSignal("");
+  const rows = createMemo(() => rowsFor(q()));
+  const ids = createMemo(() => rows().flatMap((r) => ("id" in r ? [r.id] : [])));
+  const [sel, setSel] = createSignal(start);
   const [pair, setPair] = createSignal<AutoPair>({ ...autoPair() });
-  const cur = () => IDS[i()]!;
+  const idx = () => ids().indexOf(sel());
+  const cur = () => (idx() >= 0 ? sel() : (ids()[0] ?? start));
   const label = (id: string) => (id === "auto" ? `auto (${themeById(pair().dark)!.name} / ${themeById(pair().light)!.name})` : themeById(id)!.name);
+  const move = (to: (i: number, n: number) => number) => {
+    const l = ids();
+    if (l.length) setSel(l[Math.max(0, Math.min(l.length - 1, to(Math.max(0, idx()), l.length)))]!);
+  };
 
   // Live preview of the entry under the cursor (and of the staged Auto pair).
-  const shown = createMemo(() => ({ pref: cur(), pair: pair() }));
-  const preview = () => previewTheme(shown());
+  createEffect(() => previewTheme({ pref: cur(), pair: pair() }));
+  // Keep the selected row in view; the first row also brings its group header.
+  createEffect(() => {
+    const id = cur();
+    queueMicrotask(() => {
+      if (!document.contains(list)) return;
+      if (ids()[0] === id) list.scrollTop = 0;
+      else document.getElementById(`theme-${id}`)?.scrollIntoView({ block: "nearest" });
+    });
+  });
 
   function keep() {
+    if (!ids().length) return;
     setTheme(cur(), pair());
     props.onClose(true);
   }
@@ -54,32 +88,42 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
     previewTheme(null);
     props.onClose(false);
   }
+  /** Esc: the filter first, then the picker. */
+  function escape() {
+    if (q()) {
+      setQ("");
+      filterInput.blur();
+      list.focus({ preventScroll: true });
+    } else cancel();
+  }
   function onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const n = IDS.length;
+    const typing = e.target === filterInput;
+    if (typing && e.key !== "Escape" && e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") {
+      e.stopPropagation(); // typed into the filter: no global key sees it
+      return;
+    }
     let handled = true;
-    if (e.key === "j" || e.key === "ArrowDown") setI((x) => Math.min(n - 1, x + 1));
-    else if (e.key === "k" || e.key === "ArrowUp") setI((x) => Math.max(0, x - 1));
-    else if (e.key === "g" || e.key === "Home") setI(0);
-    else if (e.key === "G" || e.key === "End") setI(n - 1);
-    else if (e.key === "Enter") keep();
-    else if (e.key === "Escape" || e.key === "q") cancel();
-    else if (e.key === "a" && cur() !== "auto") {
+    if (e.key === "ArrowDown" || (!typing && e.key === "j")) move((i) => i + 1);
+    else if (e.key === "ArrowUp" || (!typing && e.key === "k")) move((i) => i - 1);
+    else if (e.key === "Home" || (!typing && e.key === "g")) move(() => 0);
+    else if (e.key === "End" || (!typing && e.key === "G")) move((_, n) => n - 1);
+    else if (e.key === "Enter") {
+      if (typing) list.focus({ preventScroll: true });
+      else keep();
+    } else if (e.key === "Escape" || (!typing && e.key === "q")) escape();
+    else if (e.key === "/" && !typing) filterInput.focus();
+    else if (e.key === "a" && !typing && cur() !== "auto") {
       const t = themeById(cur())!;
       setPair((p) => ({ ...p, [t.scheme]: t.id }));
     } else handled = false;
     if (!handled) return;
     e.preventDefault();
     e.stopPropagation();
-    if (document.contains(list)) {
-      preview();
-      document.getElementById(`theme-${cur()}`)?.scrollIntoView({ block: "nearest" });
-    }
   }
   onMount(() => {
     document.addEventListener("keydown", onKey, true);
     queueMicrotask(() => list.focus({ preventScroll: true })); // after the prompt hands focus back
-    preview();
   });
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
@@ -89,8 +133,19 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
         <div class="dialog-title" id="theme-title">
           Themes
         </div>
-        <div ref={list} class="picker-list" role="listbox" tabindex="0" aria-labelledby="theme-title" aria-activedescendant={`theme-${cur()}`}>
-          <For each={ROWS}>
+        <input
+          ref={filterInput}
+          class="theme-filter"
+          type="text"
+          placeholder="/ to filter"
+          aria-label="Filter themes"
+          autocomplete="off"
+          spellcheck={false}
+          value={q()}
+          onInput={(e) => setQ(e.currentTarget.value)}
+        />
+        <div ref={list} class="picker-list theme-list" role="listbox" tabindex="0" aria-labelledby="theme-title" aria-activedescendant={ids().length ? `theme-${cur()}` : undefined}>
+          <For each={rows()}>
             {(r) =>
               "group" in r ? (
                 <div class="picker-group" role="presentation">
@@ -104,7 +159,7 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
                   classList={{ sel: cur() === r.id }}
                   aria-selected={cur() === r.id}
                   onClick={() => {
-                    setI(IDS.indexOf(r.id));
+                    setSel(r.id);
                     keep();
                   }}
                 >
@@ -122,10 +177,12 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
               )
             }
           </For>
+          <Show when={!ids().length}>
+            <div class="picker-note">  no theme matches "{q()}"</div>
+          </Show>
         </div>
-        <div class="dialog-foot">&lt;j/k&gt; preview · &lt;enter&gt; keep · &lt;a&gt; use for auto · &lt;esc&gt; cancel</div>
+        <div class="dialog-foot">&lt;j/k&gt; preview · &lt;/&gt; filter · &lt;enter&gt; keep · &lt;a&gt; use for auto · &lt;esc&gt; cancel</div>
       </div>
     </div>
   );
 }
-

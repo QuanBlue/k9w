@@ -54,6 +54,9 @@ type settingsAPI struct {
 	// checkCluster verifies that a changed kubeconfig or context reaches a
 	// cluster (tests replace it).
 	checkCluster func(context.Context, *config.Config) error
+	// policy is the live group allowlist: the groups API changes it without
+	// a restart, so it, not the start-up config, is what is shown.
+	policy *auth.GroupPolicy
 }
 
 func settingsErr(status int, code, msg string) *auth.Error {
@@ -108,8 +111,12 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 		if src == "" {
 			src = "default"
 		}
+		val := settings.Value(s.cfg, k.Name)
+		if k.Name == "groups" && s.policy != nil {
+			val = strings.Join(s.policy.Allowed(), ",")
+		}
 		rows = append(rows, settingRow{
-			Key: k.Name, Group: k.Group, Value: settings.Value(s.cfg, k.Name), Default: k.Default,
+			Key: k.Name, Group: k.Group, Value: val, Default: k.Default,
 			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name],
 		})
 	}

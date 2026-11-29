@@ -464,7 +464,9 @@ func TestGroupAllowlistCannotContainSystem(t *testing.T) {
 		}
 	}
 	// Even if a system: group got into the map, Validate refuses it.
-	p := &GroupPolicy{allowed: map[string]bool{"system:masters": true, "system:serviceaccount:ns:name": true}}
+	p := &GroupPolicy{}
+	m := map[string]bool{"system:masters": true, "system:serviceaccount:ns:name": true}
+	p.allowed.Store(&m)
 	for _, g := range []string{"system:masters", "system:serviceaccount:ns:name"} {
 		if err := p.Validate([]string{g}); err == nil {
 			t.Errorf("Validate accepted %q", g)

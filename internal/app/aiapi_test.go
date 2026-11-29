@@ -300,3 +300,46 @@ func TestAIStoreMissingDoesNotStopTheStart(t *testing.T) {
 		t.Fatalf("config %d %s", r.status, r.body)
 	}
 }
+
+// The AI settings follow the live group allowlist: a group created in the console can be
+// allowed for the assistant at once, and one that is deleted stops being offered or matched.
+func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
+	e, _, _ := newAILocalEnv(t)
+	e.addUser("root", "k9w:admin")
+	root := e.client()
+	root.enroll("root")
+	policy := e.app.Auth.GroupPolicy()
+	custom := append(policy.Allowed(), "team-a:dev")
+
+	doc := func(groups string) string {
+		return `{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":` + groups + `}`
+	}
+	expect(t, root.do("PUT", "/api/admin/ai/config", doc(`["k9w:admin","team-a:dev"]`)), 400, "invalid_config")
+	if err := policy.Set(custom); err != nil {
+		t.Fatal(err)
+	}
+	if r := root.do("PUT", "/api/admin/ai/config", doc(`["k9w:admin","team-a:dev"]`)); r.status != 200 {
+		t.Fatalf("a custom group of the allowlist is refused: %d %s", r.status, r.body)
+	}
+	if r := root.do("GET", "/api/admin/ai", ""); !strings.Contains(string(r.body), `"team-a:dev"`) {
+		t.Fatalf("the view lacks the new group: %s", r.body)
+	}
+
+	// The group is deleted: still no error, and the view no longer names it anywhere.
+	if err := policy.Set(policy.Allowed()[:0:0]); err == nil {
+		t.Fatal("an empty allowlist was accepted")
+	}
+	var rest []string
+	for _, g := range custom {
+		if g != "team-a:dev" {
+			rest = append(rest, g)
+		}
+	}
+	if err := policy.Set(rest); err != nil {
+		t.Fatal(err)
+	}
+	r := root.do("GET", "/api/admin/ai", "")
+	if r.status != 200 || strings.Contains(string(r.body), "team-a:dev") {
+		t.Fatalf("the deleted group is still shown: %d %s", r.status, r.body)
+	}
+}

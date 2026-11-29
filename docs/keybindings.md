@@ -4,7 +4,7 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay) opens the user guide: a short task-oriented manual in English and Vietnamese (`web/src/guide/content.ts`). `j` `k` scroll, `h` `l` (or `[` `]`, `Tab`) change section, `1`-`9` jump to a section, `Shift-l` switches the language (kept in local storage as `k9w.guide.lang`; the first choice follows the browser language), `?` swaps to the key help, `Esc` or `q` closes. The guide is a separate chunk loaded on first use. On the first visit the status line points at it once (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay) opens the user guide: a short task-oriented manual in English and Vietnamese (`web/src/guide/content.ts`). `j` `k` scroll, `h` `l` (or `[` `]`, `Tab`) change section, `1`-`9` jump to one of the nine sections (subsections such as 5.1 Logs follow in the same page and are listed under their section in the contents; click one to scroll to it), `Shift-l` (`L`) switches the language (kept in local storage as `k9w.guide.lang`; the first choice follows the browser language), `?` swaps to the key help, `Esc` or `q` closes. The guide is a separate chunk loaded on first use. On the first visit the status line points at it once (`k9w.guide.seen`).
 
 ## Focus rule
 
@@ -174,6 +174,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
+| `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
@@ -268,9 +269,9 @@ Network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `co
 
 ### Themes
 
-Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `one-dark`, `tokyo-night`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`. `auto` is the default: k9s on a dark OS, k9w Light on a light one.
+Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`. `auto` is the default: k9s on a dark OS, k9w Light on a light one.
 
-The picker (`:theme`) lists them grouped Dark, Light, Auto, each with a strip of its colours. `j` `k` `↓` `↑` `g` `G` move and preview the theme on the whole page at once, an open shell included; `Enter` keeps it; `a` makes the theme under the cursor the one Auto uses for its scheme (kept with `Enter`); `Esc` or `q` goes back to the previous theme.
+The picker (`:theme`) lists them grouped Dark, Light, Auto, each with a strip of its colours. `j` `k` `↓` `↑` `g` `G` move and preview the theme on the whole page at once, an open shell included (the list scrolls); `/` filters the list by name (`Enter` returns to the list, `Esc` clears the filter, then closes); `Enter` keeps it; `a` makes the theme under the cursor the one Auto uses for its scheme (kept with `Enter`); `Esc` or `q` goes back to the previous theme.
 
 ### Resource names
 

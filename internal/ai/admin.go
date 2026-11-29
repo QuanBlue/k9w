@@ -27,8 +27,11 @@ type AdminOptions struct {
 	// saved here; StoreProblem then says why, for the console.
 	Store        *Store
 	StoreProblem string
-	// Groups is the server's group allowlist.
-	Groups []string
+	// Groups returns the server's group allowlist as it is now. It is called on
+	// every request that validates or shows groups, because the allowlist
+	// changes while the server runs (groups are created and deleted in the
+	// admin console). Nil means no group is allowed.
+	Groups func() []string
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -43,7 +46,7 @@ type Admin struct {
 	filePath string
 	store    *Store
 	problem  string
-	groups   []string
+	groups   func() []string
 	log      *slog.Logger
 	created  time.Time
 
@@ -52,6 +55,9 @@ type Admin struct {
 	mu  sync.Mutex
 	st  *state
 	cur stored
+	// warned is the set of dropped groups already logged, so that a stored
+	// configuration naming a deleted group warns once, not on every read.
+	warned string
 }
 
 // NewAdmin reads the store and applies what it holds to the Service. A store
@@ -60,7 +66,7 @@ type Admin struct {
 func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
 	a := &Admin{
 		svc: o.Service, file: o.File, filePath: o.FilePath, store: o.Store, problem: o.StoreProblem,
-		groups: slices.Clone(o.Groups), log: o.Logger,
+		groups: o.Groups, log: o.Logger,
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -68,6 +74,9 @@ func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
 	now := o.Now
 	if now == nil {
 		now = time.Now
+	}
+	if a.groups == nil {
+		a.groups = func() []string { return nil }
 	}
 	a.created = now()
 	if a.store == nil && a.problem == "" {
@@ -95,10 +104,15 @@ func (a *Admin) reloadLocked(ctx context.Context) error {
 	if a.cur.doc != nil {
 		d := *a.cur.doc
 		d.GroupLimits = cloneLimits(d.GroupLimits)
-		if dropped := d.prune(a.groups); len(dropped) > 0 {
-			a.log.Warn("ai store: the stored assistant configuration names groups that are no longer allowed; ignoring them", "groups", dropped)
+		allowlist := a.groups()
+		dropped := d.prune(allowlist)
+		if key := strings.Join(dropped, ","); key != a.warned {
+			a.warned = key
+			if len(dropped) > 0 {
+				a.log.Warn("ai store: the stored assistant configuration names groups that are no longer allowed; ignoring them", "groups", dropped)
+			}
 		}
-		c, cerr := d.Config(a.groups)
+		c, cerr := d.Config(allowlist)
 		if cerr != nil {
 			a.log.Warn("ai store: the stored assistant configuration is invalid; using the file configuration", "problem", cerr.Error())
 		} else {
@@ -160,7 +174,7 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
-	c, err := d.Config(a.groups)
+	c, err := d.Config(a.groups())
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +323,7 @@ func (a *Admin) View(ctx context.Context) AdminView {
 
 	v := AdminView{
 		Enabled: a.svc != nil, Source: st.source, Config: st.cfg.Doc(),
-		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups),
+		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups()),
 		Usage: []UsageRow{}, File: a.filePath, Writable: a.store != nil,
 	}
 	if v.Groups == nil {

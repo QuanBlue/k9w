@@ -340,6 +340,46 @@ users file (rotated to `audit.jsonl.1` above 10 MiB).
 | GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome}], more}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
+### B.9 Groups
+
+Local mode only. Same gates as B.6 (admin group, `Origin`, CSRF token, step-up within 5
+minutes for changes). A group is an impersonation group name matching
+`^[a-z0-9]([a-z0-9:._-]{0,62}[a-z0-9])?$` (never `system:`). Its permissions are
+Kubernetes RBAC: creating a group also creates the binding, with k9w's own identity (the
+kubeconfig). The allowlist changes **live**, without a restart, and is saved as the web
+value of the `groups` setting (B.7), so both pages agree. A change of `groups` on the
+Server settings page still restarts as before. k9w needs the right to create, delete and
+list `ClusterRoleBinding`s and `RoleBinding`s (and, to grant a role, to `bind` it).
+
+Bindings are named `k9w-group-<name>` (`:` and other characters outside `a-z0-9.-` become
+`-`), labelled `app.kubernetes.io/managed-by=k9w` and `k9w.io/group=<sanitized name>`, and
+annotated `k9w.io/group=<exact name>`. One `ClusterRoleBinding` for the whole cluster, or
+one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or `cluster-admin`.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/admin/groups` | `{groups: [{name, builtin, members: [username], bindings: [{kind, name, role, namespace, managed}], rbacError}]}`, one per allowlisted group, sorted. `bindings` are all bindings whose subjects contain the group (`managed`: has the managed-by label). If RBAC cannot be read, `bindings` is `[]` and `rbacError` says why; members are still returned |
+| POST | `/api/admin/groups` | body `{name, role, namespaces?}` (empty: cluster-wide) -> `201` with the entry above |
+| DELETE | `/api/admin/groups/{name}` | `204`; `{name}` is path-escaped (`k9w%3Aeditor`) |
+| POST | `/api/admin/groups/{name}/members` | body `{add?: [username], remove?: [username]}` -> `200 {group: entry}` |
+
+- Create: `400 invalid_group`, `invalid_role`, `invalid_namespace`; `409 group_exists`;
+  `400 namespace_not_found` (a RoleBinding in a namespace that does not exist). The RBAC
+  objects are created first, then the group is allowlisted; if creating fails, what was
+  created is deleted again and the answer is `502 rbac_failed` with the Kubernetes message.
+- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`), `409 group_in_use`
+  (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
+  the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if
+  that cannot be done, and nothing changes.
+- Members: `404 user_not_found` and `404 group_not_found`, `409 last_group` (a user would be
+  left without a group), `409 self_change` (the caller's own account). All names are checked
+  before anything changes. Each changed user gets the new groups and a new session epoch, as
+  in B.6.
+- `501 settings_unavailable` for changes when the server runs without the settings file
+  (`--ignore-settings`): the allowlist could not be saved.
+- Audit: `group_create` and `group_delete` (resource `groups`, name = the group); member
+  changes are `user_groups` per user, as in B.6.
+
 ## Appendix C. Resource usage (metrics)
 
 Added at the owner's request: usage figures like k9s, read from the `metrics.k8s.io` API
@@ -732,8 +772,11 @@ fields are refused, and so is a body above 64 KiB:
 
 - At most 16 providers and 32 models each. A provider `id` matches `^[a-z0-9][a-z0-9-]{0,31}$`
   (stored keys are named after it). `allowedGroups` and the keys of `groupLimits` must be in
-  the server's group allowlist (the `groups` setting); empty `allowedGroups` gets the
-  default.
+  the server's group allowlist as it is at the time of the request (the list changes live when
+  groups are created or deleted in the console, B.9, and `groups` of `GET /api/admin/ai` is that
+  list); empty `allowedGroups` gets the default. A group deleted later is dropped from the
+  configuration in effect (a warning is logged once) and stops matching; the next save must not
+  name it. Custom group names need no `k9w:` prefix here (the file configuration still does).
 - `0` means unlimited for `requestsPerMinute` and `tokensPerDay`. For a turn on a shared key
   the limits are `userLimits[user]` if present, else, for each number, the most permissive
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A

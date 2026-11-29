@@ -216,8 +216,8 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 // A store that is missing or unreadable does not stop the start: the
 // assistant then runs from its file configuration and the admin console
 // says why it cannot save.
-func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, file *ai.Config, log *slog.Logger, now func() time.Time) *ai.Admin {
-	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: cfg.Groups, Logger: log, Now: now}
+func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time) *ai.Admin {
+	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: groups, Logger: log, Now: now}
 	b, problem := aiBackend(cfg, d)
 	if b != nil {
 		lctx, cancel := context.WithTimeout(ctx, startupTimeout)

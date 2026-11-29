@@ -162,6 +162,12 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
+- `POST /api/auth/password` with `{current, new}` changes the caller's password (full
+  session, `X-CSRF-Token`). A wrong `current` is `401 invalid_credentials` and counts toward
+  the rate limit and lockout; a `new` outside the policy is `400 weak_password`, the same as
+  `current` is `400 same_password`. Success ends every session of the account, this one
+  too: the answer clears the cookie.
+
 ### B.3 Object paths
 
 `{group}/{version}/{resource}/{ns}/{name}` with `_` for the core group and for the
@@ -245,6 +251,32 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   that fails midway: `err` 502 (not `end`). `unsub` and `close` both end any kind of stream.
 
 ---
+
+### B.6 Account administration
+
+Local mode only. Every route needs a full session whose groups contain `w9s:admin`
+(else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
+`Content-Type: application/json` when there is a body, and a TOTP verification within the
+last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
+cannot change their own account here (`409 self_change`), so the caller, an enabled admin,
+always remains. Every change is audited with the admin as the user and the account as
+the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd`,
+`user_reset_2fa`, `user_revoke_sessions`, `user_delete`).
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/admin/users` | | `{users: [{username, groups, totp, recoveryCodes, disabled, self}], groups: [allowlist], adminGroup}` |
+| POST | `/api/admin/users` | `{username, groups}` | `201 {user, password}`: a one-time password of 20 characters, the only copy |
+| PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
+| DELETE | `/api/admin/users/{name}` | | `204` |
+| POST | `/api/admin/users/{name}/reset-password` | | `{user, password}`; sessions end |
+| POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP and recovery codes removed, sessions end |
+| POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
+
+Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
+allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
+hash, a TOTP secret or a recovery code. Two admins demoting each other at the same instant
+could both succeed; the CLI (`w9s user`) still works then.
 
 ## Appendix C. Resource usage (metrics)
 

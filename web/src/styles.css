@@ -1075,6 +1075,110 @@ body {
   color: var(--menu-key);
   font-weight: bold;
 }
+
+/* ---- User guide (":guide") ---- */
+.dialog-guide {
+  width: min(1100px, 92vw);
+  height: min(760px, 100%);
+}
+.guide-title {
+  position: relative;
+}
+.guide-langs {
+  position: absolute;
+  right: 0;
+  font-weight: normal;
+}
+button.link.guide-lang-on {
+  color: var(--menu-key);
+}
+.guide-cols {
+  display: flex;
+  gap: 32px;
+  flex: 1;
+  min-height: 0;
+  padding: 10px 0;
+}
+.guide-toc {
+  flex: none;
+  width: 30ch;
+  overflow: auto;
+}
+.guide-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.guide-toc-item {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0 8px 0 0;
+  color: var(--std);
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  cursor: pointer;
+}
+.guide-toc-item:hover {
+  color: var(--text);
+}
+.guide-toc-item.sel {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.guide-toc-item.sel .mk-num {
+  color: var(--cursor-fg);
+}
+.guide-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  outline: none;
+  padding-right: 8px;
+  color: var(--std);
+}
+.guide-h {
+  font-size: inherit;
+  margin: 0 0 8px;
+  color: var(--title);
+}
+.guide-p,
+.guide-tip,
+.guide-list {
+  margin: 0 0 10px;
+  max-width: 90ch;
+  line-height: 1.45;
+}
+.guide-list {
+  padding-left: 2ch;
+}
+.guide-tip {
+  border-left: 2px solid var(--info-label);
+  padding-left: 1ch;
+  color: var(--text);
+}
+.guide-code {
+  font: inherit;
+  color: var(--menu-key);
+  font-weight: bold;
+}
+.guide-keys {
+  margin: 0 0 10px;
+}
+.guide-keys td {
+  white-space: normal;
+  vertical-align: top;
+}
+.guide-keys td.help-keys {
+  white-space: pre;
+}
+/* The bundled W9s Mono is a Latin subset without Vietnamese letters: use one system
+   monospace font for the whole text rather than mixing two per word. */
+.dialog-guide:lang(vi) {
+  font-family: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", "Noto Sans Mono", monospace;
+}
 button.link {
   background: none;
   border: 0;
@@ -1551,4 +1655,52 @@ button.link:hover {
 }
 .help-off {
   color: var(--dim);
+}
+
+/* ---- Account administration (:users, :passwd) ---- */
+.acct-form {
+  min-width: min(520px, 80vw);
+}
+.acct-hint {
+  margin: 0;
+  color: var(--dim);
+}
+.acct-hint.acct-bad {
+  color: var(--error);
+}
+.acct-groups {
+  margin: 6px 0 2px;
+  padding: 4px 10px 8px;
+  border: 1px solid var(--input-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.acct-groups legend {
+  padding: 0 4px;
+  color: var(--info-label);
+  font-weight: bold;
+}
+.acct-groups .check {
+  flex-wrap: wrap;
+}
+.acct-group {
+  color: var(--title);
+  font-weight: bold;
+  min-width: 11ch;
+}
+.acct-note {
+  color: var(--dim);
+}
+.acct-password {
+  display: block;
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  text-align: center;
+  font-size: 1.15em;
+  letter-spacing: 1px;
+  color: var(--yaml-val);
+  background: var(--input-bg);
+  border: 1px dashed var(--title);
+  user-select: all;
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -78,4 +79,14 @@ func (p *GroupPolicy) Validate(groups []string) error {
 		seen[g] = true
 	}
 	return nil
+}
+
+// Allowed returns the allowlist, sorted.
+func (p *GroupPolicy) Allowed() []string {
+	out := make([]string, 0, len(p.allowed))
+	for g := range p.allowed {
+		out = append(out, g)
+	}
+	slices.Sort(out)
+	return out
 }

@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -218,6 +218,113 @@ test("keep-alive: nothing while idle, one /api/me on activity after a minute; a 
   await expect(page.locator(".auth-notice")).toContainText("session ended");
   const meCalls = me() - meBefore;
   expect(meCalls, `GET /api/me while idle and after the close (took ${took} s)`).toBe(1);
+});
+
+async function totpLogin(u, view = "Pods(") {
+  await signIn(u);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(u.secret));
+  await page.press("#totp-code", "Enter");
+  await expect(title(page)).toContainText(view);
+}
+
+test("admin: :users adds a user with a one-time password, edits, enables, deletes; :passwd changes the own password", async () => {
+  test.setTimeout(240_000);
+  const fresh = { name: "e2e-fresh", pw: "", secret: "" };
+  const flash = () => page.locator(".flash").first();
+  const dialog = () => page.getByRole("dialog");
+  await totpLogin(admin);
+  await loaded(page);
+
+  // The toolbar button and the command open the same view.
+  await page.locator(".toolbar .tool", { hasText: "Users" }).click();
+  await expect(title(page)).toContainText("Users");
+  await expect(page).toHaveURL(/\/ns\/_\/users$/);
+  await loaded(page, 2);
+  await expect(row(page, `${admin.name}(*)`)).toHaveCount(1);
+  // The keep-alive test disabled the viewer with the CLI.
+  await expect(row(page, viewer.name)).toContainText("Disabled");
+  await expect(page.locator(".menu")).toContainText("Add user");
+
+  // Add: a one-time password, shown once.
+  await page.keyboard.press("a");
+  await expect(dialog()).toContainText("Add user");
+  await page.fill("#acct-name", "Bad Name");
+  await expect(dialog()).toContainText("only a-z");
+  await page.fill("#acct-name", fresh.name);
+  await expect(dialog().getByRole("checkbox", { name: /w9s:viewer/ })).toBeChecked();
+  await dialog().getByRole("button", { name: "<Create>" }).click();
+  await expect(dialog()).toContainText(`User ${fresh.name} created`);
+  fresh.pw = (await page.locator(".acct-password").innerText()).trim();
+  expect(fresh.pw).toMatch(/^[a-zA-Z2-9]{5}(-[a-zA-Z2-9]{5}){3}$/);
+  await shot(page, "users-created");
+  await dialog().getByRole("button", { name: "<Done>" }).click();
+  await expect(row(page, fresh.name)).toContainText("Pending 2FA");
+
+  // Groups: the dialog changes them; the row follows.
+  await selectRow(page, fresh.name);
+  await page.keyboard.press("e");
+  await dialog().getByRole("checkbox", { name: /w9s:editor/ }).check();
+  await dialog().getByRole("button", { name: "<Save>" }).click();
+  await expect(flash()).toContainText(`${fresh.name}: groups w9s:editor, w9s:viewer`);
+  await expect(row(page, fresh.name)).toContainText("w9s:editor,w9s:viewer");
+  await page.keyboard.press("Escape");
+
+  // Enable the viewer the CLI disabled: no confirmation needed to give access back.
+  await selectRow(page, viewer.name);
+  await page.keyboard.press("s");
+  await expect(flash()).toContainText(`${viewer.name} enabled`);
+  await expect(row(page, viewer.name)).toContainText("Active");
+  await page.keyboard.press("Escape");
+
+  // The own account is off limits.
+  await row(page, `${admin.name}(*)`).click();
+  await expect(row(page, `${admin.name}(*)`)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+d");
+  await expect(flash()).toContainText("not on your own account");
+  await expect(dialog()).toHaveCount(0);
+  await shot(page, "users");
+
+  // The new user signs in with the one-time password and must set up two-factor.
+  await signOut();
+  await signIn(fresh);
+  await expect(page.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+  await page.context().clearCookies();
+  await page.goto(`${BASE}/`);
+
+  // Delete it: the name must be typed.
+  await totpLogin(admin);
+  await command(page, "users");
+  await loaded(page, 3);
+  await selectRow(page, fresh.name);
+  await page.keyboard.press("Control+d");
+  await expect(dialog()).toContainText(`Delete the account ${fresh.name}?`);
+  await page.fill("#confirm-name", fresh.name);
+  await page.keyboard.press("Enter");
+  await expect(flash()).toContainText(`user ${fresh.name} deleted`);
+  await expect(row(page, fresh.name)).toHaveCount(0);
+
+  // :passwd: the current password, then every session ends.
+  await command(page, "passwd");
+  await expect(dialog()).toContainText("Change your password");
+  const next = `${admin.pw}-renewed`;
+  await page.fill("#pw-current", "not-the-password");
+  await page.fill("#pw-new", next);
+  await page.fill("#pw-again", next);
+  await page.keyboard.press("Enter");
+  await expect(dialog()).toContainText("the current password is not right");
+  await page.fill("#pw-current", admin.pw);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#login-user")).toBeVisible();
+  admin.pw = next;
+  // The login keeps the URL: back on the users list.
+  await totpLogin(admin, "Users");
+  await loaded(page, 2);
+  // Leave on the pods of the test namespace, where the next test signs in.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await signOut();
 });
 
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {

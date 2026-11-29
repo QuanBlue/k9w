@@ -80,7 +80,7 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
 }
 
 interface ReqOpts {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   /** Auth calls handle their own 401s. */
   auth?: boolean;
@@ -286,3 +286,38 @@ export function errorText(e: unknown): string {
   }
   return e instanceof Error ? e.message : String(e);
 }
+
+// ---- account administration (members of w9s:admin, local mode) ----
+
+/** An account as the admin API shows it: never a hash or a secret. */
+export interface AdminUser {
+  username: string;
+  groups: string[];
+  /** TOTP enrolled. */
+  totp: boolean;
+  recoveryCodes: number;
+  disabled: boolean;
+  /** The caller's own account, which the API does not change. */
+  self?: boolean;
+}
+
+export const ADMIN_GROUP = "w9s:admin";
+export const isAdmin = (me: Me) => me.mode === "local" && me.groups.includes(ADMIN_GROUP);
+
+const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
+
+export const listUsers = (o: { background?: boolean } = {}) =>
+  request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
+/** The answer carries the only copy of the new user's password. */
+export const createUser = (username: string, groups: string[]) =>
+  request<{ user: AdminUser; password: string }>("/api/admin/users", { method: "POST", body: { username, groups } });
+export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
+  request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
+export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
+/** reset-password answers with the only copy of the new password. */
+export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions") =>
+  request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
+
+/** Changes the caller's password; every session of the account ends, this one too. */
+export const changePassword = (current: string, next: string) =>
+  request<object>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });

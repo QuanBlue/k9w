@@ -9,14 +9,19 @@ export type Command =
   | { kind: "resource"; res: ResourceInfo; ns?: string }
   | { kind: "ns"; name?: string }
   | { kind: "help" }
+  | { kind: "guide" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
+  /** Account administration (members of w9s:admin). */
+  | { kind: "users" }
+  /** Change the signed-in user's password. */
+  | { kind: "passwd" }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
   | { kind: "theme"; id?: string; auto?: string[] }
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "quit", "q", "logout", "logout-all", "theme"];
+const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "passwd"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -44,9 +49,12 @@ export function parseCommand(input: string, reg: Registry): Command | null {
     return "error" in a ? { kind: "error", message: a.error } : { kind: "ns", name: a.ns };
   }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
+  if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
   if (cmd === "logout") return { kind: "logout", all: false };
   if (cmd === "logout-all") return { kind: "logout", all: true };
+  if (cmd === "users" || cmd === "accounts" || cmd === "admin") return { kind: "users" };
+  if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);

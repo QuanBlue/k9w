@@ -103,6 +103,9 @@ type Options struct {
 	// (docs/api.md B.2); the CSRF middleware skips that prefix. Required
 	// outside dev mode.
 	AuthHandler http.Handler
+	// AdminHandler serves /api/admin/ (account administration). It checks the
+	// session, the admin group, CSRF and step-up itself. Nil in dev mode.
+	AdminHandler http.Handler
 	// AuthMiddleware wraps the router, inside the host check and body limit
 	// and outside the CSRF check, so every handler sees the session it
 	// resolved (and it can slide the idle timeout). Required outside dev mode.
@@ -228,6 +231,9 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	if o.AuthHandler != nil {
 		mux.Handle("/api/auth/", noStore(o.AuthHandler))
+	}
+	if o.AdminHandler != nil {
+		mux.Handle("/api/admin/", noStore(o.AdminHandler))
 	}
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))

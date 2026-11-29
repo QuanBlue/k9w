@@ -50,7 +50,14 @@ export type Action =
   | "reveal"
   | "values"
   | "history"
-  | "rollback";
+  | "rollback"
+  | "userAdd"
+  | "userGroups"
+  | "userToggle"
+  | "userPassword"
+  | "userReset2fa"
+  | "userRevoke"
+  | "userDelete";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -70,6 +77,7 @@ export type Action =
  * - reveal: a Secret view waiting for the user to ask for the values
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
+ * - users: account administration (:users, members of w9s:admin)
  */
 export type KeyCtx =
   | "global"
@@ -92,7 +100,8 @@ export type KeyCtx =
   | "reveal"
   | "helm"
   | "helmhist"
-  | "hvalues";
+  | "hvalues"
+  | "users";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -153,6 +162,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },
   { keys: ["r"], action: "rollback", help: "Rollback to...", ctx: "helmhist", group: "resource", hint: true },
   { keys: ["v"], action: "values", help: "Toggle All Values", ctx: "hvalues", group: "resource", hint: true },
+  // account administration
+  { keys: ["a"], action: "userAdd", help: "Add user", ctx: "users", group: "resource", hint: true },
+  { keys: ["e"], action: "userGroups", help: "Edit groups", ctx: "users", group: "resource", hint: true },
+  { keys: ["s"], action: "userToggle", help: "Disable / Enable", ctx: "users", group: "resource", hint: true },
+  { keys: ["p"], action: "userPassword", help: "Reset password", ctx: "users", group: "resource", hint: true },
+  { keys: ["t"], action: "userReset2fa", help: "Reset 2FA", ctx: "users", group: "resource", hint: true },
+  { keys: ["x"], action: "userRevoke", help: "End sessions", ctx: "users", group: "resource", hint: true },
+  { keys: ["C-d"], action: "userDelete", help: "Delete", ctx: "users", group: "resource", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

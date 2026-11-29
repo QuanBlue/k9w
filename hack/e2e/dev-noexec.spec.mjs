@@ -1,6 +1,6 @@
 // Dev mode without --feature-exec: the shell key explains itself and sends nothing.
 import { expect, test } from "@playwright/test";
-import { BASE, expectClean, loaded, names, NS, selectRow, title, trackCsp, watch } from "./lib.mjs";
+import { BASE, command, expectClean, loaded, names, NS, selectRow, title, trackCsp, watch } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -29,6 +29,38 @@ test("s shows the disabled message and sends no exec", async () => {
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await page.waitForTimeout(500);
   expect(w.sent.filter((s) => s.includes('"op":"exec"'))).toEqual([]);
+});
+
+test("user guide: :guide, sections, language, and back and forth with the key help", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  const guide = page.locator(".dialog-guide");
+  const heading = guide.locator(".guide-h");
+
+  await command(page, "guide");
+  await expect(guide).toBeVisible();
+  await expect(heading).toHaveText("1. Getting started");
+  await page.keyboard.press("l");
+  await expect(heading).toHaveText("2. Moving around");
+  await page.keyboard.press("4");
+  await expect(heading).toHaveText("4. Resource lists");
+  await page.keyboard.press("j"); // scrolls the guide, does not move the table cursor
+  await page.keyboard.press("Shift+L");
+  await expect(heading).toHaveText("4. Danh sách tài nguyên");
+  await expect(guide.locator(".guide-toc")).toContainText("Bắt đầu");
+  await page.keyboard.press("Shift+L");
+  await expect(heading).toHaveText("4. Resource lists");
+
+  // ? swaps to the key help, g back to the guide, Esc closes it.
+  await page.keyboard.press("?");
+  await expect(page.locator(".dialog-help").first()).toContainText("NAVIGATION");
+  await expect(guide).toHaveCount(0);
+  await page.keyboard.press("g");
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".overlay")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page.locator("#main-grid")).toBeFocused();
 });
 
 test("no console errors and no CSP violations", async () => {

@@ -40,33 +40,36 @@ func (a Action) String() string {
 // Authentication and user-management actions are emitted by internal/auth;
 // the rest are for the server (exec, writes, Secret reveal).
 var (
-	Login         = Action{"login"}
-	TOTPVerify    = Action{"totp_verify"}
-	TOTPEnroll    = Action{"totp_enroll"}
-	RecoveryCode  = Action{"recovery_code"}
-	StepUp        = Action{"stepup"}
-	Logout        = Action{"logout"}
-	LogoutAll     = Action{"logout_all"}
-	Lockout       = Action{"lockout"}
-	UserAdd       = Action{"user_add"}
-	UserList      = Action{"user_list"}
-	UserPasswd    = Action{"user_passwd"}
-	UserDisable   = Action{"user_disable"}
-	UserEnable    = Action{"user_enable"}
-	UserReset2FA  = Action{"user_reset_2fa"}
-	UserDelete    = Action{"user_delete"}
-	ExecStart     = Action{"exec_start"}
-	ExecEnd       = Action{"exec_end"}
-	SecretReveal  = Action{"secret_reveal"}
-	ObjectApply   = Action{"apply"}
-	ObjectDelete  = Action{"delete"}
-	ObjectScale   = Action{"scale"}
-	ObjectRestart = Action{"restart"}
-	PortForward   = Action{"port_forward"}
-	HelmValues    = Action{"helm_values"}
-	HelmRollback  = Action{"helm_rollback"}
-	HelmUninstall = Action{"helm_uninstall"}
-	FeatureDenied = Action{"feature_denied"}
+	Login          = Action{"login"}
+	TOTPVerify     = Action{"totp_verify"}
+	TOTPEnroll     = Action{"totp_enroll"}
+	RecoveryCode   = Action{"recovery_code"}
+	StepUp         = Action{"stepup"}
+	Logout         = Action{"logout"}
+	LogoutAll      = Action{"logout_all"}
+	Lockout        = Action{"lockout"}
+	UserAdd        = Action{"user_add"}
+	UserList       = Action{"user_list"}
+	UserPasswd     = Action{"user_passwd"}
+	UserDisable    = Action{"user_disable"}
+	UserEnable     = Action{"user_enable"}
+	UserReset2FA   = Action{"user_reset_2fa"}
+	UserDelete     = Action{"user_delete"}
+	UserGroups     = Action{"user_groups"}
+	UserRevoke     = Action{"user_revoke_sessions"}
+	PasswordChange = Action{"password_change"}
+	ExecStart      = Action{"exec_start"}
+	ExecEnd        = Action{"exec_end"}
+	SecretReveal   = Action{"secret_reveal"}
+	ObjectApply    = Action{"apply"}
+	ObjectDelete   = Action{"delete"}
+	ObjectScale    = Action{"scale"}
+	ObjectRestart  = Action{"restart"}
+	PortForward    = Action{"port_forward"}
+	HelmValues     = Action{"helm_values"}
+	HelmRollback   = Action{"helm_rollback"}
+	HelmUninstall  = Action{"helm_uninstall"}
+	FeatureDenied  = Action{"feature_denied"}
 )
 
 // Outcome is the result of an action.

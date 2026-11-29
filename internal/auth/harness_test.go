@@ -83,6 +83,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", svc.Handler())
+	mux.Handle("/api/admin/", svc.AdminHandler())
 	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
 		sess, err := svc.Authenticate(r)
 		if err != nil {

@@ -1,0 +1,538 @@
+// The in-app user guide (":guide"), in English and Vietnamese. Plain data so that
+// tests can check both languages cover the same sections. Text between backticks
+// renders as a key or command. Keep it in step with docs/keybindings.md.
+
+export type Lang = "en" | "vi";
+
+export type Block =
+  /** A paragraph. */
+  | { p: string }
+  /** A bullet list. */
+  | { list: string[] }
+  /** A two-column table: key or command, what it does. */
+  | { keys: [string, string][] }
+  /** A highlighted tip. */
+  | { tip: string };
+
+export interface Section {
+  id: string;
+  title: string;
+  blocks: Block[];
+}
+
+export const LANGS: { id: Lang; name: string }[] = [
+  { id: "en", name: "English" },
+  { id: "vi", name: "Tiếng Việt" },
+];
+
+const en: Section[] = [
+  {
+    id: "start",
+    title: "Getting started",
+    blocks: [
+      { p: "w9s is k9s for the browser: a keyboard-first view of one Kubernetes cluster. Everything works without a mouse, and the keys are the k9s keys wherever a browser allows it." },
+      { p: "The screen, from top to bottom:" },
+      {
+        list: [
+          "Header: cluster, user and version on the left, then the keys of the current view, the cluster CPU and memory charts, and the logo.",
+          "Frame: the current view, its title shows the resource, the namespace and the row count, e.g. `Pods(default)[12]`.",
+          "Breadcrumbs: where you are, e.g. `<deployments> <pods>`. Click one to jump back.",
+          "Status line: messages, errors and the connection state.",
+        ],
+      },
+      { p: "Your first minute:" },
+      {
+        keys: [
+          [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
+          ["j k", "Move the cursor down and up"],
+          ["Enter", "Open the row under the cursor"],
+          ["Esc", "Go back one level"],
+          ["?", "The keys of the view you are in"],
+          [":guide", "This guide"],
+        ],
+      },
+      { tip: "Lost? Press `?`. The help always matches the view you are in, because it is generated from the same key table the app uses." },
+    ],
+  },
+  {
+    id: "move",
+    title: "Moving around",
+    blocks: [
+      {
+        keys: [
+          ["j ↓ / k ↑", "Down / up"],
+          ["g Home / G End", "Top / bottom"],
+          ["ctrl-f pgdn / ctrl-b pgup", "Page down / up"],
+          ["Enter", "Drill down or open"],
+          ["Esc", "Close what is on top, else go back one level"],
+          [":", "Command bar"],
+          ["/", "Filter or search"],
+          ["?", "Help for this view"],
+        ],
+      },
+      { p: "`Esc` closes the topmost thing first: the help, a dialog, the command bar or the filter box; then an active filter or search; then one level of the breadcrumbs." },
+      { p: "A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s, so `Esc` has nothing to go back to there. The browser's Back button still works." },
+      { p: "The mouse works too: click a row to select it, double-click to open it, the wheel moves the cursor one row per notch." },
+      { tip: "Keys do not fire while you type in a text field, the terminal or the YAML editor. `Esc` leaves the field." },
+    ],
+  },
+  {
+    id: "commands",
+    title: "The command bar",
+    blocks: [
+      { p: "Press `:`, type, press `Enter`. A grey suggestion appears as you type: `Tab` or `→` accepts it, `↑` `↓` cycle through the others." },
+      {
+        keys: [
+          [":<resource>", "Open a list: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, any custom resource"],
+          [":<resource> <ns>", "In namespace `<ns>`; `all` or `-A` for all namespaces"],
+          [":ns", "The namespaces list"],
+          [":ns <name>", "Switch namespace, staying on the same resource"],
+          [":helm", "Helm releases"],
+          [":theme", "Theme picker"],
+          [":help", "Help overlay"],
+          [":guide", "This guide"],
+          [":logout", "Sign out (local mode)"],
+          [":passwd", "Change your password (local mode)"],
+          [":users", "Manage the accounts (members of w9s:admin)"],
+        ],
+      },
+      { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
+      { tip: "The address bar follows the view (`/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
+    ],
+  },
+  {
+    id: "lists",
+    title: "Resource lists",
+    blocks: [
+      {
+        keys: [
+          ["/", "Filter rows (substring, case-insensitive; start with `!` to invert)"],
+          ["Esc", "Clear the filter"],
+          ["shift-n shift-a shift-s shift-r shift-t", "Sort by Name, Age, Status, Ready, Restarts; again to reverse"],
+          ["w", "Wide columns"],
+          ["d / y", "Describe / YAML"],
+          ["0-9", "Namespace shortcuts"],
+        ],
+      },
+      { p: "What `Enter` opens:" },
+      {
+        keys: [
+          ["Pods", "The containers of the pod"],
+          ["Containers", "The logs of that container"],
+          ["Namespaces", "The pods of that namespace"],
+          ["Services", "The pods the service selects"],
+          ["Nodes", "The pods scheduled on the node"],
+          ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Their pods"],
+          ["Anything else", "Describe"],
+        ],
+      },
+      { p: "Namespace shortcuts: `0` is all namespaces, `1` is `default`, `2`-`9` are the namespaces you visited most recently in this browser. The header shows the current list." },
+    ],
+  },
+  {
+    id: "text",
+    title: "Describe and YAML",
+    blocks: [
+      { p: "`d` describes the object with its events; `y` shows its YAML. Secret values show as `********`." },
+      {
+        keys: [
+          ["/", "Search; matches highlight as you type"],
+          ["n / shift-n", "Next / previous match"],
+          ["w", "Toggle line wrap"],
+          ["h ← / l →", "Scroll sideways"],
+          ["e", "Edit the object (when writes are on)"],
+          ["Esc", "Clear the search, else go back"],
+        ],
+      },
+    ],
+  },
+  {
+    id: "logs",
+    title: "Logs",
+    blocks: [
+      { p: "On a pod or a container, `l` follows the logs and `p` shows the previous container instance. A pod with several containers asks which one first." },
+      {
+        keys: [
+          ["0", "Last 200 lines, then follow (the default)"],
+          ["1", "From the start of the log"],
+          ["2 3 4 5 6", "The last 1m, 5m, 15m, 30m, 1h"],
+          ["s", "Autoscroll on / off"],
+          ["t", "Timestamps"],
+          ["w", "Line wrap"],
+          ["f", "Full screen"],
+          ["shift-l", "Column lock (keep the sideways position)"],
+          ["/", "Filter lines (`!` inverts)"],
+          ["m", "Insert a mark line with the time"],
+          ["c", "Copy the lines in view"],
+          ["ctrl-s", "Save the lines in view as a .log file"],
+          ["shift-c", "Clear the view"],
+        ],
+      },
+      { tip: "Scroll up to read: autoscroll stops. Press `G` to jump to the end and follow again." },
+    ],
+  },
+  {
+    id: "shell",
+    title: "Shell",
+    blocks: [
+      { p: "`s` on a pod or a container opens a terminal in it (bash if the image has it, else sh). The server must be started with `--feature-exec`; otherwise `s` only says so." },
+      { p: "While the terminal runs, every key goes to the container, `Esc` and `:` included, so vim and less work." },
+      {
+        keys: [
+          ["ctrl-shift-x", "Close the shell and go back"],
+          ["exit / ctrl-d", "End the shell from inside; the view closes"],
+        ],
+      },
+      { p: "A shell opened from a link or a reload asks first. A shell with no input for 15 minutes is closed by the server." },
+    ],
+  },
+  {
+    id: "writes",
+    title: "Changing things",
+    blocks: [
+      { p: "w9s is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
+      {
+        keys: [
+          ["e", "Edit the YAML; `ctrl-s` applies, `Esc` leaves (asks when changed)"],
+          ["ctrl-d", "Delete; type the object name to confirm"],
+          ["ctrl-k", "Kill a pod (force delete)"],
+          ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` stays the shell"],
+          ["r", "Rollout restart (deployments, statefulsets, daemonsets)"],
+          ["x", "Decode a Secret (needs `--feature-secret-reveal`)"],
+        ],
+      },
+      { p: "In local mode each change needs a two-factor code entered in the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for one, then the action runs." },
+      { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete and kill stay disabled until the typed name matches." },
+    ],
+  },
+  {
+    id: "helm",
+    title: "Helm releases",
+    blocks: [
+      { p: "`:helm` lists the releases of the namespace, latest revision of each." },
+      {
+        keys: [
+          ["r", "History of the release"],
+          ["d", "Release notes"],
+          ["y", "Manifest (Secrets masked)"],
+          ["v", "Values (needs `--feature-secret-reveal`)"],
+          ["ctrl-d", "Uninstall (type the name)"],
+        ],
+      },
+      { p: "In the history, `Enter` shows the values of a revision and `r` rolls back to it after a confirmation. In the values view `v` toggles between your values and all values." },
+    ],
+  },
+  {
+    id: "themes",
+    title: "Themes",
+    blocks: [
+      { p: "`:theme` opens the picker: `j` `k` preview a theme on the whole page, `Enter` keeps it, `Esc` goes back. `a` makes the theme under the cursor the one Auto uses for its light or dark side." },
+      { p: "`:theme dracula` sets a theme directly (names autocomplete). `:theme auto` follows the operating system's light or dark setting; it is the default." },
+    ],
+  },
+  {
+    id: "account",
+    title: "Signing in",
+    blocks: [
+      { p: "In local mode you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
+      { p: "w9s acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
+      {
+        keys: [
+          [":logout", "Sign out of this session (also the `[logout]` link in the header)"],
+          [":logout-all", "Sign out of every session of your account"],
+          [":passwd", "Change your password; every session ends and you sign in again"],
+        ],
+      },
+      { p: "Admins (group w9s:admin) manage the accounts with `:users`, or the Users button: `a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
+      { p: "In dev mode there is no login: w9s uses the identity of the server's kubeconfig." },
+    ],
+  },
+  {
+    id: "faq",
+    title: "Questions",
+    blocks: [
+      { p: "Why does `Esc` say there is nothing to go back to? The view was opened with `:`, a namespace key or a URL, which starts a new stack. Use the browser's Back button, or open another view with `:`." },
+      { p: "How do I quit? Close the browser tab; `:q` only reminds you. To end your session use `:logout`." },
+      { p: "Can I switch cluster with `:ctx`? No: one w9s serves one cluster. Open the w9s of the other cluster." },
+      { p: "Why is a key missing from the header? The server turned the feature off (read-only, no shell, no reveal), or the resource does not support it. `?` lists it as disabled on this server." },
+      { p: "Why `w` and not `ctrl-w` for wide? Browsers use `ctrl-w` to close the tab." },
+      { p: "The CPU and MEM charts say `n/a`? The cluster has no metrics-server, or you may not read node metrics." },
+    ],
+  },
+];
+
+const vi: Section[] = [
+  {
+    id: "start",
+    title: "Bắt đầu",
+    blocks: [
+      { p: "w9s là k9s chạy trên trình duyệt: xem và thao tác một cụm Kubernetes hoàn toàn bằng bàn phím. Mọi việc đều làm được không cần chuột, và phím tắt giống k9s ở mọi chỗ trình duyệt cho phép." },
+      { p: "Màn hình, từ trên xuống:" },
+      {
+        list: [
+          "Header: bên trái là cụm, người dùng và phiên bản; tiếp theo là phím tắt của màn hình hiện tại, biểu đồ CPU và bộ nhớ của cụm, và logo.",
+          "Khung chính: màn hình hiện tại; tiêu đề ghi tài nguyên, namespace và số dòng, ví dụ `Pods(default)[12]`.",
+          "Breadcrumb: vị trí hiện tại, ví dụ `<deployments> <pods>`. Bấm vào một mục để quay lại.",
+          "Dòng trạng thái: thông báo, lỗi và trạng thái kết nối.",
+        ],
+      },
+      { p: "Phút đầu tiên:" },
+      {
+        keys: [
+          [":pods", "Mở danh sách pod (gõ `:` rồi `pods`, rồi `Enter`)"],
+          ["j k", "Di chuyển con trỏ xuống, lên"],
+          ["Enter", "Mở dòng đang chọn"],
+          ["Esc", "Quay lại một cấp"],
+          ["?", "Phím tắt của màn hình hiện tại"],
+          [":guide", "Hướng dẫn này"],
+        ],
+      },
+      { tip: "Không biết làm gì tiếp? Nhấn `?`. Bảng trợ giúp luôn đúng với màn hình đang mở, vì nó được sinh từ chính bảng phím mà ứng dụng dùng." },
+    ],
+  },
+  {
+    id: "move",
+    title: "Di chuyển",
+    blocks: [
+      {
+        keys: [
+          ["j ↓ / k ↑", "Xuống / lên"],
+          ["g Home / G End", "Đầu / cuối"],
+          ["ctrl-f pgdn / ctrl-b pgup", "Trang sau / trang trước"],
+          ["Enter", "Đi sâu vào hoặc mở"],
+          ["Esc", "Đóng thứ đang ở trên cùng, nếu không thì quay lại một cấp"],
+          [":", "Thanh lệnh"],
+          ["/", "Lọc hoặc tìm kiếm"],
+          ["?", "Trợ giúp cho màn hình này"],
+        ],
+      },
+      { p: "`Esc` đóng thứ ở trên cùng trước: bảng trợ giúp, hộp thoại, thanh lệnh hoặc ô lọc; sau đó là bộ lọc hoặc tìm kiếm đang bật; cuối cùng là lùi một cấp breadcrumb." },
+      { p: "Màn hình mở bằng lệnh `:`, phím namespace `0`-`9` hoặc gõ URL sẽ bắt đầu một chồng mới (giống k9s), nên ở đó `Esc` không có gì để quay lại. Nút Back của trình duyệt vẫn dùng được." },
+      { p: "Chuột cũng dùng được: bấm một dòng để chọn, bấm đúp để mở, cuộn chuột di chuyển con trỏ từng dòng." },
+      { tip: "Phím tắt không hoạt động khi bạn đang gõ trong ô nhập, terminal hoặc trình sửa YAML. Nhấn `Esc` để rời ô nhập." },
+    ],
+  },
+  {
+    id: "commands",
+    title: "Thanh lệnh",
+    blocks: [
+      { p: "Nhấn `:`, gõ lệnh, nhấn `Enter`. Gợi ý màu xám hiện ra khi gõ: `Tab` hoặc `→` để chấp nhận, `↑` `↓` để xem gợi ý khác." },
+      {
+        keys: [
+          [":<resource>", "Mở danh sách: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, mọi custom resource"],
+          [":<resource> <ns>", "Trong namespace `<ns>`; `all` hoặc `-A` cho mọi namespace"],
+          [":ns", "Danh sách namespace"],
+          [":ns <name>", "Đổi namespace, giữ nguyên loại tài nguyên"],
+          [":helm", "Các Helm release"],
+          [":theme", "Chọn giao diện"],
+          [":help", "Bảng trợ giúp"],
+          [":guide", "Hướng dẫn này"],
+          [":logout", "Đăng xuất (chế độ local)"],
+          [":passwd", "Đổi mật khẩu (chế độ local)"],
+          [":users", "Quản lý tài khoản (thành viên w9s:admin)"],
+        ],
+      },
+      { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
+      { tip: "Thanh địa chỉ đi theo màn hình (`/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
+    ],
+  },
+  {
+    id: "lists",
+    title: "Danh sách tài nguyên",
+    blocks: [
+      {
+        keys: [
+          ["/", "Lọc dòng (chuỗi con, không phân biệt hoa thường; bắt đầu bằng `!` để đảo ngược)"],
+          ["Esc", "Xoá bộ lọc"],
+          ["shift-n shift-a shift-s shift-r shift-t", "Sắp xếp theo Name, Age, Status, Ready, Restarts; nhấn lại để đảo chiều"],
+          ["w", "Hiện thêm cột (wide)"],
+          ["d / y", "Describe / YAML"],
+          ["0-9", "Phím tắt namespace"],
+        ],
+      },
+      { p: "`Enter` mở gì:" },
+      {
+        keys: [
+          ["Pods", "Các container của pod"],
+          ["Containers", "Log của container đó"],
+          ["Namespaces", "Các pod trong namespace đó"],
+          ["Services", "Các pod mà service chọn"],
+          ["Nodes", "Các pod chạy trên node"],
+          ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Các pod của chúng"],
+          ["Loại khác", "Describe"],
+        ],
+      },
+      { p: "Phím tắt namespace: `0` là mọi namespace, `1` là `default`, `2`-`9` là các namespace bạn mở gần đây nhất trên trình duyệt này. Header hiển thị danh sách hiện tại." },
+    ],
+  },
+  {
+    id: "text",
+    title: "Describe và YAML",
+    blocks: [
+      { p: "`d` mô tả đối tượng kèm các event; `y` hiện YAML. Giá trị Secret hiện dưới dạng `********`." },
+      {
+        keys: [
+          ["/", "Tìm kiếm; kết quả được tô sáng ngay khi gõ"],
+          ["n / shift-n", "Kết quả tiếp theo / trước đó"],
+          ["w", "Bật/tắt xuống dòng"],
+          ["h ← / l →", "Cuộn ngang"],
+          ["e", "Sửa đối tượng (khi cho phép ghi)"],
+          ["Esc", "Xoá tìm kiếm, nếu không thì quay lại"],
+        ],
+      },
+    ],
+  },
+  {
+    id: "logs",
+    title: "Log",
+    blocks: [
+      { p: "Trên một pod hoặc container, `l` theo dõi log và `p` xem log của lần chạy trước. Pod có nhiều container sẽ hỏi chọn container trước." },
+      {
+        keys: [
+          ["0", "200 dòng cuối rồi theo dõi tiếp (mặc định)"],
+          ["1", "Từ đầu log"],
+          ["2 3 4 5 6", "1 phút, 5 phút, 15 phút, 30 phút, 1 giờ gần nhất"],
+          ["s", "Bật/tắt tự cuộn"],
+          ["t", "Hiện thời gian"],
+          ["w", "Xuống dòng"],
+          ["f", "Toàn màn hình"],
+          ["shift-l", "Khoá cột (giữ vị trí cuộn ngang)"],
+          ["/", "Lọc dòng (`!` để đảo ngược)"],
+          ["m", "Chèn một dòng đánh dấu kèm thời gian"],
+          ["c", "Sao chép các dòng đang hiển thị"],
+          ["ctrl-s", "Lưu các dòng đang hiển thị thành file .log"],
+          ["shift-c", "Xoá màn hình"],
+        ],
+      },
+      { tip: "Cuộn lên để đọc thì tự cuộn sẽ dừng. Nhấn `G` để về cuối và theo dõi tiếp." },
+    ],
+  },
+  {
+    id: "shell",
+    title: "Shell",
+    blocks: [
+      { p: "`s` trên một pod hoặc container mở terminal bên trong (bash nếu image có, không thì sh). Server phải chạy với `--feature-exec`; nếu không, `s` chỉ báo là tính năng đang tắt." },
+      { p: "Khi terminal đang chạy, mọi phím đều gửi vào container, kể cả `Esc` và `:`, nên vim và less dùng bình thường." },
+      {
+        keys: [
+          ["ctrl-shift-x", "Đóng shell và quay lại"],
+          ["exit / ctrl-d", "Thoát shell từ bên trong; màn hình tự đóng"],
+        ],
+      },
+      { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Shell không có thao tác trong 15 phút sẽ bị server đóng." },
+    ],
+  },
+  {
+    id: "writes",
+    title: "Thay đổi tài nguyên",
+    blocks: [
+      { p: "Mặc định w9s chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
+      {
+        keys: [
+          ["e", "Sửa YAML; `ctrl-s` để áp dụng, `Esc` để rời (sẽ hỏi nếu có thay đổi)"],
+          ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận"],
+          ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
+          ["s", "Scale (deployment, statefulset, replicaset); trên pod `s` vẫn là shell"],
+          ["r", "Rollout restart (deployment, statefulset, daemonset)"],
+          ["x", "Giải mã Secret (cần `--feature-secret-reveal`)"],
+        ],
+      },
+      { p: "Ở chế độ local, mỗi thay đổi cần một mã hai lớp đã nhập trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ hỏi mã, rồi thao tác được thực hiện." },
+      { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
+    ],
+  },
+  {
+    id: "helm",
+    title: "Helm release",
+    blocks: [
+      { p: "`:helm` liệt kê các release trong namespace, mỗi release ở revision mới nhất." },
+      {
+        keys: [
+          ["r", "Lịch sử của release"],
+          ["d", "Release notes"],
+          ["y", "Manifest (Secret đã che)"],
+          ["v", "Values (cần `--feature-secret-reveal`)"],
+          ["ctrl-d", "Gỡ cài đặt (gõ tên để xác nhận)"],
+        ],
+      },
+      { p: "Trong lịch sử, `Enter` xem values của một revision và `r` rollback về revision đó sau khi xác nhận. Trong màn hình values, `v` chuyển giữa values bạn đặt và toàn bộ values." },
+    ],
+  },
+  {
+    id: "themes",
+    title: "Giao diện",
+    blocks: [
+      { p: "`:theme` mở bộ chọn: `j` `k` xem trước giao diện trên toàn trang, `Enter` để giữ, `Esc` để quay lại. `a` đặt giao diện đang chọn làm giao diện mà chế độ Auto dùng cho nền sáng hoặc tối." },
+      { p: "`:theme dracula` đặt giao diện trực tiếp (tên tự gợi ý). `:theme auto` theo chế độ sáng/tối của hệ điều hành; đây là mặc định." },
+    ],
+  },
+  {
+    id: "account",
+    title: "Đăng nhập",
+    blocks: [
+      { p: "Ở chế độ local, bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
+      { p: "w9s thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
+      {
+        keys: [
+          [":logout", "Đăng xuất phiên này (hoặc liên kết `[logout]` trên header)"],
+          [":logout-all", "Đăng xuất mọi phiên của tài khoản"],
+          [":passwd", "Đổi mật khẩu; mọi phiên kết thúc và bạn đăng nhập lại"],
+        ],
+      },
+      { p: "Admin (nhóm w9s:admin) quản lý tài khoản bằng `:users` hoặc nút Users: `a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
+      { p: "Ở chế độ dev không có đăng nhập: w9s dùng danh tính trong kubeconfig của server." },
+    ],
+  },
+  {
+    id: "faq",
+    title: "Câu hỏi thường gặp",
+    blocks: [
+      { p: "Vì sao `Esc` báo không có gì để quay lại? Màn hình được mở bằng `:`, phím namespace hoặc URL, nên bắt đầu một chồng mới. Dùng nút Back của trình duyệt, hoặc mở màn hình khác bằng `:`." },
+      { p: "Thoát thế nào? Đóng tab trình duyệt; `:q` chỉ nhắc điều đó. Để kết thúc phiên, dùng `:logout`." },
+      { p: "Có đổi cụm bằng `:ctx` được không? Không: mỗi w9s phục vụ một cụm. Hãy mở w9s của cụm kia." },
+      { p: "Vì sao header thiếu một phím? Server đã tắt tính năng đó (chỉ đọc, không shell, không reveal), hoặc tài nguyên không hỗ trợ. `?` vẫn liệt kê phím đó kèm ghi chú bị tắt trên server này." },
+      { p: "Vì sao dùng `w` thay vì `ctrl-w` cho wide? Trình duyệt dùng `ctrl-w` để đóng tab." },
+      { p: "Biểu đồ CPU và MEM hiện `n/a`? Cụm chưa cài metrics-server, hoặc bạn không có quyền đọc số liệu của node." },
+    ],
+  },
+];
+
+export const GUIDE: Record<Lang, Section[]> = { en, vi };
+
+/** Splits text on backticks: odd parts are keys or commands. */
+export function inline(text: string): { code: boolean; text: string }[] {
+  return text
+    .split("`")
+    .map((t, i) => ({ code: i % 2 === 1, text: t }))
+    .filter((p) => p.text !== "");
+}
+
+const LANG_KEY = "w9s.guide.lang";
+
+/** The saved language, else the browser's (Vietnamese when it prefers it), else English. */
+export function guideLang(store: Pick<Storage, "getItem"> | null = safeStorage(), langs: readonly string[] = browserLangs()): Lang {
+  const saved = store?.getItem(LANG_KEY);
+  if (saved === "en" || saved === "vi") return saved;
+  return langs.some((l) => l.toLowerCase().startsWith("vi")) ? "vi" : "en";
+}
+
+export function saveGuideLang(l: Lang, store: Pick<Storage, "setItem"> | null = safeStorage()): void {
+  try {
+    store?.setItem(LANG_KEY, l);
+  } catch {
+    // private mode or storage full: the choice lasts for this page only
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function browserLangs(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  return navigator.languages?.length ? navigator.languages : [navigator.language ?? ""];
+}

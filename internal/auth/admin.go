@@ -1,0 +1,406 @@
+package auth
+
+import (
+	"crypto/rand"
+	"errors"
+	"math/big"
+	"mime"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/QuanBlue/w9s/internal/audit"
+	"github.com/QuanBlue/w9s/internal/store"
+)
+
+// AdminGroup is the group whose members manage the accounts in the UI
+// (/api/admin/). The same group is bound to cluster-admin by default.
+const AdminGroup = "w9s:admin"
+
+// AdminStepUpWindow is how recent the TOTP verification must be for an account
+// change: shorter than the general StepUpWindow, since these changes hand out
+// access.
+const AdminStepUpWindow = 5 * time.Minute
+
+// Errors of the admin API.
+var (
+	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " can manage accounts"}
+	errUserNotFound    = &Error{Status: http.StatusNotFound, Code: "user_not_found", Message: "no such user"}
+	errUserExists      = &Error{Status: http.StatusConflict, Code: "user_exists", Message: "a user with this name already exists"}
+	errSelfChange      = &Error{Status: http.StatusConflict, Code: "self_change", Message: "you cannot change your own account here; ask another admin"}
+	errNothingToChange = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "nothing to change"}
+)
+
+func invalid(code, msg string) *Error {
+	return &Error{Status: http.StatusBadRequest, Code: code, Message: msg}
+}
+
+// AdminUser is an account as the admin API shows it: never a hash or a secret.
+type AdminUser struct {
+	Username      string   `json:"username"`
+	Groups        []string `json:"groups"`
+	TOTP          bool     `json:"totp"`
+	RecoveryCodes int      `json:"recoveryCodes"`
+	Disabled      bool     `json:"disabled"`
+	// Self marks the caller's own account, which the API does not change.
+	Self bool `json:"self,omitempty"`
+}
+
+func adminUser(u store.User, self string) AdminUser {
+	g := slices.Clone(u.Groups)
+	if g == nil {
+		g = []string{}
+	}
+	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, Self: u.Username == self}
+}
+
+// AdminHandler serves the account administration API. Mount it at
+// "/api/admin/". Every route needs a full session in AdminGroup; changes also
+// need the Origin, the CSRF token and a TOTP step-up within AdminStepUpWindow.
+//
+//	GET    /api/admin/users                        accounts and the group allowlist
+//	POST   /api/admin/users                        {username, groups} -> user and a one-time password
+//	PATCH  /api/admin/users/{name}                 {groups?, disabled?}
+//	DELETE /api/admin/users/{name}
+//	POST   /api/admin/users/{name}/reset-password  -> a one-time password
+//	POST   /api/admin/users/{name}/reset-2fa
+//	POST   /api/admin/users/{name}/revoke-sessions
+//
+// An admin cannot change their own account here, which also means the caller,
+// an enabled admin, always remains: no change can leave the server without one.
+func (s *Service) AdminHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/admin/users", s.admin(false, s.adminList))
+	mux.Handle("POST /api/admin/users", s.admin(true, s.adminCreate))
+	mux.Handle("PATCH /api/admin/users/{name}", s.admin(true, s.adminPatch))
+	mux.Handle("DELETE /api/admin/users/{name}", s.admin(true, s.adminDelete))
+	mux.Handle("POST /api/admin/users/{name}/{op}", s.admin(true, s.adminOp))
+	mux.Handle("/api/admin/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { WriteError(w, errNotFound) }))
+	return mux
+}
+
+type adminFunc func(w http.ResponseWriter, r *http.Request, sess Session) error
+
+func (s *Service) admin(write bool, h adminFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if err := s.adminCheck(w, r, write, h); err != nil {
+			WriteError(w, err)
+		}
+	})
+}
+
+func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, write bool, h adminFunc) error {
+	sess, err := s.Authenticate(r)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(sess.Groups, AdminGroup) {
+		if write {
+			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.FeatureDenied, Resource: "users", Name: nameOrEmpty(r.PathValue("name")), Outcome: audit.Denied})
+		}
+		return ErrAdminRequired
+	}
+	if write {
+		if err := s.checkOrigin(r, false); err != nil {
+			return err
+		}
+		if err := s.csrfMatches(r, sess.p.SID); err != nil {
+			return err
+		}
+		if r.ContentLength != 0 || r.Header.Get("Content-Type") != "" {
+			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+				return errContentType
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxAuthBody)
+		if err := s.checkAdminStepUp(sess); err != nil {
+			return err
+		}
+	}
+	return h(w, r, sess)
+}
+
+// checkAdminStepUp is CheckStepUp with the shorter AdminStepUpWindow.
+func (s *Service) checkAdminStepUp(sess Session) error {
+	if err := s.CheckStepUp(sess); err != nil {
+		return err
+	}
+	if !s.now().Before(unixTime(sess.p.StepUp).Add(AdminStepUpWindow)) {
+		return ErrStepUpRequired
+	}
+	return nil
+}
+
+func nameOrEmpty(name string) string {
+	if store.ValidateUsername(name) != nil {
+		return ""
+	}
+	return name
+}
+
+func (s *Service) adminRecord(r *http.Request, sess Session, a audit.Action, name string, err error) {
+	o := audit.Success
+	if err != nil {
+		o = audit.Failure
+	}
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o})
+}
+
+func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session) error {
+	us, err := s.users.List(r.Context())
+	if err != nil {
+		s.log.Error("admin: listing users", "err", err)
+		return ErrUnavailable
+	}
+	out := make([]AdminUser, 0, len(us))
+	for _, u := range us {
+		out = append(out, adminUser(u, sess.Username))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": s.groups.Allowed(), "adminGroup": AdminGroup})
+	return nil
+}
+
+func (s *Service) checkGroups(groups []string) error {
+	if len(groups) == 0 {
+		return invalid("invalid_groups", "pick at least one group")
+	}
+	if err := s.groups.Validate(groups); err != nil {
+		return invalid("invalid_groups", err.Error())
+	}
+	return nil
+}
+
+type createRequest struct {
+	Username string   `json:"username"`
+	Groups   []string `json:"groups"`
+}
+
+func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Session) error {
+	var req createRequest
+	if err := decode(r, &req, false); err != nil {
+		return err
+	}
+	u, pw, err := s.create(r, req)
+	s.adminRecord(r, sess, audit.UserAdd, req.Username, err)
+	if err != nil {
+		return err
+	}
+	// The response carries the only copy of the password.
+	writeJSON(w, http.StatusCreated, map[string]any{"user": adminUser(u, ""), "password": pw})
+	return nil
+}
+
+func (s *Service) create(r *http.Request, req createRequest) (store.User, string, error) {
+	if err := store.ValidateUsername(req.Username); err != nil {
+		return store.User{}, "", invalid("invalid_username", strings.TrimPrefix(err.Error(), "store: invalid username: "))
+	}
+	if err := s.checkGroups(req.Groups); err != nil {
+		return store.User{}, "", err
+	}
+	pw, hash, err := s.tempPassword(r)
+	if err != nil {
+		return store.User{}, "", err
+	}
+	u := store.User{Username: req.Username, PasswordHash: hash, Groups: req.Groups}
+	switch err := s.users.Create(r.Context(), u); {
+	case errors.Is(err, store.ErrExists):
+		return store.User{}, "", errUserExists
+	case err != nil:
+		s.log.Error("admin: creating user", "err", err)
+		return store.User{}, "", ErrUnavailable
+	}
+	s.invalidate(u.Username)
+	return u, pw, nil
+}
+
+type patchRequest struct {
+	Groups   []string `json:"groups,omitempty"`
+	Disabled *bool    `json:"disabled,omitempty"`
+}
+
+func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Session) error {
+	name := r.PathValue("name")
+	var req patchRequest
+	if err := decode(r, &req, false); err != nil {
+		return err
+	}
+	if req.Groups == nil && req.Disabled == nil {
+		return errNothingToChange
+	}
+	action := audit.UserGroups
+	if req.Groups == nil {
+		action = audit.UserEnable
+		if *req.Disabled {
+			action = audit.UserDisable
+		}
+	}
+	u, err := s.patch(r, sess, name, req)
+	s.adminRecord(r, sess, action, name, err)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": adminUser(u, sess.Username)})
+	return nil
+}
+
+func (s *Service) patch(r *http.Request, sess Session, name string, req patchRequest) (store.User, error) {
+	if name == sess.Username {
+		return store.User{}, errSelfChange
+	}
+	if req.Groups != nil {
+		if err := s.checkGroups(req.Groups); err != nil {
+			return store.User{}, err
+		}
+	}
+	return s.update(r, name, func(u *store.User) {
+		end := false
+		if req.Groups != nil && !slices.Equal(u.Groups, req.Groups) {
+			// Watches are keyed by identity: a new set of groups needs a new session.
+			u.Groups = slices.Clone(req.Groups)
+			end = true
+		}
+		if req.Disabled != nil && *req.Disabled != u.Disabled {
+			u.Disabled = *req.Disabled
+			end = end || u.Disabled
+		}
+		if end {
+			u.SessionEpoch++
+		}
+	})
+}
+
+func (s *Service) adminDelete(w http.ResponseWriter, r *http.Request, sess Session) error {
+	name := r.PathValue("name")
+	err := s.delete(r, sess, name)
+	s.adminRecord(r, sess, audit.UserDelete, name, err)
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Service) delete(r *http.Request, sess Session, name string) error {
+	if name == sess.Username {
+		return errSelfChange
+	}
+	err := s.users.Delete(r.Context(), name)
+	s.invalidate(name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return errUserNotFound
+	case err != nil:
+		s.log.Error("admin: deleting user", "err", err)
+		return ErrUnavailable
+	}
+	return nil
+}
+
+var adminOps = map[string]audit.Action{
+	"reset-password":  audit.UserPasswd,
+	"reset-2fa":       audit.UserReset2FA,
+	"revoke-sessions": audit.UserRevoke,
+}
+
+func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) error {
+	name, op := r.PathValue("name"), r.PathValue("op")
+	action, ok := adminOps[op]
+	if !ok {
+		return errNotFound
+	}
+	if err := decode(r, &struct{}{}, true); err != nil {
+		return err
+	}
+	var pw string
+	u, err := func() (store.User, error) {
+		if name == sess.Username {
+			return store.User{}, errSelfChange
+		}
+		switch op {
+		case "reset-password":
+			p, hash, err := s.tempPassword(r)
+			if err != nil {
+				return store.User{}, err
+			}
+			pw = p
+			return s.update(r, name, func(u *store.User) {
+				u.PasswordHash = hash
+				u.SessionEpoch++
+			})
+		case "reset-2fa":
+			return s.update(r, name, func(u *store.User) {
+				u.TOTP = store.TOTP{}
+				u.RecoveryCodeHashes = nil
+				u.SessionEpoch++
+			})
+		default:
+			return s.update(r, name, func(u *store.User) { u.SessionEpoch++ })
+		}
+	}()
+	s.adminRecord(r, sess, action, name, err)
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"user": adminUser(u, sess.Username)}
+	if pw != "" {
+		out["password"] = pw
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// update applies fn to a stored user and drops the cached copy, so that the
+// change (an epoch bump ends the user's sessions) applies at once here.
+func (s *Service) update(r *http.Request, name string, fn func(*store.User)) (store.User, error) {
+	u, err := s.users.Update(r.Context(), name, func(u *store.User) error { fn(u); return nil })
+	s.invalidate(name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.User{}, errUserNotFound
+	case err != nil:
+		s.log.Error("admin: updating user", "err", err)
+		return store.User{}, ErrUnavailable
+	}
+	return u, nil
+}
+
+// passwordAlphabet has no look-alikes (0/O, 1/l/I), so a password read aloud
+// or copied by hand comes through.
+const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// TempPassword returns a random password of four groups of five characters
+// (about 116 bits) joined by dashes.
+func TempPassword() (string, error) {
+	var b strings.Builder
+	max := big.NewInt(int64(len(passwordAlphabet)))
+	for i := range 20 {
+		if i > 0 && i%5 == 0 {
+			b.WriteByte('-')
+		}
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return "", err
+		}
+		b.WriteByte(passwordAlphabet[n.Int64()])
+	}
+	return b.String(), nil
+}
+
+// tempPassword makes a password and its hash, through the hash limiter that
+// bounds argon2 memory.
+func (s *Service) tempPassword(r *http.Request) (pw, hash string, err error) {
+	if pw, err = TempPassword(); err != nil {
+		return "", "", err
+	}
+	release, err := s.hashes.acquire(r.Context())
+	if err != nil {
+		return "", "", ErrUnavailable
+	}
+	defer release()
+	if hash, err = HashPassword(pw, s.params); err != nil {
+		return "", "", err
+	}
+	return pw, hash, nil
+}

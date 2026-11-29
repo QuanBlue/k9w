@@ -4,7 +4,7 @@
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 
-function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean }): JSX.Element {
+export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean }): JSX.Element {
   let el!: HTMLDivElement;
   const prev = document.activeElement as HTMLElement | null;
   onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));

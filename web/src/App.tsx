@@ -1,8 +1,9 @@
 // The app shell once signed in: header, prompt, the active view, crumbs and
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
-import { errorText, getNamespaces, getResources, logout, logoutAll, type Me } from "./api";
+import { createEffect, createMemo, createSignal, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
+import { changePassword, errorText, getNamespaces, getResources, isAdmin, logout, logoutAll, type Me } from "./api";
+import { ChangePasswordDialog } from "./components/AccountDialogs";
 import { completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
@@ -26,8 +27,13 @@ import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { HelmHistory } from "./views/HelmHistory";
+import { USERS_RES, UsersView } from "./views/UsersView";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
+
+// The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
+const Guide = lazy(() => import("./guide/Guide"));
+const GUIDE_SEEN = "w9s.guide.seen";
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -42,6 +48,7 @@ type ViewSpec =
   | { kind: "text"; res: ResourceInfo; text: TextKind }
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
+  | { kind: "users" }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -59,6 +66,8 @@ export function App(props: AppProps): JSX.Element {
   const [view, setView] = createSignal<ViewHandle | null>(null);
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
   const [helpOpen, setHelpOpen] = createSignal(false);
+  const [guideOpen, setGuideOpen] = createSignal(false);
+  const [pwOpen, setPwOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [fullScreen, setFullScreen] = createSignal(false);
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
@@ -92,6 +101,15 @@ export function App(props: AppProps): JSX.Element {
       setReg(new Registry(FALLBACK));
       setFlash(`API discovery failed, only pods and namespaces are available: ${errorText(e)}`, "err");
     }
+    // A first visit gets one pointer to the guide.
+    try {
+      if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {
+        setFlash("new to w9s? :guide opens the user guide, ? the keys of this view");
+        localStorage.setItem(GUIDE_SEEN, "1");
+      }
+    } catch {
+      // no storage: no hint
+    }
   });
 
   createEffect(
@@ -106,6 +124,8 @@ export function App(props: AppProps): JSX.Element {
     const rg = reg();
     const r = route();
     if (!rg) return { kind: "loading" };
+    // Account administration is not a Kubernetes resource: /ns/_/users.
+    if (r.resource === USERS_RES && r.ns === CLUSTER_NS && r.name === undefined) return { kind: "users" };
     const hit = rg.byUrlName(r.resource) ?? (() => {
       const x = rg.resolve(r.resource);
       return x && "ok" in x ? x.ok : undefined;
@@ -230,6 +250,23 @@ export function App(props: AppProps): JSX.Element {
       case "help":
         setHelpOpen(true);
         return;
+      case "guide":
+        setGuideOpen(true);
+        return;
+      case "users":
+        if (!isAdmin(props.me)) {
+          setFlash(props.me.mode === "local" ? "account administration is for members of w9s:admin" : "dev mode has no accounts to manage", "warn");
+          return;
+        }
+        router.navigate({ ns: CLUSTER_NS, resource: USERS_RES });
+        return;
+      case "passwd":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there is no password to change", "warn");
+          return;
+        }
+        setPwOpen(true);
+        return;
       case "quit":
         setFlash("w9s runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -303,6 +340,7 @@ export function App(props: AppProps): JSX.Element {
     }
     if (document.querySelector("[data-modal]")) return; // a confirmation dialog handles its own keys
     if (themeOpen()) return; // the picker handles its own keys
+    if (guideOpen()) return; // so does the guide
     if (prompt()) {
       // Normally the prompt's input has focus and handles keys. If focus is elsewhere, Esc closes it.
       if (e.key === "Escape" && !isTypingTarget(e.target)) {
@@ -318,6 +356,10 @@ export function App(props: AppProps): JSX.Element {
         e.preventDefault();
         setHelpOpen(false);
         focusView();
+      } else if (e.key === "g" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setHelpOpen(false);
+        setGuideOpen(true);
       }
       return;
     }
@@ -410,6 +452,9 @@ export function App(props: AppProps): JSX.Element {
               <Match when={spec().kind === "edit" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
+              <Match when={spec().kind === "users"}>
+                <UsersView />
+              </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
               </Match>
@@ -424,7 +469,13 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <footer class="footer">
           <div class="footer-row">
-            <Toolbar canFilter={!!view()?.filter} onPress={press} onTheme={() => setThemeOpen(true)} />
+            <Toolbar
+              canFilter={!!view()?.filter}
+              onPress={press}
+              onTheme={() => setThemeOpen(true)}
+              onGuide={() => setGuideOpen(true)}
+              onUsers={isAdmin(props.me) ? () => runCommand("users") : undefined}
+            />
             <nav class="crumbs" aria-label="Breadcrumbs">
               <For each={crumbsFor(router.loc())}>
                 {(c, i) => (
@@ -474,6 +525,21 @@ export function App(props: AppProps): JSX.Element {
             </span>
           </div>
         </footer>
+        <Show when={pwOpen()}>
+          <ChangePasswordDialog
+            onCancel={() => setPwOpen(false)}
+            onSubmit={async (cur, next) => {
+              try {
+                await changePassword(cur, next);
+              } catch (e) {
+                return errorText(e) === "invalid username or password" ? "the current password is not right" : errorText(e);
+              }
+              setPwOpen(false);
+              props.onLoggedOut();
+              return null;
+            }}
+          />
+        </Show>
         <Show when={themeOpen()}>
           <ThemePicker
             onClose={(kept) => {
@@ -492,11 +558,32 @@ export function App(props: AppProps): JSX.Element {
             bindings={bindingsFor(ctxs())}
             labels={view()?.labels}
             hidden={view()?.hidden}
+            onGuide={() => {
+              setHelpOpen(false);
+              setGuideOpen(true);
+            }}
             onClose={() => {
               setHelpOpen(false);
               focusView();
             }}
           />
+        </Show>
+        <Show when={guideOpen()}>
+          <Suspense>
+            <Guide
+              onHelp={() => {
+                setGuideOpen(false);
+                setHelpOpen(true);
+              }}
+              onClose={() => {
+                setGuideOpen(false);
+                // Back to the terminal when a shell is open, else to the view.
+                const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
+                if (term) queueMicrotask(() => term.focus());
+                else focusView();
+              }}
+            />
+          </Suspense>
         </Show>
       </div>
     </EnvCtx.Provider>
@@ -504,13 +591,15 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onUsers?: () => void }): JSX.Element {
   const items: { label: string; title: string; run: () => void; on?: () => boolean }[] = [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
     { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
+    { label: "Guide", title: "User guide: how to use w9s (:guide)", run: () => props.onGuide() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
+    ...(props.onUsers ? [{ label: "Users", title: "Manage the accounts (:users)", run: props.onUsers }] : []),
   ];
   return (
     <nav class="toolbar" aria-label="Toolbar">

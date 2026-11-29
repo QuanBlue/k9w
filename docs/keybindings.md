@@ -4,6 +4,8 @@ w9s follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
+`:guide` (or `g` in the help overlay) opens the user guide: a short task-oriented manual in English and Vietnamese (`web/src/guide/content.ts`). `j` `k` scroll, `h` `l` (or `[` `]`, `Tab`) change section, `1`-`9` jump to a section, `Shift-l` switches the language (kept in local storage as `w9s.guide.lang`; the first choice follows the browser language), `?` swaps to the key help, `Esc` or `q` closes. The guide is a separate chunk loaded on first use. On the first visit the status line points at it once (`w9s.guide.seen`).
+
 ## Focus rule
 
 Keys do not fire while focus is in a text input, a `select`, the terminal or the YAML editor (which keeps only `Ctrl-s` and `Esc`). Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by w9s while a view has focus, which hides the browser's own shortcut for that key.
@@ -168,15 +170,32 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
 | `:help` `:h` `:?` | Help overlay |
+| `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `w9s-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
 | `:logout` | Sign out of this session (local mode) |
 | `:logout-all` | Sign out of every session of this account (local mode) |
+| `:passwd` `:password` | Change your password (local mode); every session of the account ends |
+| `:users` `:accounts` `:admin` | Account administration (local mode, members of `w9s:admin`); also the Users toolbar button |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 | `:ctx` `:context` `:contexts` | Refused: one w9s serves one cluster |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. In local mode a `[logout]` link in the header does the same as `:logout`.
+
+### Users (`:users`)
+
+| Key | Action |
+|---|---|
+| `a` | Add a user: name and groups; w9s shows a one-time password once |
+| `e` `Enter` | Edit the groups (the user's sessions end) |
+| `s` | Disable (asks first; sessions end) or enable |
+| `p` | New one-time password (asks first; sessions end, two-factor stays) |
+| `t` | Reset two-factor: the authenticator and recovery codes go, the user sets up a new one at the next sign-in |
+| `x` | End the user's sessions |
+| `Ctrl-d` | Delete (type the name to confirm) |
+
+Every change needs a TOTP verification from the last 5 minutes; w9s asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
 
 ### Themes
 

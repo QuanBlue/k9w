@@ -95,6 +95,8 @@ describe("parseCommand", () => {
     [":ns   team-a ", { kind: "ns", name: "team-a" }],
     ["ns all", { kind: "ns", name: "" }],
     ["help", { kind: "help" }],
+    ["guide", { kind: "guide" }],
+    [":manual", { kind: "guide" }],
     ["q", { kind: "quit" }],
     ["quit", { kind: "quit" }],
     ["logout", { kind: "logout", all: false }],

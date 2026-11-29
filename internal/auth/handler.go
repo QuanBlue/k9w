@@ -19,7 +19,7 @@ import (
 // maxAuthBody bounds every auth request body.
 const maxAuthBody = 4 << 10
 
-// Handler serves POST /api/auth/{login,totp,totp/enroll,stepup,logout,logout-all}.
+// Handler serves POST /api/auth/{login,totp,totp/enroll,stepup,logout,logout-all,password}.
 // Mount it at "/api/auth/". Responses are never cached.
 func (s *Service) Handler() http.Handler { return http.HandlerFunc(s.serveAuth) }
 
@@ -39,6 +39,8 @@ func (s *Service) serveAuth(w http.ResponseWriter, r *http.Request) {
 		h = s.handleLogout
 	case "/api/auth/logout-all":
 		h = s.handleLogoutAll
+	case "/api/auth/password":
+		h = s.handlePassword
 	default:
 		WriteError(w, errNotFound)
 		return

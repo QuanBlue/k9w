@@ -20,6 +20,7 @@ const COMMANDS: [string, string][] = [
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":help", "This help"],
+  [":guide", "User guide (English / Tiếng Việt)"],
 ];
 
 export interface HelpProps {
@@ -28,6 +29,8 @@ export interface HelpProps {
   labels?: Partial<Record<string, string>>;
   /** Actions disabled on this server. */
   hidden?: readonly string[];
+  /** "g": open the user guide. */
+  onGuide?: () => void;
   onClose: () => void;
 }
 
@@ -92,6 +95,9 @@ export function Help(props: HelpProps): JSX.Element {
           </section>
         </div>
         <div class="dialog-foot">
+          <button type="button" class="link" onClick={() => props.onGuide?.()}>
+            &lt;g&gt; user guide
+          </button>
           <button type="button" class="link" onClick={() => props.onClose()}>
             &lt;esc&gt; close
           </button>

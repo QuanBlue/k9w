@@ -115,6 +115,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.Auth = svc
 		opts.Auth = ad
 		opts.AuthHandler = svc.Handler()
+		opts.AdminHandler = svc.AdminHandler()
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 	}

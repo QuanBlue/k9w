@@ -2,7 +2,7 @@
 
 # Frontend build. Runs on the build platform; the output is architecture independent.
 # node:22-alpine
-FROM --platform=$BUILDPLATFORM node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
+FROM --platform=$BUILDPLATFORM node@sha256:f8e5d4bb28fa55c74f1345166a082a10b7c68f22304350c1ce0d18358ae94996 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci

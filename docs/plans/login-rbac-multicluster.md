@@ -1,6 +1,6 @@
 # Plan: Login bắt buộc OTP, phân quyền k9w, quản trị user và multi-cluster
 
-Ngày: 2026-11-28 · Trạng thái: **đã chốt QĐ-2 đến QĐ-5, đang làm Pha 0** · ADR: [0006](../decisions/0006-k9w-authz-multicluster.md)
+Ngày: 2026-11-28 · Trạng thái: **đã xong (2026-11-29)**, xem mục 6 · ADR: [0006](../decisions/0006-k9w-authz-multicluster.md)
 
 ## 0. Hiện trạng (đã đọc code, không làm lại)
 
@@ -207,4 +207,22 @@ Giữ phong cách k9s, không thêm thư viện UI. Lệnh `:users`, `:clusters`
 1. **QĐ-1**: *chưa trả lời*, nên tạm theo đề xuất: thêm lớp authz của k9w, mặc định `impersonate`. ADR 0006 để trạng thái `proposed` cho tới khi bạn xác nhận.
 2. **QĐ-5**: một lần đăng nhập dùng đủ 12h (idle = absolute = 12h).
 3. **Phạm vi binding**: chỉ theo cluster trong đợt này. Bỏ field `namespaces` khỏi `Binding` và khỏi form UI; namespace được bảo vệ (QĐ-3) vẫn giữ vì đó là luật của từng cluster. Giới hạn theo namespace để sau.
-4. **Pha 0**: đã commit `security/audit-run-1` và mở PR #2 (https://github.com/QuanBlue/k9w/pull/2). Còn chờ CI và merge.
+4. **Pha 0**: đã commit `security/audit-run-1` và mở PR #2 (https://github.com/QuanBlue/k9w/pull/2), PR đã merge.
+
+## 6. Kết quả (2026-11-29)
+
+**QĐ-1 đã chốt khác đề xuất:** giữ Kubernetes RBAC là lớp phân quyền duy nhất. k9w impersonate user với nhóm k9w của họ trên mọi cluster, RBAC của từng cluster quyết định, và mỗi cluster có `allowedGroups`. Không làm lớp authz riêng, role `operator`, chế độ `direct` và binding theo user. Lý do: ít mã phải giữ, một nguồn sự thật, và manifest `rbac.yaml` sinh sẵn cho từng cluster thay cho role trong k9w.
+
+| Pha | Trạng thái |
+|---|---|
+| 0 | Xong: nhánh audit đã vào `master`, ADR 0006 đã sửa theo quyết định |
+| 1 | Xong theo mô hình nhóm: lưu cluster mã hóa (`clusters.json` / Secret `k9w-clusters`), khóa integrity, `mustChangePassword` |
+| 2 | Thay bằng: namespace được bảo vệ (HTTP, WS, Helm, AI), chặn ghi RBAC với non-admin, chart RBAC tối thiểu |
+| 3 | Xong: registry, validate kubeconfig, chống SSRF lúc lưu và lúc dial, `/c/<id>/`, `:ctx`, đóng stream khi xóa cluster |
+| 4 | Xong: OTP bắt buộc, 12h cứng, idle 12h, `expiresAt` + cảnh báo 10 phút, `returnTo`, revoke bền qua restart, đổi mật khẩu lần đầu, `--totp-issuer`, secret nhóm 4 ký tự |
+| 5 | Xong: admin API user/cluster, step-up 5 phút, rate limit cho test/add cluster, `rbac.yaml`, CLI `k9w cluster list/add/delete/test` |
+| 6 | Xong: Admin console (Users, Audit, Security, Server, AI, Clusters), nút bấm cho mọi phím |
+| 7 | Xong: monitor 60 s (readyz, version, node, CPU/MEM, latency, lỗi gần nhất), audit `cluster_down`/`cluster_up` |
+| 8 | Xong: docs, Helm values (`totpIssuer`, `clusters.*`, `networkPolicy.egressToClusters`), e2e. E2E dùng một cluster kind thêm lại chính nó, chưa dùng 2 cluster kind riêng |
+
+Còn để sau: mục audit #2 (người xem chậm khi bảng > 4 MiB), giới hạn theo namespace, webhook cảnh báo khi cluster down.

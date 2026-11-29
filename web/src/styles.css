@@ -2869,6 +2869,8 @@ button.link:hover {
 .update-banner:focus-visible {
   color: var(--cursor-fg);
   background: var(--cursor-bg);
+}
+
 /* Clusters: the full last error of the selected row, and the RBAC manifest dialog. */
 .cl-lasterr {
   flex: none;

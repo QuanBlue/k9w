@@ -206,8 +206,10 @@ run_mode() {
   esac
   echo "   idle RSS: $(rss)"
   # Failure screenshots and traces land in hack/e2e/test-results (git-ignored).
-  rm -rf "$here/test-results/$mode"
-  (cd "$here" && E2E_OUT="$here/test-results/$mode" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
+  # E2E_RESULTS (default test-results) lets two runs of one mode go side by side.
+  res="${E2E_RESULTS:-$here/test-results}/$mode"
+  rm -rf "$res"
+  (cd "$here" && E2E_OUT="$res" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
   echo "   RSS after the run: $(rss)"
   scan_log "$work/$mode.log" || rc=1
   if [ "$rc" -ne 0 ]; then

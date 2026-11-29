@@ -20,6 +20,8 @@ export interface VirtualTableProps {
   empty?: JSX.Element;
   /** An extra class for a cell, from its column name (upper case) and text. */
   cellClass?: (col: string, text: string) => string | undefined;
+  /** Buttons shown on the selected or hovered row (the admin console). */
+  rowActions?: (key: string) => JSX.Element;
 }
 
 export function VirtualTable(props: VirtualTableProps): JSX.Element {
@@ -186,6 +188,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                       );
                     }}
                   </For>
+                  <Show when={props.rowActions}>{(ra) => ra()(k)}</Show>
                 </div>
               );
             }}

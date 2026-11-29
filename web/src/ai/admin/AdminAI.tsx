@@ -8,7 +8,8 @@ import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onC
 import { adminSpec } from "../../admin";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
-import type { Binding } from "../../keys";
+import { AdminBar, type BarItem } from "../../components/AdminBar";
+import type { Action, Binding } from "../../keys";
 import { useEnv } from "../../views/env";
 import { LeaveDialog } from "../../views/SettingsView";
 import {
@@ -235,6 +236,34 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   createEffect(() => env.setView({ ctxs: ["global", "nav", "aiadmin"], labels: {}, helpTitle: "AI", act }));
 
+  /** The toolbar: every key of the section as a button that runs the same act. */
+  const barItems = (): BarItem[] => {
+    const c = current();
+    const p = provOf(c);
+    const run = (action: Action) => () => act({ action } as Binding);
+    const hasWebKey = p >= 0 && v()?.keys[st.form().providers[p]?.id.trim() ?? ""] === "web";
+    return [
+      { key: "a", label: "Add provider", disabled: ro(), onClick: run("aiaAdd") },
+      { key: "m", label: "Add model", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider or one of its models first" : "Add a model to the provider (m)", onClick: run("aiaModel") },
+      { key: "Enter", label: "Edit row", disabled: !c, title: "Put the cursor in the row's first field", onClick: run("aiaEdit") },
+      { key: "w", label: "Set key", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Set or replace the shared key (w)", onClick: run("aiaKey") },
+      { key: "W", label: "Delete key", disabled: ro() || !hasWebKey, danger: true, title: hasWebKey ? "Delete the shared key (W)" : "No key is stored on the web for this provider", onClick: run("aiaKeyDelete") },
+      { key: "c", label: "Check", disabled: p < 0, title: p < 0 ? "Move to a model first" : "Check the model (c)", onClick: run("aiaCheck") },
+      { key: "l", label: "Group limit", disabled: ro(), title: "Go to the field that adds a group limit (l)", onClick: run("aiaGroupRow") },
+      { key: "u", label: "User limit", disabled: ro(), title: "Go to the field that adds a user limit (u)", onClick: run("aiaUserRow") },
+      {
+        key: "^d",
+        label: "Delete row",
+        danger: true,
+        disabled: ro() || !c || !(c.kind === "provider" || c.kind === "model" || c.kind === "row"),
+        title: "Delete the provider, model or limit row under the cursor (ctrl-d)",
+        onClick: run("aiaDelete"),
+      },
+      { key: "r", label: "Reset to file", danger: true, disabled: ro() || !status()?.canReset, title: "Drop the web configuration (r)", onClick: run("aiaReset") },
+      { label: "Reload", title: st.dirty() ? "Unsaved edits: save or discard them first" : "Read the configuration again", disabled: st.busy() || st.dirty(), onClick: () => void st.reload() },
+    ];
+  };
+
   /** Keys typed in a control of the section stay there; Esc and Enter bring the focus back to the list. */
   function onFieldKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
@@ -293,6 +322,17 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         {bad(p.path)}
       </span>
     </Show>
+  );
+
+  /** A labelled field: the name above the control, its problem on its own line under it. */
+  const Fld = (p: { label: string; path?: string; cls?: string; children: JSX.Element }): JSX.Element => (
+    <label class={`aia-fld ${p.cls ?? ""}`}>
+      <span class="aia-fld-name">{p.label}</span>
+      {p.children}
+      <Show when={p.path}>
+        <Prob path={p.path!} />
+      </Show>
+    </label>
   );
 
   function LimitInputs(p: { l: FLimits; path: string; edit: (patch: Partial<FLimits>) => void; extra?: JSX.Element }): JSX.Element {
@@ -381,6 +421,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         <Banner level="info">Loading the AI settings…</Banner>
       </Show>
       <Show when={v() && status()}>
+        <AdminBar label="AI actions" items={barItems()} />
         <div
           id="aiadmin-list"
           ref={(el) => {
@@ -394,6 +435,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           aria-label="AI settings"
           aria-activedescendant={current()?.id}
           on:keydown={onFieldKey}
+          // A click on a button must not take the focus: the keys of the section keep working.
+          on:mousedown={(e) => {
+            if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+          }}
         >
           <section class="aia-status" aria-label="Status">
             <div class="aia-line">
@@ -429,50 +474,62 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       <span class="aia-mark" aria-hidden="true">
                         {isSel(rid) ? "▶" : ""}
                       </span>
-                      <input
-                        class="set-input aia-id aia-first"
-                        aria-label="Provider id"
-                        placeholder="id (claude)"
-                        maxlength="32"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        spellcheck={false}
-                        disabled={ro()}
-                        value={p().id}
-                        aria-invalid={bad(`providers.${i}.id`) !== ""}
-                        onInput={(e) => st.edit((f) => editProvider(f, i, { id: e.currentTarget.value }))}
-                      />
-                      <input
-                        class="set-input aia-label"
-                        aria-label="Provider label"
-                        placeholder="label (shown to people)"
-                        autocomplete="off"
-                        spellcheck={false}
-                        disabled={ro()}
-                        value={p().label}
-                        onInput={(e) => st.edit((f) => editProvider(f, i, { label: e.currentTarget.value }))}
-                      />
-                      <select class="set-input aia-type" aria-label="Provider type" disabled={ro()} onChange={(e) => st.edit((f) => editProvider(f, i, { type: e.currentTarget.value }))}>
-                        <For each={TYPES}>
-                          {(t) => (
-                            <option value={t} selected={t === p().type}>
-                              {t}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                      <span class={`aia-keystate aia-keystate-${keyOf(p().id) ?? "none"}`} title="Where the shared key comes from">
-                        key: {savedProv() ? keyStateText(keyOf(p().id)) : "not saved"}
-                      </span>
-                      <button type="button" class="tool aia-del" disabled={ro()} title="Delete the provider (ctrl-d)" onClick={() => (moveTo(rid), setAsk({ kind: "provider", p: i }))}>
-                        delete
-                      </button>
-                      <Prob path={`providers.${i}.id`} />
-                      <Prob path={`providers.${i}.type`} />
+                      <Fld label="id" cls="aia-f-id" path={`providers.${i}.id`}>
+                        <input
+                          class="set-input aia-id aia-first"
+                          aria-label="Provider id"
+                          placeholder="claude"
+                          maxlength="32"
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck={false}
+                          disabled={ro()}
+                          value={p().id}
+                          aria-invalid={bad(`providers.${i}.id`) !== ""}
+                          onInput={(e) => st.edit((f) => editProvider(f, i, { id: e.currentTarget.value }))}
+                        />
+                      </Fld>
+                      <Fld label="label" cls="aia-f-label">
+                        <input
+                          class="set-input aia-label"
+                          aria-label="Provider label"
+                          placeholder="shown to people"
+                          autocomplete="off"
+                          spellcheck={false}
+                          disabled={ro()}
+                          value={p().label}
+                          onInput={(e) => st.edit((f) => editProvider(f, i, { label: e.currentTarget.value }))}
+                        />
+                      </Fld>
+                      <Fld label="type" cls="aia-f-type" path={`providers.${i}.type`}>
+                        <select class="set-input aia-type" aria-label="Provider type" disabled={ro()} onChange={(e) => st.edit((f) => editProvider(f, i, { type: e.currentTarget.value }))}>
+                          <For each={TYPES}>
+                            {(t) => (
+                              <option value={t} selected={t === p().type}>
+                                {t}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </Fld>
+                      <div class="aia-end">
+                        <span class={`aia-keystate aia-keystate-${keyOf(p().id) ?? "none"}`} title="Where the shared key comes from">
+                          key: {savedProv() ? keyStateText(keyOf(p().id)) : "not saved"}
+                        </span>
+                        <button
+                          type="button"
+                          class="tool aia-del adm-danger"
+                          tabindex="-1"
+                          disabled={ro()}
+                          title="Delete the provider (ctrl-d)"
+                          onClick={() => (moveTo(rid), setAsk({ kind: "provider", p: i }))}
+                        >
+                          delete
+                        </button>
+                      </div>
                     </div>
                     <div class="aia-detail">
-                      <label class="aia-field">
-                        <span class="aia-lim-name">base URL</span>
+                      <Fld label="base URL" cls="aia-f-url" path={`providers.${i}.baseURL`}>
                         <input
                           class="set-input aia-url"
                           placeholder={p().type === "openai" ? "https://api.openai.com/v1 (default)" : "default"}
@@ -484,20 +541,21 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                           aria-invalid={bad(`providers.${i}.baseURL`) !== ""}
                           onInput={(e) => st.edit((f) => editProvider(f, i, { baseURL: e.currentTarget.value }))}
                         />
-                      </label>
-                      <label class="check aia-flag" title="Allow an http:// base URL (a local model server)">
-                        <input type="checkbox" disabled={ro()} checked={p().allowInsecure} onChange={(e) => st.edit((f) => editProvider(f, i, { allowInsecure: e.currentTarget.checked }))} />
-                        <span>allow http</span>
-                      </label>
-                      <label class="check aia-flag" title="Mask common secret patterns before cluster data is sent to this provider">
-                        <input type="checkbox" disabled={ro()} checked={p().redact} onChange={(e) => st.edit((f) => editProvider(f, i, { redact: e.currentTarget.checked }))} />
-                        <span>secret filter</span>
-                      </label>
-                      <label class="check aia-flag" title="People may add their own API key for this provider (:aikeys)">
-                        <input type="checkbox" disabled={ro()} checked={p().allowUserKeys} onChange={(e) => st.edit((f) => editProvider(f, i, { allowUserKeys: e.currentTarget.checked }))} />
-                        <span>personal keys</span>
-                      </label>
-                      <Prob path={`providers.${i}.baseURL`} />
+                      </Fld>
+                      <div class="aia-flags">
+                        <label class="check aia-flag" title="Allow an http:// base URL (a local model server)">
+                          <input type="checkbox" disabled={ro()} checked={p().allowInsecure} onChange={(e) => st.edit((f) => editProvider(f, i, { allowInsecure: e.currentTarget.checked }))} />
+                          <span>allow http</span>
+                        </label>
+                        <label class="check aia-flag" title="Mask common secret patterns before cluster data is sent to this provider">
+                          <input type="checkbox" disabled={ro()} checked={p().redact} onChange={(e) => st.edit((f) => editProvider(f, i, { redact: e.currentTarget.checked }))} />
+                          <span>secret filter</span>
+                        </label>
+                        <label class="check aia-flag" title="People may add their own API key for this provider (:aikeys)">
+                          <input type="checkbox" disabled={ro()} checked={p().allowUserKeys} onChange={(e) => st.edit((f) => editProvider(f, i, { allowUserKeys: e.currentTarget.checked }))} />
+                          <span>personal keys</span>
+                        </label>
+                      </div>
                     </div>
                     <div class="aia-keyline">
                       <span class="aia-lim-name">shared key</span>
@@ -557,67 +615,75 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                             <span class="aia-mark" aria-hidden="true">
                               {isSel(mid) ? "▶" : ""}
                             </span>
-                            <input
-                              class="set-input aia-mid aia-first"
-                              aria-label="Model id"
-                              placeholder="model id"
-                              autocomplete="off"
-                              autocapitalize="off"
-                              spellcheck={false}
-                              disabled={ro()}
-                              value={m().id}
-                              aria-invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
-                              onInput={(e) => st.edit((f) => editModel(f, i, j, { id: e.currentTarget.value }))}
-                            />
-                            <input
-                              class="set-input aia-mlabel"
-                              aria-label="Model label"
-                              placeholder="label"
-                              autocomplete="off"
-                              spellcheck={false}
-                              disabled={ro()}
-                              value={m().label}
-                              onInput={(e) => st.edit((f) => editModel(f, i, j, { label: e.currentTarget.value }))}
-                            />
-                            <select class="set-input aia-effort" aria-label="Effort" disabled={ro()} onChange={(e) => st.edit((f) => editModel(f, i, j, { effort: e.currentTarget.value }))}>
-                              <For each={EFFORTS}>
-                                {(ef) => (
-                                  <option value={ef} selected={ef === m().effort}>
-                                    {ef === "" ? "effort: none" : `effort: ${ef}`}
-                                  </option>
-                                )}
-                              </For>
-                            </select>
-                            <input
-                              class="set-input aia-num aia-maxtokens"
-                              aria-label="Max tokens"
-                              inputmode="numeric"
-                              placeholder="max tokens"
-                              autocomplete="off"
-                              spellcheck={false}
-                              disabled={ro()}
-                              value={m().maxTokens}
-                              aria-invalid={bad(`providers.${i}.models.${j}.maxTokens`) !== ""}
-                              onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
-                            />
-                            <button
-                              type="button"
-                              class="tool aia-check-btn"
-                              disabled={ro() || res()?.state === "running"}
-                              title="Ask the provider with a tiny request (c)"
-                              onClick={() => void st.check(p().id.trim(), m().id.trim())}
-                            >
-                              check
-                            </button>
-                            <button type="button" class="tool aia-mdel" disabled={ro()} title="Remove the model (ctrl-d)" onClick={() => st.edit((f) => removeModel(f, i, j))}>
-                              remove
-                            </button>
+                            <Fld label="model id" cls="aia-f-mid" path={`providers.${i}.models.${j}.id`}>
+                              <input
+                                class="set-input aia-mid aia-first"
+                                aria-label="Model id"
+                                placeholder="model id"
+                                autocomplete="off"
+                                autocapitalize="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().id}
+                                aria-invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { id: e.currentTarget.value }))}
+                              />
+                            </Fld>
+                            <Fld label="label" cls="aia-f-mlabel">
+                              <input
+                                class="set-input aia-mlabel"
+                                aria-label="Model label"
+                                placeholder="label"
+                                autocomplete="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().label}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { label: e.currentTarget.value }))}
+                              />
+                            </Fld>
+                            <Fld label="effort" path={`providers.${i}.models.${j}.effort`}>
+                              <select class="set-input aia-effort" aria-label="Effort" disabled={ro()} onChange={(e) => st.edit((f) => editModel(f, i, j, { effort: e.currentTarget.value }))}>
+                                <For each={EFFORTS}>
+                                  {(ef) => (
+                                    <option value={ef} selected={ef === m().effort}>
+                                      {ef === "" ? "none" : ef}
+                                    </option>
+                                  )}
+                                </For>
+                              </select>
+                            </Fld>
+                            <Fld label="max tokens" path={`providers.${i}.models.${j}.maxTokens`}>
+                              <input
+                                class="set-input aia-num aia-maxtokens"
+                                aria-label="Max tokens"
+                                inputmode="numeric"
+                                placeholder="default"
+                                autocomplete="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().maxTokens}
+                                aria-invalid={bad(`providers.${i}.models.${j}.maxTokens`) !== ""}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
+                              />
+                            </Fld>
+                            <div class="aia-end">
+                              <button
+                                type="button"
+                                class="tool aia-check-btn"
+                                tabindex="-1"
+                                disabled={ro() || res()?.state === "running"}
+                                title="Ask the provider with a tiny request (c)"
+                                onClick={() => void st.check(p().id.trim(), m().id.trim())}
+                              >
+                                check
+                              </button>
+                              <button type="button" class="tool aia-mdel adm-danger" tabindex="-1" disabled={ro()} title="Remove the model (ctrl-d)" onClick={() => st.edit((f) => removeModel(f, i, j))}>
+                                remove
+                              </button>
+                            </div>
                             <span class="aia-check" classList={{ "aia-check-ok": res()?.state === "ok", "aia-check-err": res()?.state === "err" }} role="status">
                               {resText()}
                             </span>
-                            <Prob path={`providers.${i}.models.${j}.id`} />
-                            <Prob path={`providers.${i}.models.${j}.effort`} />
-                            <Prob path={`providers.${i}.models.${j}.maxTokens`} />
                           </div>
                         );
                       }}

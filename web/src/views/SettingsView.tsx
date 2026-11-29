@@ -212,8 +212,32 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       <Show when={!st.state() && !st.loadError()}>
         <Banner level="info">Loading the settings…</Banner>
       </Show>
+      <div class="set-wrap">
+      <div class="set-toolbar" role="toolbar" aria-label="Settings actions">
+        <button type="button" class="btn" tabindex="-1" disabled={count() === 0 || st.busy()} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingSave" } as Binding)}>
+          &lt;s&gt; Save
+        </button>
+        <button type="button" class="btn btn-dim" tabindex="-1" disabled={count() === 0} title="Discard all the edits (d)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingDiscard" } as Binding)}>
+          &lt;d&gt; Discard
+        </button>
+        <span class="set-tb-sep" aria-hidden="true" />
+        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current()} title="Edit or toggle the selected row (Enter)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingEdit" } as Binding)}>
+          &lt;Enter&gt; Edit
+        </button>
+        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current() || !dirty(current()!)} title="Undo the edit of the selected row (u)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingUndo" } as Binding)}>
+          &lt;u&gt; Undo
+        </button>
+        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current() || (current()!.source !== "web" && edited(current()!) !== null)} title="Remove the web value of the selected row (r)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingReset" } as Binding)}>
+          &lt;r&gt; Remove web value
+        </button>
+        <span class="set-count" role="status">
+          {count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
+        </span>
+      </div>
       <Show when={props.section === "server"}>
-        <Banner level="warn">Network settings (listen, external-url, trusted-proxies, kubeconfig, context) restart k9w and roll back unless confirmed within 60 s.</Banner>
+        <p class="set-note">
+          <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies, kubeconfig, context) restart k9w and roll back unless confirmed within 60 s.
+        </p>
       </Show>
       <div
         id="settings-list"
@@ -251,9 +275,46 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                       <span class="set-mark" aria-hidden="true">
                         {i() === sel() ? "▶" : ""}
                       </span>
-                      <label id={`${rowId(s.key)}-name`} class="set-key" for={s.kind === "bool" ? undefined : inputId(s.key)}>
-                        {s.key}
-                      </label>
+                      <div class="set-id">
+                        <div class="set-head">
+                          <label id={`${rowId(s.key)}-name`} class="set-key" for={s.kind === "bool" ? undefined : inputId(s.key)}>
+                            {s.key}
+                          </label>
+                          <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
+                            {s.source}
+                          </span>
+                          <Show when={s.confirm}>
+                            <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
+                              restart
+                            </span>
+                          </Show>
+                          <Show when={dirty(s)}>
+                            <span class="set-edited" title="Edited, not saved yet">
+                              ● edited
+                            </span>
+                          </Show>
+                        </div>
+                        <div class="set-sub">
+                          <span id={helpId} class="set-help" title={s.help}>
+                            {describe(s.help).text}
+                          </span>
+                          <span class="set-meta">
+                            <Show when={describe(s.help).env}>{(e) => <span>{e()} · </span>}</Show>
+                            <span>default {showValue(s.kind, s.default)}</span>
+                            <Show when={reset()}>
+                              <span class="set-was"> · falls back to the flag, environment or default</span>
+                            </Show>
+                            <Show when={dirty(s) && !reset()}>
+                              <span class="set-was"> · was {showValue(s.kind, s.value)}</span>
+                            </Show>
+                          </span>
+                          <Show when={problem()}>
+                            <span class="set-problem" role="alert">
+                              {problem()}
+                            </span>
+                          </Show>
+                        </div>
+                      </div>
                       <span class="set-edit">
                         <Show
                           when={s.kind !== "bool"}
@@ -346,9 +407,6 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           </Show>
                         </Show>
                       </span>
-                      <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
-                        {s.source}
-                      </span>
                         <span class="set-act">
                           <button
                             type="button"
@@ -365,11 +423,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           >
                             ↺
                           </button>
-                          <Show when={dirty(s)}>
                             <button
                               type="button"
                               class="tool set-ico"
                               tabindex="-1"
+                              disabled={!dirty(s)}
                               title="Undo: drop the edit of this row (u)"
                               aria-label={`Undo the edit of ${s.key}`}
                               onMouseDown={(e) => e.preventDefault()}
@@ -380,12 +438,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                             >
                               ↶
                             </button>
-                          </Show>
-                          <Show when={s.source === "web" && !reset()}>
                             <button
                               type="button"
                               class="tool set-ico"
                               tabindex="-1"
+                              disabled={!(s.source === "web" && !reset())}
                               title="Remove the web value: back to the flag, environment or default (r)"
                               aria-label={`Remove the web value of ${s.key}`}
                               onMouseDown={(e) => e.preventDefault()}
@@ -396,29 +453,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                             >
                               ×
                             </button>
-                          </Show>
                         </span>
-                      <div class="set-sub">
-                        <span id={helpId} class="set-help">
-                          {s.help}
-                          <Show when={s.confirm}>
-                            <span class="set-confirm"> Needs confirmation after the restart.</span>
-                          </Show>
-                          <span class="set-default"> default: {showValue(s.kind, s.default)}.</span>
-                          <Show when={reset()}>
-                            <span class="set-was"> Will fall back to the flag, environment or default.</span>
-                          </Show>
-                          <Show when={dirty(s) && !reset()}>
-                            <span class="set-was"> Was: {showValue(s.kind, s.value)}.</span>
-                          </Show>
-                          <Show when={problem()}>
-                            <span class="set-problem" role="alert">
-                              {" "}
-                              {problem()}
-                            </span>
-                          </Show>
-                        </span>
-                      </div>
                     </div>
                   );
                 }}
@@ -433,20 +468,12 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         </div>
       </Show>
       <div class="set-bar">
-        <button type="button" class="btn" tabindex="-1" disabled={count() === 0 || st.busy()} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => st.requestSave()}>
-          &lt;Save&gt;
-        </button>
-        <button type="button" class="btn btn-dim" tabindex="-1" disabled={count() === 0} title="Discard the edits (d)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingDiscard" } as Binding)}>
-          &lt;Discard&gt;
-        </button>
-        <span class="set-count" role="status">
-          {count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
-        </span>
         <Show when={st.state()?.file}>
           <span class="set-file" title="Where the web values are stored">
             {st.state()!.file}
           </span>
         </Show>
+      </div>
       </div>
       <Show when={leave()} keyed>
         {(l) => (
@@ -622,4 +649,10 @@ function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restar
       </div>
     </div>
   );
+}
+
+/** The help sentence without its "(env K9W_X)" tail, and that env name on its own: the row shows them apart. */
+function describe(help: string): { text: string; env: string | null } {
+  const m = /\s*\((env [A-Z0-9_]+)\)/.exec(help);
+  return { text: help.replace(/\s*\(env [A-Z0-9_]+\)/, "").replace(/[.\s]+$/, ""), env: m ? m[1]! : null };
 }

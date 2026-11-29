@@ -17,6 +17,7 @@ import { favourites, useNamespace } from "./favs";
 import { finishStepUp } from "./auth/stepup";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
+import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./router";
 import { autoPair, describeTheme, setTheme } from "./theme";
@@ -461,12 +462,7 @@ export function App(props: AppProps): JSX.Element {
    * A click on a key hint or toolbar button: the same key, sent through the same
    * path as the keyboard, so mouse and keys can never do different things.
    */
-  function press(key: string) {
-    const ctrl = key.startsWith("C-");
-    const shift = key.startsWith("C-S-");
-    const k = ctrl ? key.slice(shift ? 4 : 2) : key;
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey: ctrl, shiftKey: shift || (k.length === 1 && k !== k.toLowerCase()), bubbles: true, cancelable: true }));
-  }
+  const press = pressKey;
 
   const ctxs = (): readonly KeyCtx[] => {
     const v = active();

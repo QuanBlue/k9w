@@ -1,12 +1,14 @@
-/* Admin console, section AI. Reuses the .set-* look of the settings forms. */
+/* Admin console, section AI. Reuses the .set-* look of the settings forms.
+   Layout: sections with room between them; every field has its name above it and its
+   problem on its own line below it; providers are cards, their models indented inside. */
 .aia {
-  padding-bottom: 8px;
+  padding-bottom: 12px;
 }
 .aia-status {
-  padding: 2px 0 4px;
+  padding: 4px 0 8px;
 }
 .aia-line {
-  margin: 2px 0;
+  margin: 4px 0;
 }
 .aia-enabled.ai-on {
   color: var(--on);
@@ -22,18 +24,48 @@
   color: var(--dim);
 }
 .aia-note {
-  margin: 2px 0 4px;
+  margin: 4px 0 8px;
+}
+.aia-empty {
+  margin: 8px 0 8px 2ch;
+}
+.aia-section {
+  margin-top: 24px;
+}
+.aia-status + .aia-section {
+  margin-top: 12px;
+}
+.aia .set-group-title {
+  margin: 0 0 10px;
+  padding-bottom: 3px;
 }
 .aia-sub {
-  margin: 8px 0 2px;
+  margin: 20px 0 6px;
   font: inherit;
   color: var(--info-label);
 }
+/* buttons with room, as tall as the inputs next to them */
+.aia .tool {
+  height: calc(var(--row-h) + 4px);
+  padding: 0 1.5ch;
+}
+.aia .tool.adm-danger {
+  color: var(--kill);
+  border-color: color-mix(in srgb, var(--kill) 45%, transparent);
+}
+.aia .tool.adm-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--kill) 18%, transparent);
+}
+.aia .tool:disabled.adm-danger {
+  color: var(--dim);
+  border-color: color-mix(in srgb, var(--dim) 30%, transparent);
+}
+/* a provider is a card; its models sit indented inside it */
 .aia-prov {
-  border-left: 2px solid transparent;
-  margin: 6px 0 10px;
-  padding-bottom: 4px;
-  border-bottom: 1px dotted var(--sep);
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--sep);
+  margin: 12px 0 18px;
+  padding: 8px 1ch 12px 0;
 }
 .aia-prov-bad {
   border-left-color: var(--error);
@@ -41,9 +73,9 @@
 .aia-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 1.5ch;
-  padding: 2px 0 2px 2ch;
+  align-items: flex-start;
+  gap: 10px 3ch;
+  padding: 6px 1ch 6px 3ch;
   position: relative;
   cursor: default;
 }
@@ -52,38 +84,76 @@
 }
 .aia-mark {
   position: absolute;
-  left: 0;
+  left: 1ch;
+  top: calc(var(--row-h) + 6px);
   color: var(--title);
 }
+.aia-grow .aia-mark,
+.aia-lrow .aia-mark {
+  top: 6px;
+}
 .aia-mrow {
-  padding-left: 5ch;
+  margin: 8px 0 4px 4ch;
+  padding: 8px 1ch 8px 3ch;
+  border-left: 2px solid var(--sep);
 }
 .aia-mrow .aia-mark {
-  left: 3ch;
+  left: 0.5ch;
+}
+/* a labelled field: name above, control, problem below */
+.aia-fld {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.aia-fld-name,
+.aia-lim-name {
+  color: var(--dim);
+}
+.aia-fld .aia-prob {
+  display: block;
+  padding: 0;
+  max-width: 44ch;
 }
 .aia-id {
   width: 20ch;
 }
 .aia-label,
 .aia-mlabel {
-  width: 24ch;
+  width: 26ch;
 }
 .aia-mid {
-  width: 28ch;
+  width: 30ch;
 }
-.aia-type,
+.aia-type {
+  width: 16ch;
+}
 .aia-effort {
-  width: auto;
+  width: 14ch;
 }
 .aia-num {
-  width: 12ch;
+  width: 14ch;
 }
 .aia-maxtokens {
   width: 14ch;
 }
 .aia-url {
-  width: 44ch;
+  width: 52ch;
   max-width: 100%;
+}
+/* what sits at the end of a row: the state and the buttons, level with the inputs */
+.aia-end {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  margin-left: auto;
+  align-self: flex-start;
+  margin-top: calc(var(--row-h) + 3px);
+  height: calc(var(--row-h) + 4px);
+}
+.aia-mrow .aia-end {
+  margin-left: 0;
 }
 .aia-keystate {
   color: var(--dim);
@@ -102,38 +172,72 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 1.5ch;
-  padding: 2px 0 2px 5ch;
+  gap: 8px 2ch;
+  padding: 6px 1ch 6px 3ch;
+}
+.aia-detail {
+  align-items: flex-end;
+  gap: 10px 4ch;
+  padding-top: 10px;
+}
+.aia-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 3ch;
+  height: calc(var(--row-h) + 4px);
+}
+.aia-keyline {
+  padding-top: 10px;
+}
+.aia-addmodel {
+  padding: 8px 1ch 4px 7ch;
 }
 .aia-addprov,
 .aia-addrow {
-  padding-left: 2ch;
-  margin-top: 4px;
+  padding: 8px 1ch 4px 3ch;
+  margin-top: 6px;
 }
-.aia-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 1ch;
-}
+/* a limit: the name, then the fields with their names above */
 .aia-lim {
   display: inline-flex;
-  align-items: center;
-  gap: 1ch;
+  flex-direction: column;
+  gap: 3px;
 }
-.aia-lim-name {
-  color: var(--dim);
-}
+/* what the number says in words: quiet, under the field */
 .aia-lim-text {
   color: var(--dim);
-  min-width: 9ch;
+  font-size: 0.85em;
+  min-height: 1em;
+  opacity: 0.8;
+}
+.aia-lim-text:empty {
+  display: none;
+}
+.aia-lim .aia-prob {
+  display: block;
+  padding: 0;
 }
 .aia-name {
   font-weight: bold;
   color: var(--std);
   min-width: 14ch;
+  padding-top: calc(var(--row-h) + 8px);
+}
+.aia-lrow .aia-name + .aia-prob {
+  display: none;
+}
+.aia-lrow > .tool {
+  align-self: flex-start;
+  margin-top: calc(var(--row-h) + 3px);
+}
+.aia-lrow {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 .aia-key-input {
-  width: 44ch;
+  width: 52ch;
+  max-width: 100%;
   flex: none;
 }
 .aia-addrow .set-input {
@@ -144,7 +248,11 @@
   color: var(--on);
 }
 .aia-check {
+  flex-basis: 100%;
   color: var(--dim);
+}
+.aia-check:empty {
+  display: none;
 }
 .aia-check-ok {
   color: var(--on);
@@ -156,7 +264,7 @@
   margin: 0;
 }
 .aia-grow {
-  gap: 1ch 3ch;
+  gap: 8px 4ch;
 }
 .aia-prob {
   flex-basis: 100%;
@@ -164,12 +272,12 @@
 }
 .aia-usage {
   border-collapse: collapse;
-  margin: 2px 0 4px 2ch;
+  margin: 4px 0 8px 3ch;
 }
 .aia-usage th,
 .aia-usage td {
   text-align: left;
-  padding: 1px 3ch 1px 0;
+  padding: 3px 4ch 3px 0;
   font-weight: normal;
 }
 .aia-usage th {
@@ -185,4 +293,8 @@
 }
 .aia-error .tool {
   margin-left: 1ch;
+}
+.aia-bar {
+  padding-top: 8px;
+  gap: 2ch;
 }

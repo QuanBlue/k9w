@@ -22,7 +22,9 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
           e.preventDefault();
           e.stopPropagation();
           props.onCancel();
+          return;
         }
+        moveBetweenButtons(el, e);
       }}
     >
       <div class="dialog dialog-confirm" classList={{ "dialog-danger": !!props.danger }}>
@@ -33,6 +35,26 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
       </div>
     </div>
   );
+}
+
+const PREV = new Set(["ArrowLeft", "ArrowUp", "h", "k"]);
+const NEXT = new Set(["ArrowRight", "ArrowDown", "l", "j"]);
+
+/** In a dialog, the arrow keys (and h/j/k/l) move the focus between its buttons
+ * while a button has it; text fields keep their own arrow keys. */
+export function moveBetweenButtons(root: HTMLElement, e: KeyboardEvent): void {
+  const t = e.target as HTMLElement;
+  if (!(t instanceof HTMLButtonElement) || e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = PREV.has(e.key) ? -1 : NEXT.has(e.key) ? 1 : e.key === "Home" ? -Infinity : e.key === "End" ? Infinity : 0;
+  if (!step) return;
+  const btns = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((b) => !b.disabled && b.tabIndex >= 0 && b.offsetParent !== null);
+  const i = btns.indexOf(t);
+  if (i < 0 || btns.length < 2) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const n = btns.length;
+  const j = step === -Infinity ? 0 : step === Infinity ? n - 1 : (i + step + n) % n;
+  btns[j]!.focus();
 }
 
 export interface ConfirmProps {

@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, kubectl, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -639,6 +639,44 @@ test("admin console: a network setting (trusted-proxies) needs the confirmation,
   }
 });
 
+test("admin console: the settings toolbar buttons do what the keys do, and the sections are captured", async () => {
+  test.setTimeout(120_000);
+  await command(page, "settings");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  const bar = page.getByRole("toolbar", { name: "Settings actions" });
+  await expect(bar.getByRole("button", { name: /Discard/ })).toBeDisabled();
+  // A click on a row selects it; the toggle button flips a bool; the toolbar Undo drops that row's edit.
+  const row = settingRow("require-2fa");
+  await row.locator(".set-help").click();
+  await expect(row).toHaveClass(/set-sel/);
+  await bar.getByRole("button", { name: /Enter/ }).click();
+  await expect(row).toHaveClass(/set-dirty/);
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await bar.getByRole("button", { name: /Undo/ }).click();
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  // Edit a duration, then Discard from the toolbar.
+  await setDuration("session-idle-timeout", { m: 41 });
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await expect(bar.getByRole("button", { name: /Save/ })).toBeEnabled();
+  await bar.getByRole("button", { name: /Discard/ }).click();
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  await expect(page.locator("#settings-list")).toBeFocused();
+
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "one-dark"));
+  await page.screenshot({ path: "/tmp/settings-security-dark.png" });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "k9w-light"));
+  await page.screenshot({ path: "/tmp/settings-security-light.png" });
+  await page.keyboard.press("4");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "one-dark"));
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  await expect(page.locator("#settings-list")).toBeVisible();
+  await page.screenshot({ path: "/tmp/settings-server-dark.png" });
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.keyboard.press("Escape");
+});
+
 test("admin console: refused settings show their message inline", async () => {
   test.setTimeout(120_000);
   await command(page, "settings");
@@ -808,6 +846,123 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await expect(flash()).toContainText(`group ${group} deleted`);
   await expect(grp(group)).toHaveCount(0);
   expect(() => kubectl("get", "rolebinding", bindingName, "-n", NS)).toThrow();
+
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await signOut();
+});
+
+test("admin: the Users and Audit buttons do what the keys do: New user, New group, row buttons with their confirms, Details", async () => {
+  test.setTimeout(240_000);
+  const flash = () => page.locator(".flash").first();
+  const dialog = () => page.getByRole("dialog");
+  const bar = () => page.getByRole("toolbar", { name: "Users actions" });
+  const user = "e2e-click";
+  const group = "e2e:click";
+  const bindingName = "k9w-group-e2e-click";
+  const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
+  const btn = (r, name) => r.getByRole("button", { name, exact: true });
+  await totpLogin(admin);
+  await loaded(page);
+  await command(page, "users");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
+  await loaded(page, 4);
+  await expect(bar()).toContainText("<a> New user");
+
+  // The own account has no row buttons (the server refuses every change on it).
+  await row(page, `${admin.name}(*)`).first().click();
+  await expect(row(page, `${admin.name}(*)`).first().locator(".adm-row-acts button")).toHaveCount(0);
+
+  // A button does not take the keyboard focus: the grid keeps it, and the keys still work.
+  await bar().getByRole("button", { name: /Refresh/ }).click();
+  await expect(page.locator("#main-grid")).toBeFocused();
+
+  // New user, from the toolbar: the group under the cursor is preselected, as with the key.
+  await grp("k9w:viewer").click();
+  await bar().getByRole("button", { name: /New user/ }).click();
+  await expect(dialog()).toContainText("Add user");
+  await page.fill("#acct-name", user);
+  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
+  await dialog().getByRole("button", { name: "<Create>" }).click();
+  await stepUpIfAsked(page.locator(".acct-password"));
+  await expect(dialog()).toContainText(`User ${user} created`);
+  await dialog().getByRole("button", { name: "<Done>" }).click();
+  await expect(row(page, user)).toContainText("Pending 2FA");
+
+  // Double click opens the default action of a user row: its groups.
+  await row(page, user).first().click();
+  await shot(page, "admin-actions-users");
+  await row(page, user).dblclick();
+  await expect(dialog()).toContainText(`Groups of ${user}`);
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await expect(dialog()).toHaveCount(0);
+
+  // New group, from the toolbar, then the row buttons of the group.
+  await bar().getByRole("button", { name: /New group/ }).click();
+  await expect(dialog()).toContainText("Add group");
+  await page.fill("#grp-name", group);
+  await dialog().getByRole("radio", { name: /^namespaces/ }).check();
+  await page.fill("#grp-ns", NS);
+  await dialog().getByRole("button", { name: "<Create>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`group ${group} created`);
+  await expect(grp(group)).toHaveAttribute("aria-selected", "true");
+  expect(kubectl("get", "rolebinding", bindingName, "-n", NS, "-o", "jsonpath={.roleRef.name}")).toBe("view");
+
+  // Fold and unfold with the row button.
+  await btn(grp(group), "fold").click();
+  await expect(grp(group)).toContainText("▸");
+  await btn(grp(group), "unfold").click();
+  await expect(grp(group)).toContainText("▾");
+
+  // Add member, from the toolbar and from the row: the same dialog; cancel.
+  await bar().getByRole("button", { name: /Add member/ }).click();
+  await expect(dialog()).toContainText(`Add members to ${group}`);
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await btn(grp(group), "add member").click();
+  await expect(dialog()).toContainText(`Add members to ${group}`);
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+
+  // Delete the group with its row button: the name must be typed.
+  await btn(grp(group), "delete").click();
+  await expect(dialog()).toContainText(`Delete the group ${group}?`);
+  await page.fill("#confirm-name", group);
+  await dialog().getByRole("button", { name: "<Delete>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`group ${group} deleted`);
+  await expect(grp(group)).toHaveCount(0);
+  expect(() => kubectl("get", "rolebinding", bindingName, "-n", NS)).toThrow();
+
+  // Delete the user with its row button: Cancel keeps it, the typed name deletes it.
+  await row(page, user).first().click();
+  await btn(row(page, user).first(), "delete").click();
+  await expect(dialog()).toContainText("Delete user");
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await expect(row(page, user)).toHaveCount(1);
+  await btn(row(page, user).first(), "delete").click();
+  await page.fill("#confirm-name", user);
+  await dialog().getByRole("button", { name: "<Delete>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`user ${user} deleted`);
+  await expect(row(page, user)).toHaveCount(0);
+
+  // Audit: the toolbar opens the details of the selected event and clears a filter.
+  await command(page, "audit");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
+  await loaded(page);
+  const abar = page.getByRole("toolbar", { name: "Audit actions" });
+  await expect(abar.getByRole("button", { name: /Clear filters/ })).toBeDisabled();
+  await rows(page).first().click();
+  await shot(page, "admin-actions-audit");
+  await abar.getByRole("button", { name: /Details/ }).click();
+  await expect(dialog()).toContainText("Audit event");
+  await shot(page, "admin-actions-audit-dialog");
+  await dialog().getByRole("button", { name: "<Close>" }).click();
+  await page.locator(".audit-pick select").nth(2).selectOption("success");
+  await expect(abar.getByRole("button", { name: /Clear filters/ })).toBeEnabled();
+  await abar.getByRole("button", { name: /Clear filters/ }).click();
+  await expect(page.locator(".audit-pick select").nth(2)).toHaveValue("");
 
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await expect(title(page)).toContainText("Pods(");

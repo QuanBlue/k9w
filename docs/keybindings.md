@@ -208,6 +208,8 @@ The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Se
 
 ### Users (`:users`, section 1)
 
+Every key also has a button, so the mouse reaches the same actions. A toolbar above the table has `<a> New user`, `<n> New group`, `<m> Add member`, `<v> Groups tree / Flat list`, `</> Filter` and `Refresh`. The selected or hovered row shows small buttons: for a user groups, passwd, 2fa, signout, enable/disable, remove (from the group in the tree) and delete; for a group add member, fold/unfold and delete. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
+
 | Key | Action |
 |---|---|
 | `a` | Add a user: name and groups; k9w shows a one-time password once |
@@ -221,6 +223,8 @@ The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Se
 Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
 
 ### AI admin section (`:aiadmin`, section 5)
+
+A toolbar has a button for each key (`<a> Add provider`, `<m> Add model`, `<w> Set key`, `<c> Check`, `<s>` and `<d>` at the bottom, `Reset to file` and so on); the rows have their own add, check and remove buttons.
 
 The assistant's providers, models, shared API keys, allowed groups, limits and usage. The first line says whether the assistant is on (when it is off, the page is read-only and says how to turn it on), where the configuration comes from (`web`, `file` or `none`) and whether it can be saved. Edits are local until saved; one save sends the whole configuration. Keys are sent at once and never shown again. `j` `k` move over the rows (providers, models, groups, limits); the keys below act on the row under the cursor.
 
@@ -240,6 +244,8 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 Limits: `0` is unlimited. A turn on a shared key uses the user's row, else the most permissive of the user's group rows, else the global limits; a turn on a personal key uses the own-key limits. The usage table is held in memory and starts again at zero when the server restarts.
 
 ### Audit log (`:audit`, section 2)
+
+A toolbar above the table has `</> Search`, `<x> Clear filters`, `<m> Load older`, `<Enter> Details` and `Refresh`; the pickers in the bar are clickable, and a double click on an event opens its details.
 
 Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds the source IP); success is green, denied and failure red, anything else amber. Newest first, read from the server's `audit.jsonl`. The first page (200 events) is re-read every 5 seconds while the list is scrolled to the top.
 

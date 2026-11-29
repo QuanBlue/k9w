@@ -23,10 +23,12 @@ import {
 } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
+import { AdminBar, RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
 import { accessClass, addableUsers, buildTree, CLOSED, groupUid, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
-import type { Binding } from "../keys";
+import type { Action, Binding } from "../keys";
+import { pressKey } from "../pressKey";
 import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
 import { useEnv } from "./env";
@@ -406,6 +408,76 @@ export function UsersView(): JSX.Element {
     }
   }
 
+  // ---- the mouse: the same actions, through act, as the keys ----
+
+  /** Runs an action as the key would, on the row of the button (the cursor moves there first). */
+  function onRow(uid: string, action: Action) {
+    m.selectKeyWhere((r) => r.uid === uid);
+    act({ action } as Binding);
+  }
+
+  /** The buttons of one row: what the keys do to a user or a group, as small buttons. */
+  function rowItems(uid: string): BarItem[] {
+    if (!isAdmin(env.me)) return [];
+    const t = tree() ? byUid().get(uid) : undefined;
+    const user = t ? (t.kind === "user" ? t.user : undefined) : users().find((u) => u.username === uid);
+    const go = (action: Action) => () => onRow(uid, action);
+    if (user) {
+      // Nothing is allowed on your own account: the server refuses it, so no buttons.
+      if (user.self) return [];
+      return [
+        { key: "e", label: "groups", title: "Edit groups (e)", onClick: go("userGroups") },
+        { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
+        { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
+        { key: "x", label: "signout", title: "End sessions (x)", onClick: go("userRevoke") },
+        { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
+        { key: "-", label: "remove", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
+        { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
+      ];
+    }
+    if (!t || t.kind !== "group") return [];
+    const g = t.group;
+    return [
+      { key: "m", label: "add member", title: "Add members to the group (m)", onClick: go("groupMembers") },
+      { key: t.open ? "h" : "l", label: t.open ? "fold" : "unfold", title: t.open ? "Collapse (h)" : "Expand (l)", onClick: go(t.open ? "collapse" : "expand") },
+      {
+        key: "D",
+        label: "delete",
+        title: g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
+        hidden: !!g.builtin,
+        disabled: g.members.length > 0,
+        danger: true,
+        onClick: go("groupDelete"),
+      },
+    ];
+  }
+
+  /** The toolbar: what is not about one row. */
+  const barItems = (): BarItem[] => {
+    const admin = isAdmin(env.me);
+    const here = cur();
+    return [
+      { key: "a", label: "New user", disabled: !admin, onClick: () => act({ action: "userAdd" } as Binding) },
+      { key: "n", label: "New group", disabled: !admin, onClick: () => act({ action: "groupAdd" } as Binding) },
+      {
+        key: "m",
+        label: "Add member",
+        disabled: !admin || !here?.group,
+        title: here?.group ? `Add members to ${here.group.name} (m)` : "Select a group (or one of its users) first",
+        onClick: () => act({ action: "groupMembers" } as Binding),
+      },
+      {
+        key: "v",
+        label: tree() ? "Flat list" : "Groups tree",
+        disabled: !tree() && glist() === null,
+        title: "Switch between the groups tree and the flat list (v)",
+        onClick: () => act({ action: "treeToggle" } as Binding),
+      },
+      { key: "/", label: "Filter", onClick: () => pressKey("/") },
+      { label: "Refresh", title: "Read the accounts again", onClick: () => load(false) },
+    ];
+  };
+
   createEffect(() =>
     env.setView({
       ctxs: isAdmin(env.me) ? ["global", "nav", "table", "users"] : ["global", "nav", "table"],
@@ -431,6 +503,8 @@ export function UsersView(): JSX.Element {
         label={tree() ? "Groups and their users" : "User accounts"}
         error={err()}
         cellClass={cellClass}
+        bar={<AdminBar label="Users actions" items={barItems()} />}
+        rowActions={(uid) => <RowActions label="Row actions" items={rowItems(uid)} />}
         onActivate={() => act({ action: "select" } as Binding)}
       />
       <Show when={dlg()} keyed>

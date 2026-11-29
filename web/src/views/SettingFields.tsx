@@ -93,7 +93,7 @@ export function DurationField(props: {
           </span>
         )}
       </For>
-      <span class="set-dur-human" aria-live="polite">
+      <span class="set-dur-human" classList={{ "sr-only": !bad() }} aria-live="polite">
         <Show when={!bad()} fallback={<span class="set-problem">whole numbers, 0 or more</span>}>
           {humanDuration(partsSeconds(parsed()!))}
         </Show>
@@ -196,7 +196,7 @@ export function MultiSelect(props: {
         <For each={props.selected} fallback={<span class="set-chip set-chip-none">none</span>}>
           {(o) => (
             <span class="set-chip" classList={{ "set-chip-req": props.required.includes(o) }} title={props.required.includes(o) ? "required" : undefined}>
-              [{o}
+              {o}
               <Show when={!props.required.includes(o)}>
                 {" "}
                 <span
@@ -211,7 +211,6 @@ export function MultiSelect(props: {
                   ×
                 </span>
               </Show>
-              ]
             </span>
           )}
         </For>

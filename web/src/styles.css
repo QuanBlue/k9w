@@ -2171,22 +2171,61 @@ button.link:hover {
   overflow: auto;
   outline: none;
 }
+/* settings redesign: readable width, one grid per row (mark | name + notes | control | 3 action slots) */
+.set-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 124ch;
+}
+.set-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.5ch;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--sep);
+}
+.set-toolbar .btn {
+  margin-top: 0;
+}
+.set-tb-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--sep);
+}
+.set-toolbar .set-count {
+  margin-left: auto;
+}
+.set-note {
+  flex: none;
+  margin: 8px 0 0;
+  color: var(--dim);
+}
+.set-group {
+  margin-top: calc(var(--row-h) * 0.9);
+}
 .set-group-title {
-  margin: 8px 0 2px;
+  margin: 0 0 4px;
+  padding: 0 0 4px 2ch;
   font: inherit;
-  font-weight: bold;
+  font-weight: normal;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--info-label);
   border-bottom: 1px solid var(--sep);
 }
 .set-row {
   display: grid;
-  /* mark, key, editor (grows to 56ch), source badge, actions; the help line is the second row. */
-  grid-template-columns: 2ch 26ch minmax(16ch, 56ch) 8ch 11ch;
-  column-gap: 1ch;
-  min-width: min(100%, 110ch);
+  grid-template-columns: 2ch minmax(0, 1fr) 40ch 13ch;
+  column-gap: 2ch;
   align-items: center;
-  padding: 2px 0 4px;
+  padding: 10px 1ch 10px 0;
   border-left: 2px solid transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
   cursor: default;
 }
 .set-row.set-sel {
@@ -2194,14 +2233,45 @@ button.link:hover {
 }
 .set-row.set-dirty {
   border-left-color: var(--pending);
-  background: color-mix(in srgb, var(--pending) 14%, transparent);
+  background: color-mix(in srgb, var(--pending) 9%, transparent);
+}
+.set-row.set-dirty.set-sel {
+  background: color-mix(in srgb, var(--cursor-bg) 16%, color-mix(in srgb, var(--pending) 9%, transparent));
 }
 .set-mark {
   color: var(--title);
+  padding-left: 0.5ch;
+}
+.set-id {
+  min-width: 0;
+}
+.set-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 1.2ch;
 }
 .set-key {
   color: var(--std);
   font-weight: bold;
+}
+.set-tag,
+.set-edited {
+  color: var(--pending);
+  font-size: 0.85em;
+}
+.set-tag {
+  border: 1px solid color-mix(in srgb, var(--pending) 60%, transparent);
+  padding: 0 0.8ch;
+}
+.set-meta {
+  display: block;
+  color: var(--dim);
+  font-size: 0.9em;
+  margin-top: 2px;
+}
+.set-sub .set-problem {
+  display: block;
 }
 .set-edit {
   min-width: 0;
@@ -2212,8 +2282,8 @@ button.link:hover {
   color: var(--text);
   background: var(--input-bg);
   border: 1px solid var(--input-border);
-  padding: 0 6px;
-  height: calc(var(--row-h) + 4px);
+  padding: 0 8px;
+  height: calc(var(--row-h) + 8px);
 }
 .set-input:focus-visible {
   outline: none;
@@ -2237,44 +2307,50 @@ button.link:hover {
 }
 .set-src {
   color: var(--dim);
+  font-size: 0.85em;
+  border: 1px solid var(--sep);
+  padding: 0 0.8ch;
 }
 .set-src-web {
   color: var(--title-hl);
-  font-weight: bold;
+  border-color: color-mix(in srgb, var(--title-hl) 55%, transparent);
 }
 .set-src-flag,
 .set-src-env {
   color: var(--info-label);
+  border-color: color-mix(in srgb, var(--info-label) 45%, transparent);
 }
 .set-sub {
-  grid-column: 2 / 5;
-  grid-row: 2;
   min-width: 0;
+  margin-top: 3px;
 }
 .set-act {
-  grid-column: 5;
-  grid-row: 1;
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(3, 4ch);
+  justify-content: end;
   gap: 0.5ch;
 }
 .set-ico.tool {
-  width: 3ch;
+  width: 4ch;
   padding: 0;
   text-align: center;
   height: calc(var(--row-h) + 4px);
 }
+.set-ico.tool:disabled {
+  visibility: hidden;
+}
 .set-help {
   color: var(--dim);
-}
-.set-default {
-  color: var(--dim);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .set-dur {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0 1ch;
+  gap: 0 1.5ch;
 }
 .set-dur-cell {
   display: inline-flex;
@@ -2308,8 +2384,8 @@ button.link:hover {
   color: var(--text);
   background: var(--input-bg);
   border: 1px solid var(--input-border);
-  padding: 0 6px;
-  min-height: calc(var(--row-h) + 4px);
+  padding: 2px 8px;
+  min-height: calc(var(--row-h) + 8px);
   cursor: pointer;
 }
 .set-multi-btn:disabled {
@@ -2323,6 +2399,9 @@ button.link:hover {
 .set-chip {
   color: var(--std);
   white-space: nowrap;
+  border: 1px solid var(--sep);
+  padding: 0 0.8ch;
+  margin: 2px 0;
 }
 .set-chip-req,
 .set-chip-none {
@@ -2498,4 +2577,84 @@ button.link:hover {
 }
 .about-foot {
   margin-top: 8px;
+}
+
+/* admin action toolbar (Users, Audit): <key> Label buttons, and the buttons of a table row */
+.adm-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 1ch;
+  padding: 2px 0 4px;
+  user-select: none;
+}
+.adm-btn {
+  color: var(--text);
+  white-space: nowrap;
+}
+.adm-btn kbd,
+.adm-ra kbd {
+  font: inherit;
+  color: var(--menu-key);
+}
+.adm-btn.adm-on {
+  background: color-mix(in srgb, var(--menu-key) 25%, transparent);
+}
+.adm-btn:disabled kbd,
+.adm-ra:disabled kbd {
+  color: var(--dim);
+}
+.adm-btn.adm-danger,
+.adm-ra.adm-danger {
+  color: var(--kill);
+  border-color: color-mix(in srgb, var(--kill) 45%, transparent);
+}
+.adm-btn.adm-danger:hover:not(:disabled),
+.adm-ra.adm-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--kill) 18%, transparent);
+}
+.tbody .tr {
+  position: relative;
+}
+.adm-row-acts {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 100%;
+  align-items: center;
+  gap: 0.5ch;
+  padding: 0 1ch;
+  background: var(--bg);
+  border-left: 1px solid var(--sep);
+}
+.tr.sel .adm-row-acts,
+.tr:hover .adm-row-acts {
+  display: flex;
+}
+.adm-row-acts:empty {
+  display: none !important;
+}
+.adm-ra {
+  font: inherit;
+  font-weight: normal;
+  color: var(--text);
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--menu-key) 45%, transparent);
+  border-radius: 3px;
+  margin: 0;
+  padding: 0 0.8ch;
+  height: calc(var(--row-h) - 4px);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.adm-ra:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--menu-key) 18%, transparent);
+}
+.adm-ra:disabled {
+  color: var(--dim);
+  border-color: color-mix(in srgb, var(--dim) 30%, transparent);
+  cursor: default;
 }

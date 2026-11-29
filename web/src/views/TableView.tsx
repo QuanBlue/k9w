@@ -101,6 +101,8 @@ export function TableFrame(props: {
   /** A bar between the banners and the table (the audit filters). */
   bar?: JSX.Element;
   cellClass?: (col: string, text: string) => string | undefined;
+  /** Buttons on the selected or hovered row (the admin console). */
+  rowActions?: (key: string) => JSX.Element;
 }): JSX.Element {
   const m = props.m;
   const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
@@ -126,6 +128,7 @@ export function TableFrame(props: {
         id={GRID_ID}
         label={props.label}
         cellClass={props.cellClass}
+        rowActions={props.rowActions}
         onActivate={() => props.onActivate?.()}
         empty={
           <>

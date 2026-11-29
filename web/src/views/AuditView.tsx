@@ -6,8 +6,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
 import { AUDIT_COLS, AUDIT_PAGE, auditRows, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
+import { AdminBar, type BarItem } from "../components/AdminBar";
 import { Modal } from "../components/Dialogs";
 import type { Binding } from "../keys";
+import { pressKey } from "../pressKey";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
@@ -203,22 +205,26 @@ export function AuditView(): JSX.Element {
       <Picker label="user" key="u" value={user} options={users} onPick={(v) => (setUser(v), refilter())} />
       <Picker label="action" key="c" value={action} options={actionOptions} onPick={(v) => (setAction(v), refilter())} />
       <Picker label="outcome" key="o" value={outcome} options={outcomes} onPick={(v) => (setOutcome(v), refilter())} />
-      <Show when={anyFilter()}>
-        <button type="button" class="tool" tabindex="-1" title="Clear the filters (x)" onMouseDown={(e) => e.preventDefault()} onClick={clearFilters}>
-          clear
-        </button>
-      </Show>
       <span class="audit-note">
-        {events().length} loaded
-        <Show when={more()}>
-          {", "}
-          <button type="button" class="tool" tabindex="-1" title="Load older events (m)" onMouseDown={(e) => e.preventDefault()} onClick={() => void loadMore()}>
-            load more
-          </button>
-        </Show>
+        {events().length} loaded{more() ? ", older events available" : ""}
       </span>
     </div>
   );
+
+  /** The toolbar: the same actions as the keys, through act. */
+  const barItems = (): BarItem[] => [
+    { key: "/", label: "Search", title: "Search the log (/)", active: !!q(), onClick: () => pressKey("/") },
+    { key: "x", label: "Clear filters", disabled: !anyFilter(), onClick: () => act({ action: "auditClear" } as Binding, new KeyboardEvent("keydown")) },
+    {
+      key: "m",
+      label: "Load older",
+      disabled: !more(),
+      title: more() ? "Load older events (m)" : "No older events",
+      onClick: () => act({ action: "auditMore" } as Binding, new KeyboardEvent("keydown")),
+    },
+    { key: "Enter", label: "Details", disabled: !m.selectedRow(), title: "Open the selected event", onClick: () => act({ action: "select" } as Binding, new KeyboardEvent("keydown")) },
+    { label: "Refresh", title: "Read the log again", onClick: () => void loadFirst(true, false) },
+  ];
 
   return (
     <>
@@ -228,7 +234,12 @@ export function AuditView(): JSX.Element {
         extra={q() ? `</${q()}>` : undefined}
         label="Audit log"
         error={err()}
-        bar={bar}
+        bar={
+          <>
+            <AdminBar label="Audit actions" items={barItems()} />
+            {bar}
+          </>
+        }
         cellClass={(col, text) => (col === "OUTCOME" ? outcomeClass(text) : undefined)}
         onActivate={() => act({ action: "select" } as Binding, new KeyboardEvent("keydown"))}
       />

@@ -8,6 +8,7 @@ import { completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
+import { About } from "./components/About";
 import { Banner, Frame } from "./components/Frame";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
@@ -68,6 +69,7 @@ export function App(props: AppProps): JSX.Element {
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [guideOpen, setGuideOpen] = createSignal(false);
+  const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [fullScreen, setFullScreen] = createSignal(false);
@@ -256,6 +258,9 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "help":
         setHelpOpen(true);
+        return;
+      case "about":
+        setAboutOpen(true);
         return;
       case "guide":
         setGuideOpen(true);
@@ -475,30 +480,31 @@ export function App(props: AppProps): JSX.Element {
           )}
         </Show>
         <footer class="footer">
+          <nav class="crumbs" aria-label="Breadcrumbs">
+            <For each={crumbsFor(router.loc())}>
+              {(c, i) => (
+                <button
+                  type="button"
+                  class="crumb"
+                  classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
+                  aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
+                  tabindex="-1"
+                  onClick={() => c.at >= 0 && router.popTo(c.at)}
+                >
+                  &lt;{c.label}&gt;
+                </button>
+              )}
+            </For>
+          </nav>
           <div class="footer-row">
             <Toolbar
               canFilter={!!view()?.filter}
               onPress={press}
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
+              onAbout={() => setAboutOpen(true)}
               onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
             />
-            <nav class="crumbs" aria-label="Breadcrumbs">
-              <For each={crumbsFor(router.loc())}>
-                {(c, i) => (
-                  <button
-                    type="button"
-                    class="crumb"
-                    classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
-                    aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
-                    tabindex="-1"
-                    onClick={() => c.at >= 0 && router.popTo(c.at)}
-                  >
-                    &lt;{c.label}&gt;
-                  </button>
-                )}
-              </For>
-            </nav>
             <Show when={props.me.mode === "local"}>
               <button
                 type="button"
@@ -575,6 +581,16 @@ export function App(props: AppProps): JSX.Element {
             }}
           />
         </Show>
+        <Show when={aboutOpen()}>
+          <About
+            me={props.me}
+            onFlash={(t) => setFlash(t)}
+            onClose={() => {
+              setAboutOpen(false);
+              focusView();
+            }}
+          />
+        </Show>
         <Show when={guideOpen()}>
           <Suspense>
             <Guide
@@ -598,13 +614,14 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onAdmin?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onAdmin?: () => void }): JSX.Element {
   const items: { label: string; title: string; run: () => void; on?: () => boolean }[] = [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
     { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
     { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
+    { label: "About", title: "About k9w: version, license, repository (:about)", run: () => props.onAbout() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
     ...(props.onAdmin ? [{ label: "Admin", title: "Admin console: users, audit log, security and server settings (:admin)", run: props.onAdmin }] : []),
   ];

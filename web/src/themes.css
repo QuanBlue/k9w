@@ -819,3 +819,1975 @@
   --term-white: #b2b9bd;
   --term-bright-white: #eaf2f1;
 }
+
+/* Monokai Pro, monokai.pro, Classic filter Pro */
+[data-theme="monokai-pro"] {
+  color-scheme: dark;
+  --menu-text: #939193; /* #727072, lifted for AA */
+  --bg: #2d2a2e;
+  --text: #fcfcfa;
+  --body: #78dce8;
+  --std: #78dce8;
+  --add: #ffd866;
+  --mod: #a9dc76;
+  --pending: #fc9867;
+  --error: #ff6188;
+  --kill: #ab9df2;
+  --completed: #939193; /* #727072, lifted for AA */
+  --logo: #ffd866;
+  --info-label: #fc9867;
+  --menu-key: #78dce8;
+  --menu-num: #ab9df2;
+  --title: #78dce8;
+  --title-hl: #ab9df2;
+  --counter: #ffd866;
+  --filter: #a9dc76;
+  --border: #757375; /* #727072, lifted for AA */
+  --border-focus: #78dce8;
+  --cursor-bg: #78dce8;
+  --cursor-fg: #2d2a2e;
+  --crumb-bg: #78dce8;
+  --crumb-fg: #2d2a2e;
+  --crumb-active: #fc9867;
+  --prompt: #a9dc76;
+  --suggest: #939193; /* #727072, lifted for AA */
+  --yaml-key: #ff6188;
+  --yaml-val: #fcfcfa;
+  --dim: #939193; /* #727072, lifted for AA */
+  --focus: #fcfcfa;
+  --hit-bg: #403e41;
+  --hit-fg: #ffd866;
+  --match-bg: #ffd866;
+  --match-fg: #2d2a2e;
+  --sep: #403e41;
+  --on: #a9dc76;
+  --off: #939193; /* #727072, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #221f22;
+  --input-border: #5b595c;
+  --btn-fg: #2d2a2e;
+  --term-bg: var(--bg);
+  --term-fg: #fcfcfa;
+  --term-cursor: #fcfcfa;
+  --term-sel: #5b595c;
+  --term-black: #221f22;
+  --term-bright-black: #939193; /* #727072, lifted for AA */
+  --term-red: #ff6188;
+  --term-bright-red: #ff6188;
+  --term-green: #a9dc76;
+  --term-bright-green: #a9dc76;
+  --term-yellow: #ffd866;
+  --term-bright-yellow: #ffd866;
+  --term-blue: #fc9867;
+  --term-bright-blue: #fc9867;
+  --term-magenta: #ab9df2;
+  --term-bright-magenta: #ab9df2;
+  --term-cyan: #78dce8;
+  --term-bright-cyan: #78dce8;
+  --term-white: #c1c0c0;
+  --term-bright-white: #fcfcfa;
+}
+
+/* Monokai Pro Machine, monokai.pro, filter Machine */
+[data-theme="monokai-pro-machine"] {
+  color-scheme: dark;
+  --menu-text: #8d999b; /* #6b7678, lifted for AA */
+  --bg: #273136;
+  --text: #f2fffc;
+  --body: #7cd5f1;
+  --std: #7cd5f1;
+  --add: #ffed72;
+  --mod: #a2e57b;
+  --pending: #ffb270;
+  --error: #ff6d7e;
+  --kill: #baa0f8;
+  --completed: #8d999b; /* #6b7678, lifted for AA */
+  --logo: #ffed72;
+  --info-label: #ffb270;
+  --menu-key: #7cd5f1;
+  --menu-num: #baa0f8;
+  --title: #7cd5f1;
+  --title-hl: #baa0f8;
+  --counter: #ffed72;
+  --filter: #a2e57b;
+  --border: #6e7a7c; /* #6b7678, lifted for AA */
+  --border-focus: #7cd5f1;
+  --cursor-bg: #7cd5f1;
+  --cursor-fg: #273136;
+  --crumb-bg: #7cd5f1;
+  --crumb-fg: #273136;
+  --crumb-active: #ffb270;
+  --prompt: #a2e57b;
+  --suggest: #8d999b; /* #6b7678, lifted for AA */
+  --yaml-key: #ff6d7e;
+  --yaml-val: #f2fffc;
+  --dim: #8d999b; /* #6b7678, lifted for AA */
+  --focus: #f2fffc;
+  --hit-bg: #3a4449;
+  --hit-fg: #ffed72;
+  --match-bg: #ffed72;
+  --match-fg: #273136;
+  --sep: #3a4449;
+  --on: #a2e57b;
+  --off: #8d999b; /* #6b7678, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1d2528;
+  --input-border: #545f62;
+  --btn-fg: #273136;
+  --term-bg: var(--bg);
+  --term-fg: #f2fffc;
+  --term-cursor: #f2fffc;
+  --term-sel: #545f62;
+  --term-black: #1d2528;
+  --term-bright-black: #8d999b; /* #6b7678, lifted for AA */
+  --term-red: #ff6d7e;
+  --term-bright-red: #ff6d7e;
+  --term-green: #a2e57b;
+  --term-bright-green: #a2e57b;
+  --term-yellow: #ffed72;
+  --term-bright-yellow: #ffed72;
+  --term-blue: #ffb270;
+  --term-bright-blue: #ffb270;
+  --term-magenta: #baa0f8;
+  --term-bright-magenta: #baa0f8;
+  --term-cyan: #7cd5f1;
+  --term-bright-cyan: #7cd5f1;
+  --term-white: #b8c4c3;
+  --term-bright-white: #f2fffc;
+}
+
+/* Monokai Pro Ristretto, monokai.pro, filter Ristretto */
+[data-theme="monokai-pro-ristretto"] {
+  color-scheme: dark;
+  --menu-text: #958b8c; /* #72696a, lifted for AA */
+  --bg: #2c2525;
+  --text: #fff1f3;
+  --body: #85dacc;
+  --std: #85dacc;
+  --add: #f9cc6c;
+  --mod: #adda78;
+  --pending: #f38d70;
+  --error: #fd6883;
+  --kill: #a8a9eb;
+  --completed: #958b8c; /* #72696a, lifted for AA */
+  --logo: #f9cc6c;
+  --info-label: #f38d70;
+  --menu-key: #85dacc;
+  --menu-num: #a8a9eb;
+  --title: #85dacc;
+  --title-hl: #a8a9eb;
+  --counter: #f9cc6c;
+  --filter: #adda78;
+  --border: #776e6f; /* #72696a, lifted for AA */
+  --border-focus: #85dacc;
+  --cursor-bg: #85dacc;
+  --cursor-fg: #2c2525;
+  --crumb-bg: #85dacc;
+  --crumb-fg: #2c2525;
+  --crumb-active: #f38d70;
+  --prompt: #adda78;
+  --suggest: #958b8c; /* #72696a, lifted for AA */
+  --yaml-key: #fd6883;
+  --yaml-val: #fff1f3;
+  --dim: #958b8c; /* #72696a, lifted for AA */
+  --focus: #fff1f3;
+  --hit-bg: #403838;
+  --hit-fg: #f9cc6c;
+  --match-bg: #f9cc6c;
+  --match-fg: #2c2525;
+  --sep: #403838;
+  --on: #adda78;
+  --off: #958b8c; /* #72696a, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #211c1c;
+  --input-border: #5b5353;
+  --btn-fg: #2c2525;
+  --term-bg: var(--bg);
+  --term-fg: #fff1f3;
+  --term-cursor: #fff1f3;
+  --term-sel: #5b5353;
+  --term-black: #211c1c;
+  --term-bright-black: #958b8c; /* #72696a, lifted for AA */
+  --term-red: #fd6883;
+  --term-bright-red: #fd6883;
+  --term-green: #adda78;
+  --term-bright-green: #adda78;
+  --term-yellow: #f9cc6c;
+  --term-bright-yellow: #f9cc6c;
+  --term-blue: #f38d70;
+  --term-bright-blue: #f38d70;
+  --term-magenta: #a8a9eb;
+  --term-bright-magenta: #a8a9eb;
+  --term-cyan: #85dacc;
+  --term-bright-cyan: #85dacc;
+  --term-white: #c3b7b8;
+  --term-bright-white: #fff1f3;
+}
+
+/* Monokai Pro Spectrum, monokai.pro, filter Spectrum */
+[data-theme="monokai-pro-spectrum"] {
+  color-scheme: dark;
+  --menu-text: #8a888d; /* #69676c, lifted for AA */
+  --bg: #222222;
+  --text: #f7f1ff;
+  --body: #5ad4e6;
+  --std: #5ad4e6;
+  --add: #fce566;
+  --mod: #7bd88f;
+  --pending: #fd9353;
+  --error: #fc618d;
+  --kill: #948ae3;
+  --completed: #8a888d; /* #69676c, lifted for AA */
+  --logo: #fce566;
+  --info-label: #fd9353;
+  --menu-key: #5ad4e6;
+  --menu-num: #948ae3;
+  --title: #5ad4e6;
+  --title-hl: #948ae3;
+  --counter: #fce566;
+  --filter: #7bd88f;
+  --border: #6d6b70; /* #69676c, lifted for AA */
+  --border-focus: #5ad4e6;
+  --cursor-bg: #5ad4e6;
+  --cursor-fg: #222222;
+  --crumb-bg: #5ad4e6;
+  --crumb-fg: #222222;
+  --crumb-active: #fd9353;
+  --prompt: #7bd88f;
+  --suggest: #8a888d; /* #69676c, lifted for AA */
+  --yaml-key: #fc618d;
+  --yaml-val: #f7f1ff;
+  --dim: #8a888d; /* #69676c, lifted for AA */
+  --focus: #f7f1ff;
+  --hit-bg: #363537;
+  --hit-fg: #fce566;
+  --match-bg: #fce566;
+  --match-fg: #222222;
+  --sep: #363537;
+  --on: #7bd88f;
+  --off: #8a888d; /* #69676c, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #191919;
+  --input-border: #525053;
+  --btn-fg: #222222;
+  --term-bg: var(--bg);
+  --term-fg: #f7f1ff;
+  --term-cursor: #f7f1ff;
+  --term-sel: #525053;
+  --term-black: #191919;
+  --term-bright-black: #8a888d; /* #69676c, lifted for AA */
+  --term-red: #fc618d;
+  --term-bright-red: #fc618d;
+  --term-green: #7bd88f;
+  --term-bright-green: #7bd88f;
+  --term-yellow: #fce566;
+  --term-bright-yellow: #fce566;
+  --term-blue: #fd9353;
+  --term-bright-blue: #fd9353;
+  --term-magenta: #948ae3;
+  --term-bright-magenta: #948ae3;
+  --term-cyan: #5ad4e6;
+  --term-bright-cyan: #5ad4e6;
+  --term-white: #bab6c0;
+  --term-bright-white: #f7f1ff;
+}
+
+/* Catppuccin Frappé, catppuccin.com (MIT) */
+[data-theme="catppuccin-frappe"] {
+  color-scheme: dark;
+  --menu-text: #949cb9; /* #838ba7, lifted for AA */
+  --bg: #303446;
+  --text: #c6d0f5;
+  --body: #8caaee;
+  --std: #8caaee;
+  --add: #e5c890;
+  --mod: #a6d189;
+  --pending: #ef9f76;
+  --error: #e78284;
+  --kill: #ca9ee6;
+  --completed: #949cb9; /* #838ba7, lifted for AA */
+  --logo: #e5c890;
+  --info-label: #ef9f76;
+  --menu-key: #8caaee;
+  --menu-num: #ca9ee6;
+  --title: #8caaee;
+  --title-hl: #ca9ee6;
+  --counter: #e5c890;
+  --filter: #a6d189;
+  --border: #838ba7;
+  --border-focus: #8caaee;
+  --cursor-bg: #8caaee;
+  --cursor-fg: #303446;
+  --crumb-bg: #8caaee;
+  --crumb-fg: #303446;
+  --crumb-active: #ef9f76;
+  --prompt: #a6d189;
+  --suggest: #949cb9; /* #838ba7, lifted for AA */
+  --yaml-key: #e78284;
+  --yaml-val: #c6d0f5;
+  --dim: #949cb9; /* #838ba7, lifted for AA */
+  --focus: #c6d0f5;
+  --hit-bg: #414559;
+  --hit-fg: #e5c890;
+  --match-bg: #e5c890;
+  --match-fg: #303446;
+  --sep: #414559;
+  --on: #a6d189;
+  --off: #949cb9; /* #838ba7, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #292c3c;
+  --input-border: #51576d;
+  --btn-fg: #303446;
+  --term-bg: var(--bg);
+  --term-fg: #c6d0f5;
+  --term-cursor: #c6d0f5;
+  --term-sel: #51576d;
+  --term-black: #292c3c;
+  --term-bright-black: #949cb9; /* #838ba7, lifted for AA */
+  --term-red: #e78284;
+  --term-bright-red: #e78284;
+  --term-green: #a6d189;
+  --term-bright-green: #a6d189;
+  --term-yellow: #e5c890;
+  --term-bright-yellow: #e5c890;
+  --term-blue: #8caaee;
+  --term-bright-blue: #8caaee;
+  --term-magenta: #ca9ee6;
+  --term-bright-magenta: #ca9ee6;
+  --term-cyan: #81c8be;
+  --term-bright-cyan: #81c8be;
+  --term-white: #b5bfe2;
+  --term-bright-white: #c6d0f5;
+}
+
+/* Catppuccin Macchiato, catppuccin.com (MIT) */
+[data-theme="catppuccin-macchiato"] {
+  color-scheme: dark;
+  --menu-text: #878ea9; /* #8087a2, lifted for AA */
+  --bg: #24273a;
+  --text: #cad3f5;
+  --body: #8aadf4;
+  --std: #8aadf4;
+  --add: #eed49f;
+  --mod: #a6da95;
+  --pending: #f5a97f;
+  --error: #ed8796;
+  --kill: #c6a0f6;
+  --completed: #878ea9; /* #8087a2, lifted for AA */
+  --logo: #eed49f;
+  --info-label: #f5a97f;
+  --menu-key: #8aadf4;
+  --menu-num: #c6a0f6;
+  --title: #8aadf4;
+  --title-hl: #c6a0f6;
+  --counter: #eed49f;
+  --filter: #a6da95;
+  --border: #8087a2;
+  --border-focus: #8aadf4;
+  --cursor-bg: #8aadf4;
+  --cursor-fg: #24273a;
+  --crumb-bg: #8aadf4;
+  --crumb-fg: #24273a;
+  --crumb-active: #f5a97f;
+  --prompt: #a6da95;
+  --suggest: #878ea9; /* #8087a2, lifted for AA */
+  --yaml-key: #ed8796;
+  --yaml-val: #cad3f5;
+  --dim: #878ea9; /* #8087a2, lifted for AA */
+  --focus: #cad3f5;
+  --hit-bg: #363a4f;
+  --hit-fg: #eed49f;
+  --match-bg: #eed49f;
+  --match-fg: #24273a;
+  --sep: #363a4f;
+  --on: #a6da95;
+  --off: #878ea9; /* #8087a2, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1e2030;
+  --input-border: #494d64;
+  --btn-fg: #24273a;
+  --term-bg: var(--bg);
+  --term-fg: #cad3f5;
+  --term-cursor: #cad3f5;
+  --term-sel: #494d64;
+  --term-black: #1e2030;
+  --term-bright-black: #878ea9; /* #8087a2, lifted for AA */
+  --term-red: #ed8796;
+  --term-bright-red: #ed8796;
+  --term-green: #a6da95;
+  --term-bright-green: #a6da95;
+  --term-yellow: #eed49f;
+  --term-bright-yellow: #eed49f;
+  --term-blue: #8aadf4;
+  --term-bright-blue: #8aadf4;
+  --term-magenta: #c6a0f6;
+  --term-bright-magenta: #c6a0f6;
+  --term-cyan: #8bd5ca;
+  --term-bright-cyan: #8bd5ca;
+  --term-white: #b8c0e0;
+  --term-bright-white: #cad3f5;
+}
+
+/* Rosé Pine, rosepinetheme.com (MIT) */
+[data-theme="rose-pine"] {
+  color-scheme: dark;
+  --menu-text: #827e9b; /* #6e6a86, lifted for AA */
+  --bg: #191724;
+  --text: #e0def4;
+  --body: #9ccfd8;
+  --std: #9ccfd8;
+  --add: #f6c177;
+  --mod: #4789a5; /* #31748f, lifted for AA */
+  --pending: #ebbcba;
+  --error: #eb6f92;
+  --kill: #c4a7e7;
+  --completed: #827e9b; /* #6e6a86, lifted for AA */
+  --logo: #f6c177;
+  --info-label: #ebbcba;
+  --menu-key: #9ccfd8;
+  --menu-num: #c4a7e7;
+  --title: #9ccfd8;
+  --title-hl: #c4a7e7;
+  --counter: #f6c177;
+  --filter: #4789a5; /* #31748f, lifted for AA */
+  --border: #6e6a86;
+  --border-focus: #9ccfd8;
+  --cursor-bg: #9ccfd8;
+  --cursor-fg: #191724;
+  --crumb-bg: #9ccfd8;
+  --crumb-fg: #191724;
+  --crumb-active: #ebbcba;
+  --prompt: #4789a5; /* #31748f, lifted for AA */
+  --suggest: #827e9b; /* #6e6a86, lifted for AA */
+  --yaml-key: #eb6f92;
+  --yaml-val: #e0def4;
+  --dim: #827e9b; /* #6e6a86, lifted for AA */
+  --focus: #e0def4;
+  --hit-bg: #26233a;
+  --hit-fg: #f6c177;
+  --match-bg: #f6c177;
+  --match-fg: #191724;
+  --sep: #26233a;
+  --on: #4789a5; /* #31748f, lifted for AA */
+  --off: #827e9b; /* #6e6a86, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1f1d2e;
+  --input-border: #403d52;
+  --btn-fg: #191724;
+  --term-bg: var(--bg);
+  --term-fg: #e0def4;
+  --term-cursor: #e0def4;
+  --term-sel: #403d52;
+  --term-black: #1f1d2e;
+  --term-bright-black: #827e9b; /* #6e6a86, lifted for AA */
+  --term-red: #eb6f92;
+  --term-bright-red: #eb6f92;
+  --term-green: #4789a5; /* #31748f, lifted for AA */
+  --term-bright-green: #4789a5; /* #31748f, lifted for AA */
+  --term-yellow: #f6c177;
+  --term-bright-yellow: #f6c177;
+  --term-blue: #4789a5; /* #31748f, lifted for AA */
+  --term-bright-blue: #4789a5; /* #31748f, lifted for AA */
+  --term-magenta: #c4a7e7;
+  --term-bright-magenta: #c4a7e7;
+  --term-cyan: #9ccfd8;
+  --term-bright-cyan: #9ccfd8;
+  --term-white: #908caa;
+  --term-bright-white: #e0def4;
+}
+
+/* Rosé Pine Moon, rosepinetheme.com (MIT) */
+[data-theme="rose-pine-moon"] {
+  color-scheme: dark;
+  --menu-text: #8b87a4; /* #6e6a86, lifted for AA */
+  --bg: #232136;
+  --text: #e0def4;
+  --body: #9ccfd8;
+  --std: #9ccfd8;
+  --add: #f6c177;
+  --mod: #4293b4; /* #3e8fb0, lifted for AA */
+  --pending: #ea9a97;
+  --error: #eb6f92;
+  --kill: #c4a7e7;
+  --completed: #8b87a4; /* #6e6a86, lifted for AA */
+  --logo: #f6c177;
+  --info-label: #ea9a97;
+  --menu-key: #9ccfd8;
+  --menu-num: #c4a7e7;
+  --title: #9ccfd8;
+  --title-hl: #c4a7e7;
+  --counter: #f6c177;
+  --filter: #4293b4; /* #3e8fb0, lifted for AA */
+  --border: #6e6a86;
+  --border-focus: #9ccfd8;
+  --cursor-bg: #9ccfd8;
+  --cursor-fg: #232136;
+  --crumb-bg: #9ccfd8;
+  --crumb-fg: #232136;
+  --crumb-active: #ea9a97;
+  --prompt: #4293b4; /* #3e8fb0, lifted for AA */
+  --suggest: #8b87a4; /* #6e6a86, lifted for AA */
+  --yaml-key: #eb6f92;
+  --yaml-val: #e0def4;
+  --dim: #8b87a4; /* #6e6a86, lifted for AA */
+  --focus: #e0def4;
+  --hit-bg: #393552;
+  --hit-fg: #f6c177;
+  --match-bg: #f6c177;
+  --match-fg: #232136;
+  --sep: #393552;
+  --on: #4293b4; /* #3e8fb0, lifted for AA */
+  --off: #8b87a4; /* #6e6a86, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #2a273f;
+  --input-border: #44415a;
+  --btn-fg: #232136;
+  --term-bg: var(--bg);
+  --term-fg: #e0def4;
+  --term-cursor: #e0def4;
+  --term-sel: #44415a;
+  --term-black: #2a273f;
+  --term-bright-black: #8b87a4; /* #6e6a86, lifted for AA */
+  --term-red: #eb6f92;
+  --term-bright-red: #eb6f92;
+  --term-green: #4293b4; /* #3e8fb0, lifted for AA */
+  --term-bright-green: #4293b4; /* #3e8fb0, lifted for AA */
+  --term-yellow: #f6c177;
+  --term-bright-yellow: #f6c177;
+  --term-blue: #4293b4; /* #3e8fb0, lifted for AA */
+  --term-bright-blue: #4293b4; /* #3e8fb0, lifted for AA */
+  --term-magenta: #c4a7e7;
+  --term-bright-magenta: #c4a7e7;
+  --term-cyan: #9ccfd8;
+  --term-bright-cyan: #9ccfd8;
+  --term-white: #908caa;
+  --term-bright-white: #e0def4;
+}
+
+/* Everforest Dark, sainnhe/everforest (medium, MIT) */
+[data-theme="everforest-dark"] {
+  color-scheme: dark;
+  --menu-text: #929f96; /* #859289, lifted for AA */
+  --bg: #2d353b;
+  --text: #d3c6aa;
+  --body: #7fbbb3;
+  --std: #7fbbb3;
+  --add: #dbbc7f;
+  --mod: #a7c080;
+  --pending: #e69875;
+  --error: #e67e80;
+  --kill: #d699b6;
+  --completed: #929f96; /* #859289, lifted for AA */
+  --logo: #dbbc7f;
+  --info-label: #e69875;
+  --menu-key: #7fbbb3;
+  --menu-num: #d699b6;
+  --title: #7fbbb3;
+  --title-hl: #d699b6;
+  --counter: #dbbc7f;
+  --filter: #a7c080;
+  --border: #859289;
+  --border-focus: #7fbbb3;
+  --cursor-bg: #7fbbb3;
+  --cursor-fg: #2d353b;
+  --crumb-bg: #7fbbb3;
+  --crumb-fg: #2d353b;
+  --crumb-active: #e69875;
+  --prompt: #a7c080;
+  --suggest: #929f96; /* #859289, lifted for AA */
+  --yaml-key: #e67e80;
+  --yaml-val: #d3c6aa;
+  --dim: #929f96; /* #859289, lifted for AA */
+  --focus: #d3c6aa;
+  --hit-bg: #3d484d;
+  --hit-fg: #dbbc7f;
+  --match-bg: #dbbc7f;
+  --match-fg: #2d353b;
+  --sep: #3d484d;
+  --on: #a7c080;
+  --off: #929f96; /* #859289, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #232a2e;
+  --input-border: #475258;
+  --btn-fg: #2d353b;
+  --term-bg: var(--bg);
+  --term-fg: #d3c6aa;
+  --term-cursor: #d3c6aa;
+  --term-sel: #475258;
+  --term-black: #232a2e;
+  --term-bright-black: #929f96; /* #859289, lifted for AA */
+  --term-red: #e67e80;
+  --term-bright-red: #e67e80;
+  --term-green: #a7c080;
+  --term-bright-green: #a7c080;
+  --term-yellow: #dbbc7f;
+  --term-bright-yellow: #dbbc7f;
+  --term-blue: #7fbbb3;
+  --term-bright-blue: #7fbbb3;
+  --term-magenta: #d699b6;
+  --term-bright-magenta: #d699b6;
+  --term-cyan: #83c092;
+  --term-bright-cyan: #83c092;
+  --term-white: #9da9a0;
+  --term-bright-white: #d3c6aa;
+}
+
+/* Kanagawa, rebelot/kanagawa.nvim, Wave (MIT) */
+[data-theme="kanagawa"] {
+  color-scheme: dark;
+  --menu-text: #88877f; /* #727169, lifted for AA */
+  --bg: #1f1f28;
+  --text: #dcd7ba;
+  --body: #7e9cd8;
+  --std: #7e9cd8;
+  --add: #e6c384;
+  --mod: #98bb6c;
+  --pending: #ffa066;
+  --error: #e46876;
+  --kill: #957fb8;
+  --completed: #88877f; /* #727169, lifted for AA */
+  --logo: #e6c384;
+  --info-label: #ffa066;
+  --menu-key: #7e9cd8;
+  --menu-num: #957fb8;
+  --title: #7e9cd8;
+  --title-hl: #957fb8;
+  --counter: #e6c384;
+  --filter: #98bb6c;
+  --border: #727169;
+  --border-focus: #7e9cd8;
+  --cursor-bg: #7e9cd8;
+  --cursor-fg: #1f1f28;
+  --crumb-bg: #7e9cd8;
+  --crumb-fg: #1f1f28;
+  --crumb-active: #ffa066;
+  --prompt: #98bb6c;
+  --suggest: #88877f; /* #727169, lifted for AA */
+  --yaml-key: #e46876;
+  --yaml-val: #dcd7ba;
+  --dim: #88877f; /* #727169, lifted for AA */
+  --focus: #dcd7ba;
+  --hit-bg: #2a2a37;
+  --hit-fg: #e6c384;
+  --match-bg: #e6c384;
+  --match-fg: #1f1f28;
+  --sep: #2a2a37;
+  --on: #98bb6c;
+  --off: #88877f; /* #727169, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #16161d;
+  --input-border: #54546d;
+  --btn-fg: #1f1f28;
+  --term-bg: var(--bg);
+  --term-fg: #dcd7ba;
+  --term-cursor: #dcd7ba;
+  --term-sel: #54546d;
+  --term-black: #16161d;
+  --term-bright-black: #88877f; /* #727169, lifted for AA */
+  --term-red: #e46876;
+  --term-bright-red: #e46876;
+  --term-green: #98bb6c;
+  --term-bright-green: #98bb6c;
+  --term-yellow: #e6c384;
+  --term-bright-yellow: #e6c384;
+  --term-blue: #7e9cd8;
+  --term-bright-blue: #7e9cd8;
+  --term-magenta: #957fb8;
+  --term-bright-magenta: #957fb8;
+  --term-cyan: #7aa89f;
+  --term-bright-cyan: #7aa89f;
+  --term-white: #c8c093;
+  --term-bright-white: #dcd7ba;
+}
+
+/* Ayu Dark, ayu-theme (MIT) */
+[data-theme="ayu-dark"] {
+  color-scheme: dark;
+  --menu-text: #757b86; /* #565b66, lifted for AA */
+  --bg: #0b0e14;
+  --text: #bfbdb6;
+  --body: #59c2ff;
+  --std: #59c2ff;
+  --add: #e6b450;
+  --mod: #aad94c;
+  --pending: #ff8f40;
+  --error: #f07178;
+  --kill: #d2a6ff;
+  --completed: #757b86; /* #565b66, lifted for AA */
+  --logo: #e6b450;
+  --info-label: #ff8f40;
+  --menu-key: #59c2ff;
+  --menu-num: #d2a6ff;
+  --title: #59c2ff;
+  --title-hl: #d2a6ff;
+  --counter: #e6b450;
+  --filter: #aad94c;
+  --border: #5a5f6a; /* #565b66, lifted for AA */
+  --border-focus: #59c2ff;
+  --cursor-bg: #59c2ff;
+  --cursor-fg: #0b0e14;
+  --crumb-bg: #59c2ff;
+  --crumb-fg: #0b0e14;
+  --crumb-active: #ff8f40;
+  --prompt: #aad94c;
+  --suggest: #757b86; /* #565b66, lifted for AA */
+  --yaml-key: #f07178;
+  --yaml-val: #bfbdb6;
+  --dim: #757b86; /* #565b66, lifted for AA */
+  --focus: #bfbdb6;
+  --hit-bg: #1b2230;
+  --hit-fg: #e6b450;
+  --match-bg: #e6b450;
+  --match-fg: #0b0e14;
+  --sep: #1b2230;
+  --on: #aad94c;
+  --off: #757b86; /* #565b66, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #070a0f;
+  --input-border: #273747;
+  --btn-fg: #0b0e14;
+  --term-bg: var(--bg);
+  --term-fg: #bfbdb6;
+  --term-cursor: #bfbdb6;
+  --term-sel: #273747;
+  --term-black: #070a0f;
+  --term-bright-black: #757b86; /* #565b66, lifted for AA */
+  --term-red: #f07178;
+  --term-bright-red: #f07178;
+  --term-green: #aad94c;
+  --term-bright-green: #aad94c;
+  --term-yellow: #e6b450;
+  --term-bright-yellow: #e6b450;
+  --term-blue: #59c2ff;
+  --term-bright-blue: #59c2ff;
+  --term-magenta: #d2a6ff;
+  --term-bright-magenta: #d2a6ff;
+  --term-cyan: #95e6cb;
+  --term-bright-cyan: #95e6cb;
+  --term-white: #a0a3ad;
+  --term-bright-white: #bfbdb6;
+}
+
+/* Ayu Mirage, ayu-theme (MIT) */
+[data-theme="ayu-mirage"] {
+  color-scheme: dark;
+  --menu-text: #808b9d; /* #707a8c, lifted for AA */
+  --bg: #1f2430;
+  --text: #cccac2;
+  --body: #73d0ff;
+  --std: #73d0ff;
+  --add: #ffcc66;
+  --mod: #d5ff80;
+  --pending: #ffad66;
+  --error: #f28779;
+  --kill: #dfbfff;
+  --completed: #808b9d; /* #707a8c, lifted for AA */
+  --logo: #ffcc66;
+  --info-label: #ffad66;
+  --menu-key: #73d0ff;
+  --menu-num: #dfbfff;
+  --title: #73d0ff;
+  --title-hl: #dfbfff;
+  --counter: #ffcc66;
+  --filter: #d5ff80;
+  --border: #707a8c;
+  --border-focus: #73d0ff;
+  --cursor-bg: #73d0ff;
+  --cursor-fg: #1f2430;
+  --crumb-bg: #73d0ff;
+  --crumb-fg: #1f2430;
+  --crumb-active: #ffad66;
+  --prompt: #d5ff80;
+  --suggest: #808b9d; /* #707a8c, lifted for AA */
+  --yaml-key: #f28779;
+  --yaml-val: #cccac2;
+  --dim: #808b9d; /* #707a8c, lifted for AA */
+  --focus: #cccac2;
+  --hit-bg: #2a3040;
+  --hit-fg: #ffcc66;
+  --match-bg: #ffcc66;
+  --match-fg: #1f2430;
+  --sep: #2a3040;
+  --on: #d5ff80;
+  --off: #808b9d; /* #707a8c, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1a1f29;
+  --input-border: #33415e;
+  --btn-fg: #1f2430;
+  --term-bg: var(--bg);
+  --term-fg: #cccac2;
+  --term-cursor: #cccac2;
+  --term-sel: #33415e;
+  --term-black: #1a1f29;
+  --term-bright-black: #808b9d; /* #707a8c, lifted for AA */
+  --term-red: #f28779;
+  --term-bright-red: #f28779;
+  --term-green: #d5ff80;
+  --term-bright-green: #d5ff80;
+  --term-yellow: #ffcc66;
+  --term-bright-yellow: #ffcc66;
+  --term-blue: #73d0ff;
+  --term-bright-blue: #73d0ff;
+  --term-magenta: #dfbfff;
+  --term-bright-magenta: #dfbfff;
+  --term-cyan: #95e6cb;
+  --term-bright-cyan: #95e6cb;
+  --term-white: #b4b2ac;
+  --term-bright-white: #cccac2;
+}
+
+/* Night Owl, sdras/night-owl-vscode-theme (MIT) */
+[data-theme="night-owl"] {
+  color-scheme: dark;
+  --menu-text: #6d8282; /* #637777, lifted for AA */
+  --bg: #011627;
+  --text: #d6deeb;
+  --body: #82aaff;
+  --std: #82aaff;
+  --add: #ecc48d;
+  --mod: #addb67;
+  --pending: #f78c6c;
+  --error: #ef5350;
+  --kill: #c792ea;
+  --completed: #6d8282; /* #637777, lifted for AA */
+  --logo: #ecc48d;
+  --info-label: #f78c6c;
+  --menu-key: #82aaff;
+  --menu-num: #c792ea;
+  --title: #82aaff;
+  --title-hl: #c792ea;
+  --counter: #ecc48d;
+  --filter: #addb67;
+  --border: #637777;
+  --border-focus: #82aaff;
+  --cursor-bg: #82aaff;
+  --cursor-fg: #011627;
+  --crumb-bg: #82aaff;
+  --crumb-fg: #011627;
+  --crumb-active: #f78c6c;
+  --prompt: #addb67;
+  --suggest: #6d8282; /* #637777, lifted for AA */
+  --yaml-key: #ef5350;
+  --yaml-val: #d6deeb;
+  --dim: #6d8282; /* #637777, lifted for AA */
+  --focus: #d6deeb;
+  --hit-bg: #0b2942;
+  --hit-fg: #ecc48d;
+  --match-bg: #ecc48d;
+  --match-fg: #011627;
+  --sep: #0b2942;
+  --on: #addb67;
+  --off: #6d8282; /* #637777, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #010e1a;
+  --input-border: #1d3b53;
+  --btn-fg: #011627;
+  --term-bg: var(--bg);
+  --term-fg: #d6deeb;
+  --term-cursor: #d6deeb;
+  --term-sel: #1d3b53;
+  --term-black: #010e1a;
+  --term-bright-black: #6d8282; /* #637777, lifted for AA */
+  --term-red: #ef5350;
+  --term-bright-red: #ef5350;
+  --term-green: #addb67;
+  --term-bright-green: #addb67;
+  --term-yellow: #ecc48d;
+  --term-bright-yellow: #ecc48d;
+  --term-blue: #82aaff;
+  --term-bright-blue: #82aaff;
+  --term-magenta: #c792ea;
+  --term-bright-magenta: #c792ea;
+  --term-cyan: #7fdbca;
+  --term-bright-cyan: #7fdbca;
+  --term-white: #a2bffc;
+  --term-bright-white: #d6deeb;
+}
+
+/* Material Palenight, material-theme (Palenight, MIT) */
+[data-theme="material-palenight"] {
+  color-scheme: dark;
+  --menu-text: #8b92bb; /* #676e95, lifted for AA */
+  --bg: #292d3e;
+  --text: #a6accd;
+  --body: #82aaff;
+  --std: #82aaff;
+  --add: #ffcb6b;
+  --mod: #c3e88d;
+  --pending: #f78c6c;
+  --error: #f07178;
+  --kill: #c792ea;
+  --completed: #8b92bb; /* #676e95, lifted for AA */
+  --logo: #ffcb6b;
+  --info-label: #f78c6c;
+  --menu-key: #82aaff;
+  --menu-num: #c792ea;
+  --title: #82aaff;
+  --title-hl: #c792ea;
+  --counter: #ffcb6b;
+  --filter: #c3e88d;
+  --border: #6d749b; /* #676e95, lifted for AA */
+  --border-focus: #82aaff;
+  --cursor-bg: #82aaff;
+  --cursor-fg: #292d3e;
+  --crumb-bg: #82aaff;
+  --crumb-fg: #292d3e;
+  --crumb-active: #f78c6c;
+  --prompt: #c3e88d;
+  --suggest: #8b92bb; /* #676e95, lifted for AA */
+  --yaml-key: #f07178;
+  --yaml-val: #a6accd;
+  --dim: #8b92bb; /* #676e95, lifted for AA */
+  --focus: #a6accd;
+  --hit-bg: #32374d;
+  --hit-fg: #ffcb6b;
+  --match-bg: #ffcb6b;
+  --match-fg: #292d3e;
+  --sep: #32374d;
+  --on: #c3e88d;
+  --off: #8b92bb; /* #676e95, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #202331;
+  --input-border: #444267;
+  --btn-fg: #292d3e;
+  --term-bg: var(--bg);
+  --term-fg: #a6accd;
+  --term-cursor: #a6accd;
+  --term-sel: #444267;
+  --term-black: #202331;
+  --term-bright-black: #8b92bb; /* #676e95, lifted for AA */
+  --term-red: #f07178;
+  --term-bright-red: #f07178;
+  --term-green: #c3e88d;
+  --term-bright-green: #c3e88d;
+  --term-yellow: #ffcb6b;
+  --term-bright-yellow: #ffcb6b;
+  --term-blue: #82aaff;
+  --term-bright-blue: #82aaff;
+  --term-magenta: #c792ea;
+  --term-bright-magenta: #c792ea;
+  --term-cyan: #89ddff;
+  --term-bright-cyan: #89ddff;
+  --term-white: #d0d0d0;
+  --term-bright-white: #a6accd;
+}
+
+/* Tokyo Night Storm, enkia/tokyo-night-vscode-theme (MIT) */
+[data-theme="tokyo-night-storm"] {
+  color-scheme: dark;
+  --menu-text: #838eba; /* #565f89, lifted for AA */
+  --bg: #24283b;
+  --text: #c0caf5;
+  --body: #7aa2f7;
+  --std: #7aa2f7;
+  --add: #e0af68;
+  --mod: #9ece6a;
+  --pending: #ff9e64;
+  --error: #f7768e;
+  --kill: #bb9af7;
+  --completed: #838eba; /* #565f89, lifted for AA */
+  --logo: #e0af68;
+  --info-label: #ff9e64;
+  --menu-key: #7aa2f7;
+  --menu-num: #bb9af7;
+  --title: #7aa2f7;
+  --title-hl: #bb9af7;
+  --counter: #e0af68;
+  --filter: #9ece6a;
+  --border: #66709b; /* #565f89, lifted for AA */
+  --border-focus: #7aa2f7;
+  --cursor-bg: #7aa2f7;
+  --cursor-fg: #24283b;
+  --crumb-bg: #7aa2f7;
+  --crumb-fg: #24283b;
+  --crumb-active: #ff9e64;
+  --prompt: #9ece6a;
+  --suggest: #838eba; /* #565f89, lifted for AA */
+  --yaml-key: #f7768e;
+  --yaml-val: #c0caf5;
+  --dim: #838eba; /* #565f89, lifted for AA */
+  --focus: #c0caf5;
+  --hit-bg: #292e42;
+  --hit-fg: #e0af68;
+  --match-bg: #e0af68;
+  --match-fg: #24283b;
+  --sep: #292e42;
+  --on: #9ece6a;
+  --off: #838eba; /* #565f89, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #1f2335;
+  --input-border: #364a82;
+  --btn-fg: #24283b;
+  --term-bg: var(--bg);
+  --term-fg: #c0caf5;
+  --term-cursor: #c0caf5;
+  --term-sel: #364a82;
+  --term-black: #1f2335;
+  --term-bright-black: #838eba; /* #565f89, lifted for AA */
+  --term-red: #f7768e;
+  --term-bright-red: #f7768e;
+  --term-green: #9ece6a;
+  --term-bright-green: #9ece6a;
+  --term-yellow: #e0af68;
+  --term-bright-yellow: #e0af68;
+  --term-blue: #7aa2f7;
+  --term-bright-blue: #7aa2f7;
+  --term-magenta: #bb9af7;
+  --term-bright-magenta: #bb9af7;
+  --term-cyan: #7dcfff;
+  --term-bright-cyan: #7dcfff;
+  --term-white: #a9b1d6;
+  --term-bright-white: #c0caf5;
+}
+
+/* GitHub Dark, primer/github-vscode-theme (MIT) */
+[data-theme="github-dark"] {
+  color-scheme: dark;
+  --menu-text: #8b949e;
+  --bg: #0d1117;
+  --text: #e6edf3;
+  --body: #58a6ff;
+  --std: #58a6ff;
+  --add: #e3b341;
+  --mod: #7ee787;
+  --pending: #ffa657;
+  --error: #ff7b72;
+  --kill: #d2a8ff;
+  --completed: #8b949e;
+  --logo: #e3b341;
+  --info-label: #ffa657;
+  --menu-key: #58a6ff;
+  --menu-num: #d2a8ff;
+  --title: #58a6ff;
+  --title-hl: #d2a8ff;
+  --counter: #e3b341;
+  --filter: #7ee787;
+  --border: #59616a; /* #484f58, lifted for AA */
+  --border-focus: #58a6ff;
+  --cursor-bg: #58a6ff;
+  --cursor-fg: #0d1117;
+  --crumb-bg: #58a6ff;
+  --crumb-fg: #0d1117;
+  --crumb-active: #ffa657;
+  --prompt: #7ee787;
+  --suggest: #8b949e;
+  --yaml-key: #ff7b72;
+  --yaml-val: #e6edf3;
+  --dim: #8b949e;
+  --focus: #e6edf3;
+  --hit-bg: #1f2630;
+  --hit-fg: #e3b341;
+  --match-bg: #e3b341;
+  --match-fg: #0d1117;
+  --sep: #1f2630;
+  --on: #7ee787;
+  --off: #8b949e;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #010409;
+  --input-border: #30363d;
+  --btn-fg: #0d1117;
+  --term-bg: var(--bg);
+  --term-fg: #e6edf3;
+  --term-cursor: #e6edf3;
+  --term-sel: #30363d;
+  --term-black: #010409;
+  --term-bright-black: #8b949e;
+  --term-red: #ff7b72;
+  --term-bright-red: #ff7b72;
+  --term-green: #7ee787;
+  --term-bright-green: #7ee787;
+  --term-yellow: #e3b341;
+  --term-bright-yellow: #e3b341;
+  --term-blue: #58a6ff;
+  --term-bright-blue: #58a6ff;
+  --term-magenta: #d2a8ff;
+  --term-bright-magenta: #d2a8ff;
+  --term-cyan: #79c0ff;
+  --term-bright-cyan: #79c0ff;
+  --term-white: #b1bac4;
+  --term-bright-white: #e6edf3;
+}
+
+/* Horizon, jolaleye/horizon-theme-vscode (MIT) */
+[data-theme="horizon"] {
+  color-scheme: dark;
+  --menu-text: #8083a8; /* #6c6f93, lifted for AA */
+  --bg: #1c1e26;
+  --text: #d5d8da;
+  --body: #26bbd9;
+  --std: #26bbd9;
+  --add: #fac29a;
+  --mod: #29d398;
+  --pending: #fab795;
+  --error: #e95678;
+  --kill: #ee64ac;
+  --completed: #8083a8; /* #6c6f93, lifted for AA */
+  --logo: #fac29a;
+  --info-label: #fab795;
+  --menu-key: #26bbd9;
+  --menu-num: #ee64ac;
+  --title: #26bbd9;
+  --title-hl: #ee64ac;
+  --counter: #fac29a;
+  --filter: #29d398;
+  --border: #6c6f93;
+  --border-focus: #26bbd9;
+  --cursor-bg: #26bbd9;
+  --cursor-fg: #1c1e26;
+  --crumb-bg: #26bbd9;
+  --crumb-fg: #1c1e26;
+  --crumb-active: #fab795;
+  --prompt: #29d398;
+  --suggest: #8083a8; /* #6c6f93, lifted for AA */
+  --yaml-key: #e95678;
+  --yaml-val: #d5d8da;
+  --dim: #8083a8; /* #6c6f93, lifted for AA */
+  --focus: #d5d8da;
+  --hit-bg: #2e303e;
+  --hit-fg: #fac29a;
+  --match-bg: #fac29a;
+  --match-fg: #1c1e26;
+  --sep: #2e303e;
+  --on: #29d398;
+  --off: #8083a8; /* #6c6f93, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #16161c;
+  --input-border: #3d3f52;
+  --btn-fg: #1c1e26;
+  --term-bg: var(--bg);
+  --term-fg: #d5d8da;
+  --term-cursor: #d5d8da;
+  --term-sel: #3d3f52;
+  --term-black: #16161c;
+  --term-bright-black: #8083a8; /* #6c6f93, lifted for AA */
+  --term-red: #e95678;
+  --term-bright-red: #e95678;
+  --term-green: #29d398;
+  --term-bright-green: #29d398;
+  --term-yellow: #fac29a;
+  --term-bright-yellow: #fac29a;
+  --term-blue: #26bbd9;
+  --term-bright-blue: #26bbd9;
+  --term-magenta: #ee64ac;
+  --term-bright-magenta: #ee64ac;
+  --term-cyan: #59e1e3;
+  --term-bright-cyan: #59e1e3;
+  --term-white: #cbced0;
+  --term-bright-white: #d5d8da;
+}
+
+/* Oxocarbon, nyoom-engineering/oxocarbon (Apache-2.0) */
+[data-theme="oxocarbon"] {
+  color-scheme: dark;
+  --menu-text: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --bg: #161616;
+  --text: #f2f4f8;
+  --body: #78a9ff;
+  --std: #78a9ff;
+  --add: #f1c21b;
+  --mod: #42be65;
+  --pending: #ff7eb6;
+  --error: #ee5396;
+  --kill: #be95ff;
+  --completed: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --logo: #f1c21b;
+  --info-label: #ff7eb6;
+  --menu-key: #78a9ff;
+  --menu-num: #be95ff;
+  --title: #78a9ff;
+  --title-hl: #be95ff;
+  --counter: #f1c21b;
+  --filter: #42be65;
+  --border: #6f6f6f;
+  --border-focus: #78a9ff;
+  --cursor-bg: #78a9ff;
+  --cursor-fg: #161616;
+  --crumb-bg: #78a9ff;
+  --crumb-fg: #161616;
+  --crumb-active: #ff7eb6;
+  --prompt: #42be65;
+  --suggest: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --yaml-key: #ee5396;
+  --yaml-val: #f2f4f8;
+  --dim: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --focus: #f2f4f8;
+  --hit-bg: #262626;
+  --hit-fg: #f1c21b;
+  --match-bg: #f1c21b;
+  --match-fg: #161616;
+  --sep: #262626;
+  --on: #42be65;
+  --off: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #0f0f0f;
+  --input-border: #393939;
+  --btn-fg: #161616;
+  --term-bg: var(--bg);
+  --term-fg: #f2f4f8;
+  --term-cursor: #f2f4f8;
+  --term-sel: #393939;
+  --term-black: #0f0f0f;
+  --term-bright-black: #7f7f7f; /* #6f6f6f, lifted for AA */
+  --term-red: #ee5396;
+  --term-bright-red: #ee5396;
+  --term-green: #42be65;
+  --term-bright-green: #42be65;
+  --term-yellow: #f1c21b;
+  --term-bright-yellow: #f1c21b;
+  --term-blue: #33b1ff;
+  --term-bright-blue: #33b1ff;
+  --term-magenta: #be95ff;
+  --term-bright-magenta: #be95ff;
+  --term-cyan: #3ddbd9;
+  --term-bright-cyan: #3ddbd9;
+  --term-white: #dde1e6;
+  --term-bright-white: #f2f4f8;
+}
+
+/* Iceberg, cocopon/iceberg.vim (MIT) */
+[data-theme="iceberg"] {
+  color-scheme: dark;
+  --menu-text: #7b8099; /* #6b7089, lifted for AA */
+  --bg: #161821;
+  --text: #c6c8d1;
+  --body: #84a0c6;
+  --std: #84a0c6;
+  --add: #e2a478;
+  --mod: #b4be82;
+  --pending: #e9b189;
+  --error: #e27878;
+  --kill: #a093c7;
+  --completed: #7b8099; /* #6b7089, lifted for AA */
+  --logo: #e2a478;
+  --info-label: #e9b189;
+  --menu-key: #84a0c6;
+  --menu-num: #a093c7;
+  --title: #84a0c6;
+  --title-hl: #a093c7;
+  --counter: #e2a478;
+  --filter: #b4be82;
+  --border: #6b7089;
+  --border-focus: #84a0c6;
+  --cursor-bg: #84a0c6;
+  --cursor-fg: #161821;
+  --crumb-bg: #84a0c6;
+  --crumb-fg: #161821;
+  --crumb-active: #e9b189;
+  --prompt: #b4be82;
+  --suggest: #7b8099; /* #6b7089, lifted for AA */
+  --yaml-key: #e27878;
+  --yaml-val: #c6c8d1;
+  --dim: #7b8099; /* #6b7089, lifted for AA */
+  --focus: #c6c8d1;
+  --hit-bg: #1e2132;
+  --hit-fg: #e2a478;
+  --match-bg: #e2a478;
+  --match-fg: #161821;
+  --sep: #1e2132;
+  --on: #b4be82;
+  --off: #7b8099; /* #6b7089, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #0f1117;
+  --input-border: #272c42;
+  --btn-fg: #161821;
+  --term-bg: var(--bg);
+  --term-fg: #c6c8d1;
+  --term-cursor: #c6c8d1;
+  --term-sel: #272c42;
+  --term-black: #0f1117;
+  --term-bright-black: #7b8099; /* #6b7089, lifted for AA */
+  --term-red: #e27878;
+  --term-bright-red: #e27878;
+  --term-green: #b4be82;
+  --term-bright-green: #b4be82;
+  --term-yellow: #e2a478;
+  --term-bright-yellow: #e2a478;
+  --term-blue: #84a0c6;
+  --term-bright-blue: #84a0c6;
+  --term-magenta: #a093c7;
+  --term-bright-magenta: #a093c7;
+  --term-cyan: #89b8c2;
+  --term-bright-cyan: #89b8c2;
+  --term-white: #d2d4de;
+  --term-bright-white: #c6c8d1;
+}
+
+/* Cobalt2, wesbos/cobalt2 (MIT) */
+[data-theme="cobalt2"] {
+  color-scheme: dark;
+  --menu-text: #2d9eff; /* #0088ff, lifted for AA */
+  --bg: #193549;
+  --text: #ffffff;
+  --body: #80fcff;
+  --std: #80fcff;
+  --add: #ffc600;
+  --mod: #3ad900;
+  --pending: #ff9d00;
+  --error: #ff638d; /* #ff628c, lifted for AA */
+  --kill: #fb94ff;
+  --completed: #2d9eff; /* #0088ff, lifted for AA */
+  --logo: #ffc600;
+  --info-label: #ff9d00;
+  --menu-key: #80fcff;
+  --menu-num: #fb94ff;
+  --title: #80fcff;
+  --title-hl: #fb94ff;
+  --counter: #ffc600;
+  --filter: #3ad900;
+  --border: #0088ff;
+  --border-focus: #80fcff;
+  --cursor-bg: #80fcff;
+  --cursor-fg: #193549;
+  --crumb-bg: #80fcff;
+  --crumb-fg: #193549;
+  --crumb-active: #ff9d00;
+  --prompt: #3ad900;
+  --suggest: #2d9eff; /* #0088ff, lifted for AA */
+  --yaml-key: #ff638d; /* #ff628c, lifted for AA */
+  --yaml-val: #ffffff;
+  --dim: #2d9eff; /* #0088ff, lifted for AA */
+  --focus: #ffffff;
+  --hit-bg: #0d3a58;
+  --hit-fg: #ffc600;
+  --match-bg: #ffc600;
+  --match-fg: #193549;
+  --sep: #0d3a58;
+  --on: #3ad900;
+  --off: #2d9eff; /* #0088ff, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.55);
+  --input-bg: #15232d;
+  --input-border: #1f4662;
+  --btn-fg: #193549;
+  --term-bg: var(--bg);
+  --term-fg: #ffffff;
+  --term-cursor: #ffffff;
+  --term-sel: #1f4662;
+  --term-black: #15232d;
+  --term-bright-black: #2d9eff; /* #0088ff, lifted for AA */
+  --term-red: #ff638d; /* #ff628c, lifted for AA */
+  --term-bright-red: #ff638d; /* #ff628c, lifted for AA */
+  --term-green: #3ad900;
+  --term-bright-green: #3ad900;
+  --term-yellow: #ffc600;
+  --term-bright-yellow: #ffc600;
+  --term-blue: #2d9eff; /* #0088ff, lifted for AA */
+  --term-bright-blue: #2d9eff; /* #0088ff, lifted for AA */
+  --term-magenta: #fb94ff;
+  --term-bright-magenta: #fb94ff;
+  --term-cyan: #80fcff;
+  --term-bright-cyan: #80fcff;
+  --term-white: #e1efff;
+  --term-bright-white: #ffffff;
+}
+
+/* Rosé Pine Dawn, rosepinetheme.com (MIT) */
+[data-theme="rose-pine-dawn"] {
+  color-scheme: light;
+  --menu-text: #736e7f; /* #9893a5, lifted for AA */
+  --bg: #faf4ed;
+  --text: #575279;
+  --body: #3b7984; /* #56949f, lifted for AA */
+  --std: #3b7984; /* #56949f, lifted for AA */
+  --add: #a65e00; /* #ea9d34, lifted for AA */
+  --mod: #286983;
+  --pending: #a95956; /* #d7827e, lifted for AA */
+  --error: #a7576e; /* #b4637a, lifted for AA */
+  --kill: #7d6795; /* #907aa9, lifted for AA */
+  --completed: #736e7f; /* #9893a5, lifted for AA */
+  --logo: #a65e00; /* #ea9d34, lifted for AA */
+  --info-label: #a95956; /* #d7827e, lifted for AA */
+  --menu-key: #3b7984; /* #56949f, lifted for AA */
+  --menu-num: #7d6795; /* #907aa9, lifted for AA */
+  --title: #3b7984; /* #56949f, lifted for AA */
+  --title-hl: #7d6795; /* #907aa9, lifted for AA */
+  --counter: #a65e00; /* #ea9d34, lifted for AA */
+  --filter: #286983;
+  --border: #908b9d; /* #9893a5, lifted for AA */
+  --border-focus: #56949f;
+  --cursor-bg: #3b7984; /* #56949f, lifted for AA */
+  --cursor-fg: #faf4ed;
+  --crumb-bg: #3b7984; /* #56949f, lifted for AA */
+  --crumb-fg: #faf4ed;
+  --crumb-active: #a95956; /* #d7827e, lifted for AA */
+  --prompt: #286983;
+  --suggest: #736e7f; /* #9893a5, lifted for AA */
+  --yaml-key: #a7576e; /* #b4637a, lifted for AA */
+  --yaml-val: #575279;
+  --dim: #736e7f; /* #9893a5, lifted for AA */
+  --focus: #575279;
+  --hit-bg: #dfdad9;
+  --hit-fg: #575279;
+  --match-bg: #a65e00; /* #ea9d34, lifted for AA */
+  --match-fg: #faf4ed;
+  --sep: #dfdad9;
+  --on: #286983;
+  --off: #736e7f; /* #9893a5, lifted for AA */
+  --scrim: rgba(44, 41, 61, 0.35);
+  --input-bg: #f2e9e1;
+  --input-border: #cecacd;
+  --btn-fg: #faf4ed;
+  --term-bg: var(--bg);
+  --term-fg: #575279;
+  --term-cursor: #56949f;
+  --term-sel: #cecacd;
+  --term-black: #575279;
+  --term-bright-black: #736e7f; /* #9893a5, lifted for AA */
+  --term-red: #a7576e; /* #b4637a, lifted for AA */
+  --term-bright-red: #a7576e; /* #b4637a, lifted for AA */
+  --term-green: #286983;
+  --term-bright-green: #286983;
+  --term-yellow: #a65e00; /* #ea9d34, lifted for AA */
+  --term-bright-yellow: #a65e00; /* #ea9d34, lifted for AA */
+  --term-blue: #286983;
+  --term-bright-blue: #286983;
+  --term-magenta: #7d6795; /* #907aa9, lifted for AA */
+  --term-bright-magenta: #7d6795; /* #907aa9, lifted for AA */
+  --term-cyan: #3b7984; /* #56949f, lifted for AA */
+  --term-bright-cyan: #3b7984; /* #56949f, lifted for AA */
+  --term-white: #797593;
+  --term-bright-white: #f2e9e1;
+}
+
+/* Everforest Light, sainnhe/everforest (medium, MIT) */
+[data-theme="everforest-light"] {
+  color-scheme: light;
+  --menu-text: #697467; /* #939f91, lifted for AA */
+  --bg: #fdf6e3;
+  --text: #5c6a72;
+  --body: #1378a7; /* #3a94c5, lifted for AA */
+  --std: #1378a7; /* #3a94c5, lifted for AA */
+  --add: #a06400; /* #dfa000, lifted for AA */
+  --mod: #677900; /* #8da101, lifted for AA */
+  --pending: #c04d00; /* #f57d26, lifted for AA */
+  --error: #d43135; /* #f85552, lifted for AA */
+  --kill: #b74496; /* #df69ba, lifted for AA */
+  --completed: #697467; /* #939f91, lifted for AA */
+  --logo: #a06400; /* #dfa000, lifted for AA */
+  --info-label: #c04d00; /* #f57d26, lifted for AA */
+  --menu-key: #1378a7; /* #3a94c5, lifted for AA */
+  --menu-num: #b74496; /* #df69ba, lifted for AA */
+  --title: #1378a7; /* #3a94c5, lifted for AA */
+  --title-hl: #b74496; /* #df69ba, lifted for AA */
+  --counter: #a06400; /* #dfa000, lifted for AA */
+  --filter: #677900; /* #8da101, lifted for AA */
+  --border: #869284; /* #939f91, lifted for AA */
+  --border-focus: #3a94c5;
+  --cursor-bg: #1378a7; /* #3a94c5, lifted for AA */
+  --cursor-fg: #fdf6e3;
+  --crumb-bg: #1378a7; /* #3a94c5, lifted for AA */
+  --crumb-fg: #fdf6e3;
+  --crumb-active: #c04d00; /* #f57d26, lifted for AA */
+  --prompt: #677900; /* #8da101, lifted for AA */
+  --suggest: #697467; /* #939f91, lifted for AA */
+  --yaml-key: #d43135; /* #f85552, lifted for AA */
+  --yaml-val: #5c6a72;
+  --dim: #697467; /* #939f91, lifted for AA */
+  --focus: #5c6a72;
+  --hit-bg: #e6e2cc;
+  --hit-fg: #58666e; /* #5c6a72, lifted for AA */
+  --match-bg: #a06400; /* #dfa000, lifted for AA */
+  --match-fg: #fdf6e3;
+  --sep: #e6e2cc;
+  --on: #677900; /* #8da101, lifted for AA */
+  --off: #697467; /* #939f91, lifted for AA */
+  --scrim: rgba(46, 53, 57, 0.35);
+  --input-bg: #f4f0d9;
+  --input-border: #e0dcc7;
+  --btn-fg: #fdf6e3;
+  --term-bg: var(--bg);
+  --term-fg: #5c6a72;
+  --term-cursor: #3a94c5;
+  --term-sel: #e0dcc7;
+  --term-black: #5c6a72;
+  --term-bright-black: #697467; /* #939f91, lifted for AA */
+  --term-red: #d43135; /* #f85552, lifted for AA */
+  --term-bright-red: #d43135; /* #f85552, lifted for AA */
+  --term-green: #677900; /* #8da101, lifted for AA */
+  --term-bright-green: #677900; /* #8da101, lifted for AA */
+  --term-yellow: #a06400; /* #dfa000, lifted for AA */
+  --term-bright-yellow: #a06400; /* #dfa000, lifted for AA */
+  --term-blue: #1378a7; /* #3a94c5, lifted for AA */
+  --term-bright-blue: #1378a7; /* #3a94c5, lifted for AA */
+  --term-magenta: #b74496; /* #df69ba, lifted for AA */
+  --term-bright-magenta: #b74496; /* #df69ba, lifted for AA */
+  --term-cyan: #008159; /* #35a77c, lifted for AA */
+  --term-bright-cyan: #008159; /* #35a77c, lifted for AA */
+  --term-white: #829181;
+  --term-bright-white: #f4f0d9;
+}
+
+/* Ayu Light, ayu-theme (MIT) */
+[data-theme="ayu-light"] {
+  color-scheme: light;
+  --menu-text: #6e757d; /* #8a9199, lifted for AA */
+  --bg: #fcfcfc;
+  --text: #5c6166;
+  --body: #007ac0; /* #399ee6, lifted for AA */
+  --std: #007ac0; /* #399ee6, lifted for AA */
+  --add: #a66600; /* #f2ae49, lifted for AA */
+  --mod: #578000; /* #86b300, lifted for AA */
+  --pending: #be5600; /* #fa8d3e, lifted for AA */
+  --error: #c64b4e; /* #f07171, lifted for AA */
+  --kill: #8b63b3; /* #a37acc, lifted for AA */
+  --completed: #6e757d; /* #8a9199, lifted for AA */
+  --logo: #a66600; /* #f2ae49, lifted for AA */
+  --info-label: #be5600; /* #fa8d3e, lifted for AA */
+  --menu-key: #007ac0; /* #399ee6, lifted for AA */
+  --menu-num: #8b63b3; /* #a37acc, lifted for AA */
+  --title: #007ac0; /* #399ee6, lifted for AA */
+  --title-hl: #8b63b3; /* #a37acc, lifted for AA */
+  --counter: #a66600; /* #f2ae49, lifted for AA */
+  --filter: #578000; /* #86b300, lifted for AA */
+  --border: #8a9199;
+  --border-focus: #3399e1; /* #399ee6, lifted for AA */
+  --cursor-bg: #007ac0; /* #399ee6, lifted for AA */
+  --cursor-fg: #fcfcfc;
+  --crumb-bg: #007ac0; /* #399ee6, lifted for AA */
+  --crumb-fg: #fcfcfc;
+  --crumb-active: #be5600; /* #fa8d3e, lifted for AA */
+  --prompt: #578000; /* #86b300, lifted for AA */
+  --suggest: #6e757d; /* #8a9199, lifted for AA */
+  --yaml-key: #c64b4e; /* #f07171, lifted for AA */
+  --yaml-val: #5c6166;
+  --dim: #6e757d; /* #8a9199, lifted for AA */
+  --focus: #5c6166;
+  --hit-bg: #e7e8e9;
+  --hit-fg: #5c6166;
+  --match-bg: #a66600; /* #f2ae49, lifted for AA */
+  --match-fg: #fcfcfc;
+  --sep: #e7e8e9;
+  --on: #578000; /* #86b300, lifted for AA */
+  --off: #6e757d; /* #8a9199, lifted for AA */
+  --scrim: rgba(46, 49, 51, 0.35);
+  --input-bg: #f3f4f5;
+  --input-border: #d3d5d8;
+  --btn-fg: #fcfcfc;
+  --term-bg: var(--bg);
+  --term-fg: #5c6166;
+  --term-cursor: #3399e1; /* #399ee6, lifted for AA */
+  --term-sel: #d3d5d8;
+  --term-black: #5c6166;
+  --term-bright-black: #6e757d; /* #8a9199, lifted for AA */
+  --term-red: #c64b4e; /* #f07171, lifted for AA */
+  --term-bright-red: #c64b4e; /* #f07171, lifted for AA */
+  --term-green: #578000; /* #86b300, lifted for AA */
+  --term-bright-green: #578000; /* #86b300, lifted for AA */
+  --term-yellow: #a66600; /* #f2ae49, lifted for AA */
+  --term-bright-yellow: #a66600; /* #f2ae49, lifted for AA */
+  --term-blue: #007ac0; /* #399ee6, lifted for AA */
+  --term-bright-blue: #007ac0; /* #399ee6, lifted for AA */
+  --term-magenta: #8b63b3; /* #a37acc, lifted for AA */
+  --term-bright-magenta: #8b63b3; /* #a37acc, lifted for AA */
+  --term-cyan: #008563; /* #4cbf99, lifted for AA */
+  --term-bright-cyan: #008563; /* #4cbf99, lifted for AA */
+  --term-white: #8a9199;
+  --term-bright-white: #f3f4f5;
+}
+
+/* One Light, Atom One Light (MIT) */
+[data-theme="one-light"] {
+  color-scheme: light;
+  --menu-text: #727379; /* #a0a1a7, lifted for AA */
+  --bg: #fafafa;
+  --text: #383a42;
+  --body: #356ce5; /* #4078f2, lifted for AA */
+  --std: #356ce5; /* #4078f2, lifted for AA */
+  --add: #a16600; /* #c18401, lifted for AA */
+  --mod: #318332; /* #50a14f, lifted for AA */
+  --pending: #986801;
+  --error: #ce4136; /* #e45649, lifted for AA */
+  --kill: #a626a4;
+  --completed: #727379; /* #a0a1a7, lifted for AA */
+  --logo: #a16600; /* #c18401, lifted for AA */
+  --info-label: #986801;
+  --menu-key: #356ce5; /* #4078f2, lifted for AA */
+  --menu-num: #a626a4;
+  --title: #356ce5; /* #4078f2, lifted for AA */
+  --title-hl: #a626a4;
+  --counter: #a16600; /* #c18401, lifted for AA */
+  --filter: #318332; /* #50a14f, lifted for AA */
+  --border: #909197; /* #a0a1a7, lifted for AA */
+  --border-focus: #4078f2;
+  --cursor-bg: #356ce5; /* #4078f2, lifted for AA */
+  --cursor-fg: #fafafa;
+  --crumb-bg: #356ce5; /* #4078f2, lifted for AA */
+  --crumb-fg: #fafafa;
+  --crumb-active: #986801;
+  --prompt: #318332; /* #50a14f, lifted for AA */
+  --suggest: #727379; /* #a0a1a7, lifted for AA */
+  --yaml-key: #ce4136; /* #e45649, lifted for AA */
+  --yaml-val: #383a42;
+  --dim: #727379; /* #a0a1a7, lifted for AA */
+  --focus: #383a42;
+  --hit-bg: #e5e5e6;
+  --hit-fg: #383a42;
+  --match-bg: #a16600; /* #c18401, lifted for AA */
+  --match-fg: #fafafa;
+  --sep: #e5e5e6;
+  --on: #318332; /* #50a14f, lifted for AA */
+  --off: #727379; /* #a0a1a7, lifted for AA */
+  --scrim: rgba(28, 29, 33, 0.35);
+  --input-bg: #f0f0f0;
+  --input-border: #d3d3d4;
+  --btn-fg: #fafafa;
+  --term-bg: var(--bg);
+  --term-fg: #383a42;
+  --term-cursor: #4078f2;
+  --term-sel: #d3d3d4;
+  --term-black: #383a42;
+  --term-bright-black: #727379; /* #a0a1a7, lifted for AA */
+  --term-red: #ce4136; /* #e45649, lifted for AA */
+  --term-bright-red: #ce4136; /* #e45649, lifted for AA */
+  --term-green: #318332; /* #50a14f, lifted for AA */
+  --term-bright-green: #318332; /* #50a14f, lifted for AA */
+  --term-yellow: #a16600; /* #c18401, lifted for AA */
+  --term-bright-yellow: #a16600; /* #c18401, lifted for AA */
+  --term-blue: #356ce5; /* #4078f2, lifted for AA */
+  --term-bright-blue: #356ce5; /* #4078f2, lifted for AA */
+  --term-magenta: #a626a4;
+  --term-bright-magenta: #a626a4;
+  --term-cyan: #007ab2; /* #0184bc, lifted for AA */
+  --term-bright-cyan: #007ab2; /* #0184bc, lifted for AA */
+  --term-white: #a0a1a7;
+  --term-bright-white: #f0f0f0;
+}
+
+/* Tokyo Night Day, enkia/tokyo-night-vscode-theme (MIT) */
+[data-theme="tokyo-night-day"] {
+  color-scheme: light;
+  --menu-text: #5c638a; /* #848cb5, lifted for AA */
+  --bg: #e1e2e7;
+  --text: #3760bf;
+  --body: #0961cb; /* #2e7de9, lifted for AA */
+  --std: #0961cb; /* #2e7de9, lifted for AA */
+  --add: #7f5f31; /* #8c6c3e, lifted for AA */
+  --mod: #516d32; /* #587539, lifted for AA */
+  --pending: #a14e00; /* #b15c00, lifted for AA */
+  --error: #ca0044; /* #f52a65, lifted for AA */
+  --kill: #833bd8; /* #9854f1, lifted for AA */
+  --completed: #5c638a; /* #848cb5, lifted for AA */
+  --logo: #7f5f31; /* #8c6c3e, lifted for AA */
+  --info-label: #a14e00; /* #b15c00, lifted for AA */
+  --menu-key: #0961cb; /* #2e7de9, lifted for AA */
+  --menu-num: #833bd8; /* #9854f1, lifted for AA */
+  --title: #0961cb; /* #2e7de9, lifted for AA */
+  --title-hl: #833bd8; /* #9854f1, lifted for AA */
+  --counter: #7f5f31; /* #8c6c3e, lifted for AA */
+  --filter: #516d32; /* #587539, lifted for AA */
+  --border: #787fa8; /* #848cb5, lifted for AA */
+  --border-focus: #2e7de9;
+  --cursor-bg: #0961cb; /* #2e7de9, lifted for AA */
+  --cursor-fg: #e1e2e7;
+  --crumb-bg: #0961cb; /* #2e7de9, lifted for AA */
+  --crumb-fg: #e1e2e7;
+  --crumb-active: #a14e00; /* #b15c00, lifted for AA */
+  --prompt: #516d32; /* #587539, lifted for AA */
+  --suggest: #5c638a; /* #848cb5, lifted for AA */
+  --yaml-key: #ca0044; /* #f52a65, lifted for AA */
+  --yaml-val: #3760bf;
+  --dim: #5c638a; /* #848cb5, lifted for AA */
+  --focus: #3760bf;
+  --hit-bg: #c4c8da;
+  --hit-fg: #284fac; /* #3760bf, lifted for AA */
+  --match-bg: #7f5f31; /* #8c6c3e, lifted for AA */
+  --match-fg: #e1e2e7;
+  --sep: #c4c8da;
+  --on: #516d32; /* #587539, lifted for AA */
+  --off: #5c638a; /* #848cb5, lifted for AA */
+  --scrim: rgba(28, 48, 96, 0.35);
+  --input-bg: #ebecf1; /* #d0d5e3, lightened for AA */
+  --input-border: #b7c1e3;
+  --btn-fg: #e1e2e7;
+  --term-bg: var(--bg);
+  --term-fg: #3760bf;
+  --term-cursor: #2e7de9;
+  --term-sel: #b7c1e3;
+  --term-black: #3760bf;
+  --term-bright-black: #5c638a; /* #848cb5, lifted for AA */
+  --term-red: #ca0044; /* #f52a65, lifted for AA */
+  --term-bright-red: #ca0044; /* #f52a65, lifted for AA */
+  --term-green: #516d32; /* #587539, lifted for AA */
+  --term-bright-green: #516d32; /* #587539, lifted for AA */
+  --term-yellow: #7f5f31; /* #8c6c3e, lifted for AA */
+  --term-bright-yellow: #7f5f31; /* #8c6c3e, lifted for AA */
+  --term-blue: #0961cb; /* #2e7de9, lifted for AA */
+  --term-bright-blue: #0961cb; /* #2e7de9, lifted for AA */
+  --term-magenta: #833bd8; /* #9854f1, lifted for AA */
+  --term-bright-magenta: #833bd8; /* #9854f1, lifted for AA */
+  --term-cyan: #006c92; /* #007197, lifted for AA */
+  --term-bright-cyan: #006c92; /* #007197, lifted for AA */
+  --term-white: #6172b0;
+  --term-bright-white: #d0d5e3;
+}
+
+/* Monokai Pro Light, monokai.pro, filter Light */
+[data-theme="monokai-pro-light"] {
+  color-scheme: light;
+  --menu-text: #756f70; /* #a59fa0, lifted for AA */
+  --bg: #faf4f2;
+  --text: #29242a;
+  --body: #007b97; /* #1c8ca8, lifted for AA */
+  --std: #007b97; /* #1c8ca8, lifted for AA */
+  --add: #ac5c00; /* #cc7a0a, lifted for AA */
+  --mod: #00814f; /* #269d69, lifted for AA */
+  --pending: #c54611; /* #e16032, lifted for AA */
+  --error: #ce3365; /* #e14775, lifted for AA */
+  --kill: #7058be;
+  --completed: #756f70; /* #a59fa0, lifted for AA */
+  --logo: #ac5c00; /* #cc7a0a, lifted for AA */
+  --info-label: #c54611; /* #e16032, lifted for AA */
+  --menu-key: #007b97; /* #1c8ca8, lifted for AA */
+  --menu-num: #7058be;
+  --title: #007b97; /* #1c8ca8, lifted for AA */
+  --title-hl: #7058be;
+  --counter: #ac5c00; /* #cc7a0a, lifted for AA */
+  --filter: #00814f; /* #269d69, lifted for AA */
+  --border: #928c8d; /* #a59fa0, lifted for AA */
+  --border-focus: #1c8ca8;
+  --cursor-bg: #007b97; /* #1c8ca8, lifted for AA */
+  --cursor-fg: #faf4f2;
+  --crumb-bg: #007b97; /* #1c8ca8, lifted for AA */
+  --crumb-fg: #faf4f2;
+  --crumb-active: #c54611; /* #e16032, lifted for AA */
+  --prompt: #00814f; /* #269d69, lifted for AA */
+  --suggest: #756f70; /* #a59fa0, lifted for AA */
+  --yaml-key: #ce3365; /* #e14775, lifted for AA */
+  --yaml-val: #29242a;
+  --dim: #756f70; /* #a59fa0, lifted for AA */
+  --focus: #29242a;
+  --hit-bg: #e6dfdd;
+  --hit-fg: #29242a;
+  --match-bg: #ac5c00; /* #cc7a0a, lifted for AA */
+  --match-fg: #faf4f2;
+  --sep: #e6dfdd;
+  --on: #00814f; /* #269d69, lifted for AA */
+  --off: #756f70; /* #a59fa0, lifted for AA */
+  --scrim: rgba(21, 18, 21, 0.35);
+  --input-bg: #eee7e5;
+  --input-border: #cfc7c5;
+  --btn-fg: #faf4f2;
+  --term-bg: var(--bg);
+  --term-fg: #29242a;
+  --term-cursor: #1c8ca8;
+  --term-sel: #cfc7c5;
+  --term-black: #29242a;
+  --term-bright-black: #756f70; /* #a59fa0, lifted for AA */
+  --term-red: #ce3365; /* #e14775, lifted for AA */
+  --term-bright-red: #ce3365; /* #e14775, lifted for AA */
+  --term-green: #00814f; /* #269d69, lifted for AA */
+  --term-bright-green: #00814f; /* #269d69, lifted for AA */
+  --term-yellow: #ac5c00; /* #cc7a0a, lifted for AA */
+  --term-bright-yellow: #ac5c00; /* #cc7a0a, lifted for AA */
+  --term-blue: #c54611; /* #e16032, lifted for AA */
+  --term-bright-blue: #c54611; /* #e16032, lifted for AA */
+  --term-magenta: #7058be;
+  --term-bright-magenta: #7058be;
+  --term-cyan: #007b97; /* #1c8ca8, lifted for AA */
+  --term-bright-cyan: #007b97; /* #1c8ca8, lifted for AA */
+  --term-white: #918c8e;
+  --term-bright-white: #eee7e5;
+}
+
+/* PaperColor Light, NLKNguyen/papercolor-theme (MIT) */
+[data-theme="papercolor-light"] {
+  color-scheme: light;
+  --menu-text: #6c6c6c; /* #878787, lifted for AA */
+  --bg: #eeeeee;
+  --text: #444444;
+  --body: #00749b; /* #0087af, lifted for AA */
+  --std: #00749b; /* #0087af, lifted for AA */
+  --add: #8c6500; /* #af8700, lifted for AA */
+  --mod: #007e00; /* #008700, lifted for AA */
+  --pending: #bc4600; /* #d75f00, lifted for AA */
+  --error: #af0000;
+  --kill: #8700af;
+  --completed: #6c6c6c; /* #878787, lifted for AA */
+  --logo: #8c6500; /* #af8700, lifted for AA */
+  --info-label: #bc4600; /* #d75f00, lifted for AA */
+  --menu-key: #00749b; /* #0087af, lifted for AA */
+  --menu-num: #8700af;
+  --title: #00749b; /* #0087af, lifted for AA */
+  --title-hl: #8700af;
+  --counter: #8c6500; /* #af8700, lifted for AA */
+  --filter: #007e00; /* #008700, lifted for AA */
+  --border: #878787;
+  --border-focus: #0087af;
+  --cursor-bg: #00749b; /* #0087af, lifted for AA */
+  --cursor-fg: #eeeeee;
+  --crumb-bg: #00749b; /* #0087af, lifted for AA */
+  --crumb-fg: #eeeeee;
+  --crumb-active: #bc4600; /* #d75f00, lifted for AA */
+  --prompt: #007e00; /* #008700, lifted for AA */
+  --suggest: #6c6c6c; /* #878787, lifted for AA */
+  --yaml-key: #af0000;
+  --yaml-val: #444444;
+  --dim: #6c6c6c; /* #878787, lifted for AA */
+  --focus: #444444;
+  --hit-bg: #d0d0d0;
+  --hit-fg: #444444;
+  --match-bg: #8c6500; /* #af8700, lifted for AA */
+  --match-fg: #eeeeee;
+  --sep: #d0d0d0;
+  --on: #007e00; /* #008700, lifted for AA */
+  --off: #6c6c6c; /* #878787, lifted for AA */
+  --scrim: rgba(34, 34, 34, 0.35);
+  --input-bg: #e4e4e4;
+  --input-border: #bcbcbc;
+  --btn-fg: #eeeeee;
+  --term-bg: var(--bg);
+  --term-fg: #444444;
+  --term-cursor: #0087af;
+  --term-sel: #bcbcbc;
+  --term-black: #444444;
+  --term-bright-black: #6c6c6c; /* #878787, lifted for AA */
+  --term-red: #af0000;
+  --term-bright-red: #af0000;
+  --term-green: #007e00; /* #008700, lifted for AA */
+  --term-bright-green: #007e00; /* #008700, lifted for AA */
+  --term-yellow: #8c6500; /* #af8700, lifted for AA */
+  --term-bright-yellow: #8c6500; /* #af8700, lifted for AA */
+  --term-blue: #005faf;
+  --term-bright-blue: #005faf;
+  --term-magenta: #8700af;
+  --term-bright-magenta: #8700af;
+  --term-cyan: #005f87;
+  --term-bright-cyan: #005f87;
+  --term-white: #878787;
+  --term-bright-white: #e4e4e4;
+}
+
+/* Alabaster, tonsky/sublime-scheme-alabaster (MIT) */
+[data-theme="alabaster"] {
+  color-scheme: light;
+  --menu-text: #717171; /* #777777, lifted for AA */
+  --bg: #f7f7f7;
+  --text: #000000;
+  --body: #325cc0;
+  --std: #325cc0;
+  --add: #9e6500; /* #cb9000, lifted for AA */
+  --mod: #398119; /* #448c27, lifted for AA */
+  --pending: #9e6500; /* #cb9000, lifted for AA */
+  --error: #aa3731;
+  --kill: #7a3e9d;
+  --completed: #717171; /* #777777, lifted for AA */
+  --logo: #9e6500; /* #cb9000, lifted for AA */
+  --info-label: #9e6500; /* #cb9000, lifted for AA */
+  --menu-key: #325cc0;
+  --menu-num: #7a3e9d;
+  --title: #325cc0;
+  --title-hl: #7a3e9d;
+  --counter: #9e6500; /* #cb9000, lifted for AA */
+  --filter: #398119; /* #448c27, lifted for AA */
+  --border: #777777;
+  --border-focus: #325cc0;
+  --cursor-bg: #325cc0;
+  --cursor-fg: #f7f7f7;
+  --crumb-bg: #325cc0;
+  --crumb-fg: #f7f7f7;
+  --crumb-active: #9e6500; /* #cb9000, lifted for AA */
+  --prompt: #398119; /* #448c27, lifted for AA */
+  --suggest: #717171; /* #777777, lifted for AA */
+  --yaml-key: #aa3731;
+  --yaml-val: #000000;
+  --dim: #717171; /* #777777, lifted for AA */
+  --focus: #000000;
+  --hit-bg: #dbdbdb;
+  --hit-fg: #000000;
+  --match-bg: #9e6500; /* #cb9000, lifted for AA */
+  --match-fg: #f7f7f7;
+  --sep: #dbdbdb;
+  --on: #398119; /* #448c27, lifted for AA */
+  --off: #717171; /* #777777, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.35);
+  --input-bg: #ededed;
+  --input-border: #bfdbfe;
+  --btn-fg: #f7f7f7;
+  --term-bg: var(--bg);
+  --term-fg: #000000;
+  --term-cursor: #325cc0;
+  --term-sel: #bfdbfe;
+  --term-black: #000000;
+  --term-bright-black: #717171; /* #777777, lifted for AA */
+  --term-red: #aa3731;
+  --term-bright-red: #aa3731;
+  --term-green: #398119; /* #448c27, lifted for AA */
+  --term-bright-green: #398119; /* #448c27, lifted for AA */
+  --term-yellow: #9e6500; /* #cb9000, lifted for AA */
+  --term-bright-yellow: #9e6500; /* #cb9000, lifted for AA */
+  --term-blue: #325cc0;
+  --term-bright-blue: #325cc0;
+  --term-magenta: #7a3e9d;
+  --term-bright-magenta: #7a3e9d;
+  --term-cyan: #007aa8; /* #0083b2, lifted for AA */
+  --term-bright-cyan: #007aa8; /* #0083b2, lifted for AA */
+  --term-white: #777777;
+  --term-bright-white: #ededed;
+}
+
+/* Kanagawa Lotus, rebelot/kanagawa.nvim, Lotus (MIT) */
+[data-theme="kanagawa-lotus"] {
+  color-scheme: light;
+  --menu-text: #6b6a61; /* #8a8980, lifted for AA */
+  --bg: #f2ecbc;
+  --text: #545464;
+  --body: #4d699b;
+  --std: #4d699b;
+  --add: #716b39; /* #77713f, lifted for AA */
+  --mod: #597238; /* #6f894e, lifted for AA */
+  --pending: #ab4f00; /* #cc6d00, lifted for AA */
+  --error: #bf374c; /* #c84053, lifted for AA */
+  --kill: #624c83;
+  --completed: #6b6a61; /* #8a8980, lifted for AA */
+  --logo: #716b39; /* #77713f, lifted for AA */
+  --info-label: #ab4f00; /* #cc6d00, lifted for AA */
+  --menu-key: #4d699b;
+  --menu-num: #624c83;
+  --title: #4d699b;
+  --title-hl: #624c83;
+  --counter: #716b39; /* #77713f, lifted for AA */
+  --filter: #597238; /* #6f894e, lifted for AA */
+  --border: #88877e; /* #8a8980, lifted for AA */
+  --border-focus: #4d699b;
+  --cursor-bg: #4d699b;
+  --cursor-fg: #f2ecbc;
+  --crumb-bg: #4d699b;
+  --crumb-fg: #f2ecbc;
+  --crumb-active: #ab4f00; /* #cc6d00, lifted for AA */
+  --prompt: #597238; /* #6f894e, lifted for AA */
+  --suggest: #6b6a61; /* #8a8980, lifted for AA */
+  --yaml-key: #bf374c; /* #c84053, lifted for AA */
+  --yaml-val: #545464;
+  --dim: #6b6a61; /* #8a8980, lifted for AA */
+  --focus: #545464;
+  --hit-bg: #dcd5ac;
+  --hit-fg: #545464;
+  --match-bg: #716b39; /* #77713f, lifted for AA */
+  --match-fg: #f2ecbc;
+  --sep: #dcd5ac;
+  --on: #597238; /* #6f894e, lifted for AA */
+  --off: #6b6a61; /* #8a8980, lifted for AA */
+  --scrim: rgba(42, 42, 50, 0.35);
+  --input-bg: #e5ddb0;
+  --input-border: #c9cbd1;
+  --btn-fg: #f2ecbc;
+  --term-bg: var(--bg);
+  --term-fg: #545464;
+  --term-cursor: #4d699b;
+  --term-sel: #c9cbd1;
+  --term-black: #545464;
+  --term-bright-black: #6b6a61; /* #8a8980, lifted for AA */
+  --term-red: #bf374c; /* #c84053, lifted for AA */
+  --term-bright-red: #bf374c; /* #c84053, lifted for AA */
+  --term-green: #597238; /* #6f894e, lifted for AA */
+  --term-bright-green: #597238; /* #6f894e, lifted for AA */
+  --term-yellow: #716b39; /* #77713f, lifted for AA */
+  --term-bright-yellow: #716b39; /* #77713f, lifted for AA */
+  --term-blue: #4d699b;
+  --term-bright-blue: #4d699b;
+  --term-magenta: #624c83;
+  --term-bright-magenta: #624c83;
+  --term-cyan: #517343; /* #6e915f, lifted for AA */
+  --term-bright-cyan: #517343; /* #6e915f, lifted for AA */
+  --term-white: #8a8980;
+  --term-bright-white: #e5ddb0;
+}

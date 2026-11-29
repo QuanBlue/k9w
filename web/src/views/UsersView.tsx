@@ -1,18 +1,39 @@
-// :users — account administration for members of k9w:admin (local mode). A k9s-style
-// table of the accounts; every change is a key (or a header hint, or a button) that
-// opens a dialog. Changes need a recent TOTP step-up, asked for by withStepUp. The
-// table is re-read every few seconds, so changes made with `k9w user` show up too.
+// :users — account and group administration for members of k9w:admin (local mode). A k9s-style
+// table: by default a tree, Group -> users (v toggles the flat list of accounts); every change
+// is a key (or a header hint, or a button) that opens a dialog. Changes need a recent TOTP
+// step-up, asked for by withStepUp. The table is re-read every few seconds, so changes made
+// with `k9w user` show up too.
 
-import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { ApiError, createUser, deleteUser, errorText, isAdmin, listUsers, patchUser, userOp, type AdminUser } from "../api";
+import { batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import {
+  ApiError,
+  createGroup,
+  createUser,
+  deleteGroup,
+  deleteUser,
+  errorText,
+  groupMembers,
+  isAdmin,
+  listGroups,
+  listUsers,
+  patchUser,
+  userOp,
+  type AdminGroup,
+  type AdminUser,
+} from "../api";
 import { withStepUp } from "../auth/stepup";
 import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
 import { ConfirmDialog } from "../components/Dialogs";
+import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
+import { accessClass, addableUsers, buildTree, CLOSED, groupUid, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
 import type { Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { userStatus } from "./userStatus";
+
+export { userStatus };
 
 const REFRESH_MS = 5000;
 
@@ -20,12 +41,6 @@ const REFRESH_MS = 5000;
 export const USERS_RES = "users";
 
 export const USERS_COLS: Col[] = ["NAME", "GROUPS", "2FA", "RECOVERY CODES", "STATUS"].map((name) => ({ name, priority: 0 }));
-
-/** STATUS: what the account can do now; the row colour follows it (Active green, the rest amber). */
-export function userStatus(u: AdminUser): string {
-  if (u.disabled) return "Disabled";
-  return u.totp ? "Active" : "Pending 2FA";
-}
 
 /** Table rows; the row name is the username, the cell marks the caller's own account (*). */
 export function userRows(us: readonly AdminUser[]): Row[] {
@@ -38,19 +53,35 @@ export function userRows(us: readonly AdminUser[]): Row[] {
 }
 
 type Dlg =
-  | { k: "add" }
+  | { k: "add"; initial: string[] }
   | { k: "groups"; u: AdminUser }
+  | { k: "group" }
+  | { k: "members"; g: AdminGroup }
   | { k: "confirm"; title: string; message: JSX.Element; label: string; danger?: boolean; typeName?: string; run: () => Promise<void> }
   | { k: "password"; user: string; password: string; created: boolean };
+
+/** The row under the cursor: a user (with its group in the tree) or a group. */
+interface Cur {
+  user?: AdminUser;
+  group?: AdminGroup;
+}
 
 /** What the API refusals mean for an admin, in words. */
 function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "stepup_required") return `${what}: cancelled, it needs your authenticator code`;
     if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
+    if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
+    if (e.code === "last_group") return `${what}: that would leave the user in no group; add them to another group first`;
     return `${what}: ${e.message}`;
   }
   return `${what}: ${errorText(e)}`;
+}
+
+/** The same refusals, as the line inside a dialog. */
+function inlineError(e: unknown): string {
+  if (e instanceof ApiError && e.code === "stepup_required") return "cancelled, it needs your authenticator code";
+  return errorText(e);
 }
 
 export function UsersView(): JSX.Element {
@@ -60,25 +91,80 @@ export function UsersView(): JSX.Element {
   const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
+  /** The groups with members and bindings; null when they could not be read (then the flat list shows). */
+  const [glist, setGlist] = createSignal<AdminGroup[] | null>(null);
+  const [wantTree, setWantTree] = createSignal(true);
+  /** Collapsed groups, kept while the view lives; every group starts expanded. */
+  const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
   let alive = true;
   let inflight = false;
+  let reread = false;
   let first = true;
+  /** A row to put the cursor on after the next table build (a group just made, a group just folded). */
+  let want: string | undefined;
+
+  const tree = () => wantTree() && glist() !== null;
+  const treeData = createMemo<TreeRow[]>(() => (tree() ? buildTree(users(), glist()!, collapsed()) : []));
+  const byUid = createMemo(() => new Map(treeData().map((t) => [t.uid, t])));
+
+  /** What the cursor is on. */
+  const cur = (): Cur | undefined => {
+    const k = m.selectedKey();
+    if (k === undefined) return undefined;
+    if (!tree()) {
+      const user = users().find((u) => u.username === k);
+      return user ? { user } : undefined;
+    }
+    const t = byUid().get(k);
+    if (!t) return undefined;
+    return t.kind === "group" ? { group: t.group } : { user: t.user, group: t.group };
+  };
+  const selected = (): AdminUser | undefined => cur()?.user;
+
+  /** Puts the table in step with the data and the mode, keeping the cursor on its row. */
+  function rebuild(prev?: { uid?: string; user?: string }) {
+    const uid = want ?? prev?.uid ?? m.selectedKey();
+    const user = prev?.user;
+    want = undefined;
+    // Not in a batch: the cols frame must empty the grid before the rows come, or its rows keep the old signals.
+    if (tree()) {
+      // The tree order is the table's default order: a column sort would scramble it.
+      if (m.sort().col !== "") m.clear(false);
+      m.apply({ id: "", t: "cols", cols: TREE_COLS });
+      m.apply({ id: "", t: "rows", rows: treeRows(treeData()) });
+    } else {
+      m.apply({ id: "", t: "cols", cols: USERS_COLS });
+      m.apply({ id: "", t: "rows", rows: userRows(users()) });
+    }
+    if (uid === undefined && user === undefined) return;
+    const t = byUid();
+    const isUser = (row: Row) => {
+      const tr = t.get(row.uid);
+      return tr?.kind === "user" ? tr.user.username === user : row.uid === user;
+    };
+    m.selectKeyWhere((row) => row.uid === uid || (user !== undefined && isUser(row)));
+  }
 
   function load(background = true) {
-    if (inflight || !isAdmin(env.me)) return;
+    if (!isAdmin(env.me)) return;
+    if (inflight) {
+      // A read that started before a change may show the old state: read again when it ends.
+      if (!background) reread = true;
+      return;
+    }
     inflight = true;
-    listUsers({ background })
-      .then((r) => {
+    Promise.all([listUsers({ background }), listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }))])
+      .then(([r, g]) => {
         if (!alive) return;
-        const sel = m.selectedRow();
-        setUsers(r.users);
-        setGroups(r.groups);
-        m.apply({ id: "", t: "cols", cols: USERS_COLS });
-        m.apply({ id: "", t: "rows", rows: userRows(r.users) });
-        if (sel) m.selectKeyWhere((row) => row.name === sel.name);
+        batch(() => {
+          setUsers(r.users);
+          setGroups(r.groups);
+          setGlist("groups" in g ? g.groups : null);
+        });
+        rebuild();
         first = false;
-        setErr(null);
+        setErr("error" in g ? `cannot read the groups (showing the flat list): ${g.error}` : null);
       })
       .catch((e) => {
         if (!alive) return;
@@ -86,7 +172,13 @@ export function UsersView(): JSX.Element {
         if (first) m.apply({ id: "", t: "rows", rows: [] });
         first = false;
       })
-      .finally(() => (inflight = false));
+      .finally(() => {
+        inflight = false;
+        if (reread && alive) {
+          reread = false;
+          load(false);
+        }
+      });
   }
   m.clear(false);
   load(false);
@@ -96,11 +188,6 @@ export function UsersView(): JSX.Element {
     clearInterval(timer);
   });
   focusGrid();
-
-  const selected = (): AdminUser | undefined => {
-    const row = m.selectedRow();
-    return row ? users().find((u) => u.username === row.name) : undefined;
-  };
 
   function close() {
     setDlg(null);
@@ -120,29 +207,124 @@ export function UsersView(): JSX.Element {
 
   /** The selected user, unless it is the caller's own account. */
   function target(what: string): AdminUser | undefined {
-    const u = selected();
-    if (!u) return undefined;
-    if (u.self) {
+    const c = cur();
+    if (!c) return undefined;
+    if (!c.user) {
+      env.flash(`${what}: the cursor is on a group; pick one of its users`, "warn");
+      return undefined;
+    }
+    if (c.user.self) {
       env.flash(`${what}: not on your own account (ask another admin; :passwd changes your password)`, "warn");
       return undefined;
     }
-    return u;
+    return c.user;
+  }
+
+  /** The group under the cursor (the group row, or the group a user is listed under). */
+  function groupHere(what: string): AdminGroup | undefined {
+    const g = cur()?.group;
+    if (!g) env.flash(`${what}: ${tree() ? "select a group or one of its users" : "this is the flat list; press v for the groups tree"}`, "warn");
+    return g;
   }
 
   function confirm(d: Omit<Extract<Dlg, { k: "confirm" }>, "k">) {
     setDlg({ k: "confirm", ...d });
   }
 
+  function setOpen(group: AdminGroup, open: boolean, onGroup = false) {
+    if (open === !collapsed().has(group.name)) return;
+    if (onGroup) want = groupUid(group.name);
+    setCollapsed(withOpen(collapsed(), group.name, open));
+    rebuild();
+  }
+
+  function switchMode() {
+    const c = cur();
+    const prev = { uid: undefined as string | undefined, user: c?.user?.username };
+    if (!tree() && glist() === null) {
+      env.flash("the groups could not be read: showing the flat list", "warn");
+      return;
+    }
+    // From the tree to the flat list the cursor stays on the user (or the first row for a group).
+    setWantTree(!wantTree());
+    rebuild(prev);
+    env.flash(tree() ? "groups tree" : "flat list of users");
+  }
+
   function act(b: Binding) {
+    if (b.action.startsWith("sort") && tree()) return env.flash("the groups tree keeps its order; press v for the flat list, which sorts", "warn");
     if (tableKeys(env, m, b)) return;
     let u: AdminUser | undefined;
+    let g: AdminGroup | undefined;
     switch (b.action) {
-      case "userAdd":
-        return setDlg({ k: "add" });
-      case "select":
+      case "userAdd": {
+        const here = cur()?.group?.name;
+        const initial = here && groups().includes(here) ? [here] : ["k9w:viewer"].filter((x) => groups().includes(x));
+        return setDlg({ k: "add", initial });
+      }
+      case "select": {
+        // Enter on a group row folds it; on a user, edits the groups.
+        const c = cur();
+        if (c?.group && !c.user) return setOpen(c.group, collapsed().has(c.group.name));
+        if ((u = target("edit groups"))) setDlg({ k: "groups", u });
+        return;
+      }
       case "userGroups":
         if ((u = target("edit groups"))) setDlg({ k: "groups", u });
         return;
+      case "treeToggle":
+        return switchMode();
+      case "collapse":
+      case "expand": {
+        if (!tree()) return;
+        const c = cur();
+        if (!c?.group) return;
+        // Collapsing from a user row folds its group and puts the cursor on the group.
+        return setOpen(c.group, b.action === "expand", !c.user);
+      }
+      case "groupAdd":
+        return setDlg({ k: "group" });
+      case "groupMembers":
+        if ((g = groupHere("add members"))) setDlg({ k: "members", g });
+        return;
+      case "memberRemove": {
+        if (!tree()) return env.flash("remove from group: this is the flat list; press v for the groups tree", "warn");
+        const c = cur();
+        if (c?.group && !c.user) return env.flash("remove from group: the cursor is on a group; pick one of its users", "warn");
+        if (!(u = target("remove from group")) || !c?.group) return;
+        const name = u.username;
+        const gname = c.group.name;
+        return confirm({
+          title: "Remove from group",
+          label: "Remove",
+          message: (
+            <p>
+              Remove <b>{name}</b> from <b>{gname}</b>? Their sessions end and they sign in again without the access this group gives. The account stays.
+            </p>
+          ),
+          run: () => change("remove from group", () => groupMembers(gname, { remove: [name] }), `${name} removed from ${gname}; their sessions ended`),
+        });
+      }
+      case "groupDelete": {
+        if (!(g = groupHere("delete group"))) return;
+        const name = g.name;
+        if (g.builtin) return env.flash(`delete group: ${name} is built into k9w and stays`, "warn");
+        if (g.members.length > 0) {
+          return env.flash(`delete group: ${name} still has ${g.members.length} member${g.members.length === 1 ? "" : "s"} (${g.members.join(", ")}); remove them first (-)`, "warn");
+        }
+        return confirm({
+          title: "Delete group",
+          label: "Delete",
+          danger: true,
+          typeName: name,
+          message: (
+            <p>
+              Delete the group <b>{name}</b>? k9w removes it from the allowed groups and deletes the RBAC bindings it made for it (labelled managed-by k9w). Bindings made by other means stay.
+            </p>
+          ),
+          run: () => change("delete group", () => deleteGroup(name), `group ${name} deleted`),
+        });
+      }
       case "userToggle":
         if (!(u = target(selected()?.disabled ? "enable" : "disable"))) return;
         if (u.disabled) {
@@ -227,28 +409,36 @@ export function UsersView(): JSX.Element {
   createEffect(() =>
     env.setView({
       ctxs: isAdmin(env.me) ? ["global", "nav", "table", "users"] : ["global", "nav", "table"],
-      labels: { select: "Edit groups" },
+      labels: { select: tree() ? "Fold group / Edit groups" : "Edit groups" },
       helpTitle: "Users",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
     }),
   );
 
+  const cellClass = (col: string, text: string): string | undefined => {
+    if (!tree()) return undefined;
+    if (col === "NAME") return text.startsWith(OPEN) || text.startsWith(CLOSED) ? "grp" : "tree-user";
+    if (col === "ACCESS") return accessClass(text);
+    return undefined;
+  };
+
   return (
     <>
       <TableFrame
         m={m}
         title="Users"
-        label="User accounts"
+        label={tree() ? "Groups and their users" : "User accounts"}
         error={err()}
-        onActivate={() => act({ action: "userGroups" } as Binding)}
+        cellClass={cellClass}
+        onActivate={() => act({ action: "select" } as Binding)}
       />
       <Show when={dlg()} keyed>
         {(d) =>
           d.k === "add" ? (
             <UserDialog
               groups={groups()}
-              initial={["k9w:viewer"].filter((g) => groups().includes(g))}
+              initial={d.initial}
               existing={users().map((u) => u.username)}
               onCancel={close}
               onSave={(name, gs) => {
@@ -275,6 +465,33 @@ export function UsersView(): JSX.Element {
               onSave={(name, gs) => {
                 close();
                 void change("edit groups", () => patchUser(name, { groups: gs }), `${name}: groups ${gs.join(", ")}; their sessions ended`);
+              }}
+            />
+          ) : d.k === "group" ? (
+            <GroupDialog
+              existing={groups()}
+              onCancel={close}
+              onSave={async (name, role, namespaces) => {
+                try {
+                  await withStepUp(() => createGroup(name, role, namespaces));
+                } catch (e) {
+                  return inlineError(e);
+                }
+                want = groupUid(name);
+                close();
+                env.flash(`group ${name} created: ${role} ${namespaces.length === 0 ? "on the whole cluster" : `in ${namespaces.join(", ")}`}`);
+                load(false);
+                return null;
+              }}
+            />
+          ) : d.k === "members" ? (
+            <MembersDialog
+              group={d.g.name}
+              candidates={addableUsers(users(), d.g)}
+              onCancel={close}
+              onSave={(names) => {
+                close();
+                void change("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
               }}
             />
           ) : d.k === "confirm" ? (

@@ -3,10 +3,11 @@
 // on submit and cleared right after; nothing goes to storage.
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { ApiError, enrollConfirm, enrollStart, errorText, login, stepUp, verifyRecovery, verifyTotp } from "../api";
+import { ApiError, enrollConfirm, enrollStart, errorText, login, logout, stepUp, verifyRecovery, verifyTotp } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
+import { CODE_LENGTH, CodeInput } from "./CodeInput";
 
 type Dispatch = (e: AuthEvent) => void;
 
@@ -24,35 +25,82 @@ function useRateLimit() {
   };
 }
 
+/** Terminal-output intro shown next to the window on wide screens (CSS hides it below 1100px). */
+const HELP_ROWS: readonly (readonly [string, string])[] = [
+  [":pods :deploy :svc", "jump to any resource, live tables"],
+  ["/filter  <enter>", "drill down, describe, YAML, logs"],
+  ["s  shell", "exec into containers (2FA step-up)"],
+  ["e  edit, scale, restart", "RBAC-aware: only what you may do"],
+  [":admin", "users, audit log, server settings"],
+];
+const POD_ROWS: readonly string[] = [
+  "NAME           READY  STATUS   AGE",
+  "api-7d9f5c     1/1    Running  3d",
+  "web-5b8c6d     2/2    Running  3d",
+  "worker-68f4d   0/1    Pending  4m",
+];
+
+function Intro(): JSX.Element {
+  return (
+    <aside class="auth-intro" aria-hidden="true">
+      <div class="intro-line">
+        <span class="ps">$</span> k9w --help
+      </div>
+      <div class="out">k9w - k9s for the web. Keyboard-first Kubernetes in your browser.</div>
+      <div class="out intro-gap" />
+      <For each={HELP_ROWS}>
+        {(r) => (
+          <div class="out intro-row">
+            <span class="intro-k">{r[0]}</span>
+            <span>{r[1]}</span>
+          </div>
+        )}
+      </For>
+      <div class="out intro-gap" />
+      <div class="intro-line">
+        <span class="ps">$</span> k9w get pods <span class="out"># example</span>
+      </div>
+      <For each={POD_ROWS}>{(r) => <div class="out intro-pods">{r}</div>}</For>
+      <div class="out intro-gap" />
+      <div class="intro-line">
+        <span class="ps">$</span> <i class="auth-caret" />
+      </div>
+    </aside>
+  );
+}
+
 /** The auth screens are one terminal window: a title bar, the logo, the screen, a key line. */
 function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; keys?: JSX.Element }): JSX.Element {
   return (
     <div class="auth">
-      <section class="auth-box" classList={{ wide: !!props.wide }} aria-labelledby="auth-title">
-        <header class="auth-bar">
-          <span class="auth-dots" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <h1 class="auth-title" id="auth-title">
-            {props.title}
-          </h1>
-          <span class="auth-host" aria-hidden="true">
-            {location.host}
-          </span>
-        </header>
-        <div class="auth-body">
-          <Logo class="auth-logo" />
-          <p class="auth-tag" aria-hidden="true">
-            keyboard-first Kubernetes, in your browser
-          </p>
-          {props.children}
-        </div>
-        <Show when={props.keys}>
-          <footer class="auth-keys">{props.keys}</footer>
-        </Show>
-      </section>
+      <div class="auth-layout">
+        <section class="auth-box" classList={{ wide: !!props.wide }} aria-labelledby="auth-title">
+          <header class="auth-bar">
+            <span class="auth-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <h1 class="auth-title" id="auth-title">
+              {props.title}
+            </h1>
+            <span class="auth-host" aria-hidden="true">
+              {location.host}
+            </span>
+          </header>
+          <div class="auth-body">
+            <Logo class="auth-logo" />
+            <p class="auth-tag" aria-hidden="true">
+              keyboard-first Kubernetes, in your browser
+            </p>
+            {props.children}
+          </div>
+          <Show when={props.keys}>
+            <footer class="auth-keys">{props.keys}</footer>
+          </Show>
+        </section>
+        <Intro />
+      </div>
     </div>
   );
 }
@@ -67,7 +115,26 @@ function ErrLine(props: { text: string | null; wait?: number }): JSX.Element {
   );
 }
 
-const digitsOnly = (s: string) => s.replace(/\D/g, "");
+/** "Not you?": ends the pending (password-only) session on the server, then back to an empty login form. */
+function SwitchAccount(props: { dispatch: Dispatch; user?: string; onError: (m: string) => void; disabled?: boolean }): JSX.Element {
+  const [busy, setBusy] = createSignal(false);
+  async function go() {
+    if (busy()) return;
+    setBusy(true);
+    try {
+      await logout();
+      props.dispatch({ e: "switchAccount" });
+    } catch (ex) {
+      props.onError(errorText(ex));
+      setBusy(false);
+    }
+  }
+  return (
+    <button type="button" class="link switch-account" disabled={busy() || props.disabled} onClick={() => void go()}>
+      {props.user ? `Not ${props.user}? Switch account` : "Not you? Switch account"}
+    </button>
+  );
+}
 
 export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX.Element {
   let user!: HTMLInputElement;
@@ -93,7 +160,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
     try {
       const r = await login(u, p);
       p = "";
-      props.dispatch({ e: "login", next: r.next });
+      props.dispatch({ e: "login", next: r.next, user: u });
     } catch (ex) {
       p = "";
       rl.note(ex);
@@ -135,20 +202,21 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
   );
 }
 
-export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
+export function TotpScreen(props: { dispatch: Dispatch; user?: string }): JSX.Element {
   let input!: HTMLInputElement;
   const [recovery, setRecovery] = createSignal(false);
+  const [code, setCode] = createSignal("");
   const [err, setErr] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const rl = useRateLimit();
   onMount(() => input.focus());
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  async function submit(e?: Event) {
+    e?.preventDefault();
     if (busy() || rl.wait() > 0) return;
-    let v = recovery() ? input.value.trim() : digitsOnly(input.value);
-    input.value = "";
-    if (!recovery() && v.length !== 6) {
+    let v = recovery() ? input.value.trim() : code();
+    if (recovery()) input.value = "";
+    if (!recovery() && v.length !== CODE_LENGTH) {
       setErr("enter the 6-digit code from your authenticator app");
       input.focus();
       return;
@@ -166,6 +234,7 @@ export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
       props.dispatch({ e: "totpOk" });
     } catch (ex) {
       v = "";
+      setCode("");
       rl.note(ex);
       if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
         props.dispatch({ e: "me401", code: "unauthenticated" });
@@ -181,8 +250,8 @@ export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
   function toggle() {
     setRecovery(!recovery());
     setErr(null);
-    input.value = "";
-    input.focus();
+    setCode("");
+    queueMicrotask(() => input.focus());
   }
 
   return (
@@ -193,16 +262,18 @@ export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
           fallback={
             <>
               <label for="totp-code">Authenticator code</label>
-              <input
-                ref={input}
+              <CodeInput
+                ref={(el) => (input = el)}
                 id="totp-code"
-                name="code"
-                autocomplete="one-time-code"
-                inputmode="numeric"
-                pattern="[0-9 ]*"
-                maxlength="7"
-                spellcheck={false}
-                required
+                value={code()}
+                onValue={(v) => {
+                  setCode(v);
+                  setErr(null);
+                  if (v.length === CODE_LENGTH) void submit();
+                }}
+                onShort={() => setErr("enter the 6-digit code")}
+                invalid={!!err()}
+                busy={busy()}
               />
             </>
           }
@@ -211,12 +282,13 @@ export function TotpScreen(props: { dispatch: Dispatch }): JSX.Element {
           <input ref={input} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
         </Show>
         <ErrLine text={err()} wait={rl.wait()} />
-        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || (!recovery() && code().length !== CODE_LENGTH)}>
           {busy() ? "Verifying…" : "<Verify>"}
         </button>
         <button type="button" class="link" onClick={toggle}>
           {recovery() ? "Use an authenticator code instead" : "Use a recovery code"}
         </button>
+        <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
       </form>
     </AuthBox>
   );
@@ -226,9 +298,10 @@ function groupSecret(s: string): string {
   return s.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
 }
 
-export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
+export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.Element {
   let input!: HTMLInputElement;
   let pass: HTMLInputElement | undefined;
+  const [code, setCode] = createSignal("");
   const [needsPassword, setNeedsPassword] = createSignal(false);
   const [secret, setSecret] = createSignal<string | null>(null);
   const [qr, setQr] = createSignal<{ path: string; size: number } | null>(null);
@@ -262,12 +335,11 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
   }
   onMount(() => void startEnroll());
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  async function submit(e?: Event) {
+    e?.preventDefault();
     if (busy() || rl.wait() > 0) return;
-    let v = digitsOnly(input.value);
-    input.value = "";
-    if (v.length !== 6) {
+    let v = code();
+    if (v.length !== CODE_LENGTH) {
       setErr("enter the 6-digit code your app shows for k9w");
       input.focus();
       return;
@@ -275,7 +347,6 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
     let p = needsPassword() ? pass!.value : undefined;
     if (pass) pass.value = "";
     if (p === "") {
-      input.value = v;
       setErr("enter your password");
       pass!.focus();
       return;
@@ -291,6 +362,7 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
     } catch (ex) {
       p = undefined;
       v = "";
+      setCode("");
       rl.note(ex);
       if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
         props.dispatch({ e: "me401", code: "unauthenticated" });
@@ -332,26 +404,29 @@ export function EnrollScreen(props: { dispatch: Dispatch }): JSX.Element {
             {secret() ? groupSecret(secret()!) : "…"}
           </code>
           <label for="enroll-code">Code from your app</label>
-          <input
-            ref={input}
+          <CodeInput
+            ref={(el) => (input = el)}
             id="enroll-code"
-            name="code"
-            autocomplete="one-time-code"
-            inputmode="numeric"
-            pattern="[0-9 ]*"
-            maxlength="7"
-            spellcheck={false}
+            value={code()}
+            onValue={(v) => {
+              setCode(v);
+              setErr(null);
+              if (v.length === CODE_LENGTH && !needsPassword()) void submit();
+            }}
+            onShort={() => setErr("enter the 6-digit code")}
+            invalid={!!err()}
+            busy={busy()}
             disabled={!secret()}
-            required
           />
           <Show when={needsPassword()}>
             <label for="enroll-pass">Your password</label>
             <input ref={pass} id="enroll-pass" name="password" type="password" autocomplete="current-password" required />
           </Show>
           <ErrLine text={err()} wait={rl.wait()} />
-          <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0}>
+          <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
             {busy() ? "Confirming…" : "<Confirm>"}
           </button>
+          <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
           <Show when={err() && !secret()}>
             <button type="button" class="link" onClick={() => void startEnroll()}>
               Try again
@@ -448,6 +523,7 @@ export function DeniedScreen(props: { message: string; onRetry: () => void }): J
 /** Modal for stepup_required: posts the code, then the caller retries. */
 export function StepUpDialog(): JSX.Element {
   let input!: HTMLInputElement;
+  const [code, setCode] = createSignal("");
   const [err, setErr] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const rl = useRateLimit();
@@ -455,12 +531,11 @@ export function StepUpDialog(): JSX.Element {
   onMount(() => input.focus());
   onCleanup(() => prevFocus?.focus?.());
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  async function submit(e?: Event) {
+    e?.preventDefault();
     if (busy() || rl.wait() > 0) return;
-    let v = digitsOnly(input.value);
-    input.value = "";
-    if (v.length !== 6) {
+    let v = code();
+    if (v.length !== CODE_LENGTH) {
       setErr("enter the 6-digit code from your authenticator app");
       input.focus();
       return;
@@ -473,6 +548,7 @@ export function StepUpDialog(): JSX.Element {
       finishStepUp(true);
     } catch (ex) {
       v = "";
+      setCode("");
       rl.note(ex);
       setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid" : errorText(ex));
       input.focus();
@@ -500,20 +576,22 @@ export function StepUpDialog(): JSX.Element {
           }}
         >
           <label for="stepup-code">Code</label>
-          <input
-            ref={input}
+          <CodeInput
+            ref={(el) => (input = el)}
             id="stepup-code"
-            name="code"
-            autocomplete="one-time-code"
-            inputmode="numeric"
-            pattern="[0-9 ]*"
-            maxlength="7"
-            spellcheck={false}
-            required
+            value={code()}
+            onValue={(v) => {
+              setCode(v);
+              setErr(null);
+              if (v.length === CODE_LENGTH) void submit();
+            }}
+            onShort={() => setErr("enter the 6-digit code")}
+            invalid={!!err()}
+            busy={busy()}
           />
           <ErrLine text={err()} wait={rl.wait()} />
           <div class="row">
-            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
               {busy() ? "Verifying…" : "<Verify>"}
             </button>
             <button type="button" class="btn btn-dim" onClick={() => finishStepUp(false)}>

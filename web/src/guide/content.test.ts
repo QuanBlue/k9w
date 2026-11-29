@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUIDE, guideLang, inline, LANGS, saveGuideLang, type Block } from "./content";
+import { flatten, GUIDE, guideLang, inline, LANGS, saveGuideLang, type Block } from "./content";
 
 const shape = (b: Block) => ("keys" in b ? `keys:${b.keys.length}` : "list" in b ? `list:${b.list.length}` : "tip" in b ? "tip" : "p");
 const texts = (b: Block): string[] => ("keys" in b ? b.keys.flat() : "list" in b ? b.list : "tip" in b ? [b.tip] : [b.p]);
@@ -10,15 +10,27 @@ describe("guide content", () => {
   });
 
   it("covers the same sections, in the same order and shape, in every language", () => {
-    const outline = (l: keyof typeof GUIDE) => GUIDE[l].map((s) => `${s.id}(${s.blocks.map(shape).join(",")})`);
+    const outline = (l: keyof typeof GUIDE) =>
+      flatten(GUIDE[l]).map((s) => `${s.id}(${s.blocks.map(shape).join(",")})`);
     expect(outline("vi")).toEqual(outline("en"));
+    // Same nesting: the same children under the same parents.
+    const tree = (l: keyof typeof GUIDE) => GUIDE[l].map((s) => `${s.id}[${(s.children ?? []).map((c) => c.id).join(",")}]`);
+    expect(tree("vi")).toEqual(tree("en"));
+  });
+
+  it("has at most nine top-level sections, so each has a number key, and one level of nesting", () => {
+    for (const secs of Object.values(GUIDE)) {
+      expect(secs.length).toBeLessThanOrEqual(9);
+      for (const s of secs) for (const c of s.children ?? []) expect(c.children).toBeUndefined();
+    }
   });
 
   it("keeps commands and keys identical across languages", () => {
-    for (const [i, s] of GUIDE.en.entries()) {
+    const viAll = flatten(GUIDE.vi);
+    for (const [i, s] of flatten(GUIDE.en).entries()) {
       for (const [j, b] of s.blocks.entries()) {
         if (!("keys" in b)) continue;
-        const vi = GUIDE.vi[i]!.blocks[j] as typeof b;
+        const vi = viAll[i]!.blocks[j] as typeof b;
         // The first column is a key or a command, except in the "what Enter opens" table.
         if (b.keys[0]![0] === "Pods") continue;
         expect(vi.keys.map((k) => k[0]), `${s.id} block ${j}`).toEqual(b.keys.map((k) => k[0]));
@@ -27,7 +39,8 @@ describe("guide content", () => {
   });
 
   it("has unique section ids and balanced backticks", () => {
-    for (const secs of Object.values(GUIDE)) {
+    for (const top of Object.values(GUIDE)) {
+      const secs = flatten(top);
       expect(new Set(secs.map((s) => s.id)).size).toBe(secs.length);
       for (const s of secs) for (const b of s.blocks) for (const t of texts(b)) expect((t.match(/`/g) ?? []).length % 2, t).toBe(0);
     }

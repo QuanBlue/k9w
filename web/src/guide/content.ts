@@ -18,6 +18,8 @@ export interface Section {
   id: string;
   title: string;
   blocks: Block[];
+  /** Subsections: shown under the section in the body and indented in the contents. */
+  children?: Section[];
 }
 
 export const LANGS: { id: Lang; name: string }[] = [
@@ -53,6 +55,24 @@ const en: Section[] = [
       },
       { tip: "Lost? Press `?`. The help always matches the view you are in, because it is generated from the same key table the app uses." },
     ],
+    children: [
+      {
+        id: "account",
+        title: "Signing in",
+        blocks: [
+          { p: "In local mode you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
+          { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
+          {
+            keys: [
+              [":logout", "Sign out of this session (also the `[logout]` link in the header)"],
+              [":logout-all", "Sign out of every session of your account"],
+              [":passwd", "Change your password; every session ends and you sign in again"],
+            ],
+          },
+          { p: "In dev mode there is no login: k9w uses the identity of the server's kubeconfig." },
+        ],
+      },
+    ],
   },
   {
     id: "move",
@@ -75,32 +95,34 @@ const en: Section[] = [
       { p: "The mouse works too: click a row to select it, double-click to open it, the wheel moves the cursor one row per notch." },
       { tip: "Keys do not fire while you type in a text field, the terminal or the YAML editor. `Esc` leaves the field." },
     ],
-  },
-  {
-    id: "commands",
-    title: "The command bar",
-    blocks: [
-      { p: "Press `:`, type, press `Enter`. A grey suggestion appears as you type: `Tab` or `→` accepts it, `↑` `↓` cycle through the others." },
+    children: [
       {
-        keys: [
-          [":<resource>", "Open a list: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, any custom resource"],
-          [":<resource> <ns>", "In namespace `<ns>`; `all` or `-A` for all namespaces"],
-          [":ns", "The namespaces list"],
-          [":ns <name>", "Switch namespace, staying on the same resource"],
-          [":helm", "Helm releases"],
-          [":theme", "Theme picker"],
-          [":help", "Help overlay"],
-          [":guide", "This guide"],
-          [":logout", "Sign out (local mode)"],
-          [":passwd", "Change your password (local mode)"],
-          [":admin", "Admin console: users, audit log, security and server settings (members of k9w:admin)"],
-          [":users", "Admin console, Users section"],
-          [":audit", "Admin console, Audit log section"],
-          [":settings", "Admin console, Security section"],
+        id: "commands",
+        title: "The command bar",
+        blocks: [
+          { p: "Press `:`, type, press `Enter`. A grey suggestion appears as you type: `Tab` or `→` accepts it, `↑` `↓` cycle through the others." },
+          {
+            keys: [
+              [":<resource>", "Open a list: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, any custom resource"],
+              [":<resource> <ns>", "In namespace `<ns>`; `all` or `-A` for all namespaces"],
+              [":ns", "The namespaces list"],
+              [":ns <name>", "Switch namespace, staying on the same resource"],
+              [":helm", "Helm releases"],
+              [":theme", "Theme picker"],
+              [":help", "Help overlay"],
+              [":guide", "This guide"],
+              [":logout", "Sign out (local mode)"],
+              [":passwd", "Change your password (local mode)"],
+              [":admin", "Admin console: users, audit log, security and server settings (members of k9w:admin)"],
+              [":users", "Admin console, Users section"],
+              [":audit", "Admin console, Audit log section"],
+              [":settings", "Admin console, Security section"],
+            ],
+          },
+          { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
+          { tip: "The address bar follows the view (`/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
         ],
       },
-      { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
-      { tip: "The address bar follows the view (`/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
     ],
   },
   {
@@ -150,43 +172,51 @@ const en: Section[] = [
     ],
   },
   {
-    id: "logs",
-    title: "Logs",
+    id: "logsshell",
+    title: "Logs and shell",
     blocks: [
-      { p: "On a pod or a container, `l` follows the logs and `p` shows the previous container instance. A pod with several containers asks which one first." },
-      {
-        keys: [
-          ["0", "Last 200 lines, then follow (the default)"],
-          ["1", "From the start of the log"],
-          ["2 3 4 5 6", "The last 1m, 5m, 15m, 30m, 1h"],
-          ["s", "Autoscroll on / off"],
-          ["t", "Timestamps"],
-          ["w", "Line wrap"],
-          ["f", "Full screen"],
-          ["shift-l", "Column lock (keep the sideways position)"],
-          ["/", "Filter lines (`!` inverts)"],
-          ["m", "Insert a mark line with the time"],
-          ["c", "Copy the lines in view"],
-          ["ctrl-s", "Save the lines in view as a .log file"],
-          ["shift-c", "Clear the view"],
-        ],
-      },
-      { tip: "Scroll up to read: autoscroll stops. Press `G` to jump to the end and follow again." },
     ],
-  },
-  {
-    id: "shell",
-    title: "Shell",
-    blocks: [
-      { p: "`s` on a pod or a container opens a terminal in it (bash if the image has it, else sh). The server must be started with `--feature-exec`; otherwise `s` only says so." },
-      { p: "While the terminal runs, every key goes to the container, `Esc` and `:` included, so vim and less work." },
+    children: [
       {
-        keys: [
-          ["ctrl-shift-x", "Close the shell and go back"],
-          ["exit / ctrl-d", "End the shell from inside; the view closes"],
+        id: "logs",
+        title: "Logs",
+        blocks: [
+          { p: "On a pod or a container, `l` follows the logs and `p` shows the previous container instance. A pod with several containers asks which one first." },
+          {
+            keys: [
+              ["0", "Last 200 lines, then follow (the default)"],
+              ["1", "From the start of the log"],
+              ["2 3 4 5 6", "The last 1m, 5m, 15m, 30m, 1h"],
+              ["s", "Autoscroll on / off"],
+              ["t", "Timestamps"],
+              ["w", "Line wrap"],
+              ["f", "Full screen"],
+              ["shift-l", "Column lock (keep the sideways position)"],
+              ["/", "Filter lines (`!` inverts)"],
+              ["m", "Insert a mark line with the time"],
+              ["c", "Copy the lines in view"],
+              ["ctrl-s", "Save the lines in view as a .log file"],
+              ["shift-c", "Clear the view"],
+            ],
+          },
+          { tip: "Scroll up to read: autoscroll stops. Press `G` to jump to the end and follow again." },
         ],
       },
-      { p: "A shell opened from a link or a reload asks first. A shell with no input for 15 minutes is closed by the server." },
+      {
+        id: "shell",
+        title: "Shell",
+        blocks: [
+          { p: "`s` on a pod or a container opens a terminal in it (bash if the image has it, else sh). The server must be started with `--feature-exec`; otherwise `s` only says so." },
+          { p: "While the terminal runs, every key goes to the container, `Esc` and `:` included, so vim and less work." },
+          {
+            keys: [
+              ["ctrl-shift-x", "Close the shell and go back"],
+              ["exit / ctrl-d", "End the shell from inside; the view closes"],
+            ],
+          },
+          { p: "A shell opened from a link or a reload asks first. A shell with no input for 15 minutes is closed by the server." },
+        ],
+      },
     ],
   },
   {
@@ -207,50 +237,64 @@ const en: Section[] = [
       { p: "In local mode each change needs a two-factor code entered in the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for one, then the action runs." },
       { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete and kill stay disabled until the typed name matches." },
     ],
-  },
-  {
-    id: "helm",
-    title: "Helm releases",
-    blocks: [
-      { p: "`:helm` lists the releases of the namespace, latest revision of each." },
+    children: [
       {
-        keys: [
-          ["r", "History of the release"],
-          ["d", "Release notes"],
-          ["y", "Manifest (Secrets masked)"],
-          ["v", "Values (needs `--feature-secret-reveal`)"],
-          ["ctrl-d", "Uninstall (type the name)"],
+        id: "helm",
+        title: "Helm releases",
+        blocks: [
+          { p: "`:helm` lists the releases of the namespace, latest revision of each." },
+          {
+            keys: [
+              ["r", "History of the release"],
+              ["d", "Release notes"],
+              ["y", "Manifest (Secrets masked)"],
+              ["v", "Values (needs `--feature-secret-reveal`)"],
+              ["ctrl-d", "Uninstall (type the name)"],
+            ],
+          },
+          { p: "In the history, `Enter` shows the values of a revision and `r` rolls back to it after a confirmation. In the values view `v` toggles between your values and all values." },
         ],
       },
-      { p: "In the history, `Enter` shows the values of a revision and `r` rolls back to it after a confirmation. In the values view `v` toggles between your values and all values." },
+    ],
+  },
+  {
+    id: "admin",
+    title: "Admin console",
+    blocks: [
+      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists four sections, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit` and `:settings` open a section directly." },
+    ],
+    children: [
+      {
+        id: "users",
+        title: "Users",
+        blocks: [
+          { p: "`a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
+          { p: "Users is a tree: each group is a row with its member count and what it grants (role · cluster, or role · ns a,b); its users are listed under it, and a user in several groups shows under each. `h` `l` fold and unfold, `v` switches to the flat list, and `a` preselects the group under the cursor." },
+          { p: "`n` adds a group: a name like team-a:dev, a role (view, edit, admin, cluster-admin) and a scope (the whole cluster or some namespaces); k9w creates the Kubernetes RBAC binding for it. `m` adds users to the group under the cursor, `-` removes the user under the cursor from it, `D` deletes an empty custom group (type its name). The built-in groups k9w:viewer, k9w:editor and k9w:admin cannot be deleted, and a user always keeps at least one group." },
+        ],
+      },
+      {
+        id: "audit",
+        title: "Audit log",
+        blocks: [
+          { p: "Who did what, newest first, read from the audit file. `/` searches, `u` `c` `o` cycle the user, action and outcome filters (the bar above the table has the same pickers), `x` clears them, `Enter` shows an event in full, `m` loads older events. The first page refreshes every 5 seconds while the list is at the top." },
+        ],
+      },
+      {
+        id: "server",
+        title: "Security and Server",
+        blocks: [
+          { p: "The `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `s` saves, `d` discards. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
+        ],
+      },
     ],
   },
   {
     id: "themes",
     title: "Themes",
     blocks: [
-      { p: "`:theme` opens the picker: `j` `k` preview a theme on the whole page, `Enter` keeps it, `Esc` goes back. `a` makes the theme under the cursor the one Auto uses for its light or dark side." },
+      { p: "`:theme` opens the picker: `j` `k` preview a theme on the whole page, `/` filters the list by name, `Enter` keeps it, `Esc` goes back. `a` makes the theme under the cursor the one Auto uses for its light or dark side." },
       { p: "`:theme dracula` sets a theme directly (names autocomplete). `:theme auto` follows the operating system's light or dark setting; it is the default." },
-    ],
-  },
-  {
-    id: "account",
-    title: "Signing in",
-    blocks: [
-      { p: "In local mode you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
-      { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
-      {
-        keys: [
-          [":logout", "Sign out of this session (also the `[logout]` link in the header)"],
-          [":logout-all", "Sign out of every session of your account"],
-          [":passwd", "Change your password; every session ends and you sign in again"],
-        ],
-      },
-      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists four sections, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit` and `:settings` open a section directly." },
-      { p: "Users: `a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
-      { p: "Audit log: who did what, newest first, read from the audit file. `/` searches, `u` `c` `o` cycle the user, action and outcome filters (the bar above the table has the same pickers), `x` clears them, `Enter` shows an event in full, `m` loads older events. The first page refreshes every 5 seconds while the list is at the top." },
-      { p: "Security and Server: the `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `s` saves, `d` discards. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
-      { p: "In dev mode there is no login: k9w uses the identity of the server's kubeconfig." },
     ],
   },
   {
@@ -262,6 +306,7 @@ const en: Section[] = [
       { p: "Can I switch cluster with `:ctx`? No: one k9w serves one cluster. Open the k9w of the other cluster." },
       { p: "Why is a key missing from the header? The server turned the feature off (read-only, no shell, no reveal), or the resource does not support it. `?` lists it as disabled on this server." },
       { p: "Why `w` and not `ctrl-w` for wide? Browsers use `ctrl-w` to close the tab." },
+      { p: "Which version is this, and where is the code? `:about` shows the version, license and repository (https://github.com/QuanBlue/k9w); `s` there opens it so you can star it." },
       { p: "The CPU and MEM charts say `n/a`? The cluster has no metrics-server, or you may not read node metrics." },
     ],
   },
@@ -295,6 +340,24 @@ const vi: Section[] = [
       },
       { tip: "Không biết làm gì tiếp? Nhấn `?`. Bảng trợ giúp luôn đúng với màn hình đang mở, vì nó được sinh từ chính bảng phím mà ứng dụng dùng." },
     ],
+    children: [
+      {
+        id: "account",
+        title: "Đăng nhập",
+        blocks: [
+          { p: "Ở chế độ local, bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
+          { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
+          {
+            keys: [
+              [":logout", "Đăng xuất phiên này (hoặc liên kết `[logout]` trên header)"],
+              [":logout-all", "Đăng xuất mọi phiên của tài khoản"],
+              [":passwd", "Đổi mật khẩu; mọi phiên kết thúc và bạn đăng nhập lại"],
+            ],
+          },
+          { p: "Ở chế độ dev không có đăng nhập: k9w dùng danh tính trong kubeconfig của server." },
+        ],
+      },
+    ],
   },
   {
     id: "move",
@@ -317,32 +380,34 @@ const vi: Section[] = [
       { p: "Chuột cũng dùng được: bấm một dòng để chọn, bấm đúp để mở, cuộn chuột di chuyển con trỏ từng dòng." },
       { tip: "Phím tắt không hoạt động khi bạn đang gõ trong ô nhập, terminal hoặc trình sửa YAML. Nhấn `Esc` để rời ô nhập." },
     ],
-  },
-  {
-    id: "commands",
-    title: "Thanh lệnh",
-    blocks: [
-      { p: "Nhấn `:`, gõ lệnh, nhấn `Enter`. Gợi ý màu xám hiện ra khi gõ: `Tab` hoặc `→` để chấp nhận, `↑` `↓` để xem gợi ý khác." },
+    children: [
       {
-        keys: [
-          [":<resource>", "Mở danh sách: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, mọi custom resource"],
-          [":<resource> <ns>", "Trong namespace `<ns>`; `all` hoặc `-A` cho mọi namespace"],
-          [":ns", "Danh sách namespace"],
-          [":ns <name>", "Đổi namespace, giữ nguyên loại tài nguyên"],
-          [":helm", "Các Helm release"],
-          [":theme", "Chọn giao diện"],
-          [":help", "Bảng trợ giúp"],
-          [":guide", "Hướng dẫn này"],
-          [":logout", "Đăng xuất (chế độ local)"],
-          [":passwd", "Đổi mật khẩu (chế độ local)"],
-          [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt bảo mật và máy chủ (thành viên k9w:admin)"],
-          [":users", "Bảng quản trị, mục Users"],
-          [":audit", "Bảng quản trị, mục Audit log"],
-          [":settings", "Bảng quản trị, mục Security"],
+        id: "commands",
+        title: "Thanh lệnh",
+        blocks: [
+          { p: "Nhấn `:`, gõ lệnh, nhấn `Enter`. Gợi ý màu xám hiện ra khi gõ: `Tab` hoặc `→` để chấp nhận, `↑` `↓` để xem gợi ý khác." },
+          {
+            keys: [
+              [":<resource>", "Mở danh sách: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, mọi custom resource"],
+              [":<resource> <ns>", "Trong namespace `<ns>`; `all` hoặc `-A` cho mọi namespace"],
+              [":ns", "Danh sách namespace"],
+              [":ns <name>", "Đổi namespace, giữ nguyên loại tài nguyên"],
+              [":helm", "Các Helm release"],
+              [":theme", "Chọn giao diện"],
+              [":help", "Bảng trợ giúp"],
+              [":guide", "Hướng dẫn này"],
+              [":logout", "Đăng xuất (chế độ local)"],
+              [":passwd", "Đổi mật khẩu (chế độ local)"],
+              [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt bảo mật và máy chủ (thành viên k9w:admin)"],
+              [":users", "Bảng quản trị, mục Users"],
+              [":audit", "Bảng quản trị, mục Audit log"],
+              [":settings", "Bảng quản trị, mục Security"],
+            ],
+          },
+          { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
+          { tip: "Thanh địa chỉ đi theo màn hình (`/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
         ],
       },
-      { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
-      { tip: "Thanh địa chỉ đi theo màn hình (`/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
     ],
   },
   {
@@ -392,43 +457,51 @@ const vi: Section[] = [
     ],
   },
   {
-    id: "logs",
-    title: "Log",
+    id: "logsshell",
+    title: "Log và shell",
     blocks: [
-      { p: "Trên một pod hoặc container, `l` theo dõi log và `p` xem log của lần chạy trước. Pod có nhiều container sẽ hỏi chọn container trước." },
-      {
-        keys: [
-          ["0", "200 dòng cuối rồi theo dõi tiếp (mặc định)"],
-          ["1", "Từ đầu log"],
-          ["2 3 4 5 6", "1 phút, 5 phút, 15 phút, 30 phút, 1 giờ gần nhất"],
-          ["s", "Bật/tắt tự cuộn"],
-          ["t", "Hiện thời gian"],
-          ["w", "Xuống dòng"],
-          ["f", "Toàn màn hình"],
-          ["shift-l", "Khoá cột (giữ vị trí cuộn ngang)"],
-          ["/", "Lọc dòng (`!` để đảo ngược)"],
-          ["m", "Chèn một dòng đánh dấu kèm thời gian"],
-          ["c", "Sao chép các dòng đang hiển thị"],
-          ["ctrl-s", "Lưu các dòng đang hiển thị thành file .log"],
-          ["shift-c", "Xoá màn hình"],
-        ],
-      },
-      { tip: "Cuộn lên để đọc thì tự cuộn sẽ dừng. Nhấn `G` để về cuối và theo dõi tiếp." },
     ],
-  },
-  {
-    id: "shell",
-    title: "Shell",
-    blocks: [
-      { p: "`s` trên một pod hoặc container mở terminal bên trong (bash nếu image có, không thì sh). Server phải chạy với `--feature-exec`; nếu không, `s` chỉ báo là tính năng đang tắt." },
-      { p: "Khi terminal đang chạy, mọi phím đều gửi vào container, kể cả `Esc` và `:`, nên vim và less dùng bình thường." },
+    children: [
       {
-        keys: [
-          ["ctrl-shift-x", "Đóng shell và quay lại"],
-          ["exit / ctrl-d", "Thoát shell từ bên trong; màn hình tự đóng"],
+        id: "logs",
+        title: "Log",
+        blocks: [
+          { p: "Trên một pod hoặc container, `l` theo dõi log và `p` xem log của lần chạy trước. Pod có nhiều container sẽ hỏi chọn container trước." },
+          {
+            keys: [
+              ["0", "200 dòng cuối rồi theo dõi tiếp (mặc định)"],
+              ["1", "Từ đầu log"],
+              ["2 3 4 5 6", "1 phút, 5 phút, 15 phút, 30 phút, 1 giờ gần nhất"],
+              ["s", "Bật/tắt tự cuộn"],
+              ["t", "Hiện thời gian"],
+              ["w", "Xuống dòng"],
+              ["f", "Toàn màn hình"],
+              ["shift-l", "Khoá cột (giữ vị trí cuộn ngang)"],
+              ["/", "Lọc dòng (`!` để đảo ngược)"],
+              ["m", "Chèn một dòng đánh dấu kèm thời gian"],
+              ["c", "Sao chép các dòng đang hiển thị"],
+              ["ctrl-s", "Lưu các dòng đang hiển thị thành file .log"],
+              ["shift-c", "Xoá màn hình"],
+            ],
+          },
+          { tip: "Cuộn lên để đọc thì tự cuộn sẽ dừng. Nhấn `G` để về cuối và theo dõi tiếp." },
         ],
       },
-      { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Shell không có thao tác trong 15 phút sẽ bị server đóng." },
+      {
+        id: "shell",
+        title: "Shell",
+        blocks: [
+          { p: "`s` trên một pod hoặc container mở terminal bên trong (bash nếu image có, không thì sh). Server phải chạy với `--feature-exec`; nếu không, `s` chỉ báo là tính năng đang tắt." },
+          { p: "Khi terminal đang chạy, mọi phím đều gửi vào container, kể cả `Esc` và `:`, nên vim và less dùng bình thường." },
+          {
+            keys: [
+              ["ctrl-shift-x", "Đóng shell và quay lại"],
+              ["exit / ctrl-d", "Thoát shell từ bên trong; màn hình tự đóng"],
+            ],
+          },
+          { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Shell không có thao tác trong 15 phút sẽ bị server đóng." },
+        ],
+      },
     ],
   },
   {
@@ -449,50 +522,64 @@ const vi: Section[] = [
       { p: "Ở chế độ local, mỗi thay đổi cần một mã hai lớp đã nhập trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ hỏi mã, rồi thao tác được thực hiện." },
       { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
     ],
-  },
-  {
-    id: "helm",
-    title: "Helm release",
-    blocks: [
-      { p: "`:helm` liệt kê các release trong namespace, mỗi release ở revision mới nhất." },
+    children: [
       {
-        keys: [
-          ["r", "Lịch sử của release"],
-          ["d", "Release notes"],
-          ["y", "Manifest (Secret đã che)"],
-          ["v", "Values (cần `--feature-secret-reveal`)"],
-          ["ctrl-d", "Gỡ cài đặt (gõ tên để xác nhận)"],
+        id: "helm",
+        title: "Helm release",
+        blocks: [
+          { p: "`:helm` liệt kê các release trong namespace, mỗi release ở revision mới nhất." },
+          {
+            keys: [
+              ["r", "Lịch sử của release"],
+              ["d", "Release notes"],
+              ["y", "Manifest (Secret đã che)"],
+              ["v", "Values (cần `--feature-secret-reveal`)"],
+              ["ctrl-d", "Gỡ cài đặt (gõ tên để xác nhận)"],
+            ],
+          },
+          { p: "Trong lịch sử, `Enter` xem values của một revision và `r` rollback về revision đó sau khi xác nhận. Trong màn hình values, `v` chuyển giữa values bạn đặt và toàn bộ values." },
         ],
       },
-      { p: "Trong lịch sử, `Enter` xem values của một revision và `r` rollback về revision đó sau khi xác nhận. Trong màn hình values, `v` chuyển giữa values bạn đặt và toàn bộ values." },
+    ],
+  },
+  {
+    id: "admin",
+    title: "Bảng quản trị",
+    blocks: [
+      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có bốn mục, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit` và `:settings` mở thẳng một mục." },
+    ],
+    children: [
+      {
+        id: "users",
+        title: "Users",
+        blocks: [
+          { p: "`a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
+          { p: "Mục Users là một cây: mỗi nhóm là một dòng, kèm số thành viên và quyền nhóm đó có (vai trò · cluster, hoặc vai trò · ns a,b); người dùng nằm bên dưới nhóm, ai thuộc nhiều nhóm thì hiện ở từng nhóm. `h` `l` thu gọn và mở rộng, `v` chuyển sang danh sách phẳng, `a` chọn sẵn nhóm đang trỏ tới." },
+          { p: "`n` thêm nhóm: tên như team-a:dev, vai trò (view, edit, admin, cluster-admin) và phạm vi (toàn cluster hoặc một số namespace); k9w tạo sẵn RBAC binding trong Kubernetes cho nhóm. `m` thêm người dùng vào nhóm đang chọn, `-` gỡ người dùng đang chọn khỏi nhóm, `D` xoá nhóm tự tạo còn trống (gõ tên nhóm để xác nhận). Ba nhóm có sẵn k9w:viewer, k9w:editor và k9w:admin không xoá được, và mỗi người dùng luôn còn ít nhất một nhóm." },
+        ],
+      },
+      {
+        id: "audit",
+        title: "Audit log",
+        blocks: [
+          { p: "Ai làm gì, mới nhất trước, đọc từ tệp audit. `/` tìm kiếm, `u` `c` `o` xoay vòng bộ lọc người dùng, hành động và kết quả (thanh phía trên bảng có cùng các ô chọn), `x` xoá bộ lọc, `Enter` xem đầy đủ một sự kiện, `m` tải các sự kiện cũ hơn. Trang đầu tự làm mới mỗi 5 giây khi danh sách đang ở đầu." },
+        ],
+      },
+      {
+        id: "server",
+        title: "Security và Server",
+        blocks: [
+          { p: "Các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `s` lưu, `d` bỏ các sửa đổi. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
+        ],
+      },
     ],
   },
   {
     id: "themes",
     title: "Giao diện",
     blocks: [
-      { p: "`:theme` mở bộ chọn: `j` `k` xem trước giao diện trên toàn trang, `Enter` để giữ, `Esc` để quay lại. `a` đặt giao diện đang chọn làm giao diện mà chế độ Auto dùng cho nền sáng hoặc tối." },
+      { p: "`:theme` mở bộ chọn: `j` `k` xem trước giao diện trên toàn trang, `/` lọc danh sách theo tên, `Enter` để giữ, `Esc` để quay lại. `a` đặt giao diện đang chọn làm giao diện mà chế độ Auto dùng cho nền sáng hoặc tối." },
       { p: "`:theme dracula` đặt giao diện trực tiếp (tên tự gợi ý). `:theme auto` theo chế độ sáng/tối của hệ điều hành; đây là mặc định." },
-    ],
-  },
-  {
-    id: "account",
-    title: "Đăng nhập",
-    blocks: [
-      { p: "Ở chế độ local, bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
-      { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
-      {
-        keys: [
-          [":logout", "Đăng xuất phiên này (hoặc liên kết `[logout]` trên header)"],
-          [":logout-all", "Đăng xuất mọi phiên của tài khoản"],
-          [":passwd", "Đổi mật khẩu; mọi phiên kết thúc và bạn đăng nhập lại"],
-        ],
-      },
-      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có bốn mục, `1` Users, `2` Audit log, `3` Security, `4` Server; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit` và `:settings` mở thẳng một mục." },
-      { p: "Users: `a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
-      { p: "Audit log: ai làm gì, mới nhất trước, đọc từ tệp audit. `/` tìm kiếm, `u` `c` `o` xoay vòng bộ lọc người dùng, hành động và kết quả (thanh phía trên bảng có cùng các ô chọn), `x` xoá bộ lọc, `Enter` xem đầy đủ một sự kiện, `m` tải các sự kiện cũ hơn. Trang đầu tự làm mới mỗi 5 giây khi danh sách đang ở đầu." },
-      { p: "Security và Server: các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `s` lưu, `d` bỏ các sửa đổi. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
-      { p: "Ở chế độ dev không có đăng nhập: k9w dùng danh tính trong kubeconfig của server." },
     ],
   },
   {
@@ -504,10 +591,16 @@ const vi: Section[] = [
       { p: "Có đổi cụm bằng `:ctx` được không? Không: mỗi k9w phục vụ một cụm. Hãy mở k9w của cụm kia." },
       { p: "Vì sao header thiếu một phím? Server đã tắt tính năng đó (chỉ đọc, không shell, không reveal), hoặc tài nguyên không hỗ trợ. `?` vẫn liệt kê phím đó kèm ghi chú bị tắt trên server này." },
       { p: "Vì sao dùng `w` thay vì `ctrl-w` cho wide? Trình duyệt dùng `ctrl-w` để đóng tab." },
+      { p: "Đây là phiên bản nào, mã nguồn ở đâu? `:about` hiện phiên bản, giấy phép và kho mã (https://github.com/QuanBlue/k9w); nhấn `s` ở đó để mở và gắn sao." },
       { p: "Biểu đồ CPU và MEM hiện `n/a`? Cụm chưa cài metrics-server, hoặc bạn không có quyền đọc số liệu của node." },
     ],
   },
 ];
+
+/** The section ids of the subsections of a list of sections, parents first (depth-first). */
+export function flatten(secs: Section[]): Section[] {
+  return secs.flatMap((s) => [s, ...(s.children ?? [])]);
+}
 
 export const GUIDE: Record<Lang, Section[]> = { en, vi };
 

@@ -35,7 +35,7 @@ test("user guide: :guide, sections, language, and back and forth with the key he
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   const guide = page.locator(".dialog-guide");
-  const heading = guide.locator(".guide-h");
+  const heading = guide.locator("#guide-h");
 
   await command(page, "guide");
   await expect(guide).toBeVisible();
@@ -43,13 +43,22 @@ test("user guide: :guide, sections, language, and back and forth with the key he
   await page.keyboard.press("l");
   await expect(heading).toHaveText("2. Moving around");
   await page.keyboard.press("4");
-  await expect(heading).toHaveText("4. Resource lists");
+  await expect(heading).toHaveText("4. Describe and YAML");
   await page.keyboard.press("j"); // scrolls the guide, does not move the table cursor
+  // Tab moves the focus to CONTENTS: j then walks its rows, Enter opens one and returns to the text.
+  await page.keyboard.press("Tab");
+  await expect(guide.locator(".guide-toc.focus")).toHaveCount(1);
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveText("5. Logs and shell");
+  await expect(guide.locator(".guide-body.focus")).toHaveCount(1);
+  await page.keyboard.press("4");
+  await expect(heading).toHaveText("4. Describe and YAML");
   await page.keyboard.press("Shift+L");
-  await expect(heading).toHaveText("4. Danh sách tài nguyên");
+  await expect(heading).toHaveText("4. Describe và YAML");
   await expect(guide.locator(".guide-toc")).toContainText("Bắt đầu");
   await page.keyboard.press("Shift+L");
-  await expect(heading).toHaveText("4. Resource lists");
+  await expect(heading).toHaveText("4. Describe and YAML");
 
   // ? swaps to the key help, g back to the guide, Esc closes it.
   await page.keyboard.press("?");
@@ -61,6 +70,17 @@ test("user guide: :guide, sections, language, and back and forth with the key he
   await expect(page.locator(".overlay")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await expect(page.locator("#main-grid")).toBeFocused();
+});
+
+test(":about opens, shows the repo link, Esc closes", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "about");
+  const about = page.locator(".about");
+  await expect(about).toBeVisible();
+  await expect(about.locator('a[href="https://github.com/QuanBlue/k9w"]').first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".overlay")).toHaveCount(0);
 });
 
 test("no console errors and no CSP violations", async () => {

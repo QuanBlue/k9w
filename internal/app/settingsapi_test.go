@@ -17,6 +17,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -47,6 +48,12 @@ func (f *fakeSup) restarts() int          { f.mu.Lock(); defer f.mu.Unlock(); re
 
 // newSettingsEnv is newEnv with a supervisor (nil for none) and a cluster check.
 func newSettingsEnv(t *testing.T, withSup bool, check func(context.Context, *config.Config) error) (*env, *fakeSup) {
+	return newSettingsEnvRBAC(t, withSup, check, nil)
+}
+
+// newSettingsEnvRBAC also gives the groups API a (fake) Kubernetes client with
+// k9w's own identity.
+func newSettingsEnvRBAC(t *testing.T, withSup bool, check func(context.Context, *config.Config) error, rbac kubernetes.Interface) (*env, *fakeSup) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
@@ -66,7 +73,7 @@ func newSettingsEnv(t *testing.T, withSup bool, check func(context.Context, *con
 	ab := &syncBuffer{}
 	d := Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), Audit: ab, Now: clk.Now,
-		PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test", ClusterCheck: check,
+		PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test", ClusterCheck: check, RBAC: rbac,
 	}
 	var sup *fakeSup
 	if withSup {

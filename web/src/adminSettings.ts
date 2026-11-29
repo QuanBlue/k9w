@@ -65,13 +65,24 @@ export interface Change {
   confirm: boolean;
 }
 
+/** Whether two values are the same setting: durations by length of time ("90s" is "1m30s"), lists without regard to order, the rest by their normal form. */
+export function sameValue(kind: SettingKind, a: string, b: string): boolean {
+  if (kind === "duration") {
+    const x = parseDuration(a);
+    const y = parseDuration(b);
+    if (x !== null && y !== null) return x === y;
+  }
+  if (kind === "list") return [...parseList(a)].sort().join(",") === [...parseList(b)].sort().join(",");
+  return normalize(kind, a) === normalize(kind, b);
+}
+
 /** The edits that change something, in the order of the settings. Keys the server no longer lists are dropped. */
 export function changes(settings: readonly SettingInfo[], edits: Edits): Change[] {
   const out: Change[] = [];
   for (const s of settings) {
     if (!(s.key in edits)) continue;
     const to = edits[s.key]!;
-    if (to !== null && normalize(s.kind, to) === normalize(s.kind, s.value)) continue;
+    if (to !== null && sameValue(s.kind, to, s.value)) continue;
     if (to === null && s.source !== "web") continue;
     out.push({ key: s.key, kind: s.kind, from: s.value, to: to === null ? null : normalize(s.kind, to), confirm: s.confirm });
   }
@@ -89,6 +100,10 @@ export const needsConfirm = (cs: readonly Change[]): boolean => cs.some((c) => c
 /** A value as people read it in a summary. */
 export function showValue(kind: SettingKind, v: string): string {
   if (kind === "bool") return normalize(kind, v) === "true" ? "on" : "off";
+  if (kind === "duration") {
+    const t = parseDuration(v);
+    if (t !== null && Number.isInteger(t)) return humanDuration(t);
+  }
   return v === "" ? "(empty)" : v;
 }
 
@@ -145,4 +160,175 @@ export function settingsErrorText(e: unknown): string {
     default:
       return e.status ? `${e.status} ${e.message}` : e.message;
   }
+}
+
+// ---- durations: days, hours, minutes and seconds fields <-> a Go duration string ----
+
+const UNIT_SECONDS: Record<string, number> = { ns: 1e-9, us: 1e-6, "µs": 1e-6, "μs": 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
+
+/** A Go duration ("1h30m", "90s", "0s", "1.5s") in seconds; null when it is not one. */
+export function parseDuration(v: string): number | null {
+  const t = v.trim();
+  if (t === "0") return 0;
+  if (!DURATION.test(t)) return null;
+  let total = 0;
+  for (const m of t.matchAll(/([0-9]+(?:\.[0-9]+)?)(ns|us|µs|μs|ms|s|m|h)/g)) total += Number(m[1]) * UNIT_SECONDS[m[2]!]!;
+  return Math.round(total * 1e9) / 1e9;
+}
+
+export interface DurationParts {
+  d: number;
+  h: number;
+  m: number;
+  s: number;
+}
+
+export const DURATION_UNITS = ["d", "h", "m", "s"] as const;
+export type DurationUnit = (typeof DURATION_UNITS)[number];
+
+/** Whole seconds as days (24 h), hours, minutes and seconds; null for a fraction of a second. */
+export function durationParts(total: number): DurationParts | null {
+  if (!Number.isInteger(total) || total < 0) return null;
+  return { d: Math.floor(total / 86400), h: Math.floor((total % 86400) / 3600), m: Math.floor((total % 3600) / 60), s: total % 60 };
+}
+
+export const partsSeconds = (p: DurationParts): number => ((p.d * 24 + p.h) * 60 + p.m) * 60 + p.s;
+
+/** Go's own form of a duration (time.Duration.String): 131400 -> "36h30m0s". Go has no day unit, so days are hours. */
+export function formatDuration(total: number): string {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h${m}m${s}s`;
+  if (m > 0) return `${m}m${s}s`;
+  return `${s}s`;
+}
+
+/** "1 day 12 h 30 min", "45 s", "0 s". */
+export function humanDuration(total: number): string {
+  const p = durationParts(total);
+  if (!p) return `${total} s`;
+  const out: string[] = [];
+  if (p.d) out.push(`${p.d} ${p.d === 1 ? "day" : "days"}`);
+  if (p.h) out.push(`${p.h} h`);
+  if (p.m) out.push(`${p.m} min`);
+  if (p.s || out.length === 0) out.push(`${p.s} s`);
+  return out.join(" ");
+}
+
+/** The text of the four fields as numbers (a blank field is 0); null when one is not a whole number of 0 or more. */
+export function parseParts(t: Record<DurationUnit, string>): DurationParts | null {
+  const n = (x: string) => (x.trim() === "" ? 0 : /^[0-9]{1,9}$/.test(x.trim()) ? Number(x.trim()) : NaN);
+  const p = { d: n(t.d), h: n(t.h), m: n(t.m), s: n(t.s) };
+  return Object.values(p).some(Number.isNaN) ? null : p;
+}
+
+/** The server's limits of the duration settings (config.Load), as a friendly message; "" when the value fits. `other` reads another duration setting's seconds. */
+export function durationProblem(key: string, secs: number, other: (key: string) => number | null = () => null): string {
+  switch (key) {
+    case "session-idle-timeout": {
+      if (secs < 60) return "at least 1 min";
+      const max = other("session-absolute-timeout");
+      return max !== null && secs > max ? `not longer than the absolute timeout (${humanDuration(max)})` : "";
+    }
+    case "session-absolute-timeout": {
+      if (secs < 60) return "at least 1 min";
+      if (secs > 30 * 86400) return "at most 30 days";
+      const min = other("session-idle-timeout");
+      return min !== null && secs < min ? `not shorter than the idle timeout (${humanDuration(min)})` : "";
+    }
+    case "exec-idle-timeout":
+      return secs < 1 || secs > 86400 ? "between 1 s and 24 h" : "";
+    default:
+      return "";
+  }
+}
+
+/** Inline problems of the edited durations, by key (advisory: the server decides on save). */
+export function durationProblems(settings: readonly SettingInfo[], edits: Edits): Record<string, string> {
+  const byKey = new Map(settings.filter((s) => s.kind === "duration").map((s) => [s.key, s] as const));
+  const secsOf = (s: SettingInfo): number | null => {
+    const e = edits[s.key];
+    return parseDuration(e === undefined || e === null ? s.value : e);
+  };
+  const other = (k: string) => {
+    const s = byKey.get(k);
+    return s ? secsOf(s) : null;
+  };
+  const out: Record<string, string> = {};
+  for (const s of byKey.values()) {
+    const e = edits[s.key];
+    if (e === undefined || e === null) continue;
+    const secs = secsOf(s);
+    const p = secs === null ? "" : durationProblem(s.key, secs, other);
+    if (p) out[s.key] = p;
+  }
+  return out;
+}
+
+// ---- lists ----
+
+export function parseList(v: string): string[] {
+  return normalize("list", v).split(",").filter(Boolean);
+}
+
+/** The groups a person can pick: the allowlist, the defaults and the groups users have, once each, alphabetical. */
+export function groupOptions(...sources: readonly (readonly string[])[]): string[] {
+  return [...new Set(sources.flat())].sort();
+}
+
+/** The selection with one option toggled; required ones stay in. The result follows the order of the options. */
+export function toggleOption(options: readonly string[], selected: readonly string[], item: string, required: readonly string[] = []): string[] {
+  const on = new Set(selected);
+  if (!required.includes(item)) {
+    if (on.has(item)) on.delete(item);
+    else on.add(item);
+  }
+  for (const r of required) on.add(r);
+  return options.filter((o) => on.has(o));
+}
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+function ipv6Ok(a: string): boolean {
+  if (!/^[0-9a-fA-F:.]+$/.test(a) || !a.includes(":") || a.split("::").length > 2) return false;
+  let groups = a.split(":");
+  let need = 8;
+  const last = groups[groups.length - 1]!;
+  if (last.includes(".")) {
+    if (!IPV4.test(last)) return false;
+    groups = groups.slice(0, -1);
+    need = 6;
+  }
+  const parts = groups.filter((g) => g !== "");
+  if (!parts.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return false;
+  return a.includes("::") ? parts.length < need : parts.length === need;
+}
+
+/** Why one entry is not an IP address or CIDR (as config.ParseCIDRs reads it); "" when it is. */
+export function cidrProblem(entry: string): string {
+  const [addr, bits, ...rest] = entry.split("/");
+  if (rest.length > 0 || !addr) return "not an IP address or CIDR";
+  const v4 = IPV4.test(addr);
+  if (!v4 && !ipv6Ok(addr)) return "not an IP address or CIDR";
+  if (bits === undefined) return "";
+  if (!/^[0-9]{1,3}$/.test(bits) || Number(bits) > (v4 ? 32 : 128)) return `the prefix length must be 0-${v4 ? 32 : 128}`;
+  if (Number(bits) === 0) return "trusting every address defeats the purpose";
+  return "";
+}
+
+/** The first bad entry of a comma-separated list of IPs and CIDRs, as a sentence; "" when all are fine. */
+export function cidrListProblem(v: string): string {
+  for (const e of parseList(v)) {
+    const p = cidrProblem(e);
+    if (p) return `"${e}": ${p}`;
+  }
+  return "";
+}
+
+// ---- the dialog that guards leaving with unsaved edits ----
+
+/** "Unsaved changes in Security: 3 changes". */
+export function unsavedTitle(section: string, n: number): string {
+  return `Unsaved changes in ${section}: ${n} ${n === 1 ? "change" : "changes"}`;
 }

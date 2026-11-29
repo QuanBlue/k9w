@@ -34,6 +34,26 @@ function dotPaths(cols: { n: number; v: number | null }[], px: number, py: numbe
   return out;
 }
 
+/** htop meter for the header's info block: [||||||        14%], avg and peak as its tooltip. */
+export function Meter(props: { name: string; samples: readonly (number | null)[]; now: number | null }): JSX.Element {
+  const s = () => summary(props.samples);
+  const now = () => props.now ?? s().now;
+  const level = () => (now() === null ? "na" : levelOf(now()!));
+  const fill = () => Math.min(100, Math.max(0, now() ?? 0));
+  const text = () => `${props.name} ${pct(now())}, average ${pct(s().avg)}, peak ${pct(s().max)}`;
+  return (
+    <span class={`meter pl-${level()}`} role="img" title={`avg ${pct(s().avg)} max ${pct(s().max)}`} aria-label={text()}>
+      [
+      <span class="pulse-track" aria-hidden="true">
+        {/* Any load shows at least one bar. */}
+        <span class="pulse-fill" style={{ width: fill() > 0 ? `max(3px, ${fill()}%)` : "0" }} />
+        <span class="pulse-now">{pct(now())}</span>
+      </span>
+      ]
+    </span>
+  );
+}
+
 function Metric(props: { name: string; samples: (number | null)[] }): JSX.Element {
   let box!: HTMLDivElement;
   let probe!: HTMLSpanElement;
@@ -47,7 +67,6 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
   });
   const s = () => summary(props.samples);
   const level = () => (s().now === null ? "na" : levelOf(s().now!));
-  const fill = () => Math.min(100, Math.max(0, s().now ?? 0));
   const g = createMemo(() => {
     const { w, h, ch, row } = size();
     if (w === 0 || ch === 0) return undefined;
@@ -59,20 +78,6 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
   });
   return (
     <figure class={`pulse-metric pl-${level()}`} aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
-      <figcaption class="pulse-side">
-        <div class="pulse-row pulse-meter">
-          <span class="pulse-name">{props.name}</span>[
-          <span class="pulse-track">
-            {/* Any load shows at least one bar. */}
-            <span class="pulse-fill" style={{ width: fill() > 0 ? `max(3px, ${fill()}%)` : "0" }} />
-            <span class="pulse-now">{pct(s().now)}</span>
-          </span>
-          ]
-        </div>
-        <div class="pulse-row pulse-stat">
-          avg {pct(s().avg)} max {pct(s().max)}
-        </div>
-      </figcaption>
       <div ref={box} class="pulse-plot" aria-hidden="true">
         <span ref={probe} class="probe">
           0000000000

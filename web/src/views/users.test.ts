@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, type AdminUser, type Me } from "../api";
+import { isAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
 import { parseCommand } from "../command";
 import { usernameProblem } from "../components/AccountDialogs";
+import {
+  accessClass,
+  addableUsers,
+  bindingSummary,
+  buildTree,
+  groupAccess,
+  groupNameProblem,
+  groupStatus,
+  namespaceProblem,
+  parseNamespaces,
+  rbacPreview,
+  toggled,
+  treeRows,
+  withOpen,
+} from "../groups";
 import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
 import { userRows, userStatus } from "./UsersView";
@@ -43,5 +58,80 @@ describe("users view", () => {
     const reg = new Registry(DISCOVERY);
     for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "admin", section: "users" });
     for (const c of ["passwd", "password"]) expect(parseCommand(c, reg)).toEqual({ kind: "passwd" });
+  });
+
+  it("builds the groups tree: groups in order, members sorted, a user under each of its groups", () => {
+    const users = [u({ username: "bob", groups: ["k9w:editor", "k9w:viewer"] }), u({ username: "alice", groups: ["k9w:editor"], self: true })];
+    const gs: AdminGroup[] = [
+      { name: "k9w:editor", builtin: true, members: ["bob", "alice"], bindings: [{ kind: "ClusterRoleBinding", name: "x", role: "edit", namespace: "", managed: false }] },
+      { name: "k9w:viewer", builtin: true, members: ["bob"], bindings: [] },
+      { name: "team:a", builtin: false, members: [], bindings: [], rbacError: "forbidden" },
+    ];
+    const tree = buildTree(users, gs, new Set());
+    expect(tree.map((t) => t.uid)).toEqual(["g:k9w:editor", "u:k9w:editor/alice", "u:k9w:editor/bob", "g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a"]);
+    expect(tree[0]!.cells).toEqual(["▾ k9w:editor (2) [built-in]", "edit · cluster", "", "", "Bound"]);
+    expect(tree[1]!.cells[0]).toBe("alice(*)");
+    expect(tree[3]!.cells.slice(1)).toEqual(["⚠ no RBAC binding", "", "", "No binding"]);
+    expect(tree[5]!.cells).toEqual(["▾ team:a (0)", "RBAC unknown: forbidden", "", "", "RBAC error"]);
+    // the table order is the tree order
+    const rows = treeRows(tree);
+    expect(rows.map((r) => r.name)).toEqual(["0000.00000", "0000.00001", "0000.00002", "0001.00000", "0001.00001", "0002.00000"]);
+    expect(rows.map((r) => r.name)).toEqual([...rows.map((r) => r.name)].sort());
+    // collapsed groups hide their users
+    const folded = buildTree(users, gs, new Set(["k9w:editor"]));
+    expect(folded.map((t) => t.uid)).toEqual(["g:k9w:editor", "g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a"]);
+    expect(folded[0]!.cells[0]).toBe("▸ k9w:editor (2) [built-in]");
+  });
+
+  it("keeps the fold state as a set of collapsed group names", () => {
+    const none = new Set<string>();
+    const one = toggled(none, "a");
+    expect([...one]).toEqual(["a"]);
+    expect(none.size).toBe(0);
+    expect(toggled(one, "a").size).toBe(0);
+    expect([...withOpen(one, "a", true)]).toEqual([]);
+    expect([...withOpen(none, "b", false)]).toEqual(["b"]);
+  });
+
+  it("says what a group may do from its bindings", () => {
+    const crb = (role: string) => ({ kind: "ClusterRoleBinding" as const, name: "n", role, namespace: "", managed: true });
+    const rb = (role: string, namespace: string) => ({ kind: "RoleBinding" as const, name: "n", role, namespace, managed: true });
+    expect(bindingSummary([crb("edit")])).toBe("edit · cluster");
+    expect(bindingSummary([crb("cluster-admin")])).toBe("cluster-admin");
+    expect(bindingSummary([rb("edit", "team-b"), rb("edit", "team-a")])).toBe("edit · ns team-a,team-b");
+    expect(bindingSummary([crb("view"), rb("edit", "team-a")])).toBe("view · cluster; edit · ns team-a");
+    expect(bindingSummary([])).toBe("");
+    expect(groupAccess({ bindings: [], rbacError: undefined })).toBe("⚠ no RBAC binding");
+    expect(groupAccess({ bindings: [], rbacError: "forbidden" })).toBe("RBAC unknown: forbidden");
+    expect(groupStatus({ bindings: [crb("view")] })).toBe("Bound");
+    expect(accessClass("⚠ no RBAC binding")).toBe("oc-warn");
+    expect(accessClass("RBAC unknown: x")).toBe("grp-dim");
+    expect(accessClass("edit · cluster")).toBeUndefined();
+  });
+
+  it("checks group and namespace names like the server", () => {
+    expect(groupNameProblem("")).toBe("");
+    for (const ok of ["team-a:dev", "a", "k9w:viewer", "e2e:team", "a.b_c-d"]) expect(groupNameProblem(ok), ok).toBe("");
+    expect(groupNameProblem("Team")).toMatch(/only a-z/);
+    expect(groupNameProblem("team a")).toMatch(/only a-z/);
+    expect(groupNameProblem(":team")).toMatch(/start and end/);
+    expect(groupNameProblem("team:")).toMatch(/start and end/);
+    expect(groupNameProblem("a".repeat(65))).toMatch(/64/);
+    expect(groupNameProblem("a".repeat(64))).toBe("");
+    expect(namespaceProblem("team-a")).toBe("");
+    expect(namespaceProblem("Team")).not.toBe("");
+    expect(namespaceProblem("-a")).not.toBe("");
+    expect(parseNamespaces("team-a, team-b  team-a,")).toEqual(["team-a", "team-b"]);
+    expect(parseNamespaces(" ")).toEqual([]);
+  });
+
+  it("previews the RBAC objects a new group gets", () => {
+    expect(rbacPreview("team-a:dev", "edit", [])).toEqual(["ClusterRoleBinding k9w-group-team-a-dev → ClusterRole edit"]);
+    expect(rbacPreview("t", "view", ["a", "b"])).toEqual(["RoleBinding k9w-group-t in a → ClusterRole view", "RoleBinding k9w-group-t in b → ClusterRole view"]);
+  });
+
+  it("offers the users that are not in the group, never the own account", () => {
+    const us = [u({ username: "a" }), u({ username: "b" }), u({ username: "me", self: true })];
+    expect(addableUsers(us, { members: ["a"] }).map((x) => x.username)).toEqual(["b"]);
   });
 });

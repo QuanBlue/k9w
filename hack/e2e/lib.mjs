@@ -233,7 +233,6 @@ export async function enroll(page, u) {
   await expect(page.locator(".secret")).not.toHaveText("…");
   u.secret = (await page.locator(".secret").innerText()).replace(/\s/g, "");
   await page.fill("#enroll-code", await nextTotp(u.secret));
-  await page.press("#enroll-code", "Enter");
   await expect(page.locator(".auth-title")).toHaveText("Recovery codes");
   u.recovery = await page.locator(".codes li").allInnerTexts();
   await page.check(".check input");

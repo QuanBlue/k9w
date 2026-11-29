@@ -13,6 +13,14 @@ const me = (mode: "dev" | "local"): Me => ({
 const run = (events: AuthEvent[], from: AuthState = { s: "loading" }) => events.reduce(reduce, from);
 
 describe("auth state machine", () => {
+  it("switch account: totp/enroll -> an empty login form, other states untouched", () => {
+    const t = run([{ e: "login", next: "totp", user: "alice" }]);
+    expect(t).toEqual({ s: "totp", user: "alice" });
+    expect(run([{ e: "switchAccount" }], t)).toEqual({ s: "login" });
+    expect(run([{ e: "switchAccount" }], { s: "enroll", user: "bob" })).toEqual({ s: "login" });
+    expect(run([{ e: "switchAccount" }], { s: "recovery", codes: ["a"] }).s).toBe("recovery");
+  });
+
   it("dev mode goes straight in", () => {
     expect(run([{ e: "me", me: me("dev") }])).toEqual({ s: "app", me: me("dev") });
   });

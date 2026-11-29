@@ -319,6 +319,38 @@ export const deleteUser = (name: string) => request<object>(userPath(name), { me
 export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions") =>
   request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
 
+// ---- group management (admin console, Users section) ----
+
+export interface GroupBinding {
+  kind: "ClusterRoleBinding" | "RoleBinding";
+  name: string;
+  /** The ClusterRole (or Role) the binding grants: view, edit, admin, cluster-admin, or a custom one. */
+  role: string;
+  /** Empty for a ClusterRoleBinding. */
+  namespace: string;
+  /** Made by k9w (carries the managed-by=k9w label). */
+  managed: boolean;
+}
+
+export interface AdminGroup {
+  name: string;
+  builtin: boolean;
+  members: string[];
+  bindings: GroupBinding[];
+  /** Why the bindings could not be read; they are [] then. */
+  rbacError?: string;
+}
+
+const groupPath = (name: string) => `/api/admin/groups/${encodeURIComponent(name)}`;
+
+export const listGroups = (o: { background?: boolean } = {}) => request<{ groups: AdminGroup[] }>("/api/admin/groups", o);
+/** No namespaces = the whole cluster (a ClusterRoleBinding). */
+export const createGroup = (name: string, role: string, namespaces: string[]) =>
+  request<AdminGroup>("/api/admin/groups", { method: "POST", body: { name, role, namespaces } });
+export const deleteGroup = (name: string) => request<object>(groupPath(name), { method: "DELETE" });
+export const groupMembers = (name: string, change: { add?: string[]; remove?: string[] }) =>
+  request<{ group: AdminGroup }>(`${groupPath(name)}/members`, { method: "POST", body: change });
+
 // ---- audit log (admin console) ----
 
 export interface AuditEvent {

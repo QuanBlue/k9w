@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -85,6 +86,9 @@ type Factory struct {
 	dev     bool
 	cluster string
 	allowed map[string]bool
+	// live, when set, replaces allowed: the allowlist the server changes at
+	// run time.
+	live GroupSource
 
 	once   sync.Once
 	devCli *Client
@@ -192,6 +196,21 @@ func NewImpersonatingFactory(cfg *rest.Config, cluster string, groups []string, 
 	return &Factory{base: cfg, cluster: cluster, allowed: allowed, cache: newClientCache(cacheSize)}, nil
 }
 
+// GroupSource is a group allowlist that can change while the server runs.
+type GroupSource interface{ Allowed() []string }
+
+// UseAllowlist makes the factory read its group allowlist from src on every
+// check, instead of the list it was built with.
+func (f *Factory) UseAllowlist(src GroupSource) { f.live = src }
+
+// OwnClientset returns a typed client with k9w's own credentials (the
+// kubeconfig, or the ServiceAccount in a cluster), not an impersonated
+// identity. It is for what k9w itself manages, such as the RBAC bindings of
+// groups.
+func (f *Factory) OwnClientset() (kubernetes.Interface, error) {
+	return kubernetes.NewForConfig(rest.CopyConfig(f.base))
+}
+
 // For returns a client acting as id. User identities are checked against
 // the rules of section 9 on every call, before the cache is consulted.
 func (f *Factory) For(id Identity) (*Client, error) {
@@ -240,7 +259,7 @@ func (f *Factory) check(id Identity) (string, []string, error) {
 		if err := checkGroupName(g); err != nil {
 			return "", nil, err
 		}
-		if !f.allowed[g] {
+		if !f.groupAllowed(g) {
 			return "", nil, fmt.Errorf("%w: group %q is not in the allowlist", ErrInvalidIdentity, g)
 		}
 	}
@@ -426,4 +445,11 @@ func (c *clientCache) len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.ll.Len()
+}
+
+func (f *Factory) groupAllowed(g string) bool {
+	if f.live != nil {
+		return slices.Contains(f.live.Allowed(), g)
+	}
+	return f.allowed[g]
 }

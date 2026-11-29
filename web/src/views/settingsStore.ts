@@ -39,7 +39,8 @@ export interface SettingsStore {
   busy: Accessor<boolean>;
   /** The changes the summary dialog asks about. */
   summary: Accessor<Change[] | null>;
-  requestSave(): void;
+  /** Opens the summary; `then` runs once the save went through and k9w is back (not when it is cancelled or refused). */
+  requestSave(then?: () => void): void;
   cancelSummary(): void;
   applySummary(): Promise<void>;
   restart: Accessor<RestartInfo | null>;
@@ -137,11 +138,14 @@ export function createSettingsStore(env: Env): SettingsStore {
     });
   });
 
+  let afterSave: (() => void) | undefined;
   let retry: { prev: string | undefined; info: Omit<RestartInfo, "failed"> } | undefined;
 
   async function applySummary() {
     const cs = summary();
     if (!cs) return;
+    const after = afterSave;
+    afterSave = undefined;
     setSummary(null);
     setBusy(true);
     setError(null);
@@ -163,7 +167,10 @@ export function createSettingsStore(env: Env): SettingsStore {
       }
       retry = { prev, info };
       const ok = await waitRestart(prev, info);
-      if (ok) env.flash(r.confirmBy ? "k9w restarted: confirm the new settings before the time runs out" : "settings saved: k9w restarted", r.confirmBy ? "warn" : "info");
+      if (ok) {
+        env.flash(r.confirmBy ? "k9w restarted: confirm the new settings before the time runs out" : "settings saved: k9w restarted", r.confirmBy ? "warn" : "info");
+        after?.();
+      }
     } catch (e) {
       setError(settingsErrorText(e));
     } finally {
@@ -198,13 +205,17 @@ export function createSettingsStore(env: Env): SettingsStore {
     error,
     busy,
     summary,
-    requestSave() {
+    requestSave(then) {
       const cs = changes();
       if (cs.length === 0) return env.flash("nothing to save: no setting was changed", "warn");
       setError(null);
+      afterSave = then;
       setSummary(cs);
     },
-    cancelSummary: () => setSummary(null),
+    cancelSummary: () => {
+      afterSave = undefined;
+      setSummary(null);
+    },
     applySummary,
     restart,
     retryRestart() {

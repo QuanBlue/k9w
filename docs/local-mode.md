@@ -212,6 +212,22 @@ Other limits: 2 shells at once per browser tab, and a shell with no input for 15
 
 Run with `--feature-exec` only on clusters you are willing to give that power.
 
+### Managing groups from the console
+
+The admin console can create and delete groups (`:users`, then `g`): k9w creates the `ClusterRoleBinding` or `RoleBinding`s of the group with the kubeconfig identity, and the allowlist changes without a restart (API: B.9 in [api.md](api.md)). So that identity also needs to create, delete and list `clusterrolebindings` and `rolebindings`, and `bind` on the `ClusterRole`s it hands out (`view`, `edit`, `admin`, `cluster-admin`). The usual kubeconfig (cluster-admin) has this. For a narrower one add:
+
+```yaml
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterrolebindings", "rolebindings"]
+  verbs: ["get", "list", "create", "delete"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  verbs: ["bind"]
+  resourceNames: ["view", "edit", "admin", "cluster-admin"]
+```
+
+and `impersonate` on the new groups (the `groups` rule above lists only the default three). Without these rights the group list still works, and shows the reason as `rbacError`. Group management is not available in the Helm (in-cluster) mode, where the allowlist is a chart value.
+
 ## Settings saved in the admin console
 
 An admin can change some `serve` flags in the browser (`:admin`, sections Security and Server): the feature flags, the session timeouts, the group allowlist, and `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` and `log-level`. They are saved in `settings.json` next to the users file (mode 0600, written atomically). At start k9w appends them to the command line as `--key=value`, so they win over the flags and the environment you gave. Removing a value in the UI brings the flag, the environment or the default back. After a save, k9w restarts inside the process; sessions survive.

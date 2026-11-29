@@ -5,7 +5,7 @@ import { For, Show, type JSX } from "solid-js";
 import type { Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { Logo } from "./Logo";
-import { Pulse } from "./Pulse";
+import { Meter, Pulse } from "./Pulse";
 
 export interface Hint {
   key: string;
@@ -80,9 +80,13 @@ function Col(props: { hints: Hint[]; num?: boolean; first?: boolean; onPress?: (
   );
 }
 
-function Pct(props: { v: number | null }): JSX.Element {
+function UsageRow(props: { name: string; history: readonly Usage[]; now: number | null; key: "cpu" | "mem" }): JSX.Element {
   return (
-    <dd classList={{ "na": props.v === null }}>{props.v === null ? "n/a" : `${props.v}%`}</dd>
+    <dd classList={{ na: props.now === null && !props.history.some((u) => u[props.key] !== null) }}>
+      <Show when={props.now !== null || props.history.some((u) => u[props.key] !== null)} fallback="n/a">
+        <Meter name={props.name} samples={props.history.map((u) => u[props.key])} now={props.now} />
+      </Show>
+    </dd>
   );
 }
 
@@ -120,9 +124,9 @@ export function Header(props: HeaderProps): JSX.Element {
         <dt>K8s Rev:</dt>
         <dd>{me()?.k8sVersion ?? "n/a"}</dd>
         <dt>CPU:</dt>
-        <Pct v={props.usage?.cpu ?? null} />
+        <UsageRow name="CPU" key="cpu" history={props.usageHistory ?? []} now={props.usage?.cpu ?? null} />
         <dt>MEM:</dt>
-        <Pct v={props.usage?.mem ?? null} />
+        <UsageRow name="MEM" key="mem" history={props.usageHistory ?? []} now={props.usage?.mem ?? null} />
       </dl>
       <div class="menu" aria-label="Key hints">
         <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} onPress={props.onPress} />}</For>

@@ -11,6 +11,7 @@ export type Command =
   | { kind: "ns"; name?: string }
   | { kind: "help" }
   | { kind: "guide" }
+  | { kind: "about" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
   /** The admin console (members of k9w:admin), opened at a section. */
@@ -22,7 +23,7 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "passwd"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "passwd"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -51,6 +52,7 @@ export function parseCommand(input: string, reg: Registry): Command | null {
   }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
   if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
+  if (cmd === "about" || cmd === "version") return { kind: "about" };
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
   if (cmd === "logout") return { kind: "logout", all: false };
   if (cmd === "logout-all") return { kind: "logout", all: true };

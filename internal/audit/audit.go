@@ -56,6 +56,8 @@ var (
 	UserReset2FA     = Action{"user_reset_2fa"}
 	UserDelete       = Action{"user_delete"}
 	UserGroups       = Action{"user_groups"}
+	GroupCreate      = Action{"group_create"}
+	GroupDelete      = Action{"group_delete"}
 	UserRevoke       = Action{"user_revoke_sessions"}
 	PasswordChange   = Action{"password_change"}
 	ExecStart        = Action{"exec_start"}
@@ -81,7 +83,7 @@ func Actions() []string {
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
-		SettingsChange, SettingsConfirm, SettingsRollback}
+		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

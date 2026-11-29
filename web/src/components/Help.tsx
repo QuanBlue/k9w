@@ -21,6 +21,7 @@ const COMMANDS: [string, string][] = [
   [":logout-all", "Sign out everywhere"],
   [":help", "This help"],
   [":guide", "User guide (English / Tiếng Việt)"],
+  [":about", "About k9w: version, license, repository"],
 ];
 
 export interface HelpProps {

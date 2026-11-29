@@ -2,7 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, kubectl, loaded, names, nextTotp, NS, PREFIX, row, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -43,7 +43,6 @@ async function enroll(u, screenshot) {
   expect(u.secret).toMatch(/^[A-Z2-7]{16,}$/);
   if (screenshot) await shot(page, "enroll");
   await page.fill("#enroll-code", await nextTotp(u.secret));
-  await page.press("#enroll-code", "Enter");
   await expect(page.locator(".auth-title")).toHaveText("Recovery codes");
   const codes = await page.locator(".codes li").allInnerTexts();
   expect(codes).toHaveLength(10);
@@ -170,7 +169,6 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await expect(page.locator(".banner.warn")).toContainText("needs a recent two-factor verification");
   await shot(page, "stepup");
   await page.fill("#stepup-code", await nextTotp(admin.secret));
-  await page.press("#stepup-code", "Enter");
   await expect(dialog).toHaveCount(0);
   await waitTerm(page, /[#$]\s*$/m);
   await page.keyboard.type("echo admin-$((20+22))");
@@ -192,7 +190,6 @@ test("keep-alive: nothing while idle, one /api/me on activity after a minute; a 
   await signIn(viewer);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(viewer.secret));
-  await page.press("#totp-code", "Enter");
   await expect(title(page)).toContainText("Pods(");
   await loaded(page);
   await page.locator("#main-grid").focus();
@@ -223,8 +220,28 @@ test("keep-alive: nothing while idle, one /api/me on activity after a minute; a 
 async function totpLogin(u, view = "Pods(") {
   await signIn(u);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
-  await page.fill("#totp-code", await nextTotp(u.secret));
+  // The code field is six boxes over one input: letters are ignored, 3 digits fill 3 boxes, Enter does nothing yet.
+  await page.locator("#totp-code").pressSequentially("a1b2c3");
+  await expect(page.locator("#totp-code")).toHaveValue("123");
   await page.press("#totp-code", "Enter");
+  await expect(page.locator(".auth-err")).toHaveText("enter the 6-digit code");
+  await expect(page.getByRole("button", { name: "<Verify>" })).toBeDisabled();
+  await shot(page, "totp-boxes");
+  // "Not you?" ends the half-authenticated session and returns to an empty login form; then sign in again.
+  await page.getByRole("button", { name: `Not ${u.name}? Switch account` }).click();
+  await expect(page.locator("#login-user")).toBeFocused();
+  await expect(page.locator("#login-user")).toHaveValue("");
+  await expect(page.locator("#login-pass")).toHaveValue("");
+  await signIn(u);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  // "Not you?" ends the half-authenticated session and returns to an empty login form; then sign in again.
+  await page.getByRole("button", { name: `Not ${u.name}? Switch account` }).click();
+  await expect(page.locator("#login-user")).toBeFocused();
+  await expect(page.locator("#login-user")).toHaveValue("");
+  await expect(page.locator("#login-pass")).toHaveValue("");
+  await signIn(u);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(u.secret));
   await expect(title(page)).toContainText(view);
 }
 
@@ -246,7 +263,8 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await expect(row(page, viewer.name)).toContainText("Disabled");
   await expect(page.locator(".menu")).toContainText("Add user");
 
-  // Add: a one-time password, shown once.
+  // Add: a one-time password, shown once. The group under the cursor is preselected.
+  await page.locator("#main-grid .tbody [role=row]", { hasText: "k9w:viewer (" }).click();
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
   await page.fill("#acct-name", "Bad Name");
@@ -267,7 +285,8 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Save>" }).click();
   await expect(flash()).toContainText(`${fresh.name}: groups k9w:editor, k9w:viewer`);
-  await expect(row(page, fresh.name)).toContainText("k9w:editor,k9w:viewer");
+  // The tree lists a user under each of its groups.
+  await expect(row(page, fresh.name)).toHaveCount(2);
   await page.keyboard.press("Escape");
 
   // Enable the viewer the CLI disabled: no confirmation needed to give access back.
@@ -296,7 +315,10 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await totpLogin(admin);
   await command(page, "users");
   await loaded(page, 3);
-  await selectRow(page, fresh.name);
+  // fresh is under two groups: the filter leaves two rows, either one is the user.
+  await filter(page, fresh.name);
+  await expect(row(page, fresh.name)).toHaveCount(2);
+  await row(page, fresh.name).first().click();
   await page.keyboard.press("Control+d");
   await expect(dialog()).toContainText(`Delete the account ${fresh.name}?`);
   await page.fill("#confirm-name", fresh.name);
@@ -341,7 +363,6 @@ async function stepUpIfAsked(next = page.locator("#restart-title")) {
   else await code.or(next).first().waitFor({ state: "visible", timeout: 15_000 });
   if (!(await code.isVisible())) return;
   await code.fill(await nextTotp(admin.secret));
-  await page.press("#stepup-code", "Enter");
   await expect(code).toHaveCount(0);
 }
 
@@ -350,6 +371,14 @@ async function setSetting(key, value) {
   const input = page.locator(`#set-in-${key}`);
   await input.fill(value);
   await page.press(`#set-in-${key}`, "Enter");
+  await expect(page.locator("#settings-list")).toBeFocused();
+}
+
+/** Sets the days, hours, minutes and seconds fields of a duration setting (the ones given); the list gets the focus back. */
+async function setDuration(key, parts) {
+  const field = (u) => page.locator(u === "d" ? `#set-in-${key}` : `#set-in-${key}-${u}`);
+  for (const [u, v] of Object.entries(parts)) await field(u).fill(String(v));
+  await field("s").press("Enter");
   await expect(page.locator("#settings-list")).toBeFocused();
 }
 
@@ -462,27 +491,27 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   test.setTimeout(240_000);
   await command(page, "settings");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
-  const input = page.locator("#set-in-session-idle-timeout");
+  const input = page.locator("#set-in-session-idle-timeout-m"); // the minutes field
   await expect(input).toBeVisible();
   const before = await input.inputValue();
-  const next = before.startsWith("45m") ? "50m" : "45m";
+  const next = before === "45" ? "50" : "45";
   const src = settingRow("session-idle-timeout").locator(".set-src");
   const sourceBefore = (await src.innerText()).trim();
   expect(sourceBefore).not.toBe("web");
   const startedAt = (await api(page, "GET", "api/admin/settings")).body.restartedAt;
 
-  await setSetting("session-idle-timeout", next);
+  await setDuration("session-idle-timeout", { m: next });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await expect(settingRow("session-idle-timeout")).toHaveClass(/set-dirty/);
   await page.keyboard.press("s");
   const summary = page.getByRole("dialog");
   await expect(summary).toContainText("Save the settings");
-  await expect(summary).toContainText(`session-idle-timeout: ${before} → ${next}`);
+  await expect(summary).toContainText(`session-idle-timeout: ${before} min → ${next} min`);
   await page.getByRole("button", { name: "<Save and restart>" }).click();
   await stepUpIfAsked();
   await restartGone();
   await expect(page.locator(".flash").first()).toContainText("settings saved: k9w restarted");
-  await expect(input).toHaveValue(new RegExp(`^${next}`));
+  await expect(input).toHaveValue(next);
   await expect(src).toHaveText("web");
   expect((await api(page, "GET", "api/admin/settings")).body.restartedAt).not.toBe(startedAt);
   await expect(page.locator(".set-pending")).toHaveCount(0);
@@ -576,25 +605,170 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   const err = page.locator(".set-error");
 
-  // groups without k9w:admin: the server's groups_admin.
-  await setSetting("groups", "k9w:viewer,k9w:editor");
-  await saveSettings(err);
-  await expect(err).toContainText("must keep k9w:admin");
-  await page.keyboard.press("d");
-  await expect(err).toHaveCount(0);
+  // groups: k9w:admin cannot be unchecked (the dropdown shows it checked and disabled), so the allowlist always keeps it.
+  await settingRow("groups").locator(".set-help").click();
+  await page.keyboard.press("Enter");
+  const adminOpt = page.getByRole("option", { name: /k9w:admin/ });
+  await expect(adminOpt).toHaveAttribute("aria-selected", "true");
+  await expect(adminOpt).toHaveAttribute("aria-disabled", "true");
+  await expect(adminOpt).toContainText("required");
+  await adminOpt.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
+  await expect(adminOpt).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("option", { name: /k9w:admin/ })).toHaveCount(0);
+  await expect(page.locator("#settings-list")).toBeFocused();
 
   // A value the form does not flag but the server refuses (idle timeout under a minute): invalid_setting.
-  await setSetting("session-idle-timeout", "5s");
+  await setDuration("session-idle-timeout", { d: 0, h: 0, m: 0, s: 5 });
+  await expect(settingRow("session-idle-timeout").locator(".set-problem")).toContainText("at least 1 min");
   await saveSettings(err);
   await expect(err).toContainText("invalid value");
   await shot(page, "admin-invalid");
   await page.keyboard.press("d");
 
-  // Not a duration: the form says so before saving.
-  await setSetting("session-idle-timeout", "banana");
-  await expect(settingRow("session-idle-timeout").locator(".set-problem")).toContainText("a duration");
+  // Not a whole number: the form says so before saving.
+  await setDuration("session-idle-timeout", { m: "banana" });
+  await expect(settingRow("session-idle-timeout").locator(".set-problem")).toContainText("whole numbers");
   await page.keyboard.press("d");
   await expect(page.locator(".set-count")).toHaveText("no changes");
+
+  // Leaving with an unsaved edit asks first: Cancel stays, Discard moves on.
+  await setDuration("session-idle-timeout", { m: 40 });
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await page.keyboard.press("4");
+  const leave = page.getByRole("dialog");
+  await expect(leave).toContainText("Unsaved changes in Security: 1 change");
+  await leave.getByRole("button", { name: "<Cancel>" }).click();
+  await expect(leave).toHaveCount(0);
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await page.keyboard.press("4");
+  await leave.getByRole("button", { name: "<Discard>" }).click();
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  await expect(page.locator(".set-pending, .set-dirty")).toHaveCount(0);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await signOut();
+});
+
+test("admin: the groups tree creates a group with its RBAC binding, adds and removes a member, folds, and deletes the group", async () => {
+  test.setTimeout(240_000);
+  const flash = () => page.locator(".flash").first();
+  const dialog = () => page.getByRole("dialog");
+  const group = "e2e:team";
+  const bindingName = "k9w-group-e2e-team";
+  const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
+  if (await page.locator("#login-user").isVisible()) {
+    await signIn(admin);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(admin.secret));
+  }
+  await expect(page.locator(".frame-title").first()).toBeVisible();
+  await command(page, "users");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
+  await loaded(page, 4);
+
+  // The tree: a row per group, its users under it; built-in groups are marked; k9w:viewer has the viewer.
+  await expect(grp("k9w:admin")).toContainText("[built-in]");
+  await expect(grp("k9w:viewer")).toContainText("Bound");
+  await expect(page.locator(".menu")).toContainText("Add group");
+  await expect(row(page, viewer.name)).toHaveCount(1);
+  await expect(row(page, `${admin.name}(*)`)).toHaveCount(1);
+
+  // Built-in groups stay.
+  await grp("k9w:viewer").click();
+  await page.keyboard.press("D");
+  await expect(flash()).toContainText("built into k9w");
+
+  // Add a group: the dialog checks the name and shows what it will create.
+  await page.keyboard.press("n");
+  await expect(dialog()).toContainText("Add group");
+  await page.fill("#grp-name", "Bad Name");
+  await expect(dialog()).toContainText("only a-z");
+  await page.fill("#grp-name", group);
+  await dialog().getByRole("radio", { name: /^namespaces/ }).check();
+  await page.fill("#grp-ns", NS);
+  await expect(dialog().locator(".acct-preview")).toContainText(`RoleBinding ${bindingName} in ${NS} → ClusterRole view`);
+  await shot(page, "admin-group-add");
+  await dialog().getByRole("button", { name: "<Create>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`group ${group} created`);
+  await expect(grp(group)).toContainText(`view · ns ${NS}`);
+  await expect(grp(group)).toContainText("(0)");
+  expect(kubectl("get", "rolebinding", bindingName, "-n", NS, "-o", "jsonpath={.roleRef.name}")).toBe("view");
+
+  // The cursor is on the new group: a is "add user" with the group preselected.
+  await expect(grp(group)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("a");
+  await expect(dialog().getByRole("checkbox", { name: new RegExp(group) })).toBeChecked();
+  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).not.toBeChecked();
+  await page.keyboard.press("Escape");
+
+  // Add the viewer as a member.
+  await page.keyboard.press("m");
+  await expect(dialog()).toContainText(`Add members to ${group}`);
+  await dialog().getByRole("checkbox", { name: new RegExp(viewer.name) }).check();
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`${viewer.name} added to ${group}`);
+  await expect(grp(group)).toContainText("(1)");
+  await expect(row(page, viewer.name)).toHaveCount(2);
+  await shot(page, "admin-groups-tree");
+
+  // A group with members is not deleted.
+  await grp(group).click();
+  await page.keyboard.press("D");
+  await expect(flash()).toContainText("still has 1 member");
+  await expect(dialog()).toHaveCount(0);
+
+  // Fold and unfold with h and l; the fold survives the 5 s refresh.
+  await page.keyboard.press("h");
+  await expect(row(page, viewer.name)).toHaveCount(1);
+  await expect(grp(group)).toContainText("▸");
+  await page.waitForTimeout(6000);
+  await expect(row(page, viewer.name)).toHaveCount(1);
+  await page.keyboard.press("l");
+  await expect(row(page, viewer.name)).toHaveCount(2);
+
+  // v: the flat list (one row per account, a GROUPS column) and back.
+  await page.keyboard.press("v");
+  await expect(page.locator("#main-grid [role=columnheader]", { hasText: "GROUPS" })).toBeVisible();
+  await expect(row(page, viewer.name)).toHaveCount(1);
+  await expect(row(page, viewer.name)).toContainText(group);
+  await expect(row(page, viewer.name)).toContainText("k9w:viewer");
+  await page.keyboard.press("v");
+  await expect(row(page, viewer.name)).toHaveCount(2);
+
+  // Remove the member from the group (the first viewer row is the one under e2e:team: groups sort by name).
+  await row(page, viewer.name).first().click();
+  await page.keyboard.press("-");
+  await expect(dialog()).toContainText(`Remove ${viewer.name} from ${group}`);
+  await dialog().getByRole("button", { name: "<Remove>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`${viewer.name} removed from ${group}`);
+  await expect(grp(group)).toContainText("(0)");
+  await expect(row(page, viewer.name)).toHaveCount(1);
+
+  // The last group of a user stays: k9w refuses with a message.
+  await row(page, viewer.name).first().click();
+  await page.keyboard.press("-");
+  await dialog().getByRole("button", { name: "<Remove>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText("no group");
+
+  // Delete the empty group: its name must be typed; the RoleBinding goes with it.
+  await grp(group).click();
+  await page.keyboard.press("D");
+  await expect(dialog()).toContainText(`Delete the group ${group}?`);
+  await page.fill("#confirm-name", group);
+  await page.keyboard.press("Enter");
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`group ${group} deleted`);
+  await expect(grp(group)).toHaveCount(0);
+  expect(() => kubectl("get", "rolebinding", bindingName, "-n", NS)).toThrow();
+
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await expect(title(page)).toContainText("Pods(");
   await loaded(page);
@@ -606,8 +780,6 @@ test("an account whose groups left the allowlist gets an access-denied message, 
   await signIn(admin);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(admin.secret));
-  await page.press("#totp-code", "Enter");
-  await expect(title(page)).toContainText("Pods(");
   await loaded(page);
   editUserRecord(env("E2E_USERS_FILE"), admin.name, (u) => u.groups.push("e2e:not-allowed"));
   // The socket re-check closes the socket; /api/me then answers 403 forbidden.

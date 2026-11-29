@@ -1462,9 +1462,9 @@ button.link:hover {
 }
 .auth-layout {
   display: flex;
-  align-items: stretch;
-  justify-content: center;
-  gap: 4ch;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
   width: 100%;
 }
 .auth-box {
@@ -1481,40 +1481,33 @@ button.link:hover {
 .auth-body {
   flex: 1;
 }
-.auth-box.auth-intro {
+/* Compact help under the window; only when the screen is tall enough for both. */
+.auth-intro {
   display: none;
-  flex: 0 1 76ch;
-  width: auto;
-  min-width: 0;
-  color: var(--text);
+  width: min(520px, 100%);
+  padding: 8px 14px;
+  border: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 6px;
+  font-size: 0.92em;
+  line-height: 1.55;
+  color: var(--dim);
 }
-@media (min-width: 1100px) {
-  .auth-box.auth-intro {
-    display: flex;
+@media (min-height: 700px) {
+  .auth-intro {
+    display: block;
   }
-}
-.intro-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--row-h) * 0.5);
-  padding: 22px 28px 18px;
-  line-height: var(--row-h);
 }
 .intro-cmd {
   color: var(--text);
   font-weight: bold;
+  margin-bottom: 2px;
 }
 .intro-cmd .ps {
   color: var(--title);
 }
-.intro-dim,
-.intro-out {
+.intro-dim {
   color: var(--dim);
   font-weight: normal;
-}
-.intro-out {
-  margin-top: calc(var(--row-h) * -0.5);
 }
 .intro-help {
   display: grid;
@@ -1525,25 +1518,6 @@ button.link:hover {
 .intro-k {
   color: var(--menu-key);
   white-space: nowrap;
-}
-.intro-pods {
-  display: grid;
-  grid-template-columns: minmax(14ch, 1.6fr) 1fr 1fr 1fr;
-  column-gap: 2ch;
-  padding-left: 2ch;
-}
-.intro-th {
-  color: var(--dim);
-  font-weight: bold;
-}
-.st-running {
-  color: var(--on);
-}
-.st-pending {
-  color: var(--pending);
-}
-.intro-cmd:last-child {
-  margin-top: auto;
 }
 .auth-caret {
   display: inline-block;

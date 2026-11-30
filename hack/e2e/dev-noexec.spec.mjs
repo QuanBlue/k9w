@@ -238,3 +238,67 @@ test("no console errors and no CSP violations", async () => {
   // The browser logs the refused assistant endpoints (403) by itself.
   await expectClean(page, w, [/Failed to load resource: the server responded with a status of (403|404)/]);
 });
+
+// Volume statistics (this mode runs with --volume-stats, a dedicated stats-only token and
+// --volume-stats-insecure-skip-tls-verify; fixtures-volumes.yaml).
+const VOL_NS = "k9w-e2e-vol";
+const SIZE = /^(\d+|\d+(\.\d)?(Ki|Mi|Gi|Ti))$/;
+
+/** The cells of a row by column header. */
+async function cellsOf(name) {
+  const hs = await headers(page);
+  const cells = await row(page, name).locator("[role=gridcell]").allInnerTexts();
+  return Object.fromEntries(hs.map((h, i) => [h.replace(/[↑↓]/g, "").trim(), cells[i]]));
+}
+
+test("PVC and PV tables: USED and %USED from the kubelet; a hostPath volume shows n/a", async () => {
+  await page.goto(`${BASE}/ns/${VOL_NS}/persistentvolumeclaims`);
+  await expect(title(page)).toContainText(`PersistentVolumeClaims(${VOL_NS})`);
+  await loaded(page, 2);
+  const hs = await headers(page);
+  // The two columns come right after CAPACITY.
+  expect(hs.map((h) => h.replace(/[↑↓]/g, "").trim()).slice(0, 8)).toEqual(expect.arrayContaining(["CAPACITY", "USED", "%USED"]));
+  const hn = hs.map((h) => h.replace(/[↑↓]/g, "").trim());
+  expect(hn.indexOf("USED")).toBe(hn.indexOf("CAPACITY") + 1);
+  expect(hn.indexOf("%USED")).toBe(hn.indexOf("CAPACITY") + 2);
+
+  // The local volume reports its statfs: a size and a whole percentage (the first poll is at once, then every 10 s).
+  await expect.poll(async () => (await cellsOf("local-claim")).USED, { timeout: 40_000 }).toMatch(SIZE);
+  const local = await cellsOf("local-claim");
+  expect(local["%USED"]).toMatch(/^\d+$/);
+  expect(local.USED).not.toBe("0");
+  // Right-aligned like the other numbers.
+  await expect(row(page, "local-claim").locator("[role=gridcell]", { hasText: local.USED }).first()).toHaveClass(/\bnum\b/);
+  // A hostPath volume reports nothing.
+  const hp = await cellsOf("hostpath-claim");
+  expect(hp.USED).toBe("n/a");
+  expect(hp["%USED"]).toBe("n/a");
+  await xshot(page, "volstats-pvc");
+
+  // Persistent volumes: the same figures through the claim; a free volume has none.
+  await page.goto(`${BASE}/ns/_/persistentvolumes`);
+  await loaded(page, 3);
+  await expect.poll(async () => (await cellsOf("k9w-e2e-local")).USED, { timeout: 40_000 }).toMatch(SIZE);
+  expect((await cellsOf("k9w-e2e-local"))["%USED"]).toMatch(/^\d+$/);
+  expect((await cellsOf("k9w-e2e-hostpath")).USED).toBe("n/a");
+  for (const pv of await names(page)) {
+    if (!pv.startsWith("k9w-e2e-")) {
+      const c = await cellsOf(pv);
+      if (c.CLAIM === "<none>" || c.CLAIM === "") expect(c.USED).toBe("n/a");
+    }
+  }
+  // Sorting by USED works on the number, not on the text.
+  await page.locator("#main-grid [role=columnheader]", { hasText: /^USED/ }).click();
+  await expect(page.locator("#main-grid [role=columnheader][aria-sort]")).toContainText("USED");
+});
+
+test("volume statistics: the columns follow the feature in every namespace, other tables are unchanged", async () => {
+  await page.goto(`${BASE}/ns/${NS}/persistentvolumeclaims`);
+  await expect(title(page)).toContainText(`PersistentVolumeClaims(${NS})`);
+  await page.waitForTimeout(500);
+  // k9w-e2e has no claims; the columns are the same whatever the namespace.
+  expect((await headers(page)).map((h) => h.replace(/[↑↓]/g, "").trim())).toEqual(expect.arrayContaining(["USED", "%USED"]));
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await loaded(page);
+  expect(await headers(page)).not.toContain("USED");
+});

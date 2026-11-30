@@ -131,6 +131,17 @@
         "denyCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}}
       }
     },
+    "volumeStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "port": {"$ref": "#/definitions/port"},
+        "interval": {"$ref": "#/definitions/duration"},
+        "insecureSkipTLSVerify": {"type": "boolean"},
+        "caConfigMap": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+      }
+    },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
@@ -202,6 +213,13 @@
             "enabled": {"type": "boolean"},
             "to": {"type": "array", "items": {"type": "object"}},
             "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "kubelet": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}}
           }
         },
         "egressToClusters": {

@@ -3,6 +3,9 @@
 {{- /* The --ai-config file exists only when ai.config is set; without it an admin sets the assistant up on the web. */ -}}
 {{- $aiFile := and .Values.ai.enabled (not (empty .Values.ai.config)) -}}
 {{- $aiKeys := and .Values.ai.enabled (not (empty .Values.ai.existingSecret)) -}}
+{{- $vs := .Values.volumeStats -}}
+{{- /* An optional CA bundle for the kubelet certificates (key ca.crt of an existing ConfigMap). */ -}}
+{{- $volCA := and $vs.enabled (not (empty $vs.caConfigMap)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -109,6 +112,24 @@ spec:
               value: {{ join "," .Values.trustedProxies | quote }}
             - name: K9W_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
+            {{- if $vs.enabled }}
+            # Used space of volumes (USED, %USED), read from the kubelets with short-lived tokens
+            # of a ServiceAccount that can only read node statistics (`volumeStats` in values.yaml).
+            - name: K9W_VOLUME_STATS
+              value: "true"
+            - name: K9W_VOLUME_STATS_SERVICE_ACCOUNT
+              value: {{ $fullname }}-volstats
+            - name: K9W_VOLUME_STATS_PORT
+              value: {{ $vs.port | quote }}
+            - name: K9W_VOLUME_STATS_INTERVAL
+              value: {{ $vs.interval | quote }}
+            - name: K9W_VOLUME_STATS_INSECURE_SKIP_TLS_VERIFY
+              value: {{ $vs.insecureSkipTLSVerify | quote }}
+            {{- if $volCA }}
+            - name: K9W_VOLUME_STATS_CA_FILE
+              value: /etc/k9w/volstats/ca.crt
+            {{- end }}
+            {{- end }}
             {{- if .Values.ai.enabled }}
             # Also read by `k9w ai check` run with kubectl exec.
             - name: K9W_FEATURE_AI
@@ -145,8 +166,13 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          {{- if or $aiFile $aiKeys }}
+          {{- if or $aiFile $aiKeys $volCA }}
           volumeMounts:
+            {{- if $volCA }}
+            - name: volstats-ca
+              mountPath: /etc/k9w/volstats
+              readOnly: true
+            {{- end }}
             {{- if $aiFile }}
             - name: ai-config
               mountPath: /etc/k9w/ai/config.yaml
@@ -159,8 +185,16 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or $aiFile $aiKeys }}
+      {{- if or $aiFile $aiKeys $volCA }}
       volumes:
+        {{- if $volCA }}
+        - name: volstats-ca
+          configMap:
+            name: {{ $vs.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if $aiFile }}
         - name: ai-config
           configMap:

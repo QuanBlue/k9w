@@ -56,6 +56,19 @@ kind: Widget
 metadata: {name: w1, namespace: k9w-e2e}
 spec: {replicas: 1}
 WIDGET
+# Volume statistics fixtures, in their own namespace (the object counts of k9w-e2e stay as they are):
+# first the pod that creates the host directories, then the volumes and the pod that mounts them.
+kc apply -f "$here/fixtures-volumes.yaml" -l 'k9w-e2e-phase!=use' >/dev/null
+kc -n k9w-e2e-vol wait --for=condition=Ready pod/volprep --timeout=180s >/dev/null
+kc apply -f "$here/fixtures-volumes.yaml" >/dev/null
+kc -n k9w-e2e-vol wait --for=condition=Ready pod/volpod --timeout=180s >/dev/null
+# The kubelet computes the statistics of a new volume within a minute; wait for the first ones (read here
+# through the API server's node proxy with the admin kubeconfig of the test; k9w itself never uses it).
+volnode="$(kc -n k9w-e2e-vol get pod volpod -o jsonpath='{.spec.nodeName}')"
+for _ in $(seq 60); do
+  kc get --raw "/api/v1/nodes/$volnode/proxy/stats/summary" 2>/dev/null | grep -q 'local-claim' && break
+  sleep 2
+done
 # restarted must be on its second run, crashy must have crashed once.
 for i in $(seq 90); do
   r="$(kc -n k9w-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
@@ -156,6 +169,11 @@ scan_log() { # file
       hit=1
     fi
   done
+  # The kubelet token must not reach the log either.
+  if [ -n "${volstats_token:-}" ] && [ -s "$volstats_token" ] && grep -qF -- "$(cat "$volstats_token")" "$1"; then
+    echo "   LEAK: server output contains the volume statistics token" >&2
+    hit=1
+  fi
   return "$hit"
 }
 
@@ -183,7 +201,13 @@ run_mode() {
       start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --feature-exec --exec-idle-timeout=15s
       ;;
     dev-noexec)
-      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG"
+      # Volume statistics with the token of a minimal ServiceAccount (nodes get,list; nodes/stats get)
+      # and no certificate check: kind's kubelet certificates are self-signed.
+      volstats_token="$work/volstats.token"
+      kc -n k9w-e2e-vol create token k9w-e2e-volstats --duration=2h >"$volstats_token"
+      export E2E_VOLSTATS=1
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --volume-stats --volume-stats-interval=10s \
+        --volume-stats-token-file "$volstats_token" --volume-stats-insecure-skip-tls-verify
       ;;
     dev-write)
       start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-secret-reveal

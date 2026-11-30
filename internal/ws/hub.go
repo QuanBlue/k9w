@@ -160,6 +160,10 @@ type HubOptions struct {
 	UsageInterval  time.Duration // metrics poll interval for pods, nodes and stats (15 s)
 	UsageBackoff   time.Duration // poll interval while metrics fail (60 s)
 	MetricsTimeout time.Duration // per metrics poll (10 s)
+
+	// Volumes, when set, adds USED and %USED to the persistentvolumeclaims and
+	// persistentvolumes tables. Nil leaves those tables as the server sends them.
+	Volumes VolumeStats
 }
 
 func (o *HubOptions) defaults() {
@@ -604,7 +608,7 @@ func newWatch(h *Hub, k watchKey, src Source, hide func(ns, name string) bool) *
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &watch{
 		hub: h, key: k, src: src, cancel: cancel, hide: hide,
-		ext:     extKind(k.gvr, src),
+		ext:     h.extKind(k.gvr, src),
 		listed:  make(chan struct{}),
 		subs:    map[*Sub]struct{}{},
 		table:   map[string]entry{},
@@ -628,7 +632,11 @@ func (w *watch) run(ctx context.Context) {
 	msgs := make(chan msg, 4)
 	go w.fetch(ctx, msgs)
 	var polls chan pollResult
-	if w.ext != extNone {
+	switch {
+	case volumeKind(w.ext):
+		polls = make(chan pollResult, 1)
+		go w.pollVolumes(ctx, w.hub.opt.Volumes, polls)
+	case w.ext != extNone:
 		polls = make(chan pollResult, 1)
 		go w.poll(ctx, w.src.(MetricsSource), polls)
 	}

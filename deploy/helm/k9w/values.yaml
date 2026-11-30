@@ -128,6 +128,33 @@ clusters:
   # CIDRs a remote API server must not be in (for example your own node or pod network).
   denyCidrs: []
 
+# Used space of volumes: the USED and %USED columns of the PersistentVolumeClaims and
+# PersistentVolumes tables. Off by default. k9w reads them from the kubelets
+# (GET https://<node InternalIP>:<port>/stats/summary), only while such a table is open, with
+# a token of a dedicated ServiceAccount <fullname>-volstats that this chart creates. That
+# account can do exactly two things: list nodes and read node statistics (the RBAC subresource
+# nodes/stats). It has NOT the permission nodes/proxy, which would also allow running commands
+# in any pod of the node, and it cannot read pods or Secrets. k9w's own account only gets the
+# right to create tokens for that one ServiceAccount (Role with resourceNames). Only claims
+# mounted by a running pod are reported, and not every storage type reports (hostPath and the
+# local-path provisioner do not): those show n/a. Volumes of remote clusters show n/a.
+# See docs/security.md ("Volume statistics").
+volumeStats:
+  enabled: false
+  # The kubelet port; allowed through the NetworkPolicy (networkPolicy.kubelet).
+  port: 10250
+  # How often the kubelets are asked while a volume table is open (at least 10s).
+  interval: 60s
+  # Kubelets often serve a self-signed certificate that the cluster CA does not vouch for;
+  # k9w then reports n/a. Either give it the CA that signed the kubelet certificates
+  # (caConfigMap) or, knowing the risk, skip the verification. The token is sent to whatever
+  # answers on the node address when the certificate is not verified; it can only read
+  # node statistics, and a 15 minute lifetime, so the exposure is limited to that.
+  insecureSkipTLSVerify: false
+  # Name of an existing ConfigMap (release namespace) whose key ca.crt holds the CA bundle
+  # that signed the kubelet certificates. Default: the cluster CA of the pod.
+  caConfigMap: ""
+
 serviceAccount:
   annotations: {}
 
@@ -199,6 +226,11 @@ networkPolicy:
   #     ports: [6443]
   # `ports` defaults to [443, 6443].
   egressToClusters: []
+  # Egress to the kubelets, used when volumeStats.enabled: the kubelet port of the nodes.
+  kubelet:
+    # The node address ranges. Empty: any address, but only on volumeStats.port
+    # (networkPolicy.strict=true makes this an error).
+    cidrs: []
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
 

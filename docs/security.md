@@ -332,6 +332,32 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
 - **Monitoring** uses the cluster's own credential for read-only calls (`/readyz`, nodes, node metrics); a write through that client is refused in code. State changes are audited as `cluster_down` and `cluster_up`. The snapshot, with the last error text, is only in the admin API.
 - **Removal.** Deleting a cluster or changing its credential or server closes its watches, logs and exec sessions at once.
 
+## Volume statistics
+
+`--volume-stats` (Helm `volumeStats.enabled`, off by default) adds the columns `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables. The kubelet is the only component that knows how full a volume is: its `GET /stats/summary` lists, for each pod on the node, the volumes with `usedBytes`, `capacityBytes` and the claim they belong to. k9w asks every kubelet, directly, while a volume table is open (one shared poll, every `--volume-stats-interval`, 60 s by default).
+
+### Why `nodes/stats` and not `nodes/proxy`
+
+The kubelet authorizes its HTTPS API through the API server with a subresource per path. `/stats/*` maps to `nodes/stats`; `/exec`, `/run`, `/attach` and `/portForward` need `nodes/proxy`, and so do the `/api/v1/nodes/<name>/proxy/...` paths of the API server, whatever they carry. `nodes/proxy` can therefore run a command in any container of the node, which is the most dangerous permission a monitoring tool can be given. `nodes/stats` can read statistics and cannot execute anything. k9w calls the kubelet itself (`https://<node InternalIP>:10250/stats/summary`) so that it needs only `nodes/stats`.
+
+### What k9w does, and what it is allowed to do
+
+- **A dedicated credential.** The chart creates a ServiceAccount `<fullname>-volstats` with a ClusterRole of exactly `nodes: get, list` (the node addresses) and `nodes/stats: get`. It has no `nodes/proxy`, no pods, no Secrets, and no token Secret: k9w's own ServiceAccount gets a Role in k9w's namespace with `serviceaccounts/token: create` for that one name (`resourceNames`) and asks the API server for tokens of 15 minutes (TokenRequest), renewed before they expire. Users and groups gain nothing: the figures are read with this credential, not impersonated, and a user sees a figure only for a claim whose namespace the user may see (a PV whose claim is in a protected namespace shows `n/a`; PVC rows of protected namespaces are not sent to non-admins at all).
+- **Outside a cluster** (dev and local mode) `--volume-stats-token-file` names a file with a token of such an account (`kubectl create token`), read again on every poll. Without it the kubeconfig credentials go to the kubelets, which is allowed only over verified TLS.
+- **The request.** One fixed path, `/stats/summary`; the host is the node's `InternalIP`, which must parse as an IP address that is not loopback, link-local, multicast or unspecified (otherwise the node is skipped); no proxy; no redirect is followed (a redirect is an error, so the token cannot be handed to another address); 10 s per node, at most 8 nodes at once, at most 32 MiB per response, decoded as a stream so that memory does not grow with it. Tokens are never logged or put in an error.
+- **Only the primary cluster.** Volumes of remote clusters show `n/a`: k9w does not hold a stats-only credential for them.
+- **What is reported.** Only claims mounted by a running pod, and only for volume types whose driver reports statistics: `hostPath` and the local-path provisioner report nothing. Those show `n/a`, as do all rows while the kubelets cannot be reached (one log line, not one per poll).
+
+### Kubelet certificates
+
+By default k9w verifies the kubelet certificate against the cluster CA (or `--volume-stats-ca-file`, Helm `volumeStats.caConfigMap`). Many distributions give each kubelet a self-signed serving certificate (kind and kubeadm without `serverTLSBootstrap` do), which does not verify; then every row shows `n/a` and the log says why. The remedies, best first: give the kubelets certificates signed by the cluster CA (`serverTLSBootstrap: true` and approve the CSRs), or give k9w the CA that signed them, or `--volume-stats-insecure-skip-tls-verify` (Helm `volumeStats.insecureSkipTLSVerify`).
+
+The insecure option is accepted only together with a dedicated token (`--volume-stats-token-file` or `--volume-stats-service-account`); k9w refuses to start with the kubeconfig credentials and no verification, and also when it is combined with a CA file. The risk it leaves is that whoever can answer on a node address (a machine in the node network that takes the address, or a man in the middle) receives a token valid for at most 15 minutes that can list nodes and read node statistics, and nothing else, and can feed k9w false sizes. That is a disclosure of low value, not control of the cluster; accept it only where the node network is trusted.
+
+### Network
+
+The chart's NetworkPolicy opens egress to `volumeStats.port` (10250) when the feature is on. Narrow it with `networkPolicy.kubelet.cidrs` (the node address ranges); `networkPolicy.strict=true` requires it. The nodes must accept connections from the k9w pod on that port.
+
 ## Impersonation
 
 For every request made for a user, k9w impersonates `k9w:<username>` and one group header per group of the account. Authorization is Kubernetes RBAC.

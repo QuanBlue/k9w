@@ -261,6 +261,26 @@ Notes:
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
 - **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 512 KiB, and at most 100 exist; the `192Mi` limit needs no change.
 
+## Volume statistics
+
+Off by default. `--set volumeStats.enabled=true` adds `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables, from the kubelets' `/stats/summary`. The chart creates:
+
+- a ServiceAccount `<fullname>-volstats` (no mounted token) with a ClusterRole of `nodes: get, list` and `nodes/stats: get` and nothing else (never `nodes/proxy`: it also allows running commands in pods), and its binding;
+- a Role and RoleBinding in the release namespace that let k9w's own ServiceAccount create tokens (`serviceaccounts/token`, `create`) for that one account, by `resourceNames`. k9w uses 15 minute tokens and renews them;
+- egress to the kubelet port in the NetworkPolicy (`networkPolicy.kubelet.cidrs`);
+- `K9W_VOLUME_STATS*` in the Deployment.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `volumeStats.enabled` | `false` | The feature |
+| `volumeStats.port` | `10250` | Kubelet port |
+| `volumeStats.interval` | `60s` | How often the kubelets are asked while a volume table is open (at least 10s) |
+| `volumeStats.caConfigMap` | `""` | Existing ConfigMap with key `ca.crt`, the CA that signed the kubelet certificates. Default: the cluster CA |
+| `volumeStats.insecureSkipTLSVerify` | `false` | Do not verify kubelet certificates (self-signed ones, as in kind and kubeadm). The stats-only token is sent to whatever answers on the node address; excludes `caConfigMap` |
+| `networkPolicy.kubelet.cidrs` | `[]` | Node address ranges the pod may reach on the kubelet port; empty is any address on that port |
+
+If every row shows `n/a`, read the log of the pod: `volume stats unavailable` names the cause (usually `x509: certificate signed by unknown authority`: see `caConfigMap` or `insecureSkipTLSVerify`; or a NetworkPolicy or firewall between the pod and the node). A volume also shows `n/a` when no running pod mounts the claim or its storage type reports nothing (hostPath, local-path). Volumes of remote clusters always show `n/a`. The threat model is in [security.md](security.md#volume-statistics).
+
 ## Sub paths
 
 The path of `externalURL` is the base path. The chart derives the route from it; there
@@ -382,9 +402,11 @@ The chart renders one NetworkPolicy for the k9w pod:
     --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32}' \
     --set 'networkPolicy.egressToClusters[0].ports={6443}'
   ```
-- k9w needs nothing else: logs, exec and metrics go through the API server. The one
-  exception is the AI assistant, which calls the model provider: see
-  [AI assistant](#ai-assistant) for `networkPolicy.ai`.
+- **Kubelets** (`volumeStats.enabled`): egress to TCP `volumeStats.port` (10250). `networkPolicy.kubelet.cidrs`
+  limits it to the node address ranges (`networkPolicy.strict=true` requires it); see [Volume statistics](#volume-statistics).
+- Otherwise k9w needs nothing but the API server and DNS: logs, exec and metrics go through the API server. The exceptions
+  are the AI assistant, which calls the model provider (see [AI assistant](#ai-assistant) for `networkPolicy.ai`) and the
+  kubelets for volume statistics.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API

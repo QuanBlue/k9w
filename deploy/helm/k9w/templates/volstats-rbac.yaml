@@ -1,0 +1,80 @@
+{{- if .Values.volumeStats.enabled }}
+{{- $fullname := include "k9w.fullname" . -}}
+{{- $cluster := include "k9w.clusterName" . -}}
+{{- $vs := .Values.volumeStats -}}
+{{- if and $vs.insecureSkipTLSVerify $vs.caConfigMap }}{{ fail "volumeStats: insecureSkipTLSVerify and caConfigMap exclude each other" }}{{ end }}
+# The credential k9w sends to the kubelets to read the used space of volumes. It is a
+# dedicated ServiceAccount, not k9w's own and not a user's, and it can do exactly two
+# things: list the nodes (to find the kubelet addresses) and read node statistics
+# (GET /stats/summary on the kubelet, which Kubernetes maps to the subresource
+# nodes/stats). It has not the node proxy permission (it also allows running commands in any pod
+# of the node), no pods, no Secrets. k9w asks the API server for short-lived tokens of
+# this account (TokenRequest); the account has no long-lived token and is mounted nowhere.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}-volstats
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-volstats
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-volstats
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-volstats
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}-volstats
+    namespace: {{ .Release.Namespace }}
+---
+# k9w's own account may mint tokens for that one ServiceAccount, and for no other.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-volstats-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [{{ $fullname }}-volstats]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-volstats-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-volstats-token
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

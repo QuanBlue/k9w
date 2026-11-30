@@ -61,3 +61,21 @@ WARNING: networkPolicy.ai.to is empty, so egress to the model provider is open t
 on networkPolicy.ai.ports. Narrow it if the provider has stable ranges or runs in the cluster
 (networkPolicy.strict=true makes this an error).
 {{- end }}
+{{- if .Values.volumeStats.enabled }}
+
+Volume statistics are ON: the USED and %USED columns of PersistentVolumeClaims and
+PersistentVolumes are read from the kubelets (port {{ .Values.volumeStats.port }}) with short-lived tokens of the ServiceAccount
+{{ include "k9w.fullname" . }}-volstats, which can only list nodes and read node statistics (nodes/stats).
+{{- if .Values.volumeStats.insecureSkipTLSVerify }}
+The kubelet certificates are NOT verified (volumeStats.insecureSkipTLSVerify): the stats-only
+token goes to whatever answers on a node address. Prefer volumeStats.caConfigMap.
+{{- else if not .Values.volumeStats.caConfigMap }}
+The kubelet certificates are verified against the cluster CA. Kubelets with self-signed
+certificates (kind, kubeadm) fail that and show n/a: see volumeStats.caConfigMap and
+volumeStats.insecureSkipTLSVerify.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.kubelet.cidrs) }}
+networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .Values.volumeStats.port }}
+(networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- end }}

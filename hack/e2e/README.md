@@ -6,7 +6,7 @@ kind cluster, in eight server modes:
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
-| `dev-noexec` | `serve --dev-kubeconfig`                                         | `dev-noexec.spec.mjs` |
+| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs` |
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`      |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
@@ -38,8 +38,9 @@ hack/e2e/run.sh local                      # one mode, binary already built
 4. for `local` and `local-write`, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
    (`k9w:admin`) with random `e2e-…` passwords in a temp users file, removed on
    exit;
-5. fails a mode whose server output (logs and audit lines) contains any of
-   the fake Secret values or YAML markers the specs use.
+5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, and a ServiceAccount with the minimal stats role); `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the hostPath one `n/a`;
+6. fails a mode whose server output (logs and audit lines) contains any of
+   the fake Secret values or YAML markers the specs use, or the volume statistics token.
 
 Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECOND_KUBECONFIG` (optional: a second kind cluster for the multi-cluster flow of the local mode, since the primary cluster cannot be added under an alias; without it only the refusal is checked),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/k9w`), `E2E_SHOTS` (screenshot directory,

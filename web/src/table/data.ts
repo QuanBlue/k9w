@@ -2,6 +2,7 @@
 // (model.ts) uses the returned Change to touch only what changed.
 
 import { cellText, type Col, type Row, type TableFrame } from "../ws/protocol";
+import { formatCell } from "./format";
 import { compareValues, DEFAULT_SORT, naturalCompare, sortValue, type SortSpec } from "./sort";
 
 export interface Change {
@@ -147,7 +148,7 @@ export class TableData {
     const sk = this.sortKey(r);
     this.rows.set(r.uid, r);
     this.sk.set(r.uid, sk);
-    this.text.set(r.uid, (r.ns + " " + r.cells.map(cellText).join(" ")).toLowerCase());
+    this.text.set(r.uid, (r.ns + " " + r.cells.map((v, i) => formatCell(this.cols[i], v)).join(" ")).toLowerCase());
     this.at.set(r.uid, Date.now());
     ch.updated.push(r.uid);
     this.grow(r, ch);
@@ -176,7 +177,7 @@ export class TableData {
 
   private grow(r: Row, ch: Change) {
     for (let i = 0; i < this.widths.length; i++) {
-      const n = Math.min(cellText(r.cells[i]).length, MAX_COL_CH);
+      const n = Math.min(formatCell(this.cols[i], r.cells[i]).length, MAX_COL_CH);
       if (n > this.widths[i]!) {
         this.widths[i] = n;
         ch.widths = true;

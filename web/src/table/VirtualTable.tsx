@@ -2,8 +2,8 @@
 // (plus overscan) is in the DOM. Rows are keyed by UID.
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { cellText } from "../ws/protocol";
 import { AGE_COLS, liveAge } from "./age";
+import { formatCell, usedClass } from "./format";
 import { columnTemplate, isNumericCol } from "./layout";
 import { ROW_H, type TableModel } from "./model";
 import { rowState } from "./status";
@@ -68,6 +68,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     // Two characters of space between the last cell and the buttons.
     return t && actsW() > 0 ? `${t} ${actsW() + Math.ceil(2 * ch)}px` : t;
   });
+  const cellExtra = (col: string, text: string) => [usedClass(col, text), props.cellClass?.(col, text)].filter(Boolean).join(" ");
   const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
   const sortIdx = createMemo(() => {
@@ -197,13 +198,13 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                   <For each={m.visibleCols()}>
                     {(ci) => {
                       const text = () => {
-                        const t = cellText(row()?.cells[ci]);
+                        const t = formatCell(m.cols()[ci], row()?.cells[ci]);
                         return ageCols().has(ci) ? liveAge(t, m.receivedAt(k), now()) : t;
                       };
                       return (
                         <div
                           role="gridcell"
-                          class={`td${numeric().has(ci) ? " num" : ""} ${props.cellClass?.(m.cols()[ci]?.name.toUpperCase() ?? "", text()) ?? ""}`.trimEnd()}
+                          class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text())}`.trimEnd()}
                         >
                           {text()}
                         </div>

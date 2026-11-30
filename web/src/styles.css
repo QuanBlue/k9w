@@ -816,6 +816,13 @@ body {
   text-align: right;
   padding: 0 2ch 0 0;
 }
+/* %USED of a volume (PVC and PV tables): warn from 75, hot from 90. */
+.td.pct-warn {
+  color: var(--pending);
+}
+.td.pct-hot {
+  color: var(--error);
+}
 .tr.st-ok {
   --rc: var(--std);
 }

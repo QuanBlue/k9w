@@ -18,6 +18,9 @@ import {
   appendModel,
   addRow,
   cursorRows,
+  DEFAULT_COMPACT_AT,
+  DEFAULT_CONTEXT_TOKENS,
+  DEFAULT_KEEP_RESULTS,
   DEFAULT_TOOL_CALLS,
   COMPAT,
   EFFORTS,
@@ -988,6 +991,21 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
                               />
                             </Fld>
+                            <Fld label="context tokens" path={`providers.${i}.models.${j}.contextTokens`}>
+                              <input
+                                class="set-input aia-num aia-maxtokens"
+                                aria-label="Context tokens"
+                                inputmode="numeric"
+                                placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
+                                title="The model's context window: the conversation is compacted before it fills it"
+                                autocomplete="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().contextTokens ?? ""}
+                                aria-invalid={bad(`providers.${i}.models.${j}.contextTokens`) !== ""}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { contextTokens: e.currentTarget.value }))}
+                              />
+                            </Fld>
                             <div class="aia-end">
                               <button
                                 type="button"
@@ -1057,6 +1075,19 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                           disabled={ro() || adding()}
                           value={draft().maxTokens}
                           onInput={(e) => editDraft({ maxTokens: e.currentTarget.value })}
+                        />
+                      </Fld>
+                      <Fld label="context tokens">
+                        <input
+                          class="set-input aia-num aia-maxtokens"
+                          aria-label="New model context tokens"
+                          inputmode="numeric"
+                          placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
+                          autocomplete="off"
+                          spellcheck={false}
+                          disabled={ro() || adding()}
+                          value={draft().contextTokens ?? ""}
+                          onInput={(e) => editDraft({ contextTokens: e.currentTarget.value })}
                         />
                       </Fld>
                       <div class="aia-end">
@@ -1167,6 +1198,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 path="limits"
                 edit={(patch) => st.edit((f) => editLimits(f, patch))}
                 extra={
+                  <>
                   <label class="aia-lim">
                     <span class="aia-lim-name">tool calls/turn</span>
                     <input
@@ -1183,6 +1215,41 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                     <span class="aia-lim-text">{limitText(st.form().limits.toolCallsPerTurn, `default ${DEFAULT_TOOL_CALLS}`)}</span>
                     <Prob path="limits.toolCallsPerTurn" />
                   </label>
+                  <label class="aia-lim">
+                    <span class="aia-lim-name" title="Percent of the model's context window at which older turns are summarised">compact at %</span>
+                    <input
+                      class="set-input aia-num"
+                      aria-label="Compact at percent"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      spellcheck={false}
+                      placeholder={`default ${DEFAULT_COMPACT_AT}`}
+                      disabled={ro()}
+                      value={st.form().limits.compactAt ?? ""}
+                      aria-invalid={bad("limits.compactAt") !== ""}
+                      onInput={(e) => st.edit((f) => editLimits(f, { compactAt: e.currentTarget.value }))}
+                    />
+                    <span class="aia-lim-text">{limitText(st.form().limits.compactAt ?? "", `default ${DEFAULT_COMPACT_AT}%`)}</span>
+                    <Prob path="limits.compactAt" />
+                  </label>
+                  <label class="aia-lim">
+                    <span class="aia-lim-name" title="How many of the latest tool results the model gets in full; older ones are left out of its requests">keep results</span>
+                    <input
+                      class="set-input aia-num"
+                      aria-label="Tool results kept in full"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      spellcheck={false}
+                      placeholder={`default ${DEFAULT_KEEP_RESULTS}`}
+                      disabled={ro()}
+                      value={st.form().limits.keepToolResults ?? ""}
+                      aria-invalid={bad("limits.keepToolResults") !== ""}
+                      onInput={(e) => st.edit((f) => editLimits(f, { keepToolResults: e.currentTarget.value }))}
+                    />
+                    <span class="aia-lim-text">{limitText(st.form().limits.keepToolResults ?? "", `default ${DEFAULT_KEEP_RESULTS}`)}</span>
+                    <Prob path="limits.keepToolResults" />
+                  </label>
+                  </>
                 }
               />
             </div>

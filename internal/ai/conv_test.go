@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"reflect"
@@ -261,11 +262,20 @@ func TestIdleExpiry(t *testing.T) {
 
 func TestSizeCap(t *testing.T) {
 	e := newEnv(t)
-	huge := strings.Repeat("x", 260000)
-	e.prov.fallback = stepText(huge)
+	huge := strings.Repeat("x", maxConvBytes/2-3000)
+	// The summary calls of compaction fail here: this test is about the cap.
+	noSummary := func(step provStep) provStep {
+		return func(ctx context.Context, req Request, on func(string)) (*Response, error) {
+			if req.System == compactSystem {
+				return nil, &ProviderError{Code: "bad_request", Status: 400, Message: "no"}
+			}
+			return step(ctx, req, on)
+		}
+	}
+	e.prov.fallback = noSummary(stepText(huge))
 	c := convOf(e.ask(idAlice, "", "one"))
 	wantShape(t, e.ask(idAlice, c, "two"), "conv text done:answer")
-	// The third answer would pass 512 KiB: the turn ends with a note.
+	// The third answer would pass the cap: the turn ends with a note.
 	evs := e.ask(idAlice, c, "three")
 	d := last(evs)
 	if d.End != EndLimit || !strings.Contains(d.Note, "new conversation") {
@@ -276,7 +286,7 @@ func TestSizeCap(t *testing.T) {
 		t.Errorf("items: %+v", snap.Items)
 	}
 	// The history stayed valid and a small answer still fits.
-	e.prov.fallback = stepText("small")
+	e.prov.fallback = noSummary(stepText("small"))
 	wantShape(t, e.ask(idAlice, c, "four"), "conv text done:answer")
 	// A message that does not fit is refused before the model is called.
 	before := e.prov.calls()

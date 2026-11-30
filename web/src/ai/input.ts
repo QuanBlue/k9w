@@ -36,6 +36,7 @@ export type AiCmd =
   | { cmd: "model" }
   | { cmd: "size" }
   | { cmd: "chip" }
+  | { cmd: "cite" }
   | { cmd: "tools" }
   | { cmd: "input" }
   | { cmd: "view" }
@@ -97,6 +98,8 @@ export function aiKey(e: KeyEventLike, s: KeyState): AiCmd | null {
       return { cmd: "tools" };
     case "aiChip":
       return { cmd: "chip" };
+    case "aiCite":
+      return { cmd: "cite" };
     case "aiInput":
       return { cmd: "input" };
     case "aiView":

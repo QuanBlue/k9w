@@ -5,6 +5,7 @@
 //
 // It is SCRIPTED, not smart. The last user message holds a keyword
 //   [scenario:NAME]  or  [scenario:NAME:ARG]
+// (a request that carries k9w's compaction prompt as its system message is answered with a fixed summary)
 // and the number of assistant messages after that user message says how far the script
 // is; what the tools answered so far (the "tool" messages) is read where a step needs it.
 //
@@ -203,6 +204,10 @@ const SCRIPTS = {
     return { text: `The metrics answer begins: ${words(results[0] ?? last, 16)}` };
   },
 
+  // The summary call of context compaction (k9w sends its own system prompt, which the analysis
+  // below recognises): a fixed summary, so a spec can look for it in the next request.
+  compactreq: () => ({ text: "Conversation summary so far\n- FAKE-SUMMARY: the pod crashy exits with status 1 and its list was read." }),
+
   // Plain answer, for tests that only need some text.
   plain: ({ arg }) => ({ text: arg ? `Plain answer: ${arg}.` : "Plain answer." }),
 };
@@ -220,6 +225,9 @@ function textOf(m) {
 /** The scenario, its argument, and how far the script is, from the messages of a request. */
 function analyse(body) {
   const msgs = Array.isArray(body.messages) ? body.messages : [];
+  if (msgs[0]?.role === "system" && textOf(msgs[0]).includes("dense summary of the earlier part")) {
+    return { name: "compactreq", arg: "", n: 0, results: [], last: "" };
+  }
   let lastUser = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
     if (msgs[i].role === "user") {

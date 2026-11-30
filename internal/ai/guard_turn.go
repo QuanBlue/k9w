@@ -43,6 +43,9 @@ func (t *turn) blockEvent(now time.Time, cat, text string) audit.Event {
 // no conversation is created or changed.
 func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
 	s := t.s
+	if ct.Kind == TurnCompact {
+		return nil // nothing the person wrote
+	}
 	mode := t.st.cfg.GuardMode()
 	text := ct.Text
 	if ct.Kind == TurnAnswer && ct.Choice != nil {

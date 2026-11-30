@@ -259,7 +259,7 @@ Notes:
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a TOTP step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
-- **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 512 KiB, and at most 100 exist; the `192Mi` limit needs no change.
+- **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 1 MiB (long ones are compacted before that), and at most 100 exist; the `192Mi` limit needs no change.
 
 ### Metrics (Prometheus)
 

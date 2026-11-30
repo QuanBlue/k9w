@@ -20,8 +20,10 @@ import (
 
 // conv is one conversation. Every field is guarded by Service.mu.
 //
-// history is append-only: a message that was appended is never changed or
-// dropped, because the provider checks the assistant messages it gets back.
+// history is append-only: a message that was appended is never changed, because
+// the provider checks the assistant messages it gets back. The one exception is
+// compaction (compact.go): the oldest messages, whole questions, leave it once
+// summary stands for them. The items, which the person sees, always stay.
 type conv struct {
 	id, key, user string
 	model         string // "<provider>/<model>"
@@ -32,6 +34,10 @@ type conv struct {
 	items         []Item
 	usage         Usage
 	ns, goal      string // scope and pinned goal of the last question
+	// memo is the summary that stands for the turns that were dropped from history (compaction);
+	// ctxUsed and ctxMax are the context estimate at the end of the last turn.
+	memo            string
+	ctxUsed, ctxMax int
 
 	running bool
 	cancel  context.CancelFunc
@@ -176,6 +182,10 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 		if ct.Choice != nil && *ct.Choice < 0 {
 			return ClientTurn{}, badTurn("the choice is out of range")
 		}
+	case TurnCompact:
+		if ct.Conv == "" {
+			return ClientTurn{}, badTurn("there is no conversation to compact")
+		}
 	case TurnResult:
 		if ct.Proposal == "" {
 			return ClientTurn{}, badTurn("a result must name its proposal")
@@ -238,7 +248,12 @@ func (c *conv) waiting() string {
 }
 
 func (c *conv) snapshot() Snapshot {
+	var ctxi *CtxInfo
+	if c.ctxMax > 0 {
+		ctxi = &CtxInfo{Used: c.ctxUsed, Max: c.ctxMax}
+	}
 	return Snapshot{
+		Ctx:     ctxi,
 		ID:      c.id,
 		Model:   c.model,
 		Items:   slices.Clone(c.items),

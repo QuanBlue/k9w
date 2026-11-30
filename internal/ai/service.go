@@ -318,7 +318,7 @@ func (s *Service) DropUser(username string) {
 
 const (
 	noteInternal  = "Something went wrong inside the assistant. Try again."
-	noteSizeLimit = "This conversation has reached its size limit. Start a new conversation to continue."
+	noteSizeLimit = "This conversation has reached its size limit. Use /compact to shorten what the assistant carries, or /new to start a new conversation."
 )
 
 // endInfo is how a turn ended.
@@ -425,6 +425,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		t.reject(rej.code, rej.note)
 		return false
 	}
+	t.kind = ct.Kind
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 
@@ -540,6 +541,10 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		msg = p.resultsMessage(text + "\n\nThe person then wrote a new message:\n\n" + userMsg.Text)
 		items = []Item{{Kind: ItemUser, Text: ct.Text}}
 		decided = p
+	case ct.Kind == TurnCompact:
+		if p != nil {
+			return &rejection{"bad_request", "Answer the question or decide on the proposal first."}, nil, nil
+		}
 	case ct.Kind == TurnAnswer:
 		if p == nil || p.kind != "question" || ct.Question != p.question.ID {
 			return &rejection{"bad_request", "No question is waiting for that answer."}, nil, nil
@@ -585,6 +590,9 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	if decided != nil {
 		c.items[decided.itemIdx].Outcome = decision
 		audits = append(audits, withIP(proposalAudit(c, decided, decision, now), t.ip))
+	}
+	if ct.Kind == TurnCompact {
+		return nil, nil, audits
 	}
 	if c.size+messageSize(msg) > maxConvBytes {
 		// Answer what waits so the history stays valid, then stop.

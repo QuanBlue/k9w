@@ -57,6 +57,11 @@ type turn struct {
 	ns     string // the namespace the person scoped the conversation to
 	prov   Provider
 
+	kind  string    // the kind of the client turn
+	tools []ToolDef // the tools offered to the model
+	// compactFailed: a compaction failed in this turn; it is not tried again.
+	compactFailed bool
+
 	vi        bool // the person writes Vietnamese: fixed notes are too
 	usage     Usage
 	toolCalls int  // every tool call of the turn, answered or not
@@ -73,6 +78,10 @@ type turn struct {
 
 // run is the turn after begin: the loop, then the closing bookkeeping.
 func (t *turn) run() {
+	if t.kind == TurnCompact {
+		t.finish(t.compactTurn())
+		return
+	}
 	t.finish(t.loop())
 }
 
@@ -89,6 +98,7 @@ func (t *turn) finish(end endInfo) {
 	if t.cancel != nil {
 		defer t.cancel()
 	}
+	var ctxi *CtxInfo
 	if t.acquired {
 		func() {
 			s.mu.Lock()
@@ -98,6 +108,10 @@ func (t *turn) finish(end endInfo) {
 				c.items = append(c.items, Item{Kind: ItemNote, Text: end.Note})
 			}
 			c.closeLocked()
+			ctxi = t.ctxInfoLocked()
+			if ctxi != nil {
+				c.ctxUsed, c.ctxMax = ctxi.Used, ctxi.Max
+			}
 			c.running, c.cancel = false, nil
 			c.last = now
 			if s.running[t.key] == c {
@@ -116,18 +130,11 @@ func (t *turn) finish(end endInfo) {
 			Action:   audit.AITurn,
 			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
 			Outcome:  o,
-			Detail:   fmt.Sprintf("tools=%d in=%d out=%d", t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
+			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
 		})
 	}
 	u := t.usage
-	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code})
-}
-
-// historyCopy is the history to send to the provider.
-func (t *turn) historyCopy() []Message {
-	t.s.mu.Lock()
-	defer t.s.mu.Unlock()
-	return slices.Clone(t.c.history)
+	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi})
 }
 
 // appendMsg appends m to the history; false when that would pass the size cap.
@@ -164,41 +171,26 @@ func (t *turn) addItem(it Item) {
 // loop calls the model until it has an answer, waits for the person, or hits a
 // limit.
 func (t *turn) loop() endInfo {
-	r, err := t.s.opt.Reader(t.id)
-	if err != nil || r == nil {
-		return endInfo{End: EndError, Code: "forbidden", Note: noteNoClient, failed: true}
+	if end := t.prepare(); end != nil {
+		return *end
 	}
-	prov, err := t.s.provider(t.st, t.pc, t.id.Username, t.apiKey, t.keyKind)
-	if err != nil {
-		t.s.log.Error("ai provider is not usable", "provider", t.pc.ID)
-		return endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
-	}
-	t.reader, t.prov = r, prov
-	t.tb = NewToolbox(r, t.pc.RedactOn())
-	t.tb.scopeNS = t.ns
-	if t.s.opt.SecretReveal {
-		t.tb.EnableHelmValues(t.auditHelmValues)
-	}
-	ms := t.s.metricsFor(t.st, t.id)
-	if ms != nil {
-		ms.OnRaw = t.auditRawMetrics
-		t.tb.EnableMetrics(ms)
-	}
-	tools := ToolDefsFor(t.s.opt.SecretReveal, ms != nil, ms != nil && ms.Raw)
-
 	for {
 		if t.ctx.Err() != nil {
 			return endInfo{End: EndStopped, Note: noteStopped}
 		}
-		req := Request{
-			Model:     t.mc.ID,
-			Effort:    t.mc.Effort,
-			System:    SystemPrompt,
-			Tools:     tools,
-			Messages:  t.historyCopy(),
-			MaxTokens: t.mc.MaxTokens,
+		req := t.buildRequest()
+		if t.wantCompact(req) {
+			switch res, before, after := t.compact(false); res {
+			case compactDone:
+				t.sys(compactedText(before, after))
+				req = t.buildRequest()
+			case compactFailed:
+				if t.ctx.Err() != nil {
+					return endInfo{End: EndStopped, Note: noteStopped}
+				}
+			}
 		}
-		resp, err := t.complete(req)
+		resp, err := t.complete(req, false)
 		if err != nil {
 			t.keepPartial()
 			return t.providerEnd(err)
@@ -230,6 +222,33 @@ func (t *turn) loop() endInfo {
 			return *end
 		}
 	}
+}
+
+// prepare gets the cluster reader, the provider and the tools ready. It
+// returns how the turn ends when that is not possible.
+func (t *turn) prepare() *endInfo {
+	r, err := t.s.opt.Reader(t.id)
+	if err != nil || r == nil {
+		return &endInfo{End: EndError, Code: "forbidden", Note: noteNoClient, failed: true}
+	}
+	prov, err := t.s.provider(t.st, t.pc, t.id.Username, t.apiKey, t.keyKind)
+	if err != nil {
+		t.s.log.Error("ai provider is not usable", "provider", t.pc.ID)
+		return &endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
+	}
+	t.reader, t.prov = r, prov
+	t.tb = NewToolbox(r, t.pc.RedactOn())
+	t.tb.scopeNS = t.ns
+	if t.s.opt.SecretReveal {
+		t.tb.EnableHelmValues(t.auditHelmValues)
+	}
+	ms := t.s.metricsFor(t.st, t.id)
+	if ms != nil {
+		ms.OnRaw = t.auditRawMetrics
+		t.tb.EnableMetrics(ms)
+	}
+	t.tools = ToolDefsFor(t.s.opt.SecretReveal, ms != nil, ms != nil && ms.Raw)
+	return nil
 }
 
 // leaked ends a turn whose answer contained the assistant's instructions: the
@@ -273,23 +292,27 @@ func (t *turn) auditHelmValues(ns, name string, err error) {
 
 // complete is one model call, retried when the provider says it may be and
 // nothing of the answer has been shown yet.
-func (t *turn) complete(req Request) (*Response, error) {
+func (t *turn) complete(req Request, quiet bool) (*Response, error) {
 	for attempt := 0; ; attempt++ {
 		var shown atomic.Bool
 		t.partialMu.Lock()
 		t.partial.Reset()
 		t.partialMu.Unlock()
 		var lw leakWatch
-		resp, err := t.prov.Complete(t.ctx, req, func(delta string) {
-			if !lw.pass(delta) {
-				return
+		var on func(string)
+		if !quiet {
+			on = func(delta string) {
+				if !lw.pass(delta) {
+					return
+				}
+				shown.Store(true)
+				t.partialMu.Lock()
+				t.partial.WriteString(delta)
+				t.partialMu.Unlock()
+				t.em.send(Event{Ev: EvText, Text: delta})
 			}
-			shown.Store(true)
-			t.partialMu.Lock()
-			t.partial.WriteString(delta)
-			t.partialMu.Unlock()
-			t.em.send(Event{Ev: EvText, Text: delta})
-		})
+		}
+		resp, err := t.prov.Complete(t.ctx, req, on)
 		if err == nil && resp == nil {
 			err = errors.New("ai: provider returned nothing")
 		}

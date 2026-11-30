@@ -165,3 +165,25 @@ describe("conflict state of a proposal card", () => {
     ]);
   });
 });
+
+describe("/compact", () => {
+  it("sends a compact turn for the open conversation, and only when idle", () => {
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.compact(); // no conversation yet
+    expect(f.opened).toHaveLength(0);
+    st.ask("q");
+    f.emit({ ev: "conv", conv: "c1" });
+    st.compact(); // a turn is running
+    expect(f.opened).toHaveLength(1);
+    f.emit({ ev: "done", end: "answer" });
+    st.compact();
+    expect(f.opened).toHaveLength(2);
+    expect(f.opened[1]!.open).toMatchObject({ op: "ai", ai: { kind: "compact", conv: "c1", text: "" } });
+    expect(st.state().running).toBe(true);
+    f.emit({ ev: "sys", text: "context compacted: ~10 → ~5 tokens" });
+    f.emit({ ev: "done", end: "answer", ctx: { used: 5, max: 100 } });
+    expect(st.state().items.at(-1)).toEqual({ kind: "sys", text: "context compacted: ~10 → ~5 tokens" });
+    expect(st.state().ctx).toEqual({ used: 5, max: 100 });
+  });
+});

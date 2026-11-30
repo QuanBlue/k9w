@@ -37,6 +37,14 @@ describe("parseSlash", () => {
   });
 });
 
+describe("/compact", () => {
+  it("is a command without an argument", () => {
+    expect(parseSlash("/compact")).toMatchObject({ kind: "run", cmd: { name: "compact" }, arg: "" });
+    expect(findCmd("compact")?.required).toBeFalsy();
+    expect(suggest("/comp", ctx)[0]).toMatchObject({ label: "/compact", run: true, insert: "/compact" });
+  });
+});
+
 describe("suggest", () => {
   it("a lone slash lists every command in table order", () => {
     expect(suggest("/", ctx).map((s) => s.label)).toEqual(COMMANDS.map((c) => "/" + c.name));

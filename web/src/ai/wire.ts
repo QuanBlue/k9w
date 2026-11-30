@@ -9,7 +9,8 @@ export interface ViewContext {
   view: string;
 }
 
-export type TurnKind = "ask" | "answer" | "result";
+/** "compact": summarise the older turns now (/compact). */
+export type TurnKind = "ask" | "answer" | "result" | "compact";
 export type Outcome = "done" | "failed" | "rejected";
 
 /** The payload of the WebSocket op "ai". */
@@ -27,6 +28,12 @@ export interface ClientTurn {
   /** The namespace the conversation is scoped to and its pinned goal (ask only; empty clears). */
   ns?: string;
   goal?: string;
+}
+
+/** How full the context window is: the server's estimate of the next request, and the model's window, in tokens. */
+export interface CtxInfo {
+  used: number;
+  max: number;
 }
 
 export interface Usage {
@@ -80,7 +87,7 @@ export type End = "answer" | "question" | "proposal" | "limit" | "refusal" | "st
 
 /** A frame of a turn, as the server sends it (minus the stream id and t). */
 export interface AiEvent {
-  ev: "conv" | "text" | "tool" | "question" | "proposal" | "done";
+  ev: "conv" | "text" | "tool" | "question" | "proposal" | "sys" | "done";
   conv?: string;
   text?: string;
   tool?: ToolEvent;
@@ -90,10 +97,12 @@ export interface AiEvent {
   usage?: Usage;
   note?: string;
   code?: string;
+  /** With done: the context window in use. */
+  ctx?: CtxInfo;
 }
 
-/** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending. */
-export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice";
+/** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending; "sys" is a dim line about the conversation itself ("context compacted"). */
+export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice" | "sys";
 export type ItemOutcome = Outcome | "expired";
 
 export interface Item {
@@ -116,6 +125,7 @@ export interface Snapshot {
   usage: Usage;
   ns?: string;
   goal?: string;
+  ctx?: CtxInfo;
 }
 
 /** Which key a model call will use: the person's own, the shared one, or none. */

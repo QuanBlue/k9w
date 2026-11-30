@@ -20,6 +20,9 @@ import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd
 import { deleteConversation, listConversations } from "./api";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
+import { addQuote, formatQuotes, pickSelection } from "./cite";
+import { CiteButton, CiteChips, CitedText } from "./CiteChip";
+import { ctxLabel, ctxTitle, ctxWarn } from "./context";
 import { confirmBlock } from "./propose";
 import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
@@ -108,6 +111,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [histAt, setHistAt] = createSignal(0);
   const [histErr, setHistErr] = createSignal("");
   const [inside, setInside] = createSignal(false);
+  /** Quoted text held for the next question (cite.ts). */
+  const [quotes, setQuotes] = createSignal<string[]>([]);
   /** The pending card has been on screen long enough to be confirmed. */
   const [armed, setArmed] = createSignal(false);
 
@@ -233,7 +238,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
     if (!cur.model) return setHint("no model is configured on this server");
     if (model() && !usable(model()!)) return setHint(UNAVAILABLE);
-    st.ask(text, chip() ?? undefined);
+    st.ask(formatQuotes(quotes(), text), chip() ?? undefined);
+    setQuotes([]);
     clearDraft();
     setStick(true);
   }
@@ -439,6 +445,11 @@ export function Conversation(props: ConversationProps): JSX.Element {
         const ok = await copyText(t);
         return say(ok ? "info" : "err", ok ? "copied" : "could not copy: the browser refused");
       }
+      case "compact":
+        if (!s().conv) return say("err", "there is nothing to compact yet");
+        if (s().running || s().waiting) return say("err", "wait for the answer, or answer the question first");
+        setStick(true);
+        return st.compact();
       case "export":
         return download();
       case "quit":
@@ -601,6 +612,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
         return setToolsOpen((v) => !v);
       case "chip":
         return void (chip() && setDismissed(JSON.stringify(chip())));
+      case "cite":
+        return void pickCite();
       case "input":
         return focusInput();
       case "view":
@@ -608,6 +621,23 @@ export function Conversation(props: ConversationProps): JSX.Element {
         return e.shiftKey ? cycleModel() : props.onFocusView(1);
       case "scroll":
         return scroll(cmd.by);
+    }
+  }
+
+  /** A quote from the transcript goes above the input (at most three). */
+  function cite(text: string) {
+    const r = addQuote(quotes(), text);
+    setQuotes(r.list);
+    if (r.full) setHint("three quotes at most: click one to drop it");
+    else setHint("");
+    focusInput();
+  }
+  /** q: quote the text selected in the transcript. */
+  function pickCite() {
+    const t = pickSelection(logEl)?.text;
+    if (t) {
+      cite(t);
+      getSelection()?.removeAllRanges();
     }
   }
 
@@ -780,7 +810,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
             <span class="ai-prompt" aria-hidden="true">
               ›
             </span>{" "}
-            {visible(it().text ?? "")}
+            <CitedText text={it().text ?? ""} />
           </div>
         </Show>
         <Show when={it().kind === "text"}>
@@ -843,7 +873,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
         <Show when={it().kind === "note"}>
           <div class="ai-note">! {visible(it().text ?? "")}</div>
         </Show>
-        <Show when={it().kind === "notice"}>
+        <Show when={it().kind === "notice" || it().kind === "sys"}>
           <div class="ai-sysnote" role="status">
             <span class="ai-sysnote-mark" aria-hidden="true">
               ⊘
@@ -1025,6 +1055,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   </Show>
                 </div>
 
+                <CiteChips quotes={quotes} onDrop={(i) => setQuotes((q) => q.filter((_, j) => j !== i))} />
                 <Show when={chip()}>
                   {(c) => (
                     <button type="button" class="ai-chip" tabindex="-1" title="Sent with your next question. Click, or press x outside the input, to drop it" onMouseDown={(e) => e.preventDefault()} onClick={() => setDismissed(JSON.stringify(c()))}>
@@ -1097,9 +1128,15 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     <b>Tip</b> <span class="ai-dim">{tip}</span>
                   </div>
                 </Show>
+                <CiteButton root={() => logEl} onCite={cite} />
                 <div class="ai-foot" aria-live="off">
                   <Show when={hint()}>
                     <span class="ai-hint">{hint()} </span>
+                  </Show>
+                  <Show when={ctxLabel(s().ctx)}>
+                    <span class="ai-ctx" classList={{ "ai-ctx-warn": ctxWarn(s().ctx) }} title={ctxTitle(s().ctx)}>
+                      {ctxLabel(s().ctx)}{" "}
+                    </span>
                   </Show>
                   <Show when={s().usage.in + s().usage.out > 0}>
                     <span class="ai-dim">tokens {s().usage.in}/{s().usage.out} </span>

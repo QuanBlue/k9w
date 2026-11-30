@@ -645,15 +645,15 @@ One message is one turn of a conversation. Client to server:
 |---|---|
 | `conv` | conversation id; empty starts a new conversation |
 | `model` | `"<provider>/<model>"` (`ref` from `GET /api/ai/config`); required for a new conversation, a different value on a later turn switches the model |
-| `kind` | `ask` (a question or follow-up), `answer` (the answer to a `question` event) or `result` (the decision on a proposal) |
-| `text` | the question (`ask`) or a typed answer (`answer`) |
+| `kind` | `ask` (a question or follow-up), `answer` (the answer to a `question` event), `result` (the decision on a proposal) or `compact` (summarise the older turns now, `/compact`; needs `conv`, no text, and nothing may be waiting for an answer or a decision) |
+| `text` | the question (`ask`) or a typed answer (`answer`). The web UI puts text the person selected in the transcript at the top as a Markdown blockquote (`> quoted line`, a blank line, then the question; at most 3 quotes, 2000 characters together); to the server it is plain text, screened like the rest |
 | `context` | `{namespace, gvr, name, view}`: what the person is looking at; read with `ask` only; a hint for the model, it grants nothing |
 | `ns`, `goal` | with `ask`: the namespace the conversation is scoped to (a valid namespace name) and a pinned goal (one line, cut to 300 characters); an empty value clears them. Guidance for the model only: the reads still run with the person's own permissions, and a read that names no namespace looks in `ns` |
 | `question`, `choice` | with `answer`: the question id, and the index (number) of the chosen option; a typed answer leaves `choice` out |
 | `proposal`, `outcome`, `detail` | with `result`: the proposal id, `done`, `failed` or `rejected`, and the reason or error text. The server trusts `rejected` only; whether a write happened is what the write endpoint recorded |
 
 Limits: the `ai` object is at most 64 KiB and must be a JSON object (`err` 400
-otherwise); `text` at most 8000 characters, `detail` at most 500. The socket read limit is
+otherwise); `text` at most 10500 characters (8000 typed plus the quotes of a cite), `detail` at most 500. The socket read limit is
 68 KiB so that a full 64 KiB payload fits with its envelope.
 
 Server to client: every event of the turn is one text frame `{"id":"7","t":"ai", ...Event}`,
@@ -666,11 +666,16 @@ in order:
 {"id":"7","t":"ai","ev":"tool","tool":{"call":"c1","name":"logs","target":"logs api-7d9/app","state":"ok","note":"200 lines"}}
 {"id":"7","t":"ai","ev":"question","question":{"id":"q1","text":"Did you change the image?","options":["yes","no"]}}
 {"id":"7","t":"ai","ev":"proposal","proposal":{ /* Card */ }}
-{"id":"7","t":"ai","ev":"done","end":"answer","usage":{"in":1200,"out":340}}
+{"id":"7","t":"ai","ev":"sys","text":"context compacted: ~96000 -> ~14000 tokens"}   // a line about the conversation itself
+{"id":"7","t":"ai","ev":"done","end":"answer","usage":{"in":1200,"out":340},"ctx":{"used":23000,"max":128000}}
 ```
 
-- `ev` is `conv`, `text`, `tool`, `question`, `proposal` or `done`. `done` is the last
-  event of a turn, also after an error.
+- `ev` is `conv`, `text`, `tool`, `question`, `proposal`, `sys` or `done`. `done` is the last
+  event of a turn, also after an error. `sys` is a dim line for the transcript, kept as an item
+  of kind `sys`: the server compacted the context (F.8) or has nothing to compact.
+- `done.ctx` is how full the model's context window is: `used` is the server's estimate (four
+  bytes a token) of the next request, `max` the window of the model (`contextTokens`, default
+  128000). A reloaded conversation has the same `ctx` in its snapshot.
 - `tool` events never carry the data that was read. `state` is `start`, `ok` or `error`.
 - `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
   decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the
@@ -711,7 +716,7 @@ hexadecimal characters; anything else is `404 not_found`.
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
 | `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
-| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
+| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
 
 Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the
@@ -807,10 +812,10 @@ fields are refused, and so is a body above 64 KiB:
   "providers": [
     {"id": "claude", "label": "Claude", "type": "anthropic", "baseURL": "",
      "allowInsecure": false, "redact": true, "allowUserKeys": true,
-     "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0}]}
+     "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0, "contextTokens": 200000}]}
   ],
   "allowedGroups": ["k9w:editor", "k9w:admin"],
-  "limits": {"requestsPerMinute": 20, "tokensPerDay": 2000000, "toolCallsPerTurn": 25},
+  "limits": {"requestsPerMinute": 20, "tokensPerDay": 2000000, "toolCallsPerTurn": 25, "compactAt": 75, "keepToolResults": 6},
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
   "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}},
@@ -838,6 +843,11 @@ fields are refused, and so is a body above 64 KiB:
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
   turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
   `toolCallsPerTurn` (1 to 100, default 25) is global.
+- Memory of a long conversation (F.8): a model's `contextTokens` (8000 to 2000000, default 128000 when
+  absent or 0, left out of the document when unset) is its context window; `limits.compactAt`
+  (50 to 95, default 75) is the percent of it at which older turns are summarised, and
+  `limits.keepToolResults` (1 to 50, default 6) is how many of the latest tool results go to the
+  model in full. Both are global and left out of the document when unset.
 - `metrics.prometheus` is the metrics source, or `null`: `{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`. The secret is never part of the document: `PUT /api/admin/ai/metrics/secret` stores it (admin, CSRF, step-up; at most 512 printable characters), `GET /api/admin/ai` shows where it comes from as `metricsSecret` (`web`, `file`, `stale`, `none`, or `""` when `authType` is `none`), and the secret is deleted when a save changes the URL or the `authType` (audited as `ai_key_delete`, name `prometheus`, `scope=metrics`). The URL is validated as for a provider's `baseURL` (http or https, no credentials, query or fragment) and goes through the same address policy; no redirect is followed. `timeout` is 1s to 60s. The tool `query_metrics` is offered to the model only when this is set, and only for the home cluster; raw PromQL (`allowRawPromQL`) is for members of k9w:admin and audited as `ai_metrics_raw`.
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
@@ -953,6 +963,36 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   have no record and are bound to the endpoint they meet on the first load.
 - Deleting an account in the admin console deletes its personal keys, and a new account
   starts without any.
+
+### F.8 Memory of a conversation
+
+The server keeps the whole conversation and sends it with every model call, so a follow-up
+question builds on the earlier turns (the system prompt tells the model so). To keep a long
+conversation inside the model's context window, only the copy sent to the provider is reduced:
+
+- **Elision.** Of the tool results, the latest `keepToolResults` (default 6) go in full; the content
+  of older ones becomes `(earlier result of <tool> <args>, N bytes, elided; call the tool again if you need it)`.
+  The person's answers to `ask_user` and the decisions on proposals are never elided.
+- **Compaction.** Before a model call, if the estimate of the request (system prompt, tools and
+  messages, four bytes a token) passes `compactAt` percent of the model's `contextTokens`, or the stored
+  conversation passes 75% of its size cap (1 MiB), the server asks the same model, in a call without
+  tools, to summarise everything except the last two questions and what follows them. The summary
+  is kept on the conversation, and from then on a request is the system prompt, the summary
+  (as a user message between the data delimiters, with a short assistant acknowledgement) and the
+  recent turns. It is written again when the window fills again. The messages a summary covers
+  are dropped from the stored history (which gives the size cap its room back); the items the
+  person sees are never dropped. A failed summary call is not an error: the turn goes on with the
+  elision only, and the next turn tries again.
+- `kind: "compact"` does the same on request (`/compact`; with only two questions it keeps the last
+  one). It answers with a `sys` event (`context compacted: ~X -> ~Y tokens`, or `nothing to compact
+  yet`) and `done` with `end: "answer"`; if the summary call fails, `done` has `end: "error"`,
+  `code: "provider"`. The summary call counts against the token limits and the usage like any
+  call; the audit line of the turn starts its detail with `compact`.
+- A conversation that still reaches the size cap ends the turn with `end: "limit"` and a note that
+  suggests `/compact` or `/new`.
+- The summary is built from data the secret filter has seen and goes through the filter again (when
+  it is on for the provider); a summary that contains the system prompt's marker is dropped. It is
+  never logged.
 
 ### F.7 Personal API keys
 

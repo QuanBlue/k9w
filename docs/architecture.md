@@ -144,7 +144,7 @@ The assistant cannot write: see the code path in ADR 0008 (b). A turn runs in it
 
 ### Memory
 
-Conversations are in process memory only: at most 3 per identity, 100 per process, 512 KiB each, dropped after 30 minutes idle, and at logout. One running turn per identity. A tool result is at most 64 KiB (200 rows, 100 events, 1000 log lines). History is append-only, so a long conversation ends with a note instead of being trimmed.
+Conversations are in process memory only: at most 3 per identity, 100 per process, 1 MiB each, dropped after 30 minutes idle, and at logout. One running turn per identity. A tool result is at most 64 KiB (200 rows, 100 events, 1000 log lines). The history only grows, except that compaction replaces whole old turns by a model-written summary (what the person sees is never dropped); the copy sent to the provider also leaves out the content of old tool results (`internal/ai/memory.go`, `compact.go`; api.md F.8). A conversation that still reaches the cap ends with a note suggesting `/compact` or `/new`.
 
 ### Settings, keys and limits
 

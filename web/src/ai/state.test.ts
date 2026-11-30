@@ -185,3 +185,23 @@ describe("conversation reducer", () => {
     expect(reduce(r, { type: "reset" })).toMatchObject({ conv: "", ns: "", goal: "" });
   });
 });
+
+describe("context and compaction", () => {
+  it("done carries the context estimate, which later events keep", () => {
+    const s = play(emptyConv(), { type: "asked", text: "x" }, ev({ ev: "text", text: "a" }), ev({ ev: "done", end: "answer", ctx: { used: 2300, max: 10000 } }));
+    expect(s.ctx).toEqual({ used: 2300, max: 10000 });
+    expect(play(s, { type: "asked", text: "y" }).ctx).toEqual({ used: 2300, max: 10000 });
+    expect(reduce(s, { type: "reset" }).ctx).toBeNull();
+  });
+  it("a reloaded conversation has its context", () => {
+    const snap: Snapshot = { id: "c", model: "m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 }, ctx: { used: 5, max: 10 } };
+    expect(reduce(emptyConv(), { type: "restore", snap }).ctx).toEqual({ used: 5, max: 10 });
+  });
+  it("/compact runs a turn whose sys line is a dim item, not a warning", () => {
+    const s = play(emptyConv(), { type: "compacting" });
+    expect(s.running).toBe(true);
+    const done = play(s, ev({ ev: "sys", text: "context compacted: ~9000 → ~2000 tokens" }), ev({ ev: "done", end: "answer", ctx: { used: 2000, max: 10000 } }));
+    expect(done.running).toBe(false);
+    expect(done.items).toEqual([{ kind: "sys", text: "context compacted: ~9000 → ~2000 tokens" }]);
+  });
+});

@@ -202,6 +202,25 @@ describe("validation mirrors the server", () => {
     for (const t of ["", "0", "256", "128000"]) expect(paths(editModel(ok, 0, 0, { maxTokens: t }))).toEqual([]);
     for (const t of ["255", "128001", "-1", "1.5", "abc"]) expect(paths(editModel(ok, 0, 0, { maxTokens: t }))).toEqual(["providers.0.models.0.maxTokens"]);
   });
+  it("checks the context window of a model and the compaction limits", () => {
+    for (const t of ["", "0", "8000", "2000000"]) expect(paths(editModel(ok, 0, 0, { contextTokens: t }))).toEqual([]);
+    for (const t of ["7999", "2000001", "-1", "1.5", "abc"]) expect(paths(editModel(ok, 0, 0, { contextTokens: t }))).toEqual(["providers.0.models.0.contextTokens"]);
+    for (const t of ["", "50", "95"]) expect(paths(editLimits(ok, { compactAt: t }))).toEqual([]);
+    for (const t of ["49", "96", "x"]) expect(paths(editLimits(ok, { compactAt: t }))).toEqual(["limits.compactAt"]);
+    for (const t of ["", "1", "50"]) expect(paths(editLimits(ok, { keepToolResults: t }))).toEqual([]);
+    for (const t of ["51", "x", "-1"]) expect(paths(editLimits(ok, { keepToolResults: t }))).toEqual(["limits.keepToolResults"]);
+  });
+  it("sends the new settings only when set, and reads them back", () => {
+    const f = editLimits(editModel(ok, 0, 0, { contextTokens: "200000" }), { compactAt: "60", keepToolResults: "10" });
+    const d = toDoc(f);
+    expect(d.providers[0]!.models[0]).toMatchObject({ contextTokens: 200000 });
+    expect(d.limits).toMatchObject({ compactAt: 60, keepToolResults: 10 });
+    expect(toDoc(ok).limits).not.toHaveProperty("compactAt");
+    expect(toDoc(ok).providers[0]!.models[0]).not.toHaveProperty("contextTokens");
+    const back = fromDoc(d);
+    expect(back.providers[0]!.models[0]!.contextTokens).toBe("200000");
+    expect(back.limits).toMatchObject({ compactAt: "60", keepToolResults: "10" });
+  });
   it("checks groups, counts and rows", () => {
     expect(problemAt(validate(toggleGroup(ok, "k9w:ghost", true), GROUPS), "allowedGroups")).toMatch(/not in the group allowlist/);
     expect(paths(editLimits(ok, { requestsPerMinute: "-1" }))).toEqual(["limits.requestsPerMinute"]);

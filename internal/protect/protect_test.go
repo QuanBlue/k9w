@@ -141,3 +141,67 @@ func TestRemoteClustersOnlyKeepTheRBACRule(t *testing.T) {
 		t.Fatal("the home cluster's protected namespace must stay refused")
 	}
 }
+
+func (s *stubReader) PodMetrics(_ context.Context, ns string, _ kube.Selectors) (map[string]kube.Usage, error) {
+	s.calls = append(s.calls, "metrics "+ns)
+	return map[string]kube.Usage{"default/web": {CPU: 1}, "k9w/k9w-0": {CPU: 2}, "kube-system/dns": {CPU: 3}}, nil
+}
+
+// hidingReader is a reader that can describe with a namespace filter, like *kube.Client.
+type hidingReader struct {
+	stubReader
+	hidden bool
+}
+
+func (h *hidingReader) DescribeHiding(_ context.Context, _ kube.GVR, _, _ string, hide func(string) bool) (string, error) {
+	h.hidden = hide != nil && hide("k9w") && !hide("default")
+	return "described", nil
+}
+
+func (h *hidingReader) Describe(context.Context, kube.GVR, string, string) (string, error) {
+	return "unfiltered", nil
+}
+
+func TestPodMetricsOfAllNamespacesDropTheProtectedOnes(t *testing.T) {
+	p := New([]string{"k9w"})
+	st := &stubReader{}
+	ctx := context.Background()
+	m, err := p.GuardReader(editor, st).PodMetrics(ctx, "", kube.Selectors{})
+	if err != nil || len(m) != 2 || m["k9w/k9w-0"] != (kube.Usage{}) || m["default/web"].CPU != 1 {
+		t.Fatalf("%v %v", m, err)
+	}
+	if _, ok := m["k9w/k9w-0"]; ok {
+		t.Fatalf("a protected pod is in the metrics: %v", m)
+	}
+	if _, err := p.GuardReader(editor, st).PodMetrics(ctx, "k9w", kube.Selectors{}); err == nil {
+		t.Fatal("the metrics of a protected namespace were answered")
+	}
+	// The admin and a remote cluster see everything.
+	if got := p.GuardReader(admin, st); got != ai.Reader(st) {
+		t.Fatal("admin reader is wrapped")
+	}
+	remote := kube.Identity{Username: "ed", Groups: []string{"k9w:editor"}, Cluster: "prod"}
+	if m, _ := p.GuardReader(remote, st).PodMetrics(ctx, "", kube.Selectors{}); len(m) != 3 {
+		t.Fatalf("remote cluster: %v", m)
+	}
+}
+
+func TestDescribeHidesWhatTheProtectedNamespaceHolds(t *testing.T) {
+	p := New([]string{"k9w"})
+	h := &hidingReader{}
+	node := kube.GVR{Version: "v1", Resource: "nodes"}
+	got, err := p.GuardReader(editor, h).Describe(context.Background(), node, "", "n1")
+	if err != nil || got != "described" || !h.hidden {
+		t.Fatalf("%q %v hidden=%v", got, err, h.hidden)
+	}
+	if got, _ := p.GuardReader(admin, h).Describe(context.Background(), node, "", "n1"); got != "unfiltered" {
+		t.Fatalf("admin: %q", got)
+	}
+	remote := kube.Identity{Username: "ed", Groups: []string{"k9w:editor"}, Cluster: "prod"}
+	if got, _ := p.GuardReader(remote, h).Describe(context.Background(), node, "", "n1"); got != "unfiltered" {
+		t.Fatalf("remote: %q", got)
+	}
+	if p.HiddenNamespace(admin) != nil || p.HiddenNamespace(editor) == nil || p.HiddenNamespace(remote) != nil || New(nil).HiddenNamespace(editor) != nil {
+		t.Fatal("HiddenNamespace")
+	}
+}

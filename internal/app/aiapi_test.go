@@ -183,14 +183,16 @@ func TestAIAdminConsole(t *testing.T) {
 	root.me()
 	expect(t, keep(root.do("PUT", "/api/admin/ai/config", consoleDoc)), 401, "stepup_required")
 	expect(t, keep(root.do("DELETE", "/api/admin/ai/providers/claude/key", "")), 401, "stepup_required")
-	if r := keep(root.post("/api/admin/ai/providers/local/check", `{"model":"qwen"}`)); r.status != 200 {
-		t.Fatalf("check without step-up %d %s", r.status, r.body)
-	}
+	// The check uses the stored key, so it needs the step-up too.
+	expect(t, keep(root.post("/api/admin/ai/providers/local/check", `{"model":"qwen"}`)), 401, "stepup_required")
 	expect(t, keep(root.post("/api/admin/ai/providers/local/check", `{"model":"qwen"}`, "X-CSRF-Token", "")), 403, "csrf_failed")
 	if r := root.post("/api/auth/stepup", `{"code":"`+e.code(rootSecret)+`"}`); r.status != 200 {
 		t.Fatalf("stepup %d %s", r.status, r.body)
 	}
 	root.me()
+	if r := keep(root.post("/api/admin/ai/providers/local/check", `{"model":"qwen"}`)); r.status != 200 {
+		t.Fatalf("check after the step-up %d %s", r.status, r.body)
+	}
 
 	// Deleting the account deletes its keys.
 	if r := keep(root.do("DELETE", "/api/admin/users/bob", "")); r.status != 204 {

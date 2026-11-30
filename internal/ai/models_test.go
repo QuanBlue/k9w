@@ -135,7 +135,9 @@ func TestListModelsErrors(t *testing.T) {
 		{"500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, "has a problem"},
 		{"html", jsonOK(`<html>login</html>`), "not a model list"},
 		{"object", jsonOK(`{"hello":"world"}`), "not a model list"},
-		{"redirect", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://elsewhere.invalid/", http.StatusFound) }, "redirect"},
+		{"redirect", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://elsewhere.invalid/", http.StatusFound)
+		}, "redirect"},
 	}
 	for _, c := range cases {
 		s := newModelsServer(t, c.h)

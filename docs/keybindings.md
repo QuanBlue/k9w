@@ -251,14 +251,15 @@ Every change needs a TOTP verification from the last 5 minutes; k9w asks for the
 
 ### Clusters (`:admin clusters`, section 6)
 
-The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, AUTH, STATUS (`ok`, `unreachable`, `unknown`, from the server's cached health check), VERSION, GROUPS (`all` when none are set) and UPDATED. A toolbar has a button for each key (`<a> Add cluster`, `<e> Edit`, `<t> Test`, `<ctrl-d> Delete`, `<Enter> Open`, `</> Filter`, `Refresh`); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, GROUPS (`all` when none are set) and UPDATED. LAST ERROR is (shortened; the selected row's full error and its age show on a line under the toolbar). The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `Refresh` reads now. A toolbar has a button for each key (`<a> Add cluster`, `<e> Edit`, `<t> Test`, `<y> RBAC YAML`, `<ctrl-d> Delete`, `<Enter> Open`, `</> Filter`, `Refresh`); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
 
 | Key | Action |
 |---|---|
 | `a` | Add a cluster: the form below |
 | `e` | Edit the cluster (credentials stay unless you fill them) |
 | `t` | Test the connection of the cluster: version, whether the credentials can impersonate, warnings |
-| `Ctrl-d` | Delete (type the id to confirm) |
+| `y` | RBAC YAML: the manifest to apply on the cluster (the selected one's groups, or the generic one), in a dialog with `Copy` and `Download`. The Add dialog has the same `RBAC YAML` button |
+| `Ctrl-d` | Delete (type the id to confirm); users with the cluster open get `Unknown cluster` |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
 The form has the id (add only), the display name, the allowed groups (a multi-select; none: everyone), the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
@@ -273,7 +274,7 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 |---|---|
 | `Enter` | Edit the row |
 | `a` | Add a provider |
-| `m` | Add a model to the provider |
+| `m` | Go to the add row: a model is checked, then added |
 | `Ctrl-d` | Delete the provider, model or limit row |
 | `w` `W` | Set or replace the shared key of the provider; delete it (`W`). Typed in a password field |
 | `L` | Ask the provider for its model list |
@@ -303,7 +304,7 @@ Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds
 
 ### Security and Server (`:settings`, sections 3 and 4)
 
-One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts, `require-2fa` and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted; the bar at the bottom shows the number of edits.
+One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted; the bar at the bottom shows the number of edits.
 
 | Key | Action |
 |---|---|

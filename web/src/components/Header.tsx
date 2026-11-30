@@ -6,6 +6,7 @@ import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
+import { clockText, sessionEnd } from "../auth/sessionEnd";
 
 export interface Hint {
   key: string;
@@ -135,6 +136,14 @@ export function Header(props: HeaderProps): JSX.Element {
             <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
               [logout]
             </button>
+          </Show>
+          <Show when={me()?.mode === "local" && sessionEnd()}>
+            {(end) => (
+              <span class="sess-end" title="The login ends then (or sooner if you stay idle); you sign in again">
+                {" "}
+                session ends {clockText(end())}
+              </span>
+            )}
           </Show>
         </dd>
         <dt>K9w Rev:</dt>

@@ -43,6 +43,8 @@ type AdminUser struct {
 	TOTP          bool     `json:"totp"`
 	RecoveryCodes int      `json:"recoveryCodes"`
 	Disabled      bool     `json:"disabled"`
+	// MustChangePassword: the account still has the temporary password.
+	MustChangePassword bool `json:"mustChangePassword,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
 	Self bool `json:"self,omitempty"`
 }
@@ -52,7 +54,7 @@ func adminUser(u store.User, self string) AdminUser {
 	if g == nil {
 		g = []string{}
 	}
-	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, Self: u.Username == self}
+	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, MustChangePassword: u.MustChangePassword, Self: u.Username == self}
 }
 
 // AdminHandler serves the account administration API. Mount it at
@@ -60,10 +62,10 @@ func adminUser(u store.User, self string) AdminUser {
 // need the Origin, the CSRF token and a TOTP step-up within AdminStepUpWindow.
 //
 //	GET    /api/admin/users                        accounts and the group allowlist
-//	POST   /api/admin/users                        {username, groups} -> user and a one-time password
+//	POST   /api/admin/users                        {username, groups, password?} -> user and, if generated, a one-time password
 //	PATCH  /api/admin/users/{name}                 {groups?, disabled?}
 //	DELETE /api/admin/users/{name}
-//	POST   /api/admin/users/{name}/reset-password  -> a one-time password
+//	POST   /api/admin/users/{name}/reset-password  {password?} -> a one-time password if generated
 //	POST   /api/admin/users/{name}/reset-2fa
 //	POST   /api/admin/users/{name}/revoke-sessions
 //
@@ -162,6 +164,12 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 	return h(w, r, sess)
 }
 
+// CheckAdminStepUp is for a handler that needs the step-up only in some cases
+// (a request that uses a stored key or credential, but not one that carries its
+// own): ErrStepUpRequired unless sess verified a TOTP code within
+// AdminStepUpWindow.
+func (s *Service) CheckAdminStepUp(sess Session) error { return s.checkAdminStepUp(sess) }
+
 // checkAdminStepUp is CheckStepUp with the shorter AdminStepUpWindow.
 func (s *Service) checkAdminStepUp(sess Session) error {
 	if err := s.CheckStepUp(sess); err != nil {
@@ -215,6 +223,10 @@ func (s *Service) checkGroups(groups []string) error {
 type createRequest struct {
 	Username string   `json:"username"`
 	Groups   []string `json:"groups"`
+	// Password is optional: an admin who types one chooses it; without it the
+	// server generates a temporary password. Either way the user must change
+	// it at the first login.
+	Password string `json:"password,omitempty"`
 }
 
 func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -227,8 +239,12 @@ func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Sessi
 	if err != nil {
 		return err
 	}
-	// The response carries the only copy of the password.
-	writeJSON(w, http.StatusCreated, map[string]any{"user": adminUser(u, ""), "password": pw})
+	// The response carries the only copy of a generated password.
+	out := map[string]any{"user": adminUser(u, ""), "generated": pw != ""}
+	if pw != "" {
+		out["password"] = pw
+	}
+	writeJSON(w, http.StatusCreated, out)
 	return nil
 }
 
@@ -239,11 +255,11 @@ func (s *Service) create(r *http.Request, req createRequest) (store.User, string
 	if err := s.checkGroups(req.Groups); err != nil {
 		return store.User{}, "", err
 	}
-	pw, hash, err := s.tempPassword(r)
+	pw, hash, err := s.tempPassword(r, req.Password)
 	if err != nil {
 		return store.User{}, "", err
 	}
-	u := store.User{Username: req.Username, PasswordHash: hash, Groups: req.Groups}
+	u := store.User{Username: req.Username, PasswordHash: hash, Groups: req.Groups, MustChangePassword: true, SessionEpoch: 1}
 	switch err := s.users.Create(r.Context(), u); {
 	case errors.Is(err, store.ErrExists):
 		return store.User{}, "", errUserExists
@@ -350,8 +366,14 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	if !ok {
 		return errNotFound
 	}
-	if err := decode(r, &struct{}{}, true); err != nil {
+	var body struct {
+		Password string `json:"password,omitempty"`
+	}
+	if err := decode(r, &body, true); err != nil {
 		return err
+	}
+	if body.Password != "" && op != "reset-password" {
+		return errBadRequest
 	}
 	var pw string
 	u, err := func() (store.User, error) {
@@ -360,13 +382,14 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 		}
 		switch op {
 		case "reset-password":
-			p, hash, err := s.tempPassword(r)
+			p, hash, err := s.tempPassword(r, body.Password)
 			if err != nil {
 				return store.User{}, err
 			}
 			pw = p
 			return s.update(r, name, func(u *store.User) {
 				u.PasswordHash = hash
+				u.MustChangePassword = true
 				u.SessionEpoch++
 			})
 		case "reset-2fa":
@@ -384,6 +407,9 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 		return err
 	}
 	out := map[string]any{"user": adminUser(u, sess.Username)}
+	if op == "reset-password" {
+		out["generated"] = pw != ""
+	}
 	if pw != "" {
 		out["password"] = pw
 	}
@@ -428,18 +454,27 @@ func TempPassword() (string, error) {
 	return b.String(), nil
 }
 
-// tempPassword makes a password and its hash, through the hash limiter that
-// bounds argon2 memory.
-func (s *Service) tempPassword(r *http.Request) (pw, hash string, err error) {
-	if pw, err = TempPassword(); err != nil {
-		return "", "", err
+// tempPassword hashes the password an admin typed, or generates one. It
+// returns the password only when it was generated (the admin has no other
+// way to learn it). The hash goes through the limiter that bounds argon2 memory.
+func (s *Service) tempPassword(r *http.Request, typed string) (pw, hash string, err error) {
+	secret := typed
+	if typed != "" {
+		if err := CheckPasswordPolicy(typed); err != nil {
+			return "", "", invalid("weak_password", err.Error())
+		}
+	} else {
+		if secret, err = TempPassword(); err != nil {
+			return "", "", err
+		}
+		pw = secret
 	}
 	release, err := s.hashes.acquire(r.Context())
 	if err != nil {
 		return "", "", ErrUnavailable
 	}
 	defer release()
-	if hash, err = HashPassword(pw, s.params); err != nil {
+	if hash, err = HashPassword(secret, s.params); err != nil {
 		return "", "", err
 	}
 	return pw, hash, nil

@@ -4,14 +4,17 @@ import "./legacy";
 import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, lastRequestAt, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type Me } from "./api";
+import { ApiError, errorText, getMe, lastRequestAt, logout, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type Me } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
-import { DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
+import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
+import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
+import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE } from "./base";
+import { updateAvailable, UPDATE_TEXT } from "./version";
 import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
@@ -36,12 +39,15 @@ function Root(): JSX.Element {
 
   async function loadMe() {
     try {
-      dispatch({ e: "me", me: await getMe() });
+      const me = await getMe();
+      noteSession(me);
+      dispatch({ e: "me", me });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster") {
         // Signed in, but the cluster in the address is not there for this user: the app shows a notice with a way back.
         try {
           const me = await getMe({ cluster: DEFAULT_CLUSTER });
+          noteSession(me);
           setMissing(currentCluster());
           dispatch({ e: "me", me });
           return;
@@ -61,7 +67,7 @@ function Root(): JSX.Element {
   async function checkSession(background = false): Promise<GateVerdict> {
     if (st().s !== "app") return "stop";
     try {
-      await getMe({ background });
+      noteSession(await getMe({ background }));
       return "ok";
     } catch (e) {
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) {
@@ -82,6 +88,64 @@ function Root(): JSX.Element {
   setSessionLostHandler((code) => dispatch({ e: "expired", code }));
   ws.gate = () => checkSession(true); // reconnects happen without the user
   onCleanup(() => setSessionLostHandler(undefined));
+
+  // Back to where the user was: the address is kept while the sign-in screen shows because the
+  // session ended or was missing, and restored after a full login.
+  createEffect(
+    on(
+      () => st(),
+      (s, prev) => {
+        if (s.s === "login") {
+          if (s.resume) rememberReturnTo(window.location, BASE);
+          else if (s.notice === "Signed out.") clearReturnTo();
+        }
+        if (s.s === "app" && prev?.s !== "app") {
+          const rt = takeReturnTo();
+          if (rt && rt !== window.location.pathname + window.location.search) {
+            window.history.replaceState(window.history.state, "", rt);
+            router.sync(window.location.pathname, window.location.search, window.history.state);
+          }
+        }
+      },
+    ),
+  );
+
+  // The end of the login: shown in the header, warned about 10 minutes before, and re-checked with
+  // the server when it passes (a session that activity extended answers /api/me and moves the end).
+  const [now, setNow] = createSignal(Date.now());
+  const [dismissed, setDismissed] = createSignal<number | undefined>(undefined);
+  createEffect(() => {
+    if (st().s !== "app") return;
+    const tick = () => setNow(Date.now());
+    const t = setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    onCleanup(() => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    });
+  });
+  createEffect(() => {
+    const end = sessionEnd();
+    if (st().s !== "app" || end === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      const v = await checkSession();
+      // Still valid for the server (or unreachable): look again shortly. "stop": the session is gone and
+      // the screen has changed; the socket was closed with it.
+      if (v !== "stop") timer = setTimeout(() => void check(), 30_000);
+    };
+    timer = setTimeout(() => void check(), Math.max(0, end - Date.now()) + 500);
+    onCleanup(() => clearTimeout(timer));
+  });
+  const warning = () => (st().s === "app" && phaseAt(sessionEnd(), now()) === "warn" && dismissed() !== sessionEnd() ? sessionEnd() : undefined);
+  async function signInAgain() {
+    try {
+      await logout();
+    } catch {
+      // The session may be gone already; the sign-in screen is where it leads.
+    }
+    dispatch({ e: "expired", code: "unauthenticated" });
+  }
 
   // Keep-alive while the user is active, local mode only (dev has no session).
   const onActivity = createKeepAlive({ ping: () => checkSession(), lastRequest: lastRequestAt });
@@ -126,6 +190,9 @@ function Root(): JSX.Element {
         <Match when={st().s === "totp"}>
           <TotpScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
         </Match>
+        <Match when={st().s === "changePw"}>
+          <ChangePasswordScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
+        </Match>
         <Match when={st().s === "enroll"}>
           <EnrollScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
         </Match>
@@ -139,6 +206,26 @@ function Root(): JSX.Element {
           {(m) => <DeniedScreen message={m()} onRetry={() => dispatch({ e: "retry" })} />}
         </Match>
       </Switch>
+      <Show when={updateAvailable() && st().s === "app"}>
+        <button type="button" class="update-banner" role="status" onClick={() => window.location.reload()} title="Reload to load the new version">
+          {UPDATE_TEXT}
+        </button>
+      </Show>
+      <Show when={warning()}>
+        {(end) => (
+          <div class="session-warn" role="status" aria-live="polite" data-session-warning>
+            <span>
+              Your session ends at {clockText(end())} ({leftText(end(), now())} left).
+            </span>
+            <button type="button" class="btn" onClick={() => void signInAgain()}>
+              &lt;Sign in again&gt;
+            </button>
+            <button type="button" class="link" onClick={() => setDismissed(end())} aria-label="Dismiss the session warning">
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
       <Show when={stepUpPending() && st().s === "app"}>
         <div data-stepup class="overlay-host">
           <StepUpDialog />

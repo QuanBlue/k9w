@@ -128,7 +128,7 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
   return (
-    <div class="overlay overlay-clear" role="dialog" aria-modal="true" aria-labelledby="theme-title">
+    <div class="overlay overlay-clear" role="dialog" aria-modal="true" aria-labelledby="theme-title" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <div class="dialog picker theme-picker">
         <div class="dialog-title" id="theme-title">
           Themes

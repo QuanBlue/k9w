@@ -67,6 +67,17 @@ spec:
             # Only k9w:admin reaches these through k9w, whatever RBAC allows.
             - name: K9W_PROTECTED_NAMESPACES
               value: {{ include "k9w.protectedNamespaces" . | quote }}
+            # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
+            # read by `k9w cluster`.
+            - name: K9W_CLUSTER_ALLOW_CIDRS
+              value: {{ join "," (.Values.clusters.allowCidrs | default list) | quote }}
+            - name: K9W_CLUSTER_DENY_CIDRS
+              value: {{ join "," (.Values.clusters.denyCidrs | default list) | quote }}
+            # Where a model provider of the assistant may be (see `ai.allowCidrs` in values.yaml).
+            - name: K9W_AI_ALLOW_CIDRS
+              value: {{ join "," (.Values.ai.allowCidrs | default list) | quote }}
+            - name: K9W_AI_DENY_CIDRS
+              value: {{ join "," (.Values.ai.denyCidrs | default list) | quote }}
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL
@@ -74,8 +85,8 @@ spec:
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}
-            - name: K9W_REQUIRE_2FA
-              value: {{ .Values.auth.require2FA | quote }}
+            - name: K9W_TOTP_ISSUER
+              value: {{ .Values.auth.totpIssuer | quote }}
             - name: K9W_SESSION_IDLE_TIMEOUT
               value: {{ .Values.auth.sessionIdleTimeout | quote }}
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT

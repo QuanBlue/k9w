@@ -265,7 +265,7 @@ func TestEnrollFlowDetails(t *testing.T) {
 }
 
 func TestEnrollFromFullSessionWhenOptional(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	if rr := b.login("carol", testPassword); !strings.Contains(rr.Body.String(), `"next":"done"`) {
@@ -300,7 +300,7 @@ func TestEnrollFromFullSessionWhenOptional(t *testing.T) {
 func TestRequire2FAAppliesToExistingFullSessions(t *testing.T) {
 	// A full session made while 2FA was optional is sent to enrollment once
 	// it becomes mandatory.
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.addUser("carol", []string{"k9w:viewer"}, false)
 	b := h.browser()
 	b.login("carol", testPassword)
@@ -316,7 +316,7 @@ func TestRequire2FAAppliesToExistingFullSessions(t *testing.T) {
 }
 
 func TestUnknownUserLooksLikeWrongPassword(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.addUser("alice", []string{"k9w:viewer"}, false)
 	h.addUser("dave", []string{"k9w:viewer"}, false)
 	h.update("dave", func(u *store.User) { u.Disabled = true })
@@ -375,7 +375,7 @@ func TestDummyHashUsesCurrentParams(t *testing.T) {
 }
 
 func TestRehashOnLogin(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	old := PasswordParams{Memory: 32, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
 	hash, _ := HashPassword(testPassword, old)
 	if err := h.users.Create(context.Background(), store.User{Username: "alice", PasswordHash: hash, Groups: []string{"k9w:viewer"}}); err != nil {
@@ -461,7 +461,7 @@ func TestCookieRefreshCadence(t *testing.T) {
 		t.Fatal("lastSeen not updated")
 	}
 	c := rr.Result().Cookies()[0]
-	if c.MaxAge != int(DefaultIdleTimeout/time.Second) {
+	if c.MaxAge != int(h.svc.idle/time.Second) {
 		t.Fatalf("max-age %d", c.MaxAge)
 	}
 	// The ID and CSRF token stay the same across refreshes.
@@ -678,8 +678,7 @@ func TestOriginAndRequestValidation(t *testing.T) {
 }
 
 func TestLockoutProgression(t *testing.T) {
-	h := newHarness(t, func(o *Options) {
-		o.TOTPOptional = true
+	h := newOptionalHarness(t, func(o *Options) {
 		o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000}
 	})
 	h.addUser("alice", []string{"k9w:viewer"}, false)
@@ -743,8 +742,7 @@ func TestTOTPFailuresCountTowardLockout(t *testing.T) {
 }
 
 func TestIPRateLimit(t *testing.T) {
-	h := newHarness(t, func(o *Options) {
-		o.TOTPOptional = true
+	h := newOptionalHarness(t, func(o *Options) {
 		o.RateLimits = RateLimits{IPBurst: 3, IPEvery: 10 * time.Second, UserBurst: 1000}
 	})
 	b := h.browser()
@@ -768,7 +766,7 @@ func TestIPRateLimit(t *testing.T) {
 }
 
 func TestHashQueueFull(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	h.svc.hashes = newHashLimiter(1, 0, time.Second)
 	release, _ := h.svc.hashes.acquire(context.Background())
 	defer release()
@@ -939,8 +937,7 @@ func TestMiddlewarePassesThroughWithoutCookie(t *testing.T) {
 }
 
 func TestClientIPUsedForAudit(t *testing.T) {
-	h := newHarness(t, func(o *Options) {
-		o.TOTPOptional = true
+	h := newOptionalHarness(t, func(o *Options) {
 		o.TrustedProxies = mustPrefixes("10.0.0.0/8")
 	})
 	b := h.browser()

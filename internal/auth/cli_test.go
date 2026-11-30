@@ -154,7 +154,7 @@ func TestCLIRejects(t *testing.T) {
 
 // Users created by the CLI can log in through the service.
 func TestCLIUserCanLogIn(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.TOTPOptional = true })
+	h := newOptionalHarness(t, nil)
 	r := runCLI(t, CLIDeps{Users: h.users, Auditor: audit.Nop{}, PasswordParams: testParams}, testPassword+"\n", "add", "frank", "--group", "k9w:viewer")
 	if r.code != 0 {
 		t.Fatal(r.stderr)

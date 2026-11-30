@@ -152,8 +152,23 @@
   margin-top: calc(var(--row-h) + 3px);
   height: calc(var(--row-h) + 4px);
 }
-.aia-mrow .aia-end {
+.aia-mrow .aia-end,
+.aia-addmrow .aia-end {
   margin-left: 0;
+}
+/* the add row of a provider: the fields of a model row, with a dashed rule instead of the solid one */
+.aia-addmrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 2ch;
+  margin: 8px 0 4px 4ch;
+  padding: 8px 1ch 8px 3ch;
+  border-left: 2px dashed var(--sep);
+}
+.aia-addmsg {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 .aia-keystate {
   color: var(--dim);
@@ -166,7 +181,6 @@
 }
 .aia-detail,
 .aia-keyline,
-.aia-addmodel,
 .aia-addprov,
 .aia-addrow {
   display: flex;
@@ -189,9 +203,6 @@
 }
 .aia-keyline {
   padding-top: 10px;
-}
-.aia-addmodel {
-  padding: 8px 1ch 4px 7ch;
 }
 .aia-addprov,
 .aia-addrow {
@@ -325,6 +336,25 @@
 .aia-combo {
   position: relative;
   display: block;
+}
+.aia-combo-has .set-input {
+  padding-right: 3ch;
+}
+.aia-combo-caret {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 1ch;
+  color: var(--title);
+  cursor: pointer;
+  user-select: none;
+}
+.aia-combo-caret:hover {
+  color: var(--cursor-fg);
+  background: var(--cursor-bg);
 }
 .aia-combo-list {
   position: fixed; /* placed by ModelCombo.tsx: under the input, or above it */

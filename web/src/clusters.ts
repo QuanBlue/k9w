@@ -6,7 +6,11 @@ import type { AdminCluster, ClusterBody, ClusterInfo } from "./api";
 import { DEFAULT_CLUSTER, isClusterId } from "./cluster";
 import type { Col, Row } from "./ws/protocol";
 
-export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "GROUPS", "UPDATED"].map((name) => ({ name, priority: 0 }));
+// AUTH, GROUPS and UPDATED are the wide columns (w): the monitor's columns need the room.
+export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "GROUPS", "UPDATED", "LAST ERROR"].map((name) => ({
+  name,
+  priority: name === "AUTH" || name === "GROUPS" || name === "UPDATED" ? 1 : 0,
+}));
 
 /** "3m", "5h", "2d" since an RFC 3339 time; "-" when unknown. */
 export function ago(iso: string | undefined, now = Date.now()): string {
@@ -25,6 +29,29 @@ export const authText = (c: AdminCluster): string => {
   return c.authKind === "clientCert" ? "client cert" : c.authKind === "token" ? "token" : "-";
 };
 
+/** NODES cell: "ready/total", "-" before the first check or when the nodes cannot be listed. */
+export const nodesText = (c: AdminCluster): string => (c.nodesTotal === undefined ? "-" : `${c.nodesReady ?? 0}/${c.nodesTotal}`);
+
+/** CPU and MEM cells: a percentage, "-" without metrics. */
+export const pctText = (p: number | undefined): string => (p === undefined ? "-" : `${Math.round(p)}%`);
+
+/** LATENCY cell: milliseconds of the last probe, "-" before the first one. */
+export const latencyText = (c: AdminCluster): string => (c.checkedAt === undefined ? "-" : `${c.latencyMs ?? 0}ms`);
+
+/** LAST ERROR cell: the first line, cut to a short text; the full text is in the detail line. */
+export function errorText(c: AdminCluster, max = 48): string {
+  const e = (c.lastError ?? "").split("\n")[0]!.trim();
+  if (e === "") return "-";
+  return e.length > max ? `${e.slice(0, max - 1)}…` : e;
+}
+
+/** The detail line of a hovered or selected row: the full last error with its age. */
+export function errorDetail(c: AdminCluster | undefined, now = Date.now()): string {
+  if (!c || !c.lastError) return "";
+  const at = c.lastErrorAt ? ` (${ago(c.lastErrorAt, now)} ago)` : "";
+  return `${c.id}: ${c.lastError}${at}`;
+}
+
 /** The ID cell: the primary cluster says so. */
 export const idText = (c: ClusterInfo): string => (c.primary ? `${c.id} (primary)` : c.id);
 
@@ -41,8 +68,13 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
       authText(c),
       c.status,
       c.version ?? "-",
-      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "all",
+      nodesText(c),
+      pctText(c.cpuPct),
+      pctText(c.memPct),
+      latencyText(c),
+      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "admins only",
       c.primary ? "-" : ago(c.updatedAt, now),
+      errorText(c),
     ],
   }));
 }
@@ -166,8 +198,13 @@ export function splitFieldError(message: string): { field: FormField | null; tex
   return { field: null, text: message };
 }
 
+/** True when the form points the stored credential at a different endpoint or trust. */
+export function endpointChanged(f: ClusterForm, orig: AdminCluster): boolean {
+  return trim(f.server) !== orig.server || f.insecure !== !!orig.insecure || trim(f.caData) !== "";
+}
+
 /** What is wrong with the form before it is sent: field -> message. Only what the server would refuse for sure. */
-export function formProblems(f: ClusterForm, edit: boolean): Partial<Record<FormField, string>> {
+export function formProblems(f: ClusterForm, edit: boolean, orig?: AdminCluster): Partial<Record<FormField, string>> {
   const p: Partial<Record<FormField, string>> = {};
   const id = trim(f.id);
   if (!edit) {
@@ -186,6 +223,12 @@ export function formProblems(f: ClusterForm, edit: boolean): Partial<Record<Form
     }
   } else if (f.mode === "clientCert" && (trim(f.clientCert) === "") !== (trim(f.clientKey) === "")) {
     p.clientCert = "give both the certificate and the key, or neither";
+  }
+  // The stored credential is never sent to another endpoint: a new server, a toggled
+  // "insecure" or a new CA needs the credential typed again (the server enforces it too).
+  if (edit && orig && f.mode !== "kubeconfig" && endpointChanged(f, orig)) {
+    if (f.mode === "token" && trim(f.token) === "") p.token = "the server, CA or TLS check changed: enter the token again";
+    if (f.mode === "clientCert" && trim(f.clientCert) === "") p.clientCert = "the server, CA or TLS check changed: enter the certificate and key again";
   }
   return p;
 }

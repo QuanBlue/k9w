@@ -3,11 +3,12 @@
 // on submit and cleared right after; nothing goes to storage.
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { ApiError, enrollConfirm, enrollStart, errorText, login, logout, stepUp, verifyRecovery, verifyTotp } from "../api";
+import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, login, logout, stepUp, verifyRecovery, verifyTotp } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
+import { MIN_PASSWORD } from "../components/AccountDialogs";
 
 type Dispatch = (e: AuthEvent) => void;
 
@@ -281,7 +282,81 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string }): JSX.El
   );
 }
 
-function groupSecret(s: string): string {
+/** An admin set a temporary password: it must be replaced before TOTP and everything else. */
+export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string }): JSX.Element {
+  let cur!: HTMLInputElement;
+  let next!: HTMLInputElement;
+  let again!: HTMLInputElement;
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const rl = useRateLimit();
+  onMount(() => cur.focus());
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busy() || rl.wait() > 0) return;
+    let c = cur.value;
+    let n = next.value;
+    const a = again.value;
+    const fail = (m: string, el: HTMLInputElement) => {
+      setErr(m);
+      el.focus();
+    };
+    if (!c) return fail("enter the temporary password you were given", cur);
+    if ([...n].length < MIN_PASSWORD) return fail(`the new password needs at least ${MIN_PASSWORD} characters`, next);
+    if (n !== a) return fail("the two new passwords differ", again);
+    if (n === c) return fail("the new password must differ from the temporary one", next);
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await choosePassword(c, n);
+      c = n = "";
+      cur.value = next.value = again.value = "";
+      props.dispatch({ e: "login", next: r.next, user: props.user });
+    } catch (ex) {
+      c = n = "";
+      rl.note(ex);
+      if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
+        props.dispatch({ e: "me401", code: "unauthenticated" });
+        return;
+      }
+      if (ex instanceof ApiError && ex.code === "invalid_credentials") fail("the temporary password is not right", cur);
+      else setErr(errorText(ex));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthBox
+      title="Choose a new password"
+      keys={
+        <span>
+          <kbd>&lt;tab&gt;</kbd> next field · <kbd>&lt;enter&gt;</kbd> save
+        </span>
+      }
+    >
+      <p class="auth-help">
+        {props.user ? <b>{props.user}</b> : "This account"} signed in with a temporary password. Choose your own now; then you set up two-factor sign-in.
+      </p>
+      <form class="auth-form auth-prompt" onSubmit={submit} autocomplete="off">
+        <label for="newpw-cur">temporary:</label>
+        <input ref={cur} id="newpw-cur" name="temporary" type="password" autocomplete="off" required />
+        <label for="newpw-new">new:</label>
+        <input ref={next} id="newpw-new" name="new-password" type="password" autocomplete="new-password" required />
+        <label for="newpw-again">again:</label>
+        <input ref={again} id="newpw-again" name="new-password-again" type="password" autocomplete="new-password" required />
+        <ErrLine text={err()} wait={rl.wait()} />
+        <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
+          {busy() ? "Saving…" : "<Save password>"}
+        </button>
+        <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
+      </form>
+    </AuthBox>
+  );
+}
+
+export function groupSecret(s: string): string {
   return s.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
 }
 
@@ -294,6 +369,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
   const [qr, setQr] = createSignal<{ path: string; size: number } | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [copied, setCopied] = createSignal("");
   const rl = useRateLimit();
   let alive = true;
   onCleanup(() => {
@@ -321,6 +397,19 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
     }
   }
   onMount(() => void startEnroll());
+
+  /** The secret without the blocks, for pasting into an authenticator app. */
+  async function copySecret() {
+    const s = secret();
+    if (!s) return;
+    try {
+      await navigator.clipboard.writeText(s.replace(/\s+/g, ""));
+      setCopied("Copied.");
+    } catch {
+      setCopied("Select the secret and press Ctrl-c.");
+    }
+    setTimeout(() => alive && setCopied(""), 4000);
+  }
 
   async function submit(e?: Event) {
     e?.preventDefault();
@@ -387,9 +476,17 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
         </div>
         <form class="auth-form" onSubmit={submit}>
           <span class="lbl">Secret</span>
-          <code class="secret" aria-label="TOTP secret">
+          <code class="secret" aria-label="TOTP secret, to type into your app if you cannot scan">
             {secret() ? groupSecret(secret()!) : "…"}
           </code>
+          <div class="secret-row">
+            <button type="button" class="link" disabled={!secret()} onClick={() => void copySecret()}>
+              Copy secret
+            </button>
+            <span class="auth-notice" role="status">
+              {copied()}
+            </span>
+          </div>
           <label for="enroll-code">Code from your app</label>
           <CodeInput
             ref={(el) => (input = el)}

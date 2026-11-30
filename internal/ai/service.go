@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // Options for NewService.
@@ -36,8 +37,11 @@ type Options struct {
 	Audit        audit.Auditor
 	Logger       *slog.Logger
 	Now          func() time.Time
-	// HTTPClient is used for model calls; nil builds the default.
+	// HTTPClient is used for model calls; nil builds a client that goes through
+	// the address policy Net.
 	HTTPClient *http.Client
+	// Net is the address policy of the model providers (nil: DefaultNetPolicy).
+	Net *netguard.Policy
 	// NewProvider replaces ProviderConfig.NewProvider in tests.
 	NewProvider func(*ProviderConfig) (Provider, error)
 }
@@ -80,6 +84,9 @@ var ErrNotAllowed = errors.New("ai: not allowed for this user")
 func NewService(o Options) (*Service, error) {
 	if o.Config == nil || o.Reader == nil {
 		return nil, errors.New("ai: missing configuration or reader")
+	}
+	if o.HTTPClient == nil {
+		o.HTTPClient = GuardedClient(o.Net)
 	}
 	s := &Service{
 		opt:       o,
@@ -202,6 +209,18 @@ func (s *Service) Close() {
 			c.cancel()
 		}
 	}
+}
+
+// Configured reports whether at least one provider with at least one model is
+// set up: without one the assistant has nothing to talk to, so the browser
+// does not offer it.
+func (s *Service) Configured() bool {
+	for _, p := range s.state().cfg.Providers {
+		if len(p.Models) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Allowed reports whether id may use the assistant.

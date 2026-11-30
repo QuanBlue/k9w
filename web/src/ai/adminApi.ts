@@ -4,7 +4,7 @@
 
 import { request } from "../api";
 import { withStepUp } from "../auth/stepup";
-import { normalizeView, type AdminAIView, type AIConfigDoc, type CheckResult } from "./admin/form";
+import { normalizeView, type AdminAIView, type AIConfigDoc, type CheckResult, type DraftCheckResult } from "./admin/form";
 
 const prov = (id: string) => `/api/admin/ai/providers/${encodeURIComponent(id)}`;
 
@@ -52,3 +52,12 @@ export interface ModelsRequest {
 }
 /** CSRF, no step-up: it changes nothing stored, and it runs while the person types. */
 export const listModels = async (req: ModelsRequest): Promise<ListedModel[]> => (await request<{ models?: ListedModel[] }>("/api/admin/ai/models", { method: "POST", body: req, background: true })).models ?? [];
+
+/** What check-draft takes: the provider as typed, plus the model to ask. */
+export interface DraftCheckRequest extends ModelsRequest {
+  model: string;
+  effort?: string;
+  maxTokens?: number;
+}
+/** CSRF, no step-up: the live check of one model of a provider that may not be saved yet. */
+export const checkDraft = (req: DraftCheckRequest) => request<DraftCheckResult>("/api/admin/ai/check-draft", { method: "POST", body: req });

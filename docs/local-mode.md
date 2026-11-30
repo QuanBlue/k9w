@@ -75,8 +75,8 @@ Then open `http://localhost:8080`.
 - `--external-url` may carry a base path: `--external-url http://localhost:8080/a/k9w` serves the app at `http://localhost:8080/a/k9w/` and nothing else (outside it every path is `404`, except `/healthz` and `/readyz`). The cookie is then `__Secure-k9w` with `Path=/a/k9w`. Dev mode accepts a base path too, with the same loopback rules. See [api.md](api.md) D.1 and, before sharing a host with other applications, [security.md](security.md#sub-path-and-a-shared-origin).
 - Open k9w with exactly the host in `--external-url`. A request whose `Host` differs (for example `127.0.0.1` when the URL says `localhost`) is answered `421 invalid_host`. The login and WebSocket also require an `Origin` equal to the external URL.
 - `--context` picks a kubeconfig context; without it the current context is used. If the kubeconfig already impersonates someone (`as:`), k9w refuses to start.
-- `--require-2fa` defaults to true. With `--require-2fa=false` a user without TOTP can sign in with the password alone, and cannot pass a step-up, so the shell stays out of reach for that user.
-- Session timeouts: `--session-idle-timeout` (default 30 minutes) and `--session-absolute-timeout` (default 12 hours).
+- TOTP is mandatory. `--require-2fa=false` (or `K9W_REQUIRE_2FA=false`) is refused at start. `--totp-issuer` (default `k9w`) is the name an authenticator shows.
+- Session timeouts: `--session-idle-timeout` (default 12 hours, never above the absolute one) and `--session-absolute-timeout` (default and maximum 12 hours).
 - At start, k9w reads the users file. If it holds no accounts it logs a warning telling you to create one.
 - Audit lines are written to standard output as JSON, and also to `audit.jsonl` next to the users file, which the admin console shows. Operational logs go to standard error.
 
@@ -87,11 +87,12 @@ k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninsta
 ## First login
 
 1. Enter the username and password.
-2. If the account has no TOTP yet and `--require-2fa` is on, k9w shows a QR code and the secret. Add it to an authenticator app (6 digits, 30-second step, SHA-1), then enter the current code. The QR code is generated in the browser; the secret is also printed so you can type it.
-3. k9w shows 10 recovery codes once, in the form `xxxxx-xxxxx-xxxxx-xxxxx`. Copy them somewhere safe, tick "I saved my recovery codes" and continue. They are stored only as hashes and cannot be shown again.
-4. You are in. Completing enrollment counts as a step-up.
+2. If the password is a temporary one (set by an admin or with `k9w user add|passwd --temporary`), k9w asks for a new password first ("Choose a new password").
+3. If the account has no TOTP yet, k9w shows a QR code and the secret. Add it to an authenticator app (6 digits, 30-second step, SHA-1), then enter the current code. The QR code is generated in the browser; the secret is also printed so you can type it.
+4. k9w shows 10 recovery codes once, in the form `xxxxx-xxxxx-xxxxx-xxxxx`. Copy them somewhere safe, tick "I saved my recovery codes" and continue. They are stored only as hashes and cannot be shown again.
+5. You are in. Completing enrollment counts as a step-up.
 
-If you were already signed in without TOTP (for example, `--require-2fa` was switched on during your session), the enrollment screen also asks for your password, and confirming it ends your other sessions.
+If you were already signed in without TOTP (an account that predates mandatory TOTP), the enrollment screen also asks for your password, and confirming it ends your other sessions.
 
 Later logins ask for the password and then a TOTP code. A code that has been used, or any older one, is refused. If the authenticator is lost, a recovery code works once. A recovery-code login does not count as a step-up, so the shell will ask for a TOTP code.
 
@@ -106,7 +107,7 @@ All take `--users-file` (or `K9W_USERS_FILE`). A running server notices changes 
 | Command | Effect |
 |---|---|
 | `k9w user list` | Name, groups, TOTP yes/no, number of recovery codes left, status |
-| `k9w user passwd <name>` | New password from stdin; ends the user's existing sessions |
+| `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions. `--temporary` (also on `user add`) makes the user choose a new password at the next login |
 | `k9w user disable <name>` | Blocks login and ends existing sessions |
 | `k9w user enable <name>` | Allows login again |
 | `k9w user reset-2fa <name>` | Removes TOTP and recovery codes; ends existing sessions |
@@ -207,7 +208,6 @@ The step-up rule:
 - The shell needs a TOTP verification within the last 15 minutes.
 - A TOTP code entered at login or at enrollment counts. A recovery code does not.
 - If the last verification is older, k9w opens a "Verify it's you" dialog. After a valid code, k9w renews the session, reconnects and opens the shell. Shells open in other tabs of the same browser session end.
-- An account without TOTP (possible only with `--require-2fa=false`) cannot pass the step-up.
 - The check runs on the server when the shell is requested. The page cannot skip it.
 
 Other limits: 2 shells at once per browser tab, and a shell with no input for 15 minutes is closed (`--exec-idle-timeout`). What the shell may do in the container depends on RBAC for `pods/exec`, and the container's own user. Shell start and end are written to the audit log; what is typed is not.
@@ -265,7 +265,7 @@ k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080
 
 Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
 
-A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
 
 ### Settings and API keys on the web
 
@@ -278,6 +278,10 @@ A provider with `allowUserKeys: true` lets each user add a key of their own (`:a
 An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). An admin can restrict a cluster to some k9w groups.
 
 The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`.
+
+k9w refuses to dial some addresses (SSRF protection): always the link-local ones (`169.254.169.254`) and the unspecified ones, and by default loopback. To add a cluster on `127.0.0.1` (a kind cluster on the same machine), start k9w with `--cluster-allow-cidrs 127.0.0.0/8` (or `K9W_CLUSTER_ALLOW_CIDRS`); `--cluster-deny-cidrs` refuses more ranges. Adding, editing and testing are limited to 10 a minute per administrator. k9w checks each cluster every minute; the Clusters section shows nodes, CPU, memory, latency and the last error.
+
+From a shell, without the browser: `k9w cluster list`, `k9w cluster add --id prod --kubeconfig prod.yaml [--context C] [--groups a,b]`, `k9w cluster test <id>` (or `test --kubeconfig FILE`) and `k9w cluster delete <id>`. Give `--users-file` to name the same files the server uses; it applies the same checks and writes the same audit lines. A running k9w reads the clusters at start, so restart it after a change made this way.
 
 In the browser an admin adds, tests, edits and deletes clusters in the admin console (`:admin clusters`, section 6). Everyone switches with `:ctx` (a picker with each cluster's status and version) or `:ctx <id>`; the address then starts with `/c/<id>/` (the primary cluster has no prefix), so several tabs can show different clusters. See [keybindings.md](keybindings.md#clusters-admin-clusters-section-6). API: [api.md](api.md#appendix-g-several-clusters).
 

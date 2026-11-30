@@ -3,7 +3,9 @@
 // storage and never logged. Paths are root-relative; request() adds the base.
 
 import { auditQueryString } from "./adminAudit";
+import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
+import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 
 export interface Features {
@@ -30,6 +32,12 @@ export interface Me {
   stepUpValidUntil?: string;
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
+  /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
+  ai?: { enabled: boolean; configured: boolean };
+  /** RFC 3339: the login ends then whatever you do (absolute timeout). Absent in dev mode. */
+  expiresAt?: string;
+  /** RFC 3339: the login ends then if nothing else happens (idle timeout), never after expiresAt. */
+  idleExpiresAt?: string;
 }
 
 export interface ApiResource {
@@ -59,7 +67,7 @@ export class ApiError extends Error {
 }
 
 /** 401 codes that mean "no full session": the app returns to the auth screens. */
-export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required"]);
+export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required", "password_change_required"]);
 
 let csrfToken = "";
 /** Account the token belongs to; a request is repeated only for the same one. */
@@ -92,6 +100,11 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
 /** Installed by the app: a cluster-scoped call was answered 404 unknown_cluster (removed, or hidden from this user). */
 export function setClusterGoneHandler(fn: ((id: string) => void) | undefined) {
   onClusterGone = fn;
+}
+
+/** A WebSocket err frame said the cluster of the open view is gone (unknown_cluster): the same banner as a 404 does. */
+export function reportClusterGone(id: string = currentCluster()) {
+  onClusterGone?.(id);
 }
 
 interface ReqOpts {
@@ -205,6 +218,8 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   const me = await request<Me>("/api/me", { ...o, auth: true });
   setCsrfToken(me.csrfToken ?? "");
   username = me.username;
+  noteServerVersion(me.version);
+  noteMeAi(me);
   return me;
 }
 
@@ -272,10 +287,13 @@ export const uninstallHelm = (ns: string, name: string) => request<object>(helmB
 
 // ---- auth (B.2) ----
 
-export type LoginNext = "totp" | "enroll_totp" | "done";
+export type LoginNext = "totp" | "enroll_totp" | "change_password" | "done";
 
 export const login = (username: string, password: string) =>
   request<{ next: LoginNext }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
+/** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
+export const choosePassword = (current: string, next: string) =>
+  request<{ next: "totp" | "enroll_totp" }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
 export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
 export const verifyRecovery = (recoveryCode: string) =>
   request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
@@ -323,6 +341,8 @@ export interface AdminUser {
   totp: boolean;
   recoveryCodes: number;
   disabled: boolean;
+  /** Still has the temporary password an admin set. */
+  mustChangePassword?: boolean;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
 }
@@ -335,8 +355,8 @@ const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}
 export const listUsers = (o: { background?: boolean } = {}) =>
   request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
 /** The answer carries the only copy of the new user's password. */
-export const createUser = (username: string, groups: string[]) =>
-  request<{ user: AdminUser; password: string }>("/api/admin/users", { method: "POST", body: { username, groups } });
+export const createUser = (username: string, groups: string[], password?: string) =>
+  request<{ user: AdminUser; password?: string; generated: boolean }>("/api/admin/users", { method: "POST", body: password ? { username, groups, password } : { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
   request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
@@ -473,6 +493,15 @@ export interface AdminCluster extends ClusterInfo {
   allowedGroups?: string[];
   createdAt?: string;
   updatedAt?: string;
+  // The monitor's last snapshot (absent until the first check).
+  nodesReady?: number;
+  nodesTotal?: number;
+  cpuPct?: number;
+  memPct?: number;
+  latencyMs?: number;
+  lastError?: string;
+  lastErrorAt?: string;
+  checkedAt?: string;
 }
 
 /** The body of an add (POST) or update (PUT); on PUT every field is optional and an absent credential is kept. */
@@ -515,4 +544,17 @@ export const testStoredCluster = (id: string, body: ClusterBody = {}) => request
 export function failedTest(e: unknown): ClusterTest | undefined {
   if (!(e instanceof ApiError) || e.code !== "cluster_unreachable") return undefined;
   return (e.detail as { test?: ClusterTest } | undefined)?.test;
+}
+
+/** The ClusterRole manifest k9w needs on a cluster: of a stored one, or the generic one (no id). */
+export async function getClusterRbacYaml(id?: string): Promise<string> {
+  const path = id ? `${clusterPath(id)}/rbac.yaml` : "/api/admin/clusters/rbac.yaml";
+  let res: Response;
+  try {
+    res = await fetch(withBase(path), { credentials: "same-origin", cache: "no-store" });
+  } catch {
+    throw new ApiError(0, "network", "server unreachable");
+  }
+  if (!res.ok) throw new ApiError(res.status, String(res.status), res.statusText || `HTTP ${res.status}`);
+  return res.text();
 }

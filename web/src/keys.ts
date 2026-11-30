@@ -55,6 +55,7 @@ export type Action =
   | "clusterAdd"
   | "clusterEdit"
   | "clusterTest"
+  | "clusterRbac"
   | "clusterDelete"
   | "userGroups"
   | "userToggle"
@@ -263,6 +264,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },
   // admin console
   { keys: digits(1, 6), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters", ctx: "admin", group: "navigation" },
@@ -284,7 +286,7 @@ export const BINDINGS: readonly Binding[] = [
   // admin console, AI section: the cursor is a provider, a model, the groups or a limit row
   { keys: ["Enter"], action: "aiaEdit", help: "Edit the row", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["a"], action: "aiaAdd", help: "Add a provider", ctx: "aiadmin", group: "resource", hint: true },
-  { keys: ["m"], action: "aiaModel", help: "Add a model to the provider", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["m"], action: "aiaModel", help: "Go to the add row: a model is checked, then added", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["C-d"], action: "aiaDelete", help: "Delete the provider, model or limit row", ctx: "aiadmin", group: "resource" },
   { keys: ["w"], action: "aiaKey", help: "Set or replace the shared key", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["W"], action: "aiaKeyDelete", help: "Delete the shared key", ctx: "aiadmin", group: "resource" },

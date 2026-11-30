@@ -55,7 +55,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "require2FA": {"type": "boolean"},
+        "totpIssuer": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^:\\x00-\\x1f\\x7f]+$"},
         "sessionIdleTimeout": {"$ref": "#/definitions/duration"},
         "sessionAbsoluteTimeout": {"$ref": "#/definitions/duration"},
         "groups": {
@@ -83,6 +83,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
+        "allowCidrs": {"description": "Ranges a model provider may be in even where the default refuses them (loopback and k9w's own cluster in a cluster). Link-local and cloud metadata addresses stay refused.", "type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "denyCidrs": {"description": "Ranges a model provider must not be in (for example the pod and service networks). Private addresses are allowed by default.", "type": "array", "items": {"$ref": "#/definitions/cidr"}},
         "config": {
           "description": "Optional assistant configuration (--ai-config) without API keys. Empty: an admin configures the assistant on the web.",
           "type": "object",
@@ -121,6 +123,14 @@
       }
     },
     "protectedNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
+    "clusters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "denyCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}}
+      }
+    },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
@@ -191,6 +201,18 @@
             "enabled": {"type": "boolean"},
             "to": {"type": "array", "items": {"type": "object"}},
             "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "egressToClusters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["cidrs"],
+            "properties": {
+              "cidrs": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/cidr"}},
+              "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+            }
           }
         },
         "extraEgress": {"type": "array", "items": {"type": "object"}}

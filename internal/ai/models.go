@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // Bounds of a model listing.
@@ -128,6 +130,8 @@ func modelsTransport(ctx context.Context, err error, key string) string {
 	var ne net.Error
 	low := strings.ToLower(redact(err.Error(), key))
 	switch {
+	case netguard.IsBlocked(err):
+		return "the address is refused by the network policy (SSRF protection); see --ai-allow-cidrs and --ai-deny-cidrs"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return fmt.Sprintf("no answer within %s", ModelsTimeout)
 	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):

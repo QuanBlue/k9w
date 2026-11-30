@@ -16,9 +16,14 @@ image:
 imagePullSecrets: []
 
 auth:
-  # Force TOTP enrollment before any other API works.
-  require2FA: true
-  sessionIdleTimeout: 30m
+  # TOTP is always required; there is no setting for it. (auth.require2FA was removed: k9w
+  # refuses to start when K9W_REQUIRE_2FA=false.)
+  # The name authenticator apps show for the account: issuer:username.
+  totpIssuer: k9w
+  # One login lasts at most sessionAbsoluteTimeout (12h is also the cap). The idle timeout
+  # defaults to the same value, so a single login lasts the whole 12 hours; lower it to
+  # end idle sessions sooner. It cannot exceed the absolute timeout.
+  sessionIdleTimeout: 12h
   sessionAbsoluteTimeout: 12h
   # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
   # resourceNames of the impersonate ClusterRole. system:* groups are refused.
@@ -59,8 +64,19 @@ ai:
   # Only needed for apiKeyFile in `config`.
   # A changed Secret value is read at the next pod start, not before.
   existingSecret: ""
+  # Where a model provider may be (SSRF protection; every provider request, chat or probe,
+  # is checked on the address that is dialed). Always refused: link-local addresses (the
+  # cloud metadata service), the Azure and Oracle metadata addresses, the unspecified ones
+  # and, in a cluster, loopback and k9w's own API server. Private addresses (10/8,
+  # 192.168/16, 100.64/10) are ALLOWED so that a model server such as Ollama or vLLM on the
+  # LAN works; list the pod and service networks in denyCidrs if no provider lives there.
+  # Feeds K9W_AI_ALLOW_CIDRS and K9W_AI_DENY_CIDRS.
+  allowCidrs: []
+  denyCidrs: []
   # Extra environment variables of the container (EnvVar list), for apiKeyEnv or for
-  # HTTPS_PROXY / NO_PROXY when the provider is reached through a proxy, e.g.
+  # HTTPS_PROXY / NO_PROXY when the provider is reached through a proxy (k9w honours the
+  # proxy of the environment; the address of the proxy and the destination are both
+  # checked against the ranges above), e.g.
   #   - name: ANTHROPIC_API_KEY
   #     valueFrom: {secretKeyRef: {name: my-keys, key: anthropic}}
   env: []
@@ -98,6 +114,19 @@ rbac:
 # k9w:admin group may reach through k9w: no reads, writes, logs, exec or Helm for
 # anyone else, and they are hidden from the namespace list.
 protectedNamespaces: []
+
+# Remote clusters an admin adds in the admin console (section Clusters). k9w checks the
+# address of an API server when the cluster is saved and again on every connection (so a
+# name that later resolves elsewhere is caught). Always refused: link-local addresses (the
+# cloud metadata service 169.254.169.254) and the unspecified ones. In a cluster, loopback
+# and k9w's own API server are refused too. Feeds K9W_CLUSTER_ALLOW_CIDRS and
+# K9W_CLUSTER_DENY_CIDRS (also read by `k9w cluster`).
+clusters:
+  # CIDRs a remote API server may be in even where the default refuses it (for example the
+  # service address of this cluster, when you want to add it as a remote one).
+  allowCidrs: []
+  # CIDRs a remote API server must not be in (for example your own node or pod network).
+  denyCidrs: []
 
 serviceAccount:
   annotations: {}
@@ -159,6 +188,14 @@ networkPolicy:
     # provider's published ranges here if you have them.
     to: []
     ports: [443]
+  # Egress to the API servers of remote clusters (admin console, section Clusters). The
+  # policy otherwise lets the pod reach the API server and DNS only, so without an entry
+  # here a remote cluster cannot be reached. One rule per entry: the API servers' CIDRs and
+  # their TCP ports, e.g.
+  #   - cidrs: [203.0.113.10/32, 198.51.100.0/24]
+  #     ports: [6443]
+  # `ports` defaults to [443, 6443].
+  egressToClusters: []
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
 

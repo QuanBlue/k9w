@@ -16,6 +16,8 @@ export interface ModelComboProps {
   onOpen?: () => void;
   disabled?: boolean;
   invalid?: boolean;
+  /** The DOM id of the input (the toolbar's m key focuses the add row's). */
+  inputId?: string;
 }
 
 export function ModelCombo(p: ModelComboProps): JSX.Element {
@@ -108,9 +110,10 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
   }
 
   return (
-    <div class="aia-combo">
+    <div class="aia-combo" classList={{ "aia-combo-has": p.models().length > 0 }}>
       <input
         ref={input}
+        id={p.inputId}
         class="set-input aia-mid aia-first"
         role="combobox"
         aria-label="Model id"
@@ -143,6 +146,23 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
           setHi(-1);
         }}
       />
+      <Show when={p.models().length > 0 && !p.disabled}>
+        {/* The affordance of the loaded list: a click opens or closes it, and the input keeps the focus. */}
+        <span
+          class="aia-combo-caret"
+          role="presentation"
+          title={`${p.models().length} models: click to ${visible() ? "close" : "open"} the list`}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            if (visible()) return setOpen(false);
+            input?.focus();
+            setOpen(true);
+            p.onOpen?.();
+          }}
+        >
+          {visible() ? "▴" : "▾"}
+        </span>
+      </Show>
       <Show when={visible()}>
         <ul ref={ul} id={listId} class="aia-combo-list" role="listbox" aria-label="Models of the provider">
           <For each={match().shown}>

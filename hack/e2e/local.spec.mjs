@@ -28,28 +28,32 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => page?.close());
 
-async function signIn(u) {
-  await expect(page.locator("#login-user")).toBeVisible();
-  await page.fill("#login-user", u.name);
-  await page.fill("#login-pass", u.pw);
-  await page.press("#login-pass", "Enter");
+async function signIn(u, pg = page) {
+  await expect(pg.locator("#login-user")).toBeVisible();
+  await pg.fill("#login-user", u.name);
+  await pg.fill("#login-pass", u.pw);
+  await pg.press("#login-pass", "Enter");
 }
 
 /** First login: enrollment with the secret shown on the page, then the recovery codes. */
-async function enroll(u, screenshot) {
-  await expect(page.locator(".auth-title")).toHaveText("Set up two-factor authentication");
-  await expect(page.locator("svg.qr")).toBeVisible();
-  await expect(page.locator(".secret")).not.toHaveText("…");
-  u.secret = (await page.locator(".secret").innerText()).replace(/\s/g, "");
+async function enroll(u, screenshot, pg = page) {
+  await expect(pg.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+  await expect(pg.locator("svg.qr")).toBeVisible();
+  await expect(pg.locator(".secret")).not.toHaveText("…");
+  const shown = await pg.locator(".secret").innerText();
+  // Manual entry: the secret comes in blocks of four characters, with a copy button.
+  expect(shown.trim()).toMatch(/^([A-Z2-7]{4} )+[A-Z2-7]{1,4}$/);
+  await expect(pg.getByRole("button", { name: "Copy secret" })).toBeVisible();
+  u.secret = shown.replace(/\s/g, "");
   expect(u.secret).toMatch(/^[A-Z2-7]{16,}$/);
-  if (screenshot) await shot(page, "enroll");
-  await page.fill("#enroll-code", await nextTotp(u.secret));
-  await expect(page.locator(".auth-title")).toHaveText("Recovery codes");
-  const codes = await page.locator(".codes li").allInnerTexts();
+  if (screenshot) await shot(pg, "enroll");
+  await pg.fill("#enroll-code", await nextTotp(u.secret));
+  await expect(pg.locator(".auth-title")).toHaveText("Recovery codes");
+  const codes = await pg.locator(".codes li").allInnerTexts();
   expect(codes).toHaveLength(10);
   u.recovery = codes;
-  await page.check(".check input");
-  await page.getByRole("button", { name: "<Continue>" }).click();
+  await pg.check(".check input");
+  await pg.getByRole("button", { name: "<Continue>" }).click();
 }
 
 async function signOut() {
@@ -329,10 +333,10 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await expect(dialog()).toHaveCount(0);
   await shot(page, "users");
 
-  // The new user signs in with the one-time password and must set up two-factor.
+  // The new user signs in with the one-time password and must choose a new password first (then set up two-factor).
   await signOut();
   await signIn(fresh);
-  await expect(page.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+  await expect(page.locator(".auth-title")).toHaveText("Choose a new password");
   await page.context().clearCookies();
   await page.goto(`${BASE}/`);
 
@@ -417,6 +421,129 @@ async function saveSettings(next) {
 
 const settingRow = (key) => page.locator(`#set-row-${key}`);
 const restartGone = () => expect(page.locator("#restart-title")).toHaveCount(0, { timeout: 90_000 });
+
+test("admin creates a user with a generated temporary password; the user must change it, then enroll TOTP; the session end is shown; sign-in again returns to the page; reset 2FA signs them out", async () => {
+  test.setTimeout(420_000);
+  const temp = { name: "e2e-temp", pw: "", secret: "", recovery: [] };
+  const dialog = () => page.getByRole("dialog");
+  const flash = () => page.locator(".flash").first();
+  const chosen = `e2e-chosen-${Date.now()}-Zq9`;
+  const hours12 = 12 * 3600_000;
+
+  // The admin makes the user: no password typed, so k9w generates one, shown once.
+  await signIn(admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await loaded(page);
+  await command(page, "users");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
+  await loaded(page, 2);
+  await page.locator("#main-grid .tbody [role=row]", { hasText: "k9w:viewer (" }).click();
+  await page.keyboard.press("a");
+  await expect(dialog()).toContainText("Add user");
+  await page.fill("#acct-name", temp.name);
+  await page.fill("#acct-pw", "short");
+  await expect(dialog()).toContainText("at least 12 characters");
+  await expect(dialog().getByRole("button", { name: "<Create>" })).toBeDisabled();
+  await page.fill("#acct-pw", "");
+  await dialog().getByRole("button", { name: "<Create>" }).click();
+  await stepUpIfAsked(page.locator(".acct-password"));
+  await expect(dialog()).toContainText(`User ${temp.name} created`);
+  await expect(dialog()).toContainText("only now");
+  await expect(dialog().getByRole("button", { name: "<Copy>" })).toBeVisible();
+  temp.pw = (await page.locator(".acct-password").innerText()).trim();
+  expect(temp.pw).toMatch(/^[a-zA-Z2-9]{5}(-[a-zA-Z2-9]{5}){3}$/);
+  await dialog().getByRole("button", { name: "<Done>" }).click();
+  await signOut();
+
+  // The user, in a second browser: forced to choose a new password, then to enroll TOTP.
+  const ctx2 = await page.context().browser().newContext({ viewport: { width: 1400, height: 820 } });
+  const p2 = await ctx2.newPage();
+  try {
+    await p2.goto(`${BASE}/ns/${NS}/pods`);
+    await signIn(temp, p2);
+    await expect(p2.locator(".auth-title")).toHaveText("Choose a new password");
+    await shot(p2, "change-password");
+    const fill = async (cur, next, again) => {
+      await p2.fill("#newpw-cur", cur);
+      await p2.fill("#newpw-new", next);
+      await p2.fill("#newpw-again", again);
+      await p2.press("#newpw-again", "Enter");
+    };
+    await fill("not-the-temporary-pw", chosen, chosen);
+    await expect(p2.locator(".auth-err")).toContainText("the temporary password is not right");
+    await fill(temp.pw, "tiny", "tiny");
+    await expect(p2.locator(".auth-err")).toContainText("at least 12 characters");
+    await fill(temp.pw, chosen, `${chosen}x`);
+    await expect(p2.locator(".auth-err")).toContainText("differ");
+    await fill(temp.pw, temp.pw, temp.pw);
+    await expect(p2.locator(".auth-err")).toContainText("must differ from the temporary one");
+    await fill(temp.pw, chosen, chosen);
+    await expect(p2.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+    temp.pw = chosen;
+    await enroll(temp, false, p2);
+    await expect(p2.locator(".frame-title").first()).toContainText(`Pods(${NS})`);
+    await loaded(p2);
+
+    // /api/me says when the login ends (12 h from now); the header shows it; no warning yet.
+    const me = (await api(p2, "GET", "api/me")).body;
+    const left = Date.parse(me.expiresAt) - Date.now();
+    expect(left, "expiresAt about 12 h ahead").toBeGreaterThan(hours12 - 180_000);
+    expect(left).toBeLessThanOrEqual(hours12 + 5_000);
+    const idleLeft = Date.parse(me.idleExpiresAt) - Date.now();
+    expect(idleLeft, "idleExpiresAt follows the 12 h default").toBeGreaterThan(hours12 - 180_000);
+    expect(idleLeft).toBeLessThanOrEqual(hours12 + 5_000);
+    await expect(p2.locator(".info")).toContainText(/session ends \d\d:\d\d/);
+    await expect(p2.locator("[data-session-warning]")).toHaveCount(0);
+
+    // The session ends behind the page's back (the CLI sets a password: every session ends).
+    await p2.goto(`${BASE}/ns/${NS}/configmaps`);
+    await loaded(p2);
+    execFileSync(env("E2E_BIN"), ["user", "passwd", temp.name, "--users-file", env("E2E_USERS_FILE")], { input: `${chosen}\n`, stdio: ["pipe", "pipe", "pipe"] });
+    await p2.waitForTimeout(6000); // the server reads the record again after 5 s
+    // The next request the page makes (describe the selected row) is answered 401: back to sign-in.
+    await p2.keyboard.press("d");
+    await expect(p2.locator("#login-user")).toBeVisible({ timeout: 20_000 });
+    await expect(p2.locator(".auth-notice")).toContainText("session ended");
+    const endedAt = new URL(p2.url()).pathname;
+    expect(endedAt).toMatch(/\/ns\//);
+    // The address moves elsewhere while the sign-in screen shows; after sign-in the page is back where it ended.
+    await p2.evaluate((p) => history.replaceState(null, "", p), `${PREFIX}/ns/default/services`);
+    await signIn(temp, p2);
+    await expect(p2.locator(".auth-title")).toHaveText("Two-factor verification");
+    await p2.fill("#totp-code", await nextTotp(temp.secret));
+    await expect.poll(() => new URL(p2.url()).pathname).toBe(endedAt);
+    await expect(p2.locator(".frame-title").first()).toContainText("Describe(");
+
+    // The admin resets their 2FA: the user's session ends, and the next sign-in enrolls again.
+    await signIn(admin);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(admin.secret));
+    await loaded(page);
+    await command(page, "users");
+    await loaded(page, 3);
+    await row(page, temp.name).first().click();
+    await page.keyboard.press("t");
+    await expect(dialog()).toContainText("Reset two-factor");
+    await dialog().getByRole("button", { name: "<Reset 2FA>" }).click();
+    await stepUpIfAsked(flash());
+    await expect(flash()).toContainText(`${temp.name}: two-factor removed`);
+    await p2.waitForTimeout(6000);
+    await p2.reload();
+    await expect(p2.locator("#login-user")).toBeVisible();
+    const oldSecret = temp.secret;
+    await signIn(temp, p2);
+    await expect(p2.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+    await enroll(temp, false, p2);
+    expect(temp.secret, "a new authenticator secret").not.toBe(oldSecret);
+    await expect(p2.locator(".frame-title").first()).toContainText("Describe(");
+  } finally {
+    await ctx2.close();
+  }
+  await page.goto(`${BASE}/ns/${NS}/pods`); // the next test signs in at this address
+  await expect(title(page)).toContainText("Pods(");
+  await signOut();
+});
 
 test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab moves the focus, Esc goes back", async () => {
   test.setTimeout(120_000);
@@ -527,14 +654,17 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   const input = page.locator("#set-in-session-idle-timeout-m"); // the minutes field
   await expect(input).toBeVisible();
+  // The default is 12 h (the absolute timeout), so the edit is 11 h and some minutes: never above the absolute one.
   const before = await input.inputValue();
+  const beforeH = await page.locator("#set-in-session-idle-timeout-h").inputValue();
+  const human = (h, m) => [Number(h) ? `${h} h` : "", Number(m) ? `${m} min` : ""].filter(Boolean).join(" ") || "0 s";
   const next = before === "45" ? "50" : "45";
   const src = settingRow("session-idle-timeout").locator(".set-src");
   const sourceBefore = (await src.innerText()).trim();
   expect(sourceBefore).not.toBe("web");
   const startedAt = (await api(page, "GET", "api/admin/settings")).body.restartedAt;
 
-  await setDuration("session-idle-timeout", { m: next });
+  await setDuration("session-idle-timeout", { h: 11, m: next });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await expect(settingRow("session-idle-timeout")).toHaveClass(/set-dirty/);
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -547,7 +677,7 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await page.keyboard.press("s");
   const summary = page.getByRole("dialog");
   await expect(summary).toContainText("Save the settings");
-  await expect(summary).toContainText(`session-idle-timeout: ${before} min → ${next} min`);
+  await expect(summary).toContainText(`session-idle-timeout: ${human(beforeH, before)} → 11 h ${next} min`);
   await page.getByRole("button", { name: "<Save and restart>" }).click();
   await stepUpIfAsked();
   await restartGone();
@@ -571,6 +701,7 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await restartGone();
   await expect(src).toHaveText(sourceBefore);
   await expect(input).toHaveValue(before);
+  await expect(page.locator("#set-in-session-idle-timeout-h")).toHaveValue(beforeH);
 });
 
 test("admin console: a network setting (trusted-proxies) needs the confirmation, which keeps it; an unconfirmed one rolls back", async () => {
@@ -646,17 +777,25 @@ test("admin console: the settings toolbar buttons do what the keys do, and the s
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   const bar = page.getByRole("toolbar", { name: "Settings actions" });
   await expect(bar.getByRole("button", { name: /Discard/ })).toBeDisabled();
-  // A click on a row selects it; the toggle button flips a bool; the toolbar Undo drops that row's edit.
-  const row = settingRow("require-2fa");
+  // require-2fa is gone: TOTP is always required, so the Security page has no such row.
+  await expect(settingRow("require-2fa")).toHaveCount(0);
+  // A click on a row selects it; the toolbar Undo drops that row's edit.
+  const row = settingRow("session-idle-timeout");
   await row.locator(".set-help").click();
   await expect(row).toHaveClass(/set-sel/);
-  await bar.getByRole("button", { name: /Enter/ }).click();
+  await setDuration("session-idle-timeout", { h: 5, m: 41 });
   await expect(row).toHaveClass(/set-dirty/);
   await expect(page.locator(".set-count")).toContainText("1 change");
+  await row.locator(".set-help").click();
   await bar.getByRole("button", { name: /Undo/ }).click();
   await expect(page.locator(".set-count")).toHaveText("no changes");
+  // The absolute timeout is capped at 12 h: the form says so before the server does.
+  await setDuration("session-absolute-timeout", { h: 13 });
+  await expect(settingRow("session-absolute-timeout").locator(".set-problem")).toContainText("at most 12 h");
+  await page.keyboard.press("d");
+  await expect(page.locator(".set-count")).toHaveText("no changes");
   // Edit a duration, then Discard from the toolbar.
-  await setDuration("session-idle-timeout", { m: 41 });
+  await setDuration("session-idle-timeout", { h: 5, m: 41 });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await expect(bar.getByRole("button", { name: /Save/ })).toBeEnabled();
   await bar.getByRole("button", { name: /Discard/ }).click();
@@ -713,7 +852,7 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(page.locator(".set-count")).toHaveText("no changes");
 
   // Leaving with an unsaved edit asks first: Cancel stays, Discard moves on.
-  await setDuration("session-idle-timeout", { m: 40 });
+  await setDuration("session-idle-timeout", { h: 5, m: 40 });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await page.keyboard.press("4");
   const leave = page.getByRole("dialog");
@@ -971,12 +1110,18 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await signOut();
 });
 
-test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, switched to with :ctx, back with the picker, and deleted", async () => {
+// The cluster k9w runs against cannot be added again under an alias (it would escape the
+// protection of its namespaces), so the rest of the flow needs a second cluster:
+// E2E_SECOND_KUBECONFIG, a kind cluster that run.sh gives the same fixtures. Without it only
+// the refusal is checked.
+test("admin: the primary cluster is refused under an alias; a second cluster (E2E_SECOND_KUBECONFIG) is added, tested, switched to with :ctx, back with the picker, and deleted", async () => {
   test.setTimeout(240_000);
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
   const id = "e2e-same";
-  const kubeconfig = readFileSync(env("E2E_KUBECONFIG"), "utf8");
+  const primaryKubeconfig = readFileSync(env("E2E_KUBECONFIG"), "utf8");
+  const second = process.env.E2E_SECOND_KUBECONFIG;
+  const kubeconfig = second ? readFileSync(second, "utf8") : primaryKubeconfig;
   // The backend refuses an exec plugin; the kind kubeconfig has a client certificate in the file itself.
   expect(kubeconfig).not.toMatch(/^\s*exec:/m);
   const ctxName = /^current-context:\s*(\S+)/m.exec(kubeconfig)[1];
@@ -996,13 +1141,56 @@ test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, 
   await expect(page.locator("#side-clusters")).toHaveClass(/active/);
   await expect(title(page)).toContainText("Clusters");
   await loaded(page, 1);
-  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*AUTH.*STATUS.*VERSION.*GROUPS.*UPDATED/);
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
   const bar = page.getByRole("toolbar", { name: "Clusters actions" });
-  for (const b of [/Add cluster/, /Edit/, /Test/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
+  for (const b of [/Add cluster/, /Edit/, /Test/, /RBAC YAML/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
   await expect(bar.getByRole("button", { name: /Edit/ })).toBeDisabled(); // the primary cluster cannot be edited
   await page.keyboard.press("e");
   await expect(flash()).toContainText("primary cluster");
+
+  // RBAC YAML: the key opens a terminal-style dialog with the manifest; it can be copied.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.keyboard.press("y");
+  await expect(dialog()).toContainText("RBAC YAML");
+  await expect(dialog().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
+  await expect(dialog().locator(".rbac-yaml")).toContainText("impersonate");
+  await dialog().getByRole("button", { name: "<Copy>" }).click();
+  await expect(flash()).toContainText("copied the RBAC manifest");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("kind: ClusterRole");
+  await page.screenshot({ path: "/tmp/clusters-rbac.png" });
+  await dialog().getByRole("button", { name: "<Close>" }).click();
+  await expect(dialog()).toHaveCount(0);
+
+  // Add: a server in the cloud metadata range is refused before anything is dialled.
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.fill("#cl-id", "ssrf");
+  await dialog().getByText("token", { exact: true }).click();
+  await page.fill("#cl-server", "https://169.254.169.254");
+  await page.fill("#cl-token", "x");
+  await dialog().getByRole("button", { name: "<Test>" }).click();
+  await expect(dialog()).toContainText(/SSRF protection/, { timeout: 15_000 });
+  await dialog().getByRole("button", { name: "<RBAC YAML>" }).click(); // the manifest opens over the form
+  await expect(dialog().last().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
+  await dialog().last().getByRole("button", { name: "<Close>" }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+
+  // Add: the cluster k9w itself uses, under another id, is refused (its namespaces would lose their protection).
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.fill("#cl-id", "alias");
+  await page.fill("#cl-kc", primaryKubeconfig);
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(dialog()).toContainText(/already the primary cluster/, { timeout: 15_000 });
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  await expect(row(page, "alias")).toHaveCount(0);
+  if (!second) {
+    test.info().annotations.push({ type: "skipped-rest", description: "E2E_SECOND_KUBECONFIG is not set" });
+    await signOut();
+    return;
+  }
 
   // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
   await bar.getByRole("button", { name: /Add cluster/ }).click();
@@ -1033,13 +1221,20 @@ test("admin: a cluster is added (the same kind cluster, by kubeconfig), tested, 
   await expect(dialog()).toHaveCount(0);
   await expect(row(page, id)).toHaveCount(1);
   await expect(row(page, id)).toContainText("Same kind");
+  await page.keyboard.press("w"); // wide: AUTH and UPDATED
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/SERVER.*AUTH.*STATUS.*GROUPS.*UPDATED.*LAST ERROR/);
   await expect(row(page, id)).toContainText("kubeconfig (cert)");
   await expect(row(page, id)).toContainText("k9w:admin,k9w:viewer");
+  await page.keyboard.press("w");
   await expect(row(page, id)).toContainText("https://127.0.0.1");
   await row(page, id).click();
   await bar.getByRole("button", { name: /Refresh/ }).click();
   await expect(row(page, id)).toContainText("ok", { timeout: 20_000 });
+  // The monitor's snapshot: the kind cluster has one node, ready.
+  await expect(row(page, id).getByRole("gridcell", { name: "1/1", exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, id).getByRole("gridcell", { name: /^\d+ms$/ })).toBeVisible();
   await page.screenshot({ path: "/tmp/clusters-admin.png" });
+  await page.screenshot({ path: "/tmp/clusters-monitor.png" });
 
   // Test again from the table (the key and the button), and an edit leaves the credentials empty.
   await bar.getByRole("button", { name: /Test/ }).click();

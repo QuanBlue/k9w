@@ -94,7 +94,7 @@ kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
 The groups must be in `auth.groups` (the CLI reads the same `K9W_GROUPS` as the server).
-The first login asks for TOTP enrollment (`auth.require2FA=true`). Each CLI action
+The first login asks for TOTP enrollment (TOTP is mandatory; `auth.totpIssuer` is the name the authenticator shows). Each CLI action
 writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
 Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
@@ -121,10 +121,13 @@ groups with `auth.groups` and your own RBAC bindings.
 | `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
-| `auth.require2FA` | `true` | Force TOTP enrollment before anything else works |
-| `auth.sessionIdleTimeout` | `30m` | Go duration |
-| `auth.sessionAbsoluteTimeout` | `12h` | At most 30 days |
+| `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
+| `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
+| `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
+| `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there). A proxy from `HTTPS_PROXY` is honoured and checked |
+| `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed |
+| `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values and Helm release values |
@@ -360,13 +363,17 @@ The chart renders one NetworkPolicy for the k9w pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- Logs, exec and metrics go through the API server. Two things need more egress:
-  - **Remote clusters** added in the admin console: k9w connects to each API server
-    directly. With `cidrs` empty only ports 443 and 6443 are open; otherwise, or for
-    another port, add the addresses to `networkPolicy.apiServer.cidrs` and `ports`, or a
-    rule in `networkPolicy.extraEgress`.
-  - **The AI assistant** calls the model provider: see [AI assistant](#ai-assistant) for
-    `networkPolicy.ai`.
+- **Remote clusters** (admin console, Clusters): the API servers an admin adds are not reachable
+  until you allow them, one entry per rule, with their CIDRs and TCP ports (default 443 and 6443):
+
+  ```sh
+  helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+    --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32}' \
+    --set 'networkPolicy.egressToClusters[0].ports={6443}'
+  ```
+- k9w needs nothing else: logs, exec and metrics go through the API server. The one
+  exception is the AI assistant, which calls the model provider: see
+  [AI assistant](#ai-assistant) for `networkPolicy.ai`.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API

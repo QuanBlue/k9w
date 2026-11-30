@@ -2,6 +2,7 @@
 // for both shells (the panel next to a view, and the full-screen view); the conversation
 // itself lives in the store, so nothing here owns state worth losing.
 
+import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
@@ -465,8 +466,19 @@ export function Conversation(props: ConversationProps): JSX.Element {
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
       <div ref={root} class="ai-root" tabindex="-1">
         <Show when={info() !== null} fallback={<Banner level="warn">The assistant is not available for this account.</Banner>}>
-          <Show when={!st.loadError()} fallback={<Banner level="err">Cannot reach the assistant: {st.loadError()}</Banner>}>
+          <Show
+            when={!st.loadError()}
+            fallback={
+              <Banner level="err">
+                Cannot reach the assistant: {st.loadError()}{" "}
+                <button type="button" class="link ai-retry" onClick={() => void st.load()}>
+                  retry
+                </button>
+              </Banner>
+            }
+          >
             <Show when={info()} fallback={<Banner level="info">Loading…</Banner>}>
+              <Show when={hasProvider(info())} fallback={<Banner level="warn">{NO_PROVIDER}</Banner>}>
               <div class="ai-status" role="status">
                 <Show when={model()} fallback={<span>no model is configured on this server</span>}>
                   {(m) => (
@@ -594,6 +606,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     <span class="ai-dim">server is read-only: proposals are advice only </span>
                   </Show>
                 </div>
+              </Show>
               </Show>
             </Show>
           </Show>

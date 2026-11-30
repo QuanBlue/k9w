@@ -36,6 +36,9 @@ var (
 	ErrTOTPRequired = &Error{Status: http.StatusUnauthorized, Code: "totp_required", Message: "TOTP verification required"}
 	// 401: password accepted, TOTP enrollment required before anything else.
 	ErrEnrollRequired = &Error{Status: http.StatusUnauthorized, Code: "enroll_required", Message: "TOTP enrollment required"}
+	// 401: the password is a temporary one; the user must choose a new one
+	// before anything else.
+	ErrPasswordChangeRequired = &Error{Status: http.StatusUnauthorized, Code: "password_change_required", Message: "a new password must be chosen"}
 	// 401: the action needs a TOTP verification within the step-up window.
 	ErrStepUpRequired = &Error{Status: http.StatusUnauthorized, Code: "stepup_required", Message: "recent TOTP verification required"}
 	// 401: wrong username, password or code. Same body whatever was wrong.

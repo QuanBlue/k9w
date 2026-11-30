@@ -35,6 +35,9 @@ type fakeAPI struct {
 	as  []string
 	// canImpersonate answers the access reviews.
 	canImpersonate bool
+	// uid is the UID of the kube-system namespace ("" answers 403, as an
+	// account that may not read namespaces does).
+	uid string
 }
 
 func newFakeAPI(t *testing.T, canImpersonate bool) *fakeAPI {
@@ -49,6 +52,13 @@ func newFakeAPI(t *testing.T, canImpersonate bool) *fakeAPI {
 			io.WriteString(w, `{"gitVersion":"v1.33.2"}`)
 		case r.URL.Path == "/readyz":
 			io.WriteString(w, "ok")
+		case r.URL.Path == "/api/v1/namespaces/kube-system":
+			if f.uid == "" {
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"forbidden: SECRET-BODY-TEXT"}`)
+				return
+			}
+			fmt.Fprintf(w, `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":%q}}`, f.uid)
 		case r.URL.Path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" && r.Method == http.MethodPost:
 			fmt.Fprintf(w, `{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","status":{"allowed":%v}}`, f.canImpersonate)
 		default:
@@ -85,6 +95,10 @@ func newRegistry(t *testing.T, b store.Backend, o Options) (*Registry, *Store) {
 	st, err := NewStore(b, testKey(7), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if o.Net == nil {
+		// The fake clusters of the tests listen on 127.0.0.1.
+		o.Net = &NetPolicy{AllowLoopback: true}
 	}
 	r := New(newPrimary(t), st, o)
 	return r, st
@@ -311,7 +325,13 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	if _, err := cl.Namespaces(ctx); err != nil {
 		t.Fatal(err)
 	}
-	last := remote.requests()[len(remote.requests())-1]
+	// The last request for namespaces: the health check may be reading nodes meanwhile.
+	last := ""
+	for _, q := range remote.requests() {
+		if strings.Contains(q, "/api/v1/namespaces") {
+			last = q
+		}
+	}
 	if !strings.Contains(last, "as k9w:alice k9w:ops") || !strings.Contains(last, "auth=Bearer tkn-1") {
 		t.Fatalf("request on the remote: %s", last)
 	}
@@ -345,8 +365,13 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	if _, err := r.Update(ctx, "prod", Spec{Token: "tkn-2"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Update(ctx, "prod", Spec{Server: "https://127.0.0.1:1"}, false); !errors.Is(err, ErrUnreachable) {
+	if _, err := r.Update(ctx, "prod", Spec{Server: "https://127.0.0.1:1", Token: "tkn-3"}, false); !errors.Is(err, ErrUnreachable) {
 		t.Fatalf("update to an unreachable server: %v", err)
+	}
+	// A new server does not inherit the stored token: it has to be entered again.
+	var inv *InvalidError
+	if _, err := r.Update(ctx, "prod", Spec{Server: "https://127.0.0.1:1"}, false); !errors.As(err, &inv) || inv.Field != "server" {
+		t.Fatalf("update to a new server without a credential: %v", err)
 	}
 	empty := []string{}
 	if a, err = r.Update(ctx, "prod", Spec{AllowedGroups: &empty}, false); err != nil || len(a.AllowedGroups) != 0 {
@@ -387,8 +412,9 @@ func TestVisibility(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
 	ctx := context.Background()
-	ops, none := []string{"k9w:ops"}, []string{}
-	for id, g := range map[string]*[]string{"ops-only": &ops, "everyone": &none, "unset": nil} {
+	ops, viewers, none := []string{"k9w:ops"}, []string{"k9w:viewer"}, []string{}
+	// An empty or missing allowedGroups is not "everyone": it is administrators only.
+	for id, g := range map[string]*[]string{"ops-only": &ops, "viewers": &viewers, "empty": &none, "unset": nil} {
 		if _, err := r.Add(ctx, Spec{ID: id, Server: remote.srv.URL, CAData: remote.ca(), Token: "t", AllowedGroups: g}, false); err != nil {
 			t.Fatal(err)
 		}
@@ -400,17 +426,20 @@ func TestVisibility(t *testing.T) {
 		}
 		return strings.Join(s, ",")
 	}
-	if got := ids([]string{"k9w:viewer"}); got != "default,everyone,unset" {
+	if got := ids([]string{"k9w:viewer"}); got != "default,viewers" {
 		t.Fatalf("viewer sees %s", got)
 	}
-	if got := ids([]string{"k9w:viewer", "k9w:ops"}); got != "default,everyone,ops-only,unset" {
+	if got := ids([]string{"k9w:viewer", "k9w:ops"}); got != "default,ops-only,viewers" {
 		t.Fatalf("ops sees %s", got)
 	}
-	if got := ids([]string{"k9w:admin"}); got != "default,everyone,ops-only,unset" {
+	if got := ids(nil); got != "default" {
+		t.Fatalf("a user without groups sees %s", got)
+	}
+	if got := ids([]string{"k9w:admin"}); got != "default,empty,ops-only,unset,viewers" {
 		t.Fatalf("admin sees %s", got)
 	}
 	viewer := kube.Identity{Username: "v", Groups: []string{"k9w:viewer"}}
-	for cluster, ok := range map[string]bool{"": true, "default": true, "everyone": true, "ops-only": false, "nope": false, "../etc": false} {
+	for cluster, ok := range map[string]bool{"": true, "default": true, "viewers": true, "empty": false, "unset": false, "ops-only": false, "nope": false, "../etc": false} {
 		id := viewer
 		id.Cluster = cluster
 		_, err := r.FactoryFor(id)
@@ -423,7 +452,7 @@ func TestVisibility(t *testing.T) {
 	}
 	// The dev identity has the primary cluster only.
 	dev := kube.DevIdentity()
-	dev.Cluster = "everyone"
+	dev.Cluster = "viewers"
 	if _, err := r.FactoryFor(dev); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("dev on a stored cluster: %v", err)
 	}
@@ -432,11 +461,11 @@ func TestVisibility(t *testing.T) {
 func TestHealthIsCached(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{HealthTTL: time.Hour})
-	if _, err := r.Add(context.Background(), Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t"}, false); err != nil {
+	if _, err := r.Add(context.Background(), Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", AllowedGroups: &[]string{"k9w:viewer"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	status := func() Info {
-		for _, i := range r.Visible(nil) {
+		for _, i := range r.Visible([]string{"k9w:viewer"}) {
 			if i.ID == "prod" {
 				return i
 			}

@@ -37,6 +37,8 @@ export function ClusterDialog(props: {
   /** Saves; null when it is done (the caller closes the dialog). */
   onSave: (f: ClusterForm, force: boolean) => Promise<SaveFailure | null>;
   onCancel: () => void;
+  /** Opens the RBAC manifest to apply on the cluster. */
+  onRbac?: () => void;
 }): JSX.Element {
   const edit = !!props.cluster;
   const [f, setF] = createSignal<ClusterForm>(props.cluster ? formOf(props.cluster) : emptyForm());
@@ -76,7 +78,7 @@ export function ClusterDialog(props: {
 
   /** The problems the form has before it is sent. `connection` leaves out the ones a test does not need. */
   function problems(connection: boolean): boolean {
-    const p = formProblems(f(), edit);
+    const p = formProblems(f(), edit, props.cluster);
     if (connection) {
       delete p.id;
       delete p.displayName;
@@ -193,7 +195,7 @@ export function ClusterDialog(props: {
               onClose={() => setPicking(false)}
             />
             <div class="cl-hint" id="cl-groups-hint">
-              {f().allowedGroups.length === 0 ? "none chosen: every group may use it (k9w:admin always can)" : "only these groups (and k9w:admin) see it"}
+              {f().allowedGroups.length === 0 ? "none ticked: admins only" : "only these groups (and k9w:admin) see it"}
             </div>
             <Err field="allowedGroups" />
           </div>
@@ -222,7 +224,7 @@ export function ClusterDialog(props: {
             </div>
             <div class="cl-hint">{MODES.find((m) => m.id === f().mode)!.note}</div>
             <Show when={edit}>
-              <div class="cl-hint">credentials are never shown: leave a field empty to keep the stored one</div>
+              <div class="cl-hint">credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again</div>
             </Show>
             <Err field="auth" />
           </div>
@@ -421,6 +423,11 @@ export function ClusterDialog(props: {
           <Show when={unreachable()}>
             <button type="button" class="btn btn-danger" disabled={!!busy()} onClick={() => void save(true)}>
               &lt;Save anyway&gt;
+            </button>
+          </Show>
+          <Show when={props.onRbac}>
+            <button type="button" class="btn" title="The ClusterRole to apply on the cluster first" onClick={() => props.onRbac!()}>
+              &lt;RBAC YAML&gt;
             </button>
           </Show>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>

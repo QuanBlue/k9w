@@ -127,13 +127,19 @@ type env struct {
 
 func newEnv(t *testing.T, extra ...string) *env { return newEnvBase(t, "", extra...) }
 
+// envClusterLimit is the cluster rate limit of the test apps: high, because
+// the tests call the clusters API far more than 10 times a minute. The test of
+// the limit itself sets it back to 0 (the default) before it builds an app.
+var envClusterLimit = 1000
+
 // newEnvBase serves under a base path ("" or "/a/k9w").
 func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
-	args := append([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin + base, "--listen", addr}, extra...)
+	// The tests count minutes of idle time; the default is 12 h.
+	args := append([]string{"--session-idle-timeout=30m", "--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin + base, "--listen", addr}, extra...)
 	cfg, err := config.Load(args, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +155,7 @@ func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	a, err := New(context.Background(), cfg, Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), ClusterTest: fakeClusterTest,
 		Audit: ab, Now: clk.Now, PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
+		ClusterRateLimit: envClusterLimit,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -872,14 +879,15 @@ func (e *env) cookieName() string { n, _ := e.app.Auth.Cookie(); return n }
 func (e *env) cookiePath() string { _, p := e.app.Auth.Cookie(); return p }
 
 func TestBasePathLogin(t *testing.T) {
-	e := newEnvBase(t, "/a/k9w", "--require-2fa=false")
+	e := newEnvBase(t, "/a/k9w")
 	if e.cookieName() != "__Secure-k9w" || e.cookiePath() != "/a/k9w" {
 		t.Fatalf("cookie %s %s", e.cookieName(), e.cookiePath())
 	}
 	e.addUser("alice", "k9w:viewer")
 	c := e.client()
-	if r := c.login("alice", testPassword); r.status != 200 || c.cookie == "" {
-		t.Fatalf("login: %d %s", r.status, r.body)
+	c.enroll("alice")
+	if c.cookie == "" {
+		t.Fatal("no cookie after enrollment")
 	}
 	r := c.me()
 	if r.status != 200 || r.json()["basePath"] != "/a/k9w" {
@@ -1012,4 +1020,28 @@ func signedUsers(t *testing.T, a *App, b store.Backend) *store.UserStore {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// /api/me tells the page when the login ends.
+func TestMeReportsSessionEnd(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("alice", "k9w:viewer")
+	c := e.client()
+	c.enroll("alice")
+	login := e.clock.Now()
+	r := c.me()
+	if r.status != 200 {
+		t.Fatalf("me: %d %s", r.status, r.body)
+	}
+	exp, err1 := time.Parse(time.RFC3339, r.json()["expiresAt"].(string))
+	idle, err2 := time.Parse(time.RFC3339, r.json()["idleExpiresAt"].(string))
+	if err1 != nil || err2 != nil {
+		t.Fatalf("times: %v %v in %s", err1, err2, r.body)
+	}
+	if d := exp.Sub(login); d < 12*time.Hour-2*time.Second || d > 12*time.Hour {
+		t.Fatalf("expiresAt %v is %v after login", exp, d)
+	}
+	if d := idle.Sub(login); d < 30*time.Minute-2*time.Second || d > 30*time.Minute {
+		t.Fatalf("idleExpiresAt %v is %v after login", idle, d)
+	}
 }

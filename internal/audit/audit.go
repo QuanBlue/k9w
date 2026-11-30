@@ -103,6 +103,21 @@ var (
 	ClusterAdd    = Action{"cluster_add"}
 	ClusterUpdate = Action{"cluster_update"}
 	ClusterRemove = Action{"cluster_remove"}
+	// ClusterTest is a connection test an admin ran from the console (Resource
+	// "clusters", Name the cluster id or empty for a cluster not saved yet,
+	// Detail "stored=true" when the stored credentials were used). The
+	// credentials and the server URL are never logged.
+	ClusterTest = Action{"cluster_test"}
+	// AIProbe is a request the admin console made k9w send to a model provider
+	// before anything was saved: a model list, a check of a draft or of a saved
+	// model (Resource "ai", Name the target host, Detail "kind=models port=443").
+	// The key is never logged.
+	AIProbe = Action{"ai_probe"}
+	// ClusterDown and ClusterUp are the monitor seeing a cluster stop and start
+	// answering (Resource "clusters", Name the cluster id, no user). They are
+	// written once per change, not once per failed check.
+	ClusterDown = Action{"cluster_down"}
+	ClusterUp   = Action{"cluster_up"}
 
 	// AIBlocked is a message of the assistant that the input guard refused (or
 	// refused because the person is in the cooldown after repeated blocks);
@@ -121,7 +136,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked}
 	out := make([]string, len(all))
 	for i, a := range all {

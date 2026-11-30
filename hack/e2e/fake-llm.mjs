@@ -17,6 +17,8 @@
 // GET {base}/models lists three models (fake-alpha, fake-beta, fake-gamma), the way a provider does.
 // Under the path prefix /locked it wants the key "sk-e2e-list-key" and answers 401 to any other.
 // An API key equal to "sk-rejected" is answered with 401, as a provider does for a wrong key.
+// A chat request for the model "bad-model" is answered with 404 (model not found): the check of the
+// admin console refuses such a model.
 //
 // Env: FAKE_LLM_PORT (0 = pick one), FAKE_LLM_PORT_FILE (the chosen port is written
 // there), FAKE_LLM_DELAY_MS (pause between chunks, default 4). Listens on 127.0.0.1 only.
@@ -279,6 +281,7 @@ const server = http.createServer(async (req, res) => {
     const rec = { n: nextId++, path: url.pathname, authorization: req.headers.authorization ?? "", body, scenario: a.name, arg: a.arg, step: a.n, aborted: false };
     requests.push(rec);
     if (rec.authorization === "Bearer sk-rejected") return json(res, 401, { error: { message: "incorrect API key provided", type: "authentication_error" } });
+    if (body.model === "bad-model") return json(res, 404, { error: { message: "The model `bad-model` does not exist", type: "invalid_request_error", code: "model_not_found" } });
     const script = SCRIPTS[a.name];
     if (!script) {
       return streamStep(req, res, rec, { text: "No scenario keyword in your message. Put [scenario:NAME] in it." }, body.model);

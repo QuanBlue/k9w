@@ -12,13 +12,13 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/auth/login` | `{username, password}` → `{next: "totp" \| "enroll_totp" \| "done"}` |
+| POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done"}` |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
 | POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
-| GET | `/api/me` | `{username, groups, features, csrfToken}` |
+| GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
 | GET | `/api/resources` | API discovery: group, version, resource, kind, shortNames, namespaced, verbs |
 | GET | `/api/namespaces` | namespace names the user can list |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
@@ -140,11 +140,13 @@ See `docs/decisions/0002-m1-m3-contract.md`.
  "clusterId":"default",           // id of that cluster (Appendix G)
  "version":"v0.1.0",              // k9w version
  "k8sVersion":"v1.34.0",
- "stepUpValidUntil":"2026-01-01T00:00:00Z"}   // absent when no recent step-up; absent in dev
+ "stepUpValidUntil":"2026-01-01T00:00:00Z",   // absent when no recent step-up; absent in dev
+ "expiresAt":"2026-01-01T12:00:00Z",         // absolute end of the session; absent in dev
+ "idleExpiresAt":"2026-01-01T12:00:00Z"}     // end if the user stays idle, never after expiresAt; absent in dev
 ```
 
 Without a full session `/api/me` answers `401` with `error.code` one of
-`unauthenticated` (show login), `totp_required`, `enroll_required`.
+`unauthenticated` (show login), `password_change_required`, `totp_required`, `enroll_required`.
 
 ### B.2 Authentication requests
 
@@ -154,8 +156,8 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - `POST /api/auth/totp/enroll` with body `{}` starts enrollment and returns
   `{secret, otpauthUrl, passwordRequired}`; with `{code}` it confirms and returns
   `{recoveryCodes}`. A session is established on confirmation.
-- `passwordRequired` is true when the caller already has a full session (2FA optional, or
-  made mandatory after the login). Confirming then needs `{code, password}` with the
+- `passwordRequired` is true when the caller already has a full session (an account that
+  predates mandatory TOTP). Confirming then needs `{code, password}` with the
   current password: without it the answer is `400 bad_request`, a wrong one is
   `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
   every other session of the account; the answer carries the caller's new cookie.
@@ -164,6 +166,11 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
+- Login answers `next: "change_password"` for an account with a temporary password. The
+  cookie is then a limited stage: only `POST /api/auth/password` works (Origin check, no CSRF
+  token) and every other route answers `401 password_change_required`. It takes `{current,
+  new}` and answers `{next: "totp" | "enroll_totp"}`; a `new` equal to `current` is
+  `400 same_password`.
 - `POST /api/auth/password` with `{current, new}` changes the caller's password (full
   session, `X-CSRF-Token`). A wrong `current` is `401 invalid_credentials` and counts toward
   the rate limit and lockout; a `new` outside the policy is `400 weak_password`, the same as
@@ -268,10 +275,10 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/admin/users` | | `{users: [{username, groups, totp, recoveryCodes, disabled, self}], groups: [allowlist], adminGroup}` |
-| POST | `/api/admin/users` | `{username, groups}` | `201 {user, password}`: a one-time password of 20 characters, the only copy |
+| POST | `/api/admin/users` | `{username, groups, password?}` | `201 {user, generated, password?}`: without `password` k9w generates one of 20 characters and returns it (`generated: true`), the only copy; a typed one must meet the policy (`400 weak_password`) and is not returned. Either way the user must change it at first login |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
-| POST | `/api/admin/users/{name}/reset-password` | | `{user, password}`; sessions end |
+| POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 
@@ -294,7 +301,7 @@ Editable keys (anything else is `400 unknown_setting`):
 | group | keys |
 |---|---|
 | features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-ai` |
-| sessions | `require-2fa`, `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
+| sessions | `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
 
@@ -591,7 +598,12 @@ disabled feature is `feature_denied` with resource `helm.k9w.io/v1/helm/values`,
 ## Appendix F. AI assistant
 
 Design: `docs/plans/ai-assistant.md`. Off unless the server runs with `--feature-ai`;
-`/api/me` then shows `features.ai: true`. The assistant reads the cluster with the user's
+`/api/me` then shows `features.ai: true` for an account that may use it, once at least one provider
+with a model is set up (until then `features.ai` is false), and `ai: {"enabled":true,"configured":false|true}`
+(absent while the server runs without `--feature-ai`). The browser offers the Assistant (button, key,
+`:ai`) only when `features.ai` is true, and reads `/api/me` again after the admin saves the AI
+configuration. `/api/me` also carries `version`; a tab whose bundle was built with another version shows
+a notice to reload (it never reloads itself). The assistant reads the cluster with the user's
 own identity (never more than the user can read) and cannot write: a change it wants is a
 *proposal* that a person confirms, and the browser then calls the ordinary write endpoint
 (F.4). Go types of every shape below: `internal/ai/types.go` and `internal/ai/wire.go`.
@@ -673,6 +685,7 @@ hexadecimal characters; anything else is `404 not_found`.
 | Request | Answer |
 |---|---|
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
+| `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"}}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
@@ -755,7 +768,8 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | PUT | `/api/admin/ai/providers/{id}/key` | `{"key":"..."}` | `204` |
 | DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
 | POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
-| POST | `/api/admin/ai/models` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
+| POST | `/api/admin/ai/models` (limited to 20 a minute per admin with check-draft and check; audited as `ai_probe`; the stored key is used, and a step-up is needed, only when no `apiKey` is sent and a `providerId` is) | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
+| POST | `/api/admin/ai/check-draft` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}` | `{"ok":true,"latencyMs":412}` or `{"ok":false,"error":"<short message>"}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
 the same field names and the same validation (`baseURL` is checked as in the file). Unknown
@@ -880,6 +894,17 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   5xx)`, `the server answered with a redirect`, `the answer is not a model list`, `the host name does
   not resolve`, `cannot reach the server: connection refused`, `no answer within 10s`. `403
   admin_required` and `403 csrf_failed` as for every admin call.
+- **Check draft.** `POST /api/admin/ai/check-draft` is the check of one model of a provider that may
+  not be saved yet (the console's "check & add" and the check button of an unsaved provider). Same
+  guard as `models` (admin session, `Origin`, `X-CSRF-Token`, no step-up) and the same body fields
+  and key rules as `models` (typed `apiKey`, else the stored shared key of `providerId` only when
+  `type` and `baseURL` are those of that saved provider), plus `model` (required, as in the file),
+  `effort` and `maxTokens` (optional, validated as in the file). It sends the same one-word request as
+  `check`, redirects are refused and the call takes at most 15 s. The answer is `200
+  {"ok":true,"latencyMs":412}` or `200 {"ok":false,"error":"auth (HTTP 401 Unauthorized): the provider
+  refused the key"}`; the text is short and never contains a key or the provider's body, and a key is
+  never logged. `400 bad_request` for a wrong body, type, base URL, model id, effort or max tokens, or
+  when the stored key is withheld as for `models`.
 - **Audit.** `ai_config_change` (resource `ai`, detail like
   `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
   `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.
@@ -954,8 +979,9 @@ of that cluster.
 ### G.2 `GET /api/clusters`
 
 Any signed-in user (in dev mode too, where only the primary cluster exists).
-The clusters the user may see: the primary one, then the stored ones that have no `allowedGroups`
-or one of the user's groups (members of `k9w:admin` see all).
+The clusters the user may see: the primary one, then the stored ones that have one of the user's
+groups in `allowedGroups` (members of `k9w:admin` see all). A cluster with no `allowedGroups` is
+visible to admins only. `server` is returned to admins only; for everyone else it is empty.
 
 ```jsonc
 {"clusters":[
@@ -983,7 +1009,9 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
 | `DELETE /api/admin/clusters/{id}` | `204` |
 | `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
-| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster |
+| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a TOTP step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
+| `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
+| `GET /api/admin/clusters/{id}/rbac.yaml` | the same, with the stored cluster's `allowedGroups` (and the cluster id in a comment); `404 unknown_cluster` |
 
 ```jsonc
 // Request body of POST and PUT (unknown fields are refused: 400 bad_request)
@@ -995,7 +1023,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "server":"https://k8s.example.com:6443", "caData":"-----BEGIN CERTIFICATE-----...",
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
- "allowedGroups":["k9w:ops"],    // empty or absent: every group. PUT: absent keeps, [] clears
+ "allowedGroups":["k9w:ops"],    // empty or absent: admins only. PUT: absent keeps, [] clears
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails
 
@@ -1007,7 +1035,13 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "caFingerprint":"sha256:ab12...",   // of the first CA certificate, "" without a CA
  "insecure":false,
  "allowedGroups":["k9w:ops"],
- "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}
+ "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+ // the monitor's last snapshot (G.4); absent until the first check, and never in /api/clusters
+ "nodesReady":1,"nodesTotal":1,  // absent when the nodes cannot be listed
+ "cpuPct":12,"memPct":41,        // percent of allocatable; absent without metrics-server
+ "latencyMs":35,                 // of the last /readyz probe
+ "lastError":"...","lastErrorAt":"2026-01-01T00:00:00Z",  // the last failure, kept after the cluster recovers
+ "checkedAt":"2026-01-01T00:00:00Z"}
 
 // TestResult
 {"ok":true,                      // /version answered with these credentials
@@ -1033,10 +1067,35 @@ A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved
 its users get `403` from that cluster until the credentials are granted `impersonate`.
 
 Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
-unknown_cluster`, `409 store_conflict`, `501 clusters_unavailable` (nowhere to store; the message
-says why, as `storeProblem` does), `503 unavailable`.
+unknown_cluster`, `409 store_conflict`, `429 rate_limited` (below), `501 clusters_unavailable`
+(nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
 
-**Audit.** `cluster_add`, `cluster_update` and `cluster_remove`, with the admin as the user,
+**Addresses that are refused (SSRF).** A server address is checked when the cluster is added or
+changed, and again every time k9w opens a connection to it (so a name that later resolves to
+another address is caught). Always refused: link-local addresses (the cloud metadata service
+`169.254.169.254`, `fe80::/10`) and the unspecified ones (`0.0.0.0`, `::`). Also refused unless
+allowed: loopback and, when k9w runs in a cluster, its own API server's address. `--cluster-deny-cidrs`
+(`K9W_CLUSTER_DENY_CIDRS`) adds ranges to refuse; `--cluster-allow-cidrs` (`K9W_CLUSTER_ALLOW_CIDRS`)
+lets a range through the default refusals (never link-local or unspecified). The refusal is
+`400 invalid_cluster` with a message ending `(SSRF protection)`, on a test it is `ok:false` with the same
+text. A stored cluster whose address is refused later is shown as `unreachable` with that error.
+
+**Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
+requests, which make k9w dial an address an admin chose, share one budget of 10 per minute per
+administrator (a sliding window). The eleventh gets `429 {"error":{"code":"rate_limited","message":"..."}}`
+with a `Retry-After` header in seconds. Deleting and listing are not counted.
+
+**RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
+the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the
+binding to use another one), the `ClusterRole` `k9w-impersonator` (`impersonate` on `users`, and on `groups`
+limited by `resourceNames` to the groups k9w may send: the stored cluster's `allowedGroups`, or for the
+generic one the built-in ones; plus `get`/`list` of `nodes` and `metrics.k8s.io` nodes for the monitor), its
+`ClusterRoleBinding`, and default bindings of the built-in groups to the `view` role and a `k9w-edit` role
+without Secrets. A comment block says how to make a token and read the CA. It holds no credential.
+Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
+`RBAC YAML` in the Add dialog), with copy and download.
+
+**Audit.** `cluster_add`, `cluster_update`, `cluster_test` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
 `resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is
 logged too). `detail` on success: `auth=token groups=2` and ` force=true`.
 
@@ -1050,3 +1109,20 @@ Secret `k9w-clusters`, created empty by the chart with `helm.sh/resource-policy:
 stop the start: the page is read-only (`writable:false`, `storeProblem`), and writes answer `501
 clusters_unavailable`. An entry that does not parse or decrypt (the keys were replaced, the file was
 edited) is skipped with one warning naming the entry, never its content.
+
+### G.4 Monitoring
+
+k9w checks every cluster, stored or primary, in the background: `/readyz` with the cluster's own
+credential (a read-only client; it never impersonates for this), then the nodes (`GET /api/v1/nodes`)
+and node metrics when it may read them. The snapshot (`nodesReady`, `nodesTotal`, `cpuPct`,
+`memPct`, `latencyMs`, `lastError`, `lastErrorAt`, `checkedAt` in `AdminCluster`) is in the admin list
+only; regular users still see `status` and `version`. The poll is every 60 s; a cluster that fails is
+checked at growing intervals (60 s, 2 min, ... at most 5 min) until it answers. A change of
+`status` between `ok` and `unreachable` writes the audit action `cluster_down` or `cluster_up`
+(resource `clusters`, name the id, `detail` the error or the downtime), once per change.
+
+**Deleting or re-credentialling a cluster** (`DELETE`, or a `PUT` that changes the server or a
+credential) ends what was open on it: its watches, log streams and exec sessions. Each stream gets
+`{"t":"err","code":404,"reason":"unknown_cluster","message":"..."}` and the exec session is closed;
+the browser then shows the same "Unknown cluster" page as for a `404 unknown_cluster`. A `PUT` that
+changes only the name or the groups leaves them open (the next session check applies the groups).

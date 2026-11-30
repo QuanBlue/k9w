@@ -30,17 +30,20 @@ export function UserDialog(props: {
   groups: readonly string[];
   initial: readonly string[];
   existing: readonly string[];
-  onSave: (name: string, groups: string[]) => void;
+  /** typed is the password the admin chose, or undefined to let the server make one. */
+  onSave: (name: string, groups: string[], typed?: string) => void;
   onCancel: () => void;
 }): JSX.Element {
   let nameInput: HTMLInputElement | undefined;
   let firstBox: HTMLInputElement | undefined;
   const [name, setName] = createSignal(props.name ?? "");
   const [picked, setPicked] = createSignal(new Set(props.initial));
+  const [typed, setTyped] = createSignal("");
   const adding = props.name === undefined;
   const nameErr = () => (adding ? (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name())) : "");
   const changed = () => adding || picked().size !== props.initial.length || props.initial.some((g) => !picked().has(g));
-  const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed();
+  const pwErr = () => (adding && typed() !== "" && [...typed()].length < MIN_PASSWORD ? `at least ${MIN_PASSWORD} characters` : "");
+  const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed() && pwErr() === "";
   onMount(() => (adding ? nameInput : firstBox)?.focus());
   function toggle(g: string, on: boolean) {
     const s = new Set(picked());
@@ -54,7 +57,7 @@ export function UserDialog(props: {
         class="auth-form acct-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid()) props.onSave(name(), props.groups.filter((g) => picked().has(g)));
+          if (valid()) props.onSave(name(), props.groups.filter((g) => picked().has(g)), adding && typed() !== "" ? typed() : undefined);
         }}
       >
         <Show when={adding}>
@@ -96,7 +99,12 @@ export function UserDialog(props: {
           <p class="acct-hint">Saving ends the user's sessions: they sign in again with the new groups.</p>
         </Show>
         <Show when={adding}>
-          <p class="acct-hint">k9w makes a one-time password for the user. They set up two-factor sign-in when they first log in.</p>
+          <label for="acct-pw">Password (optional)</label>
+          <input id="acct-pw" type="password" autocomplete="new-password" autocapitalize="off" spellcheck={false} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
+          <div class="acct-hint" classList={{ "acct-bad": pwErr() !== "" }}>
+            {pwErr() || "leave empty and k9w makes a one-time password"}
+          </div>
+          <p class="acct-hint">Either way the user must choose a new password at the first sign-in, then set up two-factor sign-in.</p>
         </Show>
         <div class="row">
           <button type="submit" class="btn" disabled={!valid()}>
@@ -143,7 +151,7 @@ export function PasswordShownDialog(props: { user: string; password: string; cre
           {copied()}
         </div>
         <p class="acct-hint">
-          {props.user} signs in with it, sets up two-factor sign-in, then can change it with <b>:passwd</b>.
+          {props.user} signs in with it, must choose a new password at once, then sets up two-factor sign-in.
         </p>
         <div class="row">
           <button type="button" class="btn" onClick={() => void copy()}>

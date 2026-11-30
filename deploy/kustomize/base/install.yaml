@@ -440,6 +440,17 @@ spec:
             # Only k9w:admin reaches these through k9w, whatever RBAC allows.
             - name: K9W_PROTECTED_NAMESPACES
               value: "k9w"
+            # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
+            # read by `k9w cluster`.
+            - name: K9W_CLUSTER_ALLOW_CIDRS
+              value: ""
+            - name: K9W_CLUSTER_DENY_CIDRS
+              value: ""
+            # Where a model provider of the assistant may be (see `ai.allowCidrs` in values.yaml).
+            - name: K9W_AI_ALLOW_CIDRS
+              value: ""
+            - name: K9W_AI_DENY_CIDRS
+              value: ""
             - name: K9W_LISTEN
               value: ":8080"
             - name: K9W_EXTERNAL_URL
@@ -447,10 +458,10 @@ spec:
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: "k9w:viewer,k9w:editor,k9w:admin"
-            - name: K9W_REQUIRE_2FA
-              value: "true"
+            - name: K9W_TOTP_ISSUER
+              value: "k9w"
             - name: K9W_SESSION_IDLE_TIMEOUT
-              value: "30m"
+              value: "12h"
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT
               value: "12h"
             - name: K9W_READ_ONLY

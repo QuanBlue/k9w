@@ -70,10 +70,28 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 			stepUp = t.UTC().Format(time.RFC3339)
 		}
 	}
+	var expiresAt, idleExpiresAt string
+	if st, ok := s.auth.(sessionTimer); ok && !s.cfg.Dev {
+		if exp, idle, ok := st.SessionTimes(r); ok {
+			expiresAt = exp.UTC().Format(time.RFC3339)
+			idleExpiresAt = idle.UTC().Format(time.RFC3339)
+		}
+	}
 	// The assistant is on for this person only when the server has it on and
 	// the account may use it. The copy keeps the shared config as it is.
+	// It is offered only when a provider with a model is set up: with none,
+	// the panel would have nothing to ask. ai says why, so the browser can
+	// tell "off" from "not configured yet".
 	features := s.cfg.Features
-	features.AI = features.AI && s.ai != nil && s.ai.Allowed(id)
+	type aiState struct {
+		Enabled    bool `json:"enabled"`
+		Configured bool `json:"configured"`
+	}
+	var ai *aiState // absent while the assistant is off on this server
+	if features.AI && s.ai != nil {
+		ai = &aiState{Enabled: true, Configured: s.ai.Configured()}
+	}
+	features.AI = ai != nil && ai.Configured && s.ai.Allowed(id)
 	writeJSON(w, http.StatusOK, struct {
 		Username         string          `json:"username"`
 		Groups           []string        `json:"groups"`
@@ -86,7 +104,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
 		BasePath         string          `json:"basePath"`
 		ClusterID        string          `json:"clusterId"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID})
+		AI               *aiState        `json:"ai,omitempty"`
+		ExpiresAt        string          `json:"expiresAt,omitempty"`
+		IdleExpiresAt    string          `json:"idleExpiresAt,omitempty"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai, expiresAt, idleExpiresAt})
+}
+
+// sessionTimer is implemented by an Authenticator that has sessions with an
+// end: /api/me reports it so the page can warn before it.
+type sessionTimer interface {
+	SessionTimes(r *http.Request) (expires, idleExpires time.Time, ok bool)
 }
 
 const unknownResource = "the API server does not list this resource"
@@ -172,7 +199,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		return
 	}
-	text, err := c.Describe(r.Context(), gvr, ns, name)
+	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {
 		s.kubeError(w, err)
 		return

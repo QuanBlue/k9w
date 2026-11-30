@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // maxSSEEvent caps one server-sent event. A model API never sends anything
@@ -161,19 +163,40 @@ func idleError() *ProviderError {
 	return &ProviderError{Code: "timeout", Message: "the provider stopped sending data", Retryable: true}
 }
 
-// newStreamClient is the default HTTP client: bounded dial, TLS handshake and
-// wait for response headers, but no overall timeout, because a model stream
-// can run for minutes. The caller's context ends a stream.
-func newStreamClient() *http.Client {
+// DefaultNetPolicy is the address policy of the model providers when the
+// application gives none: link-local and cloud metadata addresses are refused
+// (always), loopback and private ranges are allowed (a self-hosted model server
+// on localhost or the LAN is the common case).
+func DefaultNetPolicy() *netguard.Policy {
+	return &netguard.Policy{AllowLoopback: true, AllowFlag: "--ai-allow-cidrs", DenyFlag: "--ai-deny-cidrs"}
+}
+
+// GuardedClient is the HTTP client of every model provider call (chat, model
+// lists, checks): bounded dial, TLS handshake and wait for response headers,
+// but no overall timeout, because a model stream can run for minutes. The
+// caller's context ends a stream. Every connection goes through the address
+// policy p (nil: DefaultNetPolicy), on the address that is dialed.
+//
+// The proxy of the environment (HTTPS_PROXY, NO_PROXY) is honoured, because
+// some deployments reach the providers only through one. The dialer then checks
+// the address of the proxy, and the destination is checked before the proxy is
+// asked to connect to it (netguard.Policy.GuardProxy).
+func GuardedClient(p *netguard.Policy) *http.Client {
+	if p == nil {
+		p = DefaultNetPolicy()
+	}
 	return noRedirects(&http.Client{Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		Proxy:                 p.GuardProxy(http.ProxyFromEnvironment),
+		DialContext:           p.DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}})
 }
+
+// newStreamClient is the client used when the caller gives none.
+func newStreamClient() *http.Client { return GuardedClient(nil) }
 
 // redact removes the API key from s.
 func redact(s, key string) string {

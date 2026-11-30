@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, formOf, formProblems, matchClusters, splitFieldError, statusClass, testSummary } from "./clusters";
+import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, testSummary } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", status]);
 
@@ -20,14 +20,15 @@ const prod: AdminCluster = {
 describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
-    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-"]);
-    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "k9w:ops,k9w:dev", "2h"]);
+    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-", "-", "-", "-", "-", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "-", "-", "-", "-", "k9w:ops,k9w:dev", "2h", "-"]);
     expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
   });
 
   it("says all for a cluster without groups, and colours the status", () => {
     const row = clusterRows([{ ...prod, allowedGroups: [], fromKubeconfig: true, authKind: "clientCert" }])[0]!;
-    expect(row.cells.slice(3, 7)).toEqual(["kubeconfig (cert)", "unreachable", "-", "all"]);
+    expect(row.cells.slice(3, 6)).toEqual(["kubeconfig (cert)", "unreachable", "-"]);
+    expect(row.cells[10]).toBe("admins only");
     expect([statusClass("ok"), statusClass("unreachable"), statusClass("unknown"), statusClass("x")]).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
   });
 
@@ -40,6 +41,36 @@ describe("cluster rows", () => {
       "-",
       "-",
     ]);
+  });
+});
+
+describe("monitoring columns", () => {
+  const healthy: AdminCluster = { ...prod, status: "ok", nodesReady: 1, nodesTotal: 1, cpuPct: 12.4, memPct: 40.6, latencyMs: 35, checkedAt: "2026-01-01T00:00:00Z" };
+
+  it("fills NODES, CPU, MEM and LATENCY from the snapshot", () => {
+    const cells = clusterRows([healthy])[0]!.cells;
+    expect(cells.slice(6, 10)).toEqual(["1/1", "12%", "41%", "35ms"]);
+    expect(CLUSTER_COLS.map((c) => c.name).slice(6, 10)).toEqual(["NODES", "CPU", "MEM", "LATENCY"]);
+    expect(CLUSTER_COLS[CLUSTER_COLS.length - 1]!.name).toBe("LAST ERROR");
+  });
+
+  it("shows dashes before the first check or without metrics", () => {
+    expect([nodesText(prod), pctText(undefined), latencyText(prod)]).toEqual(["-", "-", "-"]);
+    expect(nodesText({ ...prod, nodesTotal: 3 })).toBe("0/3");
+  });
+
+  it("shortens the last error to one line and keeps the full one for the detail", () => {
+    const long = { ...prod, lastError: `dial tcp: ${"x".repeat(80)}
+second line`, lastErrorAt: "2026-01-01T00:00:00Z" };
+    expect(errorText(long)).toHaveLength(48);
+    expect(errorText(long).endsWith("…")).toBe(true);
+    expect(errorText(prod)).toBe("-");
+    const d = errorDetail(long, Date.parse("2026-01-01T00:05:00Z"));
+    expect(d.startsWith("prod: dial tcp: ")).toBe(true);
+    expect(d).toContain("second line");
+    expect(d.endsWith("(5m ago)")).toBe(true);
+    expect(errorDetail(prod)).toBe("");
+    expect(errorDetail(undefined)).toBe("");
   });
 });
 
@@ -124,6 +155,16 @@ describe("the form checks and errors", () => {
   it("an update needs no credentials, but a certificate comes with its key", () => {
     expect(formProblems(formOf(prod), true)).toEqual({});
     expect(formProblems({ ...formOf(prod), mode: "clientCert", clientCert: "C" }, true).clientCert).toBeTruthy();
+  });
+
+  it("an edit that moves the stored credential to another endpoint asks for it again", () => {
+    const tok = { ...prod, fromKubeconfig: false, authKind: "token" as const };
+    const base = formOf(tok);
+    expect(formProblems(base, true, tok)).toEqual({});
+    expect(formProblems({ ...base, server: "https://evil.example" }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, insecure: !base.insecure }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, caData: "PEM" }, true, tok).token).toBeTruthy();
+    expect(formProblems({ ...base, server: "https://evil.example", token: "t" }, true, tok)).toEqual({});
   });
 
   it("finds the field in an invalid_cluster message", () => {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,7 +70,6 @@ var Keys = []Key{
 	{"feature-exec", GroupFeatures, KindBool, "false", false},
 	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false},
 	{"feature-ai", GroupFeatures, KindBool, "false", false},
-	{"require-2fa", GroupSessions, KindBool, "true", false},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false},
 	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false},
@@ -80,6 +80,53 @@ var Keys = []Key{
 	{"kubeconfig", GroupNetwork, KindString, "", true},
 	{"context", GroupNetwork, KindString, "", true},
 	{"log-level", GroupNetwork, KindString, "info", false},
+}
+
+// Retired are keys an older version accepted. A stored file may still hold
+// them: they are ignored, dropped when the file is read, and logged. They
+// never reach the serve arguments.
+var Retired = []string{"require-2fa"}
+
+func isRetired(name string) bool { return slices.Contains(Retired, name) }
+
+// tooLong reports a stored session timeout above the cap an older version did
+// not have: it is dropped like a retired key (the default applies) instead of
+// refusing the whole file at start.
+func tooLong(name, v string) bool {
+	if name != "session-absolute-timeout" && name != "session-idle-timeout" {
+		return false
+	}
+	d, err := time.ParseDuration(v)
+	return err == nil && d > config.MaxSessionAbsolute
+}
+
+// dropRetired removes retired keys, and session timeouts above the cap, from f
+// and returns them, sorted.
+func dropRetired(f *File) []string {
+	var gone []string
+	for k, v := range f.Values {
+		if isRetired(k) || tooLong(k, v) {
+			gone = append(gone, k)
+			delete(f.Values, k)
+		}
+	}
+	if p := f.Pending; p != nil {
+		for k, v := range p.Previous {
+			if isRetired(k) || tooLong(k, v) {
+				gone = append(gone, k)
+				delete(p.Previous, k)
+			}
+		}
+		p.Keys = slices.DeleteFunc(p.Keys, func(k string) bool { return isRetired(k) || slices.Contains(gone, k) })
+	}
+	slices.Sort(gone)
+	return slices.Compact(gone)
+}
+
+func warnRetired(path string, gone []string) {
+	if len(gone) > 0 {
+		slog.Warn("settings: dropped keys that are no longer supported (TOTP is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"); their defaults apply", "file", path, "keys", gone)
+	}
 }
 
 // Lookup returns the key with the given name.
@@ -104,8 +151,6 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.SecretReveal)
 	case "feature-ai":
 		return strconv.FormatBool(cfg.Features.AI)
-	case "require-2fa":
-		return strconv.FormatBool(cfg.Require2FA)
 	case "session-idle-timeout":
 		return cfg.SessionIdle.String()
 	case "session-absolute-timeout":
@@ -183,6 +228,9 @@ func (f *File) Validate() error {
 	}
 	check := func(where string, m map[string]string) error {
 		for k, v := range m {
+			if isRetired(k) {
+				continue
+			}
 			if _, ok := Lookup(k); !ok {
 				return fmt.Errorf("%s: unknown setting %q", where, k)
 			}
@@ -242,6 +290,7 @@ func Load(path string) (*File, error) {
 	f, _, err := loadFile(path)
 	if f != nil {
 		f.MAC = ""
+		warnRetired(path, dropRetired(f))
 	}
 	return f, err
 }
@@ -388,6 +437,7 @@ func (s *Store) load() (*File, error) {
 	if err != nil || s.key == nil {
 		if f != nil {
 			f.MAC = ""
+			s.dropRetired(f)
 		}
 		return f, err
 	}
@@ -401,6 +451,7 @@ func (s *Store) load() (*File, error) {
 	err = integrity.Verify(s.key, settingsDomain, f.Clone(), sig)
 	switch {
 	case err == nil:
+		s.dropRetired(f)
 		return f, nil
 	case errors.Is(err, integrity.ErrMissing) && migrating:
 		if err := save(s.path, f, s.key); err != nil {
@@ -415,6 +466,19 @@ func (s *Store) load() (*File, error) {
 		s.OnIntegrity(false)
 	}
 	return nil, fmt.Errorf("%s: %w", s.path, ErrIntegrity)
+}
+
+// dropRetired removes retired keys from a verified file and, if there were
+// any, rewrites it so the warning appears once. s.mu is held.
+func (s *Store) dropRetired(f *File) {
+	gone := dropRetired(f)
+	if len(gone) == 0 {
+		return
+	}
+	warnRetired(s.path, gone)
+	if err := save(s.path, f, s.key); err != nil {
+		slog.Warn("settings: cannot rewrite the file without the dropped keys", "file", s.path, "err", err)
+	}
 }
 
 // Update loads the file, calls fn, and saves the result unless fn returns an

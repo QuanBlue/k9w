@@ -12,8 +12,8 @@ import { anyUserKeys, keyRows } from "../keys/rows";
 import { firstUsable, keyNote, pickUsable, UNAVAILABLE } from "../models";
 import type { ModelInfo } from "../wire";
 import {
-  addModel,
   addProvider,
+  appendModel,
   addRow,
   aiErrorText,
   baseURLProblem,
@@ -112,9 +112,11 @@ describe("form <-> document", () => {
   it("edits rows and models without touching the others", () => {
     let f = fromDoc(doc());
     f = addProvider(f);
-    f = addModel(f, 1);
-    f = editModel(f, 1, 1, { id: "m2", maxTokens: "4000" });
-    expect(f.providers[1]!.models.map((m) => m.id)).toEqual(["", "m2"]);
+    expect(f.providers[1]!.models).toEqual([]);
+    f = appendModel(f, 1, { id: "m1", label: "", effort: "", maxTokens: "" });
+    f = appendModel(f, 1, { id: "m2", label: "", effort: "", maxTokens: "4000" });
+    f = editModel(f, 1, 1, { maxTokens: "5000" });
+    expect(f.providers[1]!.models.map((m) => m.id)).toEqual(["m1", "m2"]);
     expect(f.providers[0]).toEqual(fromDoc(doc()).providers[0]);
     f = removeModel(f, 1, 0);
     expect(f.providers[1]!.models).toHaveLength(1);
@@ -131,11 +133,11 @@ describe("form <-> document", () => {
     let f = fromDoc(null);
     for (let i = 0; i < 20; i++) f = addProvider(f);
     expect(f.providers).toHaveLength(16);
-    for (let i = 0; i < 40; i++) f = addModel(f, 0);
+    for (let i = 0; i < 40; i++) f = appendModel(f, 0, { id: `m${i}`, label: "", effort: "", maxTokens: "" });
     expect(f.providers[0]!.models).toHaveLength(32);
   });
   it("lists the cursor rows in screen order with their ids", () => {
-    const f = addModel(fromDoc(doc()), 0);
+    const f = appendModel(fromDoc(doc()), 0, { id: "m2", label: "", effort: "", maxTokens: "" });
     expect(cursorRows(f).map((r) => r.id)).toEqual([
       "aia-row-p0",
       "aia-row-p0m0",
@@ -173,7 +175,7 @@ describe("validation mirrors the server", () => {
     for (const id of ["Claude", "-x", "a_b", "a".repeat(33), "has space"]) expect(paths(editProvider(ok, 0, { id }))).toEqual(["providers.0.id"]);
     for (const id of ["a", "0", "claude-2", "a".repeat(32)]) expect(paths(editProvider(ok, 0, { id }))).toEqual([]);
     expect(paths(editProvider(ok, 0, { type: "gemini" }))).toEqual(["providers.0.type"]);
-    const twice = editProvider(editModel(addProvider(ok), 1, 0, { id: "m" }), 1, { id: "claude" });
+    const twice = editProvider(editModel(appendModel(addProvider(ok), 1, { id: "m", label: "", effort: "", maxTokens: "" }), 1, 0, { id: "m" }), 1, { id: "claude" });
     expect(paths(twice)).toEqual(["providers.1.id"]);
   });
   it("checks the base URL", () => {
@@ -191,7 +193,7 @@ describe("validation mirrors the server", () => {
   it("checks models: at least one, unique ids, effort, max tokens", () => {
     expect(paths(removeModel(ok, 0, 0))).toEqual(["providers.0.models"]);
     expect(paths(editModel(ok, 0, 0, { id: "" }))).toEqual(["providers.0.models.0.id"]);
-    expect(paths(editModel(addModel(ok, 0), 0, 1, { id: "claude-opus-5-5" }))).toEqual(["providers.0.models.1.id"]);
+    expect(paths(editModel(appendModel(ok, 0, { id: "other", label: "", effort: "", maxTokens: "" }), 0, 1, { id: "claude-opus-5-5" }))).toEqual(["providers.0.models.1.id"]);
     expect(paths(editModel(ok, 0, 0, { effort: "ultra" }))).toEqual(["providers.0.models.0.effort"]);
     for (const e of ["", "low", "medium", "high", "xhigh", "max"]) expect(paths(editModel(ok, 0, 0, { effort: e }))).toEqual([]);
     for (const t of ["", "0", "256", "128000"]) expect(paths(editModel(ok, 0, 0, { maxTokens: t }))).toEqual([]);
@@ -400,6 +402,7 @@ describe("the store", () => {
       deleteKey: async (p) => void calls.push(`deleteKey ${p}`),
       check: async (p, m): Promise<CheckResult> => (calls.push(`check ${p}/${m}`), { ok: true, ms: 412 }),
       models: async () => [],
+      checkDraft: async () => ({ ok: true, latencyMs: 1 }),
       ...over,
     };
     return { calls, api, st: createRoot(() => createAiAdminStore(api)) };
@@ -520,7 +523,7 @@ describe("the store", () => {
     await st.reload();
     const field = { value: "sk-ant-xyz" };
     expect(await st.setKey("new-one", field)).toBe(false);
-    expect(st.keyNote()["new-one"]).toMatch(/save the configuration first/);
+    expect(st.keyNote()["new-one"]).toMatch(/not saved/);
     expect(calls).toEqual(["get"]);
     expect(field.value).toBe("sk-ant-xyz"); // nothing was sent: the person may still save and retry
   });
@@ -545,7 +548,7 @@ describe("the store", () => {
     await st.check("claude", "claude-opus-5-5");
     expect(st.checks()["claude/claude-opus-5-5"]).toEqual({ state: "err", error: "401 from the provider" });
     await st.check("claude", "unsaved-model");
-    expect((st.checks()["claude/unsaved-model"] as { error: string }).error).toMatch(/save the configuration first/);
+    expect((st.checks()["claude/unsaved-model"] as { error: string }).error).toMatch(/not saved/);
     expect(calls).toEqual(["get"]);
   });
 

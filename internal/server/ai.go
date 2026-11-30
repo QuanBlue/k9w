@@ -103,9 +103,18 @@ func (s *Server) aiConfig(w http.ResponseWriter, _ *http.Request, id kube.Identi
 	writeJSON(w, http.StatusOK, info)
 }
 
-func (s *Server) aiConversations(w http.ResponseWriter, _ *http.Request, id kube.Identity) {
+// The conversations of a person are kept per cluster, like everything the
+// assistant reads (the identity key carries the cluster): these routes take the
+// cluster selector (?cluster= or X-K9w-Cluster) as the other APIs do. Without
+// one they are the primary cluster's. The configuration and the API keys of a
+// person are not tied to a cluster and stay unscoped.
+func (s *Server) aiConversations(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.ai == nil {
 		aiDisabled(w)
+		return
+	}
+	var ok bool
+	if _, id, ok = s.scoped(w, r, id); !ok {
 		return
 	}
 	if !s.ai.Allowed(id) {
@@ -126,6 +135,10 @@ func noConversation(w http.ResponseWriter) {
 func (s *Server) aiConversation(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.ai == nil {
 		aiDisabled(w)
+		return
+	}
+	var ok bool
+	if _, id, ok = s.scoped(w, r, id); !ok {
 		return
 	}
 	if !s.ai.Allowed(id) {
@@ -151,6 +164,10 @@ func (s *Server) aiConversation(w http.ResponseWriter, r *http.Request, id kube.
 func (s *Server) aiDelete(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.ai == nil {
 		aiDisabled(w)
+		return
+	}
+	var ok bool
+	if _, id, ok = s.scoped(w, r, id); !ok {
 		return
 	}
 	if !s.ai.Allowed(id) {

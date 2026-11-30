@@ -8,6 +8,17 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
   let el!: HTMLDivElement;
   const prev = document.activeElement as HTMLElement | null;
   onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));
+  // The focus can fall out of the dialog (a step-up closed over a disabled button):
+  // Esc still cancels the topmost dialog, unless another overlay is open.
+  const stray = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || el.contains(document.activeElement)) return;
+    const modals = document.querySelectorAll("[data-modal]");
+    if (modals[modals.length - 1] !== el || document.querySelector("[data-stepup]")) return;
+    e.preventDefault();
+    props.onCancel();
+  };
+  document.addEventListener("keydown", stray);
+  onCleanup(() => document.removeEventListener("keydown", stray));
   return (
     <div
       ref={el}

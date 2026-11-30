@@ -1,7 +1,8 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
-// table (ID NAME SERVER AUTH STATUS VERSION GROUPS UPDATED). Every action is a key and a
-// toolbar button: a add, e edit, t test, ctrl-d delete, Enter open (switch to that cluster).
-// Changes need a recent TOTP step-up (withStepUp); the table is re-read every few seconds.
+// table (ID NAME SERVER AUTH STATUS VERSION NODES CPU MEM LATENCY GROUPS UPDATED LAST ERROR; the
+// monitor's snapshot fills the middle ones). Every action is a key and a toolbar button: a add,
+// e edit, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
+// a recent TOTP step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster comes from k9w's own kubeconfig: it is listed, opened and nothing else.
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
@@ -24,14 +25,15 @@ import { withStepUp } from "../auth/stepup";
 import { AdminBar, RowActions, type BarItem } from "../components/AdminBar";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
-import { CLUSTER_COLS, clusterBody, clusterRows, statusClass, testSummary, type ClusterForm } from "../clusters";
+import { RbacDialog } from "../components/RbacDialog";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm } from "../clusters";
 import type { Action, Binding } from "../keys";
 import { pressKey } from "../pressKey";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
-const REFRESH_MS = 8000;
+const REFRESH_MS = 60_000;
 /** Width kept free at the right end of a row for its buttons (edit, test, delete). */
 const PAD_CH = 17;
 
@@ -46,6 +48,8 @@ export function ClustersView(): JSX.Element {
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  // The RBAC manifest dialog: over the form when opened from it. "" is the generic manifest.
+  const [rbac, setRbac] = createSignal<string | null>(null);
   let alive = true;
   let inflight = false;
   let reread = false;
@@ -151,7 +155,7 @@ export function ClustersView(): JSX.Element {
 
   async function runTest(c: AdminCluster) {
     try {
-      const t = await testStoredCluster(c.id);
+      const t = await withStepUp(() => testStoredCluster(c.id));
       showTest(c.id, t);
     } catch (e) {
       env.flash(adminError(`test ${c.id}`, e), "err");
@@ -181,6 +185,9 @@ export function ClustersView(): JSX.Element {
       case "clusterTest":
         if ((c = target("test"))) void runTest(c);
         return;
+      case "clusterRbac":
+        setRbac(cur()?.primary === false ? cur()!.id : "");
+        return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
         return setDlg({ k: "confirm", id: c.id });
@@ -197,7 +204,7 @@ export function ClustersView(): JSX.Element {
     const body = clusterBody(f, !!dlgCluster());
     delete body.id;
     const c = dlgCluster();
-    return c ? testStoredCluster(c.id, body) : testNewCluster(body);
+    return c ? withStepUp(() => testStoredCluster(c.id, body)) : testNewCluster(body);
   }
   const dlgCluster = (): AdminCluster | undefined => {
     const d = dlg();
@@ -266,6 +273,7 @@ export function ClustersView(): JSX.Element {
       { key: "a", label: "Add cluster", disabled: !admin || !writable(), title: ro ?? "Add a remote cluster (a)", onClick: () => act({ action: "clusterAdd" } as Binding) },
       { key: "e", label: "Edit", disabled: !admin || !writable() || !row, title: ro ?? (row ? `Edit ${c!.id} (e)` : none), onClick: () => act({ action: "clusterEdit" } as Binding) },
       { key: "t", label: "Test", disabled: !admin || !row, title: row ? `Test the connection of ${c!.id} (t)` : none, onClick: () => act({ action: "clusterTest" } as Binding) },
+      { key: "y", label: "RBAC YAML", disabled: !admin, title: row ? `The RBAC manifest for ${c!.id} (y)` : "The RBAC manifest to apply on a cluster before adding it (y)", onClick: () => act({ action: "clusterRbac" } as Binding) },
       { key: "^d", label: "Delete", danger: true, disabled: !admin || !writable() || !row, title: ro ?? (row ? `Delete ${c!.id} (ctrl-d)` : none), onClick: () => act({ action: "clusterDelete" } as Binding) },
       { key: "Enter", label: "Open", disabled: !c, title: c ? `Switch to ${c.displayName} (Enter)` : "Select a cluster first", onClick: () => act({ action: "select" } as Binding) },
       { key: "/", label: "Filter", onClick: () => pressKey("/") },
@@ -301,6 +309,13 @@ export function ClustersView(): JSX.Element {
               </div>
             </Show>
             <AdminBar label="Clusters actions" items={barItems()} />
+            <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
+              {(d) => (
+                <div class="cl-lasterr" role="status">
+                  {d}
+                </div>
+              )}
+            </Show>
           </>
         }
         rowActions={(uid) => <RowActions label="Row actions" items={rowItems(uid)} />}
@@ -309,7 +324,7 @@ export function ClustersView(): JSX.Element {
       <Show when={dlg()} keyed>
         {(d) =>
           d.k === "form" ? (
-            <ClusterDialog cluster={d.cluster} groups={d.groups} onTest={onTest} onSave={onSave} onCancel={close} />
+            <ClusterDialog cluster={d.cluster} groups={d.groups} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (
             <ConfirmDialog
               title="Delete cluster"
@@ -329,6 +344,9 @@ export function ClustersView(): JSX.Element {
             />
           )
         }
+      </Show>
+      <Show when={rbac() !== null}>
+        <RbacDialog cluster={rbac() || undefined} onFlash={env.flash} onCancel={() => setRbac(null)} />
       </Show>
     </>
   );

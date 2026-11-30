@@ -102,7 +102,7 @@ test("a opens the panel; the hint, the data notice and the context chip", async 
   await expect(page.locator(".ai-status")).toContainText("data goes to: fake");
   await expect(page.locator(".ai-status")).toContainText("secret filter: on");
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
-  // A new conversation is a welcome screen: the logo above the input, the model under it.
+  // A new conversation is a welcome screen: the logo, the model line above the input, the keys under it.
   await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
   await expect(page.locator(".ai-welcome-meta")).toContainText("Fake Small");
   await xshot(page, "ai-welcome");

@@ -7,7 +7,7 @@ import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMo
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
 import { ago } from "../clusters";
-import { BlockLogo } from "../components/BlockLogo";
+import { Logo } from "../components/Logo";
 import type { Registry } from "../resources";
 import type { Route } from "../router";
 import { shownTracker } from "./guard";
@@ -628,7 +628,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   // ---- pieces ----
   const model = () => st.model();
 
-  /** The server is read-only: a small badge, the sentence is its tooltip. On the welcome screen the model line has it instead of the status line. */
+  /** The server is read-only: a small badge, the sentence is its tooltip. On the welcome screen it sits on the model line above the input. */
   function ReadOnlyBadge(): JSX.Element {
     return (
       <Show when={info()?.readOnly}>
@@ -969,7 +969,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 <div class="ai-body" classList={{ "ai-fresh": fresh(), "ai-popup": popup() }}>
                 <Show when={fresh()}>
                   <div class="ai-welcome">
-                    <BlockLogo class="ai-logo" />
+                    <Logo class="ai-logo" />
                     <div class="ai-dim ai-empty">
                       Ask what is wrong, why a pod restarts, what changed. The assistant reads the cluster with your own permissions and asks you only what the cluster cannot tell.
                     </div>
@@ -1022,6 +1022,15 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     </button>
                   )}
                 </Show>
+                {/* On the welcome screen the mode and model sit above the input, the keys under it. */}
+                <Show when={fresh() && model()}>
+                  {(m) => (
+                    <div class="ai-welcome-meta">
+                      <span class="ai-welcome-name">Assistant</span> · <b>{m().label}</b> <span class="ai-dim">{m().provider}</span>
+                      <ReadOnlyBadge />
+                    </div>
+                  )}
+                </Show>
                 <div class="ai-inputrow">
                 {/* The command list floats over what is above the input: nothing moves or hides. */}
                 <Show when={popup()}>
@@ -1066,17 +1075,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   />
                 </div>
                 <Show when={fresh() && model()}>
-                  {(m) => (
-                    <>
-                      <div class="ai-welcome-meta">
-                        <span class="ai-welcome-name">Assistant</span> · {m().label} <span class="ai-dim">{m().provider}</span>
-                        <ReadOnlyBadge />
-                      </div>
-                      <div class="ai-welcome-keys ai-dim">
-                        <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
-                      </div>
-                    </>
-                  )}
+                  <div class="ai-welcome-keys ai-dim">
+                    <b>/</b> commands <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
+                  </div>
                 </Show>
                 <Show when={fresh()}>
                   <div class="ai-tip">

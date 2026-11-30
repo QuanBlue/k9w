@@ -117,6 +117,7 @@
 }
 .ai-fresh > .ai-inputrow {
   padding-top: 8px;
+  padding-bottom: 8px;
 }
 .ai-welcome {
   display: flex;
@@ -129,32 +130,13 @@
 }
 .ai-welcome .ai-logo {
   margin: 0 0 6px;
+  text-align: left;
 }
-/* the K9w wordmark: block glyphs, "K9" quiet and "w" bright */
-.block-logo {
-  margin: 0;
-  font: inherit;
-  line-height: 1; /* box-drawing shadows join only without leading */
-  letter-spacing: 0;
-  white-space: pre;
-  text-rendering: geometricPrecision;
-  display: flex;
-}
-.block-logo-dim {
-  color: var(--menu-num);
-}
-.block-logo-hi {
-  color: var(--text);
-}
-/* The model line is the bottom of the input box: same background and bar, no gap. */
 .ai-welcome-meta {
-  margin-top: -4px;
-  padding: 2px 1ch 8px calc(3ch + 2px);
-  background: var(--panel-bg);
-  border-left: 2px solid var(--menu-num);
+  padding: 0 0 6px 1ch;
 }
-.ai-fresh > .ai-inputrow:focus-within + .ai-welcome-meta {
-  border-left-color: var(--border-focus);
+.ai-welcome-meta b {
+  color: var(--text);
 }
 .ai-welcome-name {
   color: var(--menu-num);
@@ -162,7 +144,7 @@
 }
 .ai-welcome-keys {
   text-align: right;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 .ai-welcome-keys b {
   color: var(--text);

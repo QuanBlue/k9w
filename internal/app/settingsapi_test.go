@@ -17,8 +17,12 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
+	authv1 "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
+	kfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // fakeSup is the supervisor: it records restart requests and keeps the real
@@ -55,6 +59,31 @@ func newSettingsEnv(t *testing.T, withSup bool, check func(context.Context, *con
 // k9w's own identity.
 func newSettingsEnvRBAC(t *testing.T, withSup bool, check func(context.Context, *config.Config) error, rbac kubernetes.Interface) (*env, *fakeSup) {
 	t.Helper()
+	return newSettingsEnvDeps(t, withSup, check, rbac, nil)
+}
+
+// allowAllReviews is the client of an admin whose Kubernetes RBAC allows every
+// SelfSubjectAccessReview (a cluster-admin).
+func allowAllReviews() kubernetes.Interface {
+	return reviewClient(func(*authv1.ResourceAttributes) bool { return true })
+}
+
+// reviewClient answers SelfSubjectAccessReviews with allow(attributes) and
+// records nothing else.
+func reviewClient(allow func(*authv1.ResourceAttributes) bool) *kfake.Clientset {
+	cs := kfake.NewSimpleClientset()
+	cs.PrependReactor("create", "selfsubjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		rv := a.(k8stesting.CreateAction).GetObject().(*authv1.SelfSubjectAccessReview).DeepCopy()
+		rv.Status.Allowed = allow(rv.Spec.ResourceAttributes)
+		return true, rv, nil
+	})
+	return cs
+}
+
+// newSettingsEnvDeps is newSettingsEnvRBAC with a hook on the Deps. By default
+// the admin may bind every role and kubeconfig contexts are not inspected.
+func newSettingsEnvDeps(t *testing.T, withSup bool, check func(context.Context, *config.Config) error, rbac kubernetes.Interface, mod func(*Deps)) (*env, *fakeSup) {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
@@ -74,6 +103,11 @@ func newSettingsEnvRBAC(t *testing.T, withSup bool, check func(context.Context, 
 	d := Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), Audit: ab, Now: clk.Now,
 		PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test", ClusterCheck: check, RBAC: rbac,
+		AdminRBAC:        func(kube.Identity) (kubernetes.Interface, error) { return allowAllReviews(), nil },
+		KubeconfigPolicy: func(string, string) error { return nil },
+	}
+	if mod != nil {
+		mod(&d)
 	}
 	var sup *fakeSup
 	if withSup {
@@ -201,7 +235,7 @@ func TestSettingsPutErrors(t *testing.T) {
 		{"groups in use", `{"values":{"groups":"k9w:admin,k9w:viewer"}}`, 409, "groups_in_use", "group k9w:editor is still used by: alice, carol"},
 		{"empty groups", `{"values":{"groups":""}}`, 400, "invalid_setting", "groups"},
 		{"listen taken", `{"values":{"listen":"` + busy.Addr().String() + `"}}`, 400, "listen_unavailable", ""},
-		{"cluster down", `{"values":{"context":"other"}}`, 400, "cluster_unreachable", "no route to host"},
+		{"cluster down", `{"values":{"context":"other"}}`, 400, "cluster_unreachable", "the cluster is not reachable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

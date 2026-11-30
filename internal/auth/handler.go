@@ -469,6 +469,13 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	fromSession := p.Stage == stageFull
 
 	if req.Code == nil {
+		// Starting costs a key and a signed cookie: the per-user limiter bounds
+		// it too, not only the address.
+		release, err := s.allowUser(p.User, now)
+		if err != nil {
+			return err
+		}
+		release(true)
 		secret, url, err := newTOTPKey(s.issuer, p.User)
 		if err != nil {
 			return err
@@ -630,7 +637,7 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 	if !live {
 		return payload{}, errReplaced
 	}
-	if ok && s.persistRevoked(ctx, old.SID, until, true, now) != nil {
+	if ok && s.persistRevoked(ctx, old.User, old.SID, until, true, now) != nil {
 		ok = false
 	}
 	if !ok {
@@ -672,7 +679,7 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		exp := s.expiry(p)
-		if !s.table.revoke(p.SID, now, exp) || s.persistRevoked(r.Context(), p.SID, exp, false, now) != nil {
+		if !s.table.revoke(p.SID, now, exp) || s.persistRevoked(r.Context(), p.User, p.SID, exp, false, now) != nil {
 			// Revocation table full: end all of the user's sessions instead.
 			_, err := s.users.Update(r.Context(), p.User, func(u *store.User) error {
 				if !p.matches(*u) {

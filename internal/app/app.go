@@ -82,9 +82,15 @@ type Deps struct {
 	// ClusterCheck replaces the kubeconfig reachability check of the settings
 	// API, for tests.
 	ClusterCheck func(context.Context, *config.Config) error
+	// KubeconfigPolicy replaces the check that refuses a web-set kubeconfig
+	// with an exec plugin or auth provider, for tests (nil: the real one).
+	KubeconfigPolicy func(path, context string) error
 	// RBAC replaces the client with k9w's own identity that manages the
 	// bindings of groups, for tests.
 	RBAC kubernetes.Interface
+	// AdminRBAC replaces the client that acts as the admin who changes a group
+	// (the impersonated one, used for the "bind" permission check), for tests.
+	AdminRBAC func(kube.Identity) (kubernetes.Interface, error)
 }
 
 // App is an assembled server.
@@ -255,13 +261,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if cfg.UsersFile != "" {
 			(&settingsAPI{
 				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now,
-				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(),
+				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(), log: log,
+				refuseKubeconfig: d.KubeconfigPolicy,
 			}).mount(adm)
 			rbac := d.RBAC
 			var rbacOnce sync.Once
 			var rbacErr error
+			asUser := d.AdminRBAC
+			if asUser == nil {
+				asUser = factory.ClientsetFor
+			}
 			(&groupsAPI{
-				svc: svc, users: a.users, policy: svc.GroupPolicy(),
+				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil

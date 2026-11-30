@@ -118,7 +118,19 @@ type Service struct {
 	revoked    *store.Revocations
 	cache      *userCache
 	issuer     string
+	// groupsMu serialises every change that depends on the group allowlist
+	// being the same before and after it: the groups API, the settings API's
+	// allowlist change and the account create/patch calls.
+	groupsMu sync.Mutex
 }
+
+// GroupsMu is the lock under which a change to the group allowlist, or to the
+// groups of an account, is checked and written. The groups API and the
+// settings API hold it too, so that a user cannot be given a group that a
+// concurrent change removes (which would lock the account out). Do not call
+// the account create/patch handlers or CreateUser-style helpers while holding
+// it; SetGroupMembers does not lock it and expects the caller to.
+func (s *Service) GroupsMu() *sync.Mutex { return &s.groupsMu }
 
 // Session is an authenticated, fully established session.
 type Session struct {
@@ -263,7 +275,7 @@ func New(o Options) (*Service, error) {
 		}
 		table.load(revoked)
 	}
-	return &Service{
+	svc := &Service{
 		users: o.Users, keys: o.Keys, codec: c, origin: origin, cookieName: name, cookiePath: cpath,
 		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: true,
 		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
@@ -271,7 +283,16 @@ func New(o Options) (*Service, error) {
 		dummyHash: dummy, ipLim: newIPLimiter(rl), userLim: newUserLimiter(rl),
 		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer,
-	}, nil
+	}
+	if o.Revocations != nil {
+		// A damaged list is replaced so that logouts keep working, but every
+		// earlier revocation is lost: say so where an operator looks.
+		o.Revocations.OnReset = func(err error) {
+			svc.log.Error("auth: the revoked-sessions list in the keys blob is damaged and was reset; sessions logged out earlier stay valid until they expire. Someone may have written to the blob: rotate the keys if in doubt", "err", err)
+			svc.audit.Record(audit.Event{Time: svc.now(), Action: audit.IntegrityViolation, Resource: "revocations", Outcome: audit.Denied})
+		}
+	}
+	return svc, nil
 }
 
 // ClientIP returns the client address, honouring X-Forwarded-For only from
@@ -373,11 +394,11 @@ func (s *Service) checkTimes(p payload, now time.Time) error {
 
 // persistRevoked writes a revoked session ID to the revocation list, if there
 // is one. On an error the caller ends the account's sessions by epoch.
-func (s *Service) persistRevoked(ctx context.Context, sid string, expires time.Time, rotated bool, now time.Time) error {
+func (s *Service) persistRevoked(ctx context.Context, user, sid string, expires time.Time, rotated bool, now time.Time) error {
 	if s.revoked == nil {
 		return nil
 	}
-	err := s.revoked.Revoke(ctx, sid, store.Revocation{Expires: expires, Rotated: rotated}, now)
+	err := s.revoked.Revoke(ctx, sid, store.Revocation{Expires: expires, Rotated: rotated, User: user}, now)
 	if err != nil && !errors.Is(err, store.ErrRevocationsFull) {
 		s.log.Error("auth: persisting a revoked session", "err", err)
 	}

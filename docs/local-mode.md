@@ -230,6 +230,10 @@ The admin console can create and delete groups (`:users`, then `g`): k9w creates
 
 and `impersonate` on the new groups (the `groups` rule above lists only the default three). Without these rights the group list still works, and shows the reason as `rbacError`. Group management is not available in the Helm (in-cluster) mode, where the allowlist is a chart value.
 
+The admin who creates a group is checked first: k9w asks the API server, as that admin (`k9w:<name>` with their groups), whether they may `bind` the chosen ClusterRole, and refuses with `403 bind_forbidden` if not. k9w's own credential is usually broader than a k9w admin, and this keeps a group from being a way to grant more than the admin holds. A `k9w:admin` group bound to `cluster-admin` passes; a custom admin role needs the `bind` verb on the roles it may hand out (the rule above, for the identity of the admin group). The error text of Kubernetes is written to the server log, not returned.
+
+Settings: a `kubeconfig` or `context` set on the Server settings page is refused (`400 kubeconfig_refused`) if the context it selects signs in with an `exec` plugin or an auth provider, because k9w would run that command to check the cluster before you confirm the change. Start k9w with `--kubeconfig` and `--context` for such a kubeconfig (EKS, GKE and similar), or give the page a kubeconfig that uses a certificate or token.
+
 ## Enable the AI assistant
 
 Add `--feature-ai` (or `K9W_FEATURE_AI=true`, or turn `feature-ai` on in the admin console, Server section). With accounts the configuration can come from a file, `--ai-config PATH` (or `K9W_AI_CONFIG`), or from the admin console, section AI; both are optional, and without either the assistant is on but has no provider. The file names the model providers and their models. It holds no API key; it names an environment variable (`apiKeyEnv`) or a file (`apiKeyFile`) that does. Anthropic:

@@ -47,6 +47,44 @@ type userIntegrity struct {
 
 	mu       sync.Mutex
 	reported map[string]string // username -> MAC (or "") last reported
+	// seen is the highest User.Ver this process has read or written per user.
+	// A validly signed record below it is a rollback. It lives in memory: a
+	// rollback done while k9w is stopped is not seen (docs/security.md).
+	seen map[string]uint64
+}
+
+// advance raises the highest version seen for name.
+func (in *userIntegrity) advance(name string, ver uint64) {
+	in.mu.Lock()
+	if ver > in.seen[name] {
+		in.seen[name] = ver
+	}
+	in.mu.Unlock()
+}
+
+// reset sets the version of a record just created.
+func (in *userIntegrity) reset(name string, ver uint64) {
+	in.mu.Lock()
+	in.seen[name] = ver
+	in.mu.Unlock()
+}
+
+func (in *userIntegrity) forget(name string) {
+	in.mu.Lock()
+	delete(in.seen, name)
+	in.mu.Unlock()
+}
+
+// stale reports whether ver is below one already seen for name; otherwise it
+// records ver.
+func (in *userIntegrity) stale(name string, ver uint64) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if ver < in.seen[name] {
+		return true
+	}
+	in.seen[name] = ver
+	return false
 }
 
 // NewSignedUserStore returns a Users that signs what it writes and verifies
@@ -55,7 +93,7 @@ func NewSignedUserStore(b Backend, o IntegrityOptions) (*UserStore, error) {
 	if len(o.Key) != KeySize {
 		return nil, fmt.Errorf("store: integrity key must be %d bytes", KeySize)
 	}
-	in := &userIntegrity{key: o.Key, onViolation: o.OnViolation, reported: map[string]string{}}
+	in := &userIntegrity{key: o.Key, onViolation: o.OnViolation, reported: map[string]string{}, seen: map[string]uint64{}}
 	in.migrating.Store(o.Migrating)
 	return &UserStore{b: b, in: in}, nil
 }
@@ -99,7 +137,12 @@ func (s *UserStore) decode(name string, raw []byte) (u User, bad bool, err error
 	}
 	err = integrity.Verify(s.in.key, userDomain(name), u, sig)
 	if err == nil || (errors.Is(err, integrity.ErrMissing) && s.in.migrating.Load()) {
-		return u, false, nil
+		if err != nil || !s.in.stale(name, u.Ver) {
+			return u, false, nil
+		}
+		// Validly signed but older than what this process has seen: a
+		// rollback to an earlier copy of the record.
+		sig = "rollback:" + sig
 	}
 	s.in.violation(name, sig)
 	return User{Username: name, ID: u.ID, PasswordHash: u.PasswordHash, Groups: []string{}, RecoveryCodeHashes: []string{}, Disabled: true}, true, nil

@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
+	authv1 "k8s.io/api/authorization/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,8 +56,46 @@ type groupsAPI struct {
 	store func() *settings.Store
 	// rbac returns a client with k9w's own identity.
 	rbac func() (kubernetes.Interface, error)
+	// asUser returns a client that acts as the given admin (impersonated):
+	// k9w creates the bindings with its own credential, so what the admin may
+	// bind is asked of the API server in their name (checkBind).
+	asUser func(kube.Identity) (kubernetes.Interface, error)
+	log    *slog.Logger
+}
 
-	mu sync.Mutex // one change at a time
+// lock serialises the changes that depend on the allowlist: this API, the
+// settings API's allowlist change and the account create/patch calls share it.
+func (g *groupsAPI) lock() func() {
+	mu := g.svc.GroupsMu()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// logErr records the detail of a Kubernetes error that the admin only gets as
+// a class (it can carry object names, addresses and server text).
+func (g *groupsAPI) logErr(op string, err error) {
+	if g.log != nil {
+		g.log.Warn("groups: Kubernetes request failed", "op", op, "err", err)
+	}
+}
+
+// rbacFailure maps a Kubernetes error to a generic answer and logs the detail.
+func (g *groupsAPI) rbacFailure(op string, err error) *auth.Error {
+	g.logErr(op, err)
+	return groupsErr(http.StatusBadGateway, "rbac_failed", rbacClass(err))
+}
+
+// rbacClass names the kind of failure, never its text.
+func rbacClass(err error) string {
+	switch {
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		return "Kubernetes refused the request: k9w's own account may not manage these RBAC objects (see the server log)"
+	case apierrors.IsAlreadyExists(err):
+		return "a binding with this name already exists in the cluster (see the server log)"
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
+		return "the Kubernetes API did not answer in time (see the server log)"
+	}
+	return "the Kubernetes API request failed (see the server log)"
 }
 
 func (g *groupsAPI) mount(adm *http.ServeMux) {
@@ -122,8 +161,9 @@ func (g *groupsAPI) snapshot(ctx context.Context) (*snapshot, error) {
 		err = g.collect(ctx, cs, sn)
 	}
 	if err != nil {
+		g.logErr("list bindings", err)
 		sn.bindings = map[string][]bindingView{}
-		sn.rbacErr = err.Error()
+		sn.rbacErr = rbacClass(err)
 	}
 	return sn, nil
 }
@@ -251,7 +291,7 @@ func (g *groupsAPI) create(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	if err := decodeBody(r, &req); err != nil {
 		return err
 	}
-	err := g.doCreate(r, &req)
+	err := g.doCreate(r, sess, &req)
 	var resp groupView
 	if err == nil {
 		resp, err = g.entry(r.Context(), req.Name)
@@ -264,7 +304,47 @@ func (g *groupsAPI) create(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	return nil
 }
 
-func (g *groupsAPI) doCreate(r *http.Request, req *createGroupRequest) error {
+// checkBind refuses a binding the acting admin could not make themselves.
+// k9w creates the bindings with its own credential, which may be far broader
+// than the admin's (up to cluster-admin), so Kubernetes' own escalation check
+// is not applied to the admin. It is asked for explicitly: a
+// SelfSubjectAccessReview as the impersonated admin for the "bind" verb on the
+// ClusterRole (in each namespace of a RoleBinding, as the API server checks
+// it). An admin who holds the "bind" permission, or "*" (cluster-admin),
+// passes; one who only holds the rules of the role does not, and uses kubectl.
+func (g *groupsAPI) checkBind(ctx context.Context, sess auth.Session, role string, nss []string) error {
+	if g.asUser == nil {
+		return groupsErr(http.StatusNotImplemented, "bind_unchecked", "cannot check the RBAC permissions of your account here")
+	}
+	cs, err := g.asUser(kube.Identity{Username: sess.Username, Groups: slices.Clone(sess.Groups)})
+	if err != nil {
+		return g.rbacFailure("impersonate admin", err)
+	}
+	targets := nss
+	if len(targets) == 0 {
+		targets = []string{""}
+	}
+	for _, ns := range targets {
+		rv, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+			Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authv1.ResourceAttributes{
+				Namespace: ns, Verb: "bind", Group: rbacv1.GroupName, Resource: "clusterroles", Name: role,
+			}},
+		}, metav1.CreateOptions{})
+		if err != nil {
+			return g.rbacFailure("access review", err)
+		}
+		if !rv.Status.Allowed {
+			where := "cluster-wide"
+			if ns != "" {
+				where = "in namespace " + ns
+			}
+			return groupsErr(http.StatusForbidden, "bind_forbidden", fmt.Sprintf("Kubernetes RBAC does not let your account bind the ClusterRole %s %s: you cannot give a group more than you may grant (it needs the \"bind\" verb on that role)", role, where))
+		}
+	}
+	return nil
+}
+
+func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGroupRequest) error {
 	if !reGroupName.MatchString(req.Name) {
 		return groupsErr(http.StatusBadRequest, "invalid_group", "a group name is lowercase letters, digits and : . _ -, starts and ends with a letter or digit, and has at most 64 characters")
 	}
@@ -287,15 +367,17 @@ func (g *groupsAPI) doCreate(r *http.Request, req *createGroupRequest) error {
 		return err
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	cur := g.policy.Allowed()
 	if slices.Contains(cur, req.Name) {
 		return groupsErr(http.StatusConflict, "group_exists", "this group already exists")
 	}
+	if err := g.checkBind(r.Context(), sess, req.Role, nss); err != nil {
+		return err
+	}
 	cs, err := g.rbac()
 	if err != nil {
-		return groupsErr(http.StatusBadGateway, "rbac_failed", err.Error())
+		return g.rbacFailure("own client", err)
 	}
 	undo, err := createBindings(r.Context(), cs, req.Name, req.Role, nss)
 	if err != nil {
@@ -304,7 +386,7 @@ func (g *groupsAPI) doCreate(r *http.Request, req *createGroupRequest) error {
 		if errors.As(err, &ae) {
 			return ae
 		}
-		return groupsErr(http.StatusBadGateway, "rbac_failed", err.Error())
+		return g.rbacFailure("create bindings", err)
 	}
 	next := append(slices.Clone(cur), req.Name)
 	slices.Sort(next)
@@ -401,8 +483,7 @@ func (g *groupsAPI) doRemove(r *http.Request, name string) error {
 	if err != nil {
 		return err
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	cur := g.policy.Allowed()
 	if !slices.Contains(cur, name) {
 		return groupsErr(http.StatusNotFound, "group_not_found", "no such group")
@@ -416,10 +497,10 @@ func (g *groupsAPI) doRemove(r *http.Request, name string) error {
 	}
 	cs, err := g.rbac()
 	if err != nil {
-		return groupsErr(http.StatusBadGateway, "rbac_failed", err.Error())
+		return g.rbacFailure("own client", err)
 	}
 	if err := deleteManaged(r.Context(), cs, name); err != nil {
-		return groupsErr(http.StatusBadGateway, "rbac_failed", err.Error())
+		return g.rbacFailure("delete bindings", err)
 	}
 	next := slices.DeleteFunc(slices.Clone(cur), func(x string) bool { return x == name })
 	if err := persistGroups(st, next); err != nil {
@@ -475,9 +556,9 @@ func (g *groupsAPI) members(w http.ResponseWriter, r *http.Request, sess auth.Se
 	if err := decodeBody(r, &req); err != nil {
 		return err
 	}
-	g.mu.Lock()
+	unlock := g.lock()
 	err := g.svc.SetGroupMembers(r, sess, name, req.Add, req.Remove)
-	g.mu.Unlock()
+	unlock()
 	if err != nil {
 		return err
 	}

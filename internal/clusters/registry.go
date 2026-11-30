@@ -668,6 +668,9 @@ func (r *Registry) primaryUID(ctx context.Context) string {
 }
 
 func (r *Registry) readPrimaryUID(ctx context.Context) string {
+	if r.primary == nil || r.primary.factory == nil {
+		return "" // the CLI has no primary cluster: nothing to compare with
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	read := func(c *kube.Client, err error) string {

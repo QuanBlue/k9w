@@ -147,6 +147,12 @@ type HubOptions struct {
 	// ones included (512 and 64).
 	MaxWatches            int
 	MaxWatchesPerIdentity int
+	// MaxRows and MaxRowsPerIdentity bound the rows the watches cache: all of
+	// them, and those of one identity (DefaultMaxRows, DefaultMaxRowsPerIdentity).
+	// The watch count alone does not bound memory: a watch of a large table
+	// costs about 0.4 KiB per row, and the selectors make 64 copies of it.
+	MaxRows            int
+	MaxRowsPerIdentity int
 	// HealthyAfter is how long a watch must run for the next failure to start
 	// the retry delays over (30 s).
 	HealthyAfter time.Duration
@@ -181,6 +187,12 @@ func (o *HubOptions) defaults() {
 	if o.MaxWatchesPerIdentity == 0 {
 		o.MaxWatchesPerIdentity = 64
 	}
+	if o.MaxRows == 0 {
+		o.MaxRows = DefaultMaxRows
+	}
+	if o.MaxRowsPerIdentity == 0 {
+		o.MaxRowsPerIdentity = DefaultMaxRowsPerIdentity
+	}
 	if o.HealthyAfter == 0 {
 		o.HealthyAfter = 30 * time.Second
 	}
@@ -195,8 +207,21 @@ func (o *HubOptions) defaults() {
 	}
 }
 
-// ErrTooManyWatches is returned by Subscribe when a watch budget is full.
+// Default row budgets. Measured: a cached table costs about 430 bytes per row
+// (2000 rows: 853 KiB), so 100 000 rows are about 41 MiB for one identity and
+// 250 000 about 103 MiB for the process, inside the 192Mi of the chart. A
+// table of a few thousand rows, even in a dozen views, is far below them.
+const (
+	DefaultMaxRowsPerIdentity = 100_000
+	DefaultMaxRows            = 250_000
+)
+
+// ErrTooManyWatches is returned by Subscribe when a watch budget is full: the
+// number of watches, or the rows they cache.
 var ErrTooManyWatches = errors.New("too many open watches")
+
+// tooManyWatchesMsg is what the client is told when a budget is full.
+const tooManyWatchesMsg = "too many open watches; close some views and try again"
 
 // Hub owns the watches. A watch is keyed by (identity, gvr, namespace), so a
 // watch opened for one identity never feeds another.
@@ -353,7 +378,46 @@ func (h *Hub) makeRoomLocked(identity string) bool {
 			return false
 		}
 	}
+	// Rows: a new watch is refused while the rows already cached fill a budget.
+	mine := func(k watchKey) bool { return k.identity == identity }
+	for h.rowsLocked(mine) >= h.opt.MaxRowsPerIdentity {
+		if !h.evictLocked(mine) {
+			return false
+		}
+	}
+	all := func(watchKey) bool { return true }
+	for h.rowsLocked(all) >= h.opt.MaxRows {
+		if !h.evictLocked(all) {
+			return false
+		}
+	}
 	return true
+}
+
+// rowsLocked counts the rows cached by the watches that match.
+func (h *Hub) rowsLocked(match func(watchKey) bool) int {
+	n := 0
+	for k, w := range h.watches {
+		if match(k) {
+			w.mu.Lock()
+			n += len(w.table)
+			w.mu.Unlock()
+		}
+	}
+	return n
+}
+
+// overBudget reports whether the rows cached have outgrown a budget. It is
+// checked as a list pages in: a watch admitted while empty can still grow.
+func (w *watch) overBudget() bool {
+	h := w.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.watches[w.key] != w {
+		return false
+	}
+	return h.rowsLocked(func(k watchKey) bool { return k.identity == w.key.identity }) > h.opt.MaxRowsPerIdentity ||
+		h.rowsLocked(func(watchKey) bool { return true }) > h.opt.MaxRows
 }
 
 func (h *Hub) evictLocked(match func(watchKey) bool) bool {
@@ -530,6 +594,10 @@ func (w *watch) run(ctx context.Context) {
 			w.mu.Lock()
 			w.apply(m)
 			w.mu.Unlock()
+			if m.event == "" && w.overBudget() {
+				w.terminate(errReasonBody(http.StatusTooManyRequests, "too_many_watches", tooManyWatchesMsg))
+				return
+			}
 		case <-t.C:
 			w.mu.Lock()
 			w.flushLocked()

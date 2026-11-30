@@ -110,6 +110,28 @@ func TestCLIAddListTestDelete(t *testing.T) {
 	}
 }
 
+// The CLI has no primary cluster. A readable kube-system UID used to panic in
+// readPrimaryUID (nil factory); now the check is skipped, with a note.
+func TestCLIWithReadableClusterUIDDoesNotPanic(t *testing.T) {
+	remote := newFakeAPI(t, true)
+	remote.uid = "some-uid"
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+	kc := kubeconfigFile(t, dir, remote.srv.URL, remote.ca(), "tok")
+	r := runCLI(t, uf, "test", "--kubeconfig", kc)
+	if r.code != 0 || !strings.Contains(r.stdout, "cannot tell whether this is the cluster k9w runs in") {
+		t.Fatalf("test: %+v", r)
+	}
+	r = runCLI(t, uf, "add", "--id", "prod", "--kubeconfig", kc)
+	if r.code != 0 || !strings.Contains(r.stdout, "cluster prod added") || !strings.Contains(r.stdout, "cannot tell") {
+		t.Fatalf("add: %+v", r)
+	}
+	r = runCLI(t, uf, "test", "prod")
+	if r.code != 0 {
+		t.Fatalf("test stored: %+v", r)
+	}
+}
+
 func TestCLIRefusesWhatTheWebRefuses(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	dir := t.TempDir()

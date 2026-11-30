@@ -667,7 +667,7 @@ func (c *conn) subscribeFailed(s *Sub, err error) {
 	c.mu.Unlock()
 	if errors.Is(err, ErrTooManyWatches) {
 		c.log.Warn("watch budget full", "user", c.id.Username)
-		c.enqueue(errReasonFrame(s.ID, http.StatusTooManyRequests, "too_many_watches", "too many open watches; close some views and try again"))
+		c.enqueue(errReasonFrame(s.ID, http.StatusTooManyRequests, "too_many_watches", tooManyWatchesMsg))
 		return
 	}
 	code := http.StatusInternalServerError

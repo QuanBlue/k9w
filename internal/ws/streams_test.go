@@ -591,3 +591,28 @@ func TestRecheckClosesSocket(t *testing.T) {
 		t.Fatal("recheck not called")
 	}
 }
+
+// The logs op is limited like sub: a burst, then a steady rate.
+func TestLogsAreRateLimited(t *testing.T) {
+	fs := &fakeStreamer{logs: func(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("a")), nil
+	}}
+	c, _ := streamServer(t, fs, nil)
+	for i := range subBurst + 10 {
+		write(t, c, fmt.Sprintf(`{"op":"logs","id":"l%d","ns":"default","pod":"p"}`, i))
+	}
+	limited := false
+	for range 3 * (subBurst + 10) {
+		f, _, ok := readAny(t, c, 2*time.Second)
+		if !ok {
+			break
+		}
+		if f.T == "err" && f.Code == 429 && f.Reason == "rate_limited" {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("no rate_limited err after a burst of log requests")
+	}
+}

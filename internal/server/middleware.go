@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/auth"
 )
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
@@ -201,39 +203,15 @@ func (s *Server) clientIP(r *http.Request) string {
 	return ClientIP(r, s.cfg.TrustedProxies)
 }
 
-// ClientIP implements the trusted-proxy rule for any caller.
+// ClientIP implements the trusted-proxy rule for any caller. It is the
+// implementation of the auth package, so that the two cannot drift. "" when
+// the peer address cannot be parsed.
 func ClientIP(r *http.Request, trusted []netip.Prefix) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
+	a := auth.ClientIP(r, trusted)
+	if !a.IsValid() {
+		return ""
 	}
-	peer, err := netip.ParseAddr(host)
-	if err != nil {
-		return host
-	}
-	isTrusted := func(a netip.Addr) bool {
-		for _, p := range trusted {
-			if p.Contains(a.Unmap()) {
-				return true
-			}
-		}
-		return false
-	}
-	if !isTrusted(peer) {
-		return peer.Unmap().String()
-	}
-	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	for i := len(hops) - 1; i >= 0; i-- {
-		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
-			break // unparsable: stop at the last trustworthy address
-		}
-		if !isTrusted(a) {
-			return a.Unmap().String()
-		}
-		peer = a
-	}
-	return peer.Unmap().String()
+	return a.String()
 }
 
 // getOnly allows GET and HEAD.

@@ -158,6 +158,12 @@ func (c *conn) logs(m ClientMsg) {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "tailLines and sinceSeconds must not be negative"))
 		return
 	}
+	// Each log stream costs the API server a request: the same bucket as sub.
+	if !c.allowSub(time.Now()) {
+		c.release(m.ID)
+		c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "rate_limited", "too many subscription requests; wait a few seconds"))
+		return
+	}
 	src, ok := c.streamer(m.ID)
 	if !ok {
 		return

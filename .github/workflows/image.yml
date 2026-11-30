@@ -144,13 +144,17 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Summary
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
-            echo "### Pushed ${{ steps.name.outputs.image }}"
+            echo "### Pushed ${IMAGE}"
             echo
-            echo "Digest: \`${{ steps.push.outputs.digest }}\`"
+            echo "Digest: \`${DIGEST}\`"
             echo
             echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
+            echo "${TAGS}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

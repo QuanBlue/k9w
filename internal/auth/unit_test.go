@@ -402,7 +402,7 @@ func TestClientIP(t *testing.T) {
 			for _, v := range tt.xff {
 				r.Header.Add("X-Forwarded-For", v)
 			}
-			if got := clientIP(r, proxies).String(); got != tt.want {
+			if got := ClientIP(r, proxies).String(); got != tt.want {
 				t.Fatalf("got %s, want %s", got, tt.want)
 			}
 		})
@@ -411,12 +411,12 @@ func TestClientIP(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "10.0.0.5:1"
 	r.Header.Set("X-Forwarded-For", "203.0.113.1")
-	if got := clientIP(r, nil).String(); got != "10.0.0.5" {
+	if got := ClientIP(r, nil).String(); got != "10.0.0.5" {
 		t.Fatalf("got %s", got)
 	}
 	// Very long chains are bounded.
 	r.Header.Set("X-Forwarded-For", "203.0.113.1,"+strings.Repeat("10.0.0.1,", 100)+"10.0.0.1")
-	if got := clientIP(r, proxies).String(); got != "10.0.0.1" {
+	if got := ClientIP(r, proxies).String(); got != "10.0.0.1" {
 		t.Fatalf("long chain: %s", got)
 	}
 }

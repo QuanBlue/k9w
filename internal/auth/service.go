@@ -276,7 +276,7 @@ func New(o Options) (*Service, error) {
 
 // ClientIP returns the client address, honouring X-Forwarded-For only from
 // trusted proxies. Use it for audit events emitted outside this package.
-func (s *Service) ClientIP(r *http.Request) netip.Addr { return clientIP(r, s.proxies) }
+func (s *Service) ClientIP(r *http.Request) netip.Addr { return ClientIP(r, s.proxies) }
 
 // --- user cache -----------------------------------------------------------
 

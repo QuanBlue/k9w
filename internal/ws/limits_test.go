@@ -276,3 +276,108 @@ func TestShutdownWaitsForExecEnd(t *testing.T) {
 		t.Fatalf("audit at shutdown: %+v", ev)
 	}
 }
+
+func rowsOf(n int) []kube.Row {
+	rows := make([]kube.Row, n)
+	for i := range rows {
+		rows[i] = testRow(fmt.Sprint("u", i), fmt.Sprint("p", i), "x")
+	}
+	return rows
+}
+
+func TestHubDefaultRowBudgets(t *testing.T) {
+	var o HubOptions
+	o.defaults()
+	if o.MaxRowsPerIdentity != DefaultMaxRowsPerIdentity || o.MaxRows != DefaultMaxRows || o.MaxRows < o.MaxRowsPerIdentity {
+		t.Fatalf("%+v", o)
+	}
+	// Normal use: a dozen views of a few thousand rows fit.
+	if 12*5000 > o.MaxRowsPerIdentity {
+		t.Fatal("the per-identity row budget is too small for normal use")
+	}
+}
+
+func TestHubRowBudgets(t *testing.T) {
+	h := limitHub(newFakeSource(rowsOf(10)), HubOptions{MaxRowsPerIdentity: 20, MaxRows: 30})
+	defer h.Close()
+	alice, bob, carol := kube.Identity{Username: "alice"}, kube.Identity{Username: "bob"}, kube.Identity{Username: "carol"}
+	open := func(id kube.Identity, i int) (*Sub, error) {
+		s, r := newSub(t, fmt.Sprint(i))
+		s.Selectors = kube.Selectors{Label: fmt.Sprintf("n=%d", i)}
+		err := h.Subscribe(id, pods, "default", s)
+		if err == nil {
+			r.snapshot(t)
+		}
+		return s, err
+	}
+	// 10 rows each: two fit the budget of 20, a third is refused.
+	for i := 1; i <= 2; i++ {
+		if _, err := open(alice, i); err != nil {
+			t.Fatalf("alice %d: %v", i, err)
+		}
+	}
+	if _, err := open(alice, 4); !errors.Is(err, ErrTooManyWatches) {
+		t.Fatalf("per identity: %v", err)
+	}
+	// Another identity has its own budget until the process one is full.
+	if _, err := open(bob, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(bob, 6); !errors.Is(err, ErrTooManyWatches) { // bob: 10 < 20, but the process holds 30 >= 30
+		t.Fatalf("process (bob): %v", err)
+	}
+	if _, err := open(carol, 7); !errors.Is(err, ErrTooManyWatches) {
+		t.Fatalf("process: %v", err)
+	}
+}
+
+func TestHubRowBudgetEvictsLingeringWatches(t *testing.T) {
+	h := limitHub(newFakeSource(rowsOf(10)), HubOptions{MaxRowsPerIdentity: 20})
+	defer h.Close()
+	alice := kube.Identity{Username: "alice"}
+	open := func(i int) (*Sub, error) {
+		s, r := newSub(t, fmt.Sprint(i))
+		s.Selectors = kube.Selectors{Label: fmt.Sprintf("n=%d", i)}
+		err := h.Subscribe(alice, pods, "default", s)
+		if err == nil {
+			r.snapshot(t)
+		}
+		return s, err
+	}
+	a, _ := open(1)
+	b, _ := open(2) // 10 < 20 admitted: 20 rows now
+	if _, err := open(3); !errors.Is(err, ErrTooManyWatches) {
+		t.Fatalf("%v", err)
+	}
+	h.Unsubscribe(a)
+	h.Unsubscribe(b)
+	// Both linger; making room drops the one idle longest, and the rows fit.
+	if _, err := open(3); err != nil || h.Watches() != 2 {
+		t.Fatalf("%v, %d watches", err, h.Watches())
+	}
+}
+
+// A watch admitted while empty that then lists more than the budget is ended
+// with the same error a refusal gets.
+func TestHubRowBudgetEndsAWatchThatGrowsPast(t *testing.T) {
+	h := limitHub(newFakeSource(rowsOf(30)), HubOptions{MaxRowsPerIdentity: 20})
+	defer h.Close()
+	s, r := newSub(t, "1")
+	if err := h.Subscribe(kube.Identity{Username: "alice"}, pods, "default", s); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		f := r.next(t)
+		if f.T == "err" {
+			if f.Code != 429 || f.Reason != "too_many_watches" {
+				t.Fatalf("%+v", f)
+			}
+			break
+		}
+	}
+	for deadline := time.Now().Add(2 * time.Second); h.Watches() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("watch not removed")
+		}
+	}
+}

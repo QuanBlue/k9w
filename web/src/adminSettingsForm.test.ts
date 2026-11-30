@@ -195,6 +195,23 @@ describe("router leave guard", () => {
     expect(r.route().name).toBe("users");
   });
 
+  it("leave() runs at once without a guard, and waits for it otherwise (sign out)", () => {
+    const { r } = setup();
+    let runs = 0;
+    r.leave(() => runs++);
+    expect(runs).toBe(1);
+    let go: (() => void) | undefined;
+    const off = r.setGuard((_to, proceed) => ((go = proceed), false));
+    r.leave(() => runs++);
+    expect(runs).toBe(1);
+    go!();
+    expect(runs).toBe(2);
+    off();
+    r.setGuard(() => true);
+    r.leave(() => runs++);
+    expect(runs).toBe(3);
+  });
+
   it("blocks navigate until proceed is called, then makes the same move", () => {
     const { r, url } = setup();
     const asked: string[] = [];

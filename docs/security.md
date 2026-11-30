@@ -23,7 +23,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 - Account credentials: password hashes, TOTP secrets, recovery codes.
 - The three application keys: TOTP encryption, session sealing, CSRF.
 - Session cookies.
-- The kubeconfig or ServiceAccount credential that k9w uses to impersonate.
+- The kubeconfig or ServiceAccount credential that k9w uses to impersonate, and the credentials of the remote clusters added in the admin console.
 - The audit log.
 - With the assistant on: the model provider API keys, and the cluster data the user can read (YAML, events, logs, metrics, Helm values) while it is in a conversation or on its way to the provider.
 
@@ -36,7 +36,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
 | Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
 | Operator with `kubectl exec` into the k9w pod | Run `k9w user ...` and read the pod's Secrets, if RBAC allows |
-| Someone who can read the k9w namespace's Secrets | Read the user records and the keys |
+| Someone who can read the k9w namespace's Secrets | Read the user records and the keys, and with the keys decrypt TOTP secrets, stored API keys and remote cluster credentials |
 | Someone who gets code execution inside k9w | Use the impersonation permission |
 | A user inside a container they opened a shell in | Do what that container allows |
 | Whoever writes text the cluster shows (a log line, an annotation, an object name, a Helm value) | When the assistant is on, put text in front of the model. It cannot make the assistant write; see [AI assistant](#ai-assistant) |
@@ -45,10 +45,10 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 ### Trust boundaries
 
 1. Browser to k9w: plain HTTP from k9w's point of view. TLS is expected to end in front of it, at an ingress or proxy. The `Origin` and `Host` headers and the cookie are the checks.
-2. k9w to the API server: authenticated with the kubeconfig or ServiceAccount credential, then each request impersonates a user. The API server's RBAC decides.
-3. k9w to its user store: a file (local mode) or two Secrets (in-cluster).
+2. k9w to each API server (the primary one and remote clusters): authenticated with the kubeconfig, the ServiceAccount or the stored cluster credential, then each user request impersonates a user. That API server's RBAC decides. See [Remote clusters](#remote-clusters).
+3. k9w to its stores: files next to the users file (local mode) or Secrets in its namespace (in-cluster) for accounts, keys, assistant settings and remote clusters.
 4. k9w to containers: shells go through the API server's exec endpoint, as the impersonated user.
-5. k9w to the model provider (only with `--feature-ai`): HTTPS to the `baseURL` of each provider in the assistant configuration, with an API key. Cluster data crosses this boundary. It is the only place where k9w sends cluster data out of the cluster.
+5. k9w to the model provider (only with `--feature-ai`): HTTPS to the `baseURL` of each provider in the assistant configuration, with an API key. Cluster data crosses this boundary. Apart from the browser, it is the only place where k9w sends cluster data to another party.
 
 ### Threats and mitigations
 
@@ -70,7 +70,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Slow or oversized requests | Header, read and write timeouts; 1 MiB body limit (4 KiB for auth); WebSocket frame limit; bounded send queue | No global connection limit |
 | Slow WebSocket client | The send queue is capped; a client that falls behind is disconnected. Log and shell streams pause instead | None known |
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
-| Audit tampering or loss | Lines go to standard output only; k9w cannot rewrite them | A failing sink is ignored by design; ship stdout to a store the k9w operator cannot edit |
+| Audit tampering or loss | Every line goes to standard output. Local mode also appends it to `audit.jsonl` next to the users file, which the admin console shows (rotated above 10 MiB, one older file kept) | A failing sink is ignored by design, and the file is not tamper-proof; ship stdout to a store the k9w operator cannot edit |
 | Theft of user data from the store | Passwords hashed, TOTP secrets encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
 | Script from another application on a shared host (sub path) | None in k9w: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the k9w API with the user's session; see below |
 | Path confusion under a sub path (`..`, `//`, encoded `/` or `.`, prefix without a segment boundary) | Non-canonical paths under the base path and anything outside it are `404` before routing; the base path itself is validated at start | None known |
@@ -123,6 +123,7 @@ Accounts are local. Each has a username, a random id, an argon2id password hash,
 - **Require 2FA.** On by default. With `--require-2fa=false`, accounts without TOTP sign in with the password only.
 - **Account store.** Updates are compare-and-swap on a version (the file's counter, or the Secret's `resourceVersion`), so the server and the CLI do not overwrite each other. Group names are checked when an account is created and again at every login and request.
 - **User CLI.** `k9w user add|list|passwd|disable|enable|reset-2fa|delete`. Passwords come from stdin only. `passwd`, `disable` and `reset-2fa` raise the session epoch, which ends the user's sessions.
+- **Admin console.** Members of `k9w:admin` also manage accounts in the browser (local and in-cluster mode; docs/api.md B.6). A new or reset account gets a one-time password. An admin cannot change their own account there.
 
 ## Sessions
 
@@ -177,6 +178,8 @@ The shell, every write and every Secret reveal require a TOTP verification withi
 Only the cookie of the request proves a step-up. A successful one replaces the session: a new id, cookie and CSRF token, with the old id revoked and the absolute timeout unchanged. Another copy of the old cookie gains nothing and stops working. A WebSocket opened earlier cannot be told apart from one opened with such a copy, so it never gains the step-up and is closed at its next re-check; shells running in other tabs end with it. The check runs on the server for every `exec` request, so an expired step-up does not apply. Dev mode has no step-up; the feature flag alone decides.
 
 For writes and reveal the check runs on every HTTP request, after the feature flag and before any Kubernetes call. The page opens the same dialog and retries the request once.
+
+Changes in the admin console (accounts, groups, settings, clusters, the assistant configuration and shared keys) need a verification from the last **5 minutes**.
 
 ## Write actions
 
@@ -313,7 +316,7 @@ Rules, in code:
 - A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the expected value, the expected `Impersonate-Group` headers, and no `Impersonate-Uid` or `Impersonate-Extra-*`. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with k9w's own credentials. This includes the exec transport.
 - A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
 - Watches and clients are keyed by identity. A watch opened for one user never feeds another.
-- The server's own credentials are used only for `/readyz` and `/version`.
+- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (the four Secrets, in a cluster), for the role bindings of the admin console's group management (local mode), and for the health check and connection test of [remote clusters](#remote-clusters).
 
 ### What Kubernetes does not do
 
@@ -363,6 +366,22 @@ Base64 in `users.json`, `settings.json` or a Secret is not protection: anyone wh
 
 Limits: whoever can write the keys blob as well as the users blob can forge both; the key only separates "can write users/settings" from "can write the keys". Not covered yet: the assistant store (`k9w-ai`, `ai.json`).
 
+## Remote clusters
+
+An admin can add Kubernetes API servers in the admin console; k9w connects to each one directly (contract: docs/api.md appendix G).
+
+- **The same rules on every cluster.** User requests are impersonated on the selected cluster, so that cluster's RBAC decides. Feature flags, step-up and audit apply as on the primary cluster; writes and shells carry `cluster=<id>` in the audit `detail`.
+- **Visibility.** An admin can limit a cluster to some k9w groups; `k9w:admin` sees all. A hidden cluster and a missing one give the same `404`.
+- **Credentials go in and never come out.** They are stored sealed with AES-256-GCM under the TOTP key (`totp-key`), with the cluster id, server address and insecure flag as additional data. A kubeconfig with an `exec` or `auth-provider` plugin, basic auth, `as`, `tokenFile`, certificate files given as paths, or `proxy-url` is refused. An `http://` server and skipped TLS verification are refused unless the admin sets `insecure`.
+- **Use without impersonation.** The health check (`/readyz`, at most every 30 s) and the connection test use the stored credentials as they are.
+
+Limits:
+
+- Whoever can read both the cluster store (`clusters.json` or `k9w-clusters`) and the keys can decrypt every credential.
+- A cluster's display name and allowed groups are neither sealed nor signed: whoever can write the store can change who sees a cluster.
+- The credential needs `impersonate` on users and groups, so someone with code execution in k9w can act as other users on that cluster too. Grant it only what impersonation needs, with the groups pinned by `resourceNames`.
+- An admin can point k9w at any server it can reach. With `insecure`, the credential and the data are not protected on the network.
+
 ## Secret masking
 
 For `v1` Secrets, the object endpoint and the describe endpoint replace every value in `data` and `stringData` with `********` and remove the `kubectl.kubernetes.io/last-applied-configuration` annotation. This happens on the server, so the values are never sent to the browser. `metadata.managedFields` is removed from every object. Lists use the API server's table columns and ask for object metadata only, so list rows carry no Secret data. k9w keeps no copy of any object.
@@ -393,7 +412,7 @@ The startup log names every risky feature that is on (`risky features enabled: .
 
 ## Audit log
 
-One JSON object per line on standard output, with these fields: `time`, `user`, `sourceIP`, `action`, `resource`, `namespace`, `name`, `outcome`, and `detail`, which is left out when empty and is written only for the assistant and for writes it proposed (`tools=4 in=1200 out=300`, `via=ai proposal=1a2b3c4d5e6f`). Outcomes are `success`, `failure`, `denied` and `unknown` (a write was sent and may or may not have been applied). Operational logs are separate, on standard error.
+One JSON object per line on standard output (in local mode also in `audit.jsonl`), with these fields: `time`, `user`, `sourceIP`, `action`, `resource`, `namespace`, `name`, `outcome`, and `detail`, which is left out when empty and holds short structured facts, for example for the assistant and the writes it proposed (`tools=4 in=1200 out=300`, `via=ai proposal=1a2b3c4d5e6f`) and for actions on a remote cluster (`cluster=prod`). Outcomes are `success`, `failure`, `denied` and `unknown` (a write was sent and may or may not have been applied). Operational logs are separate, on standard error.
 
 The writer has no free-text field. Actions and outcomes are fixed values, the address is a parsed IP, `detail` accepts only name characters, `=`, space and comma (at most 160), and the text fields accept only characters found in usernames and Kubernetes names; anything else is written as `<invalid>`. The object name is the exception: RBAC names are free in form, so every name a request can act on is kept (any UTF-8 up to 253 bytes without spaces, ASCII controls, `/`, `%` or `\`), and characters that do not print, such as C1 controls and bidirectional formatting, are written as `\u` escapes. A password, code, cookie, token or Secret value has no place to go. For a failed login the user is recorded only if the account exists, so a password typed into the username box is not logged.
 
@@ -411,7 +430,12 @@ Written today:
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal`, `ai_blocked`, `ai_leak_blocked` | The assistant ended a turn; a proposal was decided; the guard refused a message; an answer quoting the instructions was replaced. See [AI assistant](#what-the-audit-log-records) |
-| `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions; the user field is empty because the actor is whoever ran the command |
+| `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions (the user field is empty because the actor is whoever ran the command) and the matching admin console actions |
+| `user_groups`, `user_revoke_sessions`, `group_create`, `group_delete` | Admin console changes to accounts and groups |
+| `password_change` | A user changed their own password |
+| `settings_change`, `settings_confirm`, `settings_rollback` | Settings saved in the admin console, confirmed, or rolled back (local mode) |
+| `cluster_add`, `cluster_update`, `cluster_remove` | A remote cluster was added, changed or removed; credentials are never logged |
+| `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete` | Assistant configuration and API keys. See [AI assistant](#what-the-audit-log-records) |
 
 Defined for later and not emitted yet: `port_forward`. The YAML of an edit and the values of a Secret are never logged.
 
@@ -436,13 +460,13 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 
 **One replica.** Rate limits, lockouts, the table of logged-out and replaced sessions and per-session activity are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
 
-**Memory.** Idle RSS is about 14 to 15 MB. During a login it peaks around 82 to 86 MB because argon2id uses 64 MiB, which is why only one hash runs at a time; `k9w user` in the pod hashes too, so the chart's memory limit is 192Mi (128Mi was OOM-killed when the two overlapped). The initial JavaScript is 44.9 KB gzipped and the binary 16.7 MB.
+**Memory.** In dev mode on a 1-node kind cluster with 39 pods, k9w uses about 28 MB idle and about 33 MB with one viewer (measured 2026-11-29). A password login adds the 64 MiB argon2id hash for a moment, which is why only one hash runs at a time in the server; `k9w user` in the pod hashes too, so the chart's memory limit is 192Mi (in an earlier test, 128Mi was OOM-killed when the two overlapped).
 
 **The assistant and memory.** Conversations are in the process memory (at most 100 of at most 512 KiB), so they are lost at a restart and are not shared between replicas, which is one more reason for a single replica. Nothing is allocated for the assistant until someone uses it.
 
 **TLS.** k9w serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
 
-**etcd encryption at rest.** In-cluster, the user store is the Secret `k9w-users` and the keys are in `k9w-keys`. The users Secret holds password hashes, encrypted TOTP secrets and recovery code hashes. The keys Secret holds the TOTP key, session key and CSRF key in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these two Secrets to the k9w ServiceAccount. In local mode the same data is in two files with mode `0600`.
+**etcd encryption at rest.** In-cluster, the user store is the Secret `k9w-users` and the keys are in `k9w-keys`. The users Secret holds password hashes, encrypted TOTP secrets and recovery code hashes. The keys Secret holds the application keys in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. `k9w-ai` and `k9w-clusters` hold API keys and remote cluster credentials, encrypted with keys from `k9w-keys`. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these Secrets to the k9w ServiceAccount and cluster administrators. In local mode the same data is in files with mode `0600`.
 
 ## Not implemented or not verified yet
 
@@ -451,7 +475,8 @@ Not implemented:
 - Port forward.
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
-- Image signing, SBOM, and publishing (milestone M4).
+- Image signing. The published `:edge` image is built with an SBOM and provenance attestation, but it is not signed, and there is no tagged release.
+- In-cluster mode: the admin console's Audit log, Security and Server sections, and creating or deleting groups (they exist in local mode only).
 - Assistant: persistent history, persistent usage counters, exec for the assistant, and monitoring on its own.
 
 Not verified:
@@ -461,4 +486,5 @@ Not verified:
 - Write actions are tested in Chromium only.
 - The assistant has been tested against scripted model servers only. No test calls a real Anthropic or OpenAI-compatible service, the secret filter has not been measured on real logs, and the quality of its diagnoses has not been measured.
 - Resource use of k9w with a large cluster; the figures above are from small runs.
+- Several clusters against separate real clusters: the unit tests use a fake API server, and the e2e suite adds the same kind cluster a second time.
 - No independent review or penetration test.

@@ -90,7 +90,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -188,7 +188,7 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
 - `metadata.managedFields` is always removed.
 - For `v1/secrets` every value in `data` and `stringData` is replaced by `"********"` and
   the `kubectl.kubernetes.io/last-applied-configuration` annotation is removed. The same
-  masking applies inside describe output. Revealing is M3 and is not available.
+  masking applies inside describe output. Revealing is a separate, gated request (Appendix D.2).
 
 ### B.4 WebSocket additions
 
@@ -256,7 +256,7 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 
 ### B.6 Account administration
 
-Local mode only. Every route needs a full session whose groups contain `k9w:admin`
+Local and in-cluster mode (not dev mode). Every route needs a full session whose groups contain `k9w:admin`
 (else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
 `Content-Type: application/json` when there is a body, and a TOTP verification within the
 last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
@@ -509,8 +509,8 @@ been applied.
   replicasets, and CRDs that declare one); others are `400 not_scalable`.
 - **Restart** applies to deployments, statefulsets and daemonsets (`400 not_restartable`
   otherwise) by patching `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`.
-- `/api/me` `features` keeps the four flags; the header tag shows `[RW]` when
-  `readOnly` is false.
+- `/api/me` `features` has these four flags, and `ai` (Appendix F); the header tag shows
+  `[RW]` when `readOnly` is false.
 
 Implementation notes (M3):
 

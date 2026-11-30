@@ -73,6 +73,16 @@ export function summary(samples: readonly (number | null)[]): Summary {
 /** How many samples the history keeps: one per stats frame (15 s), one hour. */
 export const HISTORY = 240;
 
+const STEP_SECONDS = 15;
+
+/** What a graph `cols` columns wide shows: the time it covers and the lowest and highest sample in it. */
+export function shown(samples: readonly (number | null)[], cols: number): { minutes: number; min: number; max: number } | null {
+  const tail = samples.slice(Math.max(0, samples.length - cols));
+  const ks = tail.filter(known);
+  if (ks.length === 0) return null;
+  return { minutes: Math.max(1, Math.round((tail.length * STEP_SECONDS) / 60)), min: Math.min(...ks), max: Math.max(...ks) };
+}
+
 const STORE = "k9w.pulse";
 
 type Store = Pick<Storage, "getItem" | "setItem">;

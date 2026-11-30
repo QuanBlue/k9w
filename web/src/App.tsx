@@ -4,6 +4,7 @@
 import { createEffect, createMemo, createSignal, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
+import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
 import { ClusterPicker } from "./components/ClusterPicker";
 import { ChangePasswordDialog } from "./components/AccountDialogs";
 import { completions, parseCommand } from "./command";
@@ -38,12 +39,22 @@ import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
-const Guide = lazy(() => import("./guide/Guide"));
+const Guide = lazy(
+  orElse(
+    () => import("./guide/Guide"),
+    (p: { onHelp: () => void; onClose: () => void }) => <ChunkFailedDialog what="the user guide" onClose={p.onClose} />,
+  ),
+);
 const GUIDE_SEEN = "k9w.guide.seen";
 // The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
 const AiHost = lazy(() => import("./ai/Host"));
 // "My API keys" (:aikeys) is another chunk: most people never open it.
-const KeysDialog = lazy(() => import("./ai/keys/KeysDialog"));
+const KeysDialog = lazy(
+  orElse(
+    () => import("./ai/keys/KeysDialog"),
+    (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
+  ),
+);
 type AiMode = "off" | "panel" | "full";
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
@@ -316,11 +327,16 @@ export function App(props: AppProps): JSX.Element {
     return { namespace: ns, gvr: res.gvr, name: r.name ?? sel?.name ?? "", view: r.view ?? "table" };
   });
 
-  async function doLogout(all: boolean) {
+  function doLogout(all: boolean) {
     if (props.me.mode !== "local") {
       setFlash("dev mode has no login, so there is nothing to sign out of", "warn");
       return;
     }
+    // A view with unsaved edits asks first.
+    router.leave(() => void signOut(all));
+  }
+
+  async function signOut(all: boolean) {
     try {
       await (all ? logoutAll() : logout());
     } catch (e) {
@@ -406,7 +422,7 @@ export function App(props: AppProps): JSX.Element {
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
       case "logout":
-        void doLogout(c.all);
+        doLogout(c.all);
         return;
       case "theme": {
         if (!c.id) return void setThemeOpen(true);
@@ -541,7 +557,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => void doLogout(false)} onPress={press} />
+        <Header me={props.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -660,7 +676,7 @@ export function App(props: AppProps): JSX.Element {
                 tabindex="-1"
                 title={`Sign out ${props.me.username} (:logout)`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void doLogout(false)}
+                onClick={() => doLogout(false)}
               >
                 Logout {props.me.username}
               </button>

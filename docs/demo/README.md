@@ -1,40 +1,97 @@
-# k9w feature tour (M0)
+# k9w walkthrough
 
-![k9w demo: navigating, filtering, switching namespace, help](assets/demo.gif)
+![k9w demo: browsing a Kubernetes cluster from the keyboard](assets/demo.gif)
 
-**Status: M0.** k9w currently does one thing: a live, virtualized pod list for a namespace, driven entirely from the keyboard. Everything on this page was captured from the **mock backend** (`web/mock/server.mjs`, ~10,000 simulated pods in `default`, plus a few small namespaces), not a real cluster. Pod names, statuses and restart counts are synthetic and change randomly as the mock emits updates.
+A short tour of k9w. The screenshots show demo data. The assistant screenshot uses a **scripted model server**, not a real model: it shows how the interface works, not the quality of a diagnosis. Press `?` in any view for its keys; the full list is in [keybindings.md](../keybindings.md).
 
-Jump to: [Pod list](#pod-list) · [Filter](#filter) · [Command bar](#command-bar) · [Help](#help)
+Jump to: [Browse](#browse) · [Look inside](#look-inside) · [Change things](#change-things) · [Helm](#helm-releases) · [Assistant](#ai-assistant) · [Accounts and administration](#accounts-and-administration) · [Help and themes](#help-and-themes)
 
-## Pod list
+## Browse
 
-![Pod list](assets/screenshot-pods.png)
+![Pod list](../../site/img/pods.webp)
 
-The default view is a pod table for the current namespace (`default` here, 10,000 rows). The table is virtualized, so only visible rows are in the DOM, and it stays live over a watch: rows are added, updated and removed as changes arrive. The header shows cluster, user, namespace, resource, connection state and the key hints.
+Any resource the cluster serves, custom resources included, as a live table. `j` / `k` move, `/` filters (`!` inverts), `Enter` drills down, `Esc` goes back. CPU and memory figures need metrics-server.
 
-- `j` / `k` (or arrows) move the selection, `g` / `G` jump to top / bottom, `Ctrl-f` / `Ctrl-b` page down / up.
-- `w` toggles wide columns.
+![Command bar with a suggestion](../../site/img/command.webp)
 
-## Filter
+`:` opens the command bar: `:deploy`, `:svc kube-system`, `:ns`, `:ctx`. `Tab` accepts the suggestion.
 
-![Filter active](assets/screenshot-filter.png)
+## Look inside
 
-Press `/` and type to filter rows as you type (here: `crash`). Prefix the text with `!` to invert the match (for example `!running` shows everything that is not running). The frame title shows `[shown/total]`. `Esc` clears the filter.
+![Describe view](../../site/img/describe.webp)
 
-## Command bar
+`d` describes an object with its events, `y` shows its YAML. Secret values are masked on the server.
 
-![Command bar](assets/screenshot-command.png)
+![Log view](../../site/img/logs.webp)
 
-Press `:` to open the command bar. M0 understands `:pods` and `:ns [name]`; `:ns` alone opens a namespace picker, and `:ns kube-system` switches directly. Pick a namespace in the list with `j`/`k` and `Enter`, or press `Esc` to dismiss.
+`l` follows the logs of a pod or container, `p` shows the previous instance. `0`-`6` choose the time range.
 
-## Help
+![Shell in a container](../../site/img/shell.webp)
 
-![Help overlay](assets/screenshot-help.png)
+`s` opens a shell, on a server started with `--feature-exec`. `Ctrl-Shift-X` closes it.
 
-Press `?` for the key reference overlay (generated from the same binding table the app uses). `Esc` or `?` closes it.
+## Change things
 
-## How these were made
+k9w is read-only unless the server runs with `--read-only=false`. With login on, each change also needs a recent two-factor code, and Kubernetes RBAC decides.
 
-Mock server serving the built frontend (`K9W_MOCK_STATIC=web/dist K9W_MOCK_PODS=10000`), driven by Playwright/Chromium at 1280x800 (screenshots at 2x), with the GIF converted from the recorded video using ffmpeg palettegen/paletteuse.
+![YAML editor](../../site/img/editor.webp)
 
-Regenerate these images and `site/img/*.webp` with `node hack/capture-shots.mjs [docs|site|all]`; the header comment of that script lists the prerequisites (mock server on :8096 for these, a kind cluster with the demo `shop` namespace for the site images). It builds the GIF from captured frames with ImageMagick instead of ffmpeg.
+`e` edits the YAML; `Ctrl-s` applies it with server-side apply. Leaving with changes that were not applied asks first.
+
+![Scale dialog](../../site/img/scale.webp)
+
+`s` scales a deployment or statefulset, `r` restarts a rollout.
+
+![Delete dialog](../../site/img/delete.webp)
+
+`Ctrl-d` deletes, after you type the name.
+
+## Helm releases
+
+![Revision history of a Helm release](../../site/img/helm.webp)
+
+`:helm` lists releases. From there: history, notes, manifest, values (`--feature-secret-reveal`), rollback and uninstall (`--read-only=false`).
+
+## AI assistant
+
+![AI assistant, captured with a scripted model server](../../site/img/ai.webp)
+
+Off by default (`--feature-ai`). It reads the cluster with your own permissions and cannot write; a fix is a proposal that you confirm or reject. **Cluster data you can read is sent to the model provider you configure.** Press `a` for the panel or `:ai` for full screen. See [security.md](../security.md#ai-assistant).
+
+## Accounts and administration
+
+![Sign-in screen](../../site/img/login.webp)
+
+Local and in-cluster mode have local accounts with a password and two-factor. Dev mode has no login.
+
+![Admin console, users and groups](../../site/img/admin-users.webp)
+
+`:admin` opens the console for members of `k9w:admin`: users, and in local mode their groups.
+
+![Admin console, server settings](../../site/img/admin-settings.webp)
+
+![Admin console, audit log](../../site/img/audit.webp)
+
+Server settings and the audit log are available in local mode.
+
+![Admin console, clusters](../../site/img/clusters.webp)
+
+Admins add remote clusters; everyone switches between the ones they may use with `:ctx`.
+
+## Help and themes
+
+![Help overlay](../../site/img/help.webp)
+
+`?` shows the keys of the current view.
+
+![In-app user guide](../../site/img/guide.webp)
+
+`:guide` opens the user guide, in English or Vietnamese.
+
+![A light theme](../../site/img/theme-light.webp)
+
+`:theme` previews and picks one of 43 themes.
+
+## Try it
+
+Follow the [quick start](../../README.md#quick-start).

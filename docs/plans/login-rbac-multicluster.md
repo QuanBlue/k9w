@@ -2,6 +2,8 @@
 
 Ngày: 2026-11-28 · Trạng thái: **đã chốt QĐ-2 đến QĐ-5, đang làm Pha 0** · ADR: [0006](../decisions/0006-k9w-authz-multicluster.md)
 
+> Ghi chú (2026-11-29): đây là tài liệu lịch sử, trạng thái và phần "hiện trạng" ở dưới đã cũ. Plan không được làm đúng như viết: k9w không có lớp phân quyền riêng, trên mọi cluster quyền vẫn do Kubernetes RBAC quyết định qua impersonation. Những gì đã làm: xem [api.md](../api.md#appendix-g-several-clusters) và [security.md](../security.md#remote-clusters).
+
 ## 0. Hiện trạng (đã đọc code, không làm lại)
 
 k9w đã có phần lớn nền móng đăng nhập. Plan này **mở rộng**, không viết lại:

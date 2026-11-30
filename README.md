@@ -5,8 +5,8 @@
 # k9w
 
 **k9s for the web: the keyboard-first k9s workflow for Kubernetes, in a browser tab.**<br>
-One static binary with a Go backend and an embedded SolidJS frontend, deployed inside your cluster.<br>
-Under 40 MB RAM. Read-only and secure by default. No CDN, no telemetry.
+One static binary with a Go backend and an embedded SolidJS frontend, run on your machine or inside your cluster.<br>
+Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry.
 
 [![Stars](https://img.shields.io/github/stars/QuanBlue/k9w?color=f6cf8f)](https://github.com/QuanBlue/k9w/stargazers)
 [![Forks](https://img.shields.io/github/forks/QuanBlue/k9w)](https://github.com/QuanBlue/k9w/network/members)
@@ -16,68 +16,80 @@ Under 40 MB RAM. Read-only and secure by default. No CDN, no telemetry.
 [![License](https://img.shields.io/badge/license-Apache--2.0-0a64d8)](LICENSE)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2C4F7C?logo=solid&logoColor=white)
-![Kubernetes](https://img.shields.io/badge/Kubernetes-Table%20API-326CE5?logo=kubernetes&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://k9w.thanhquan.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](docs/architecture.md) · [Issues](https://github.com/QuanBlue/k9w/issues)
+**[Website](https://k9w.thanhquan.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
-  <img src="docs/demo/assets/demo.gif" alt="k9w demo: navigate a 10,000-pod list with j/k, filter with /, switch namespace with :ns, open help with ?" width="800">
+  <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">
 </p>
 
 </div>
 
 > [!WARNING]
-> **Early development (milestone M0).** Only dev mode works: it uses your local kubeconfig, has no login and binds to `127.0.0.1` only. Do not expose it to a network. In-cluster mode with login arrives in M2. See [docs/security.md](docs/security.md).
+> **Early development: there is no tagged release yet.** The only published image is `ghcr.io/quanblue/k9w:edge`. k9w can read Secrets and open shells, and it has had no independent security review. In-cluster mode has been tested on kind only. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
 
 ## Why k9w
 
-- **The k9s workflow, in a browser.** Same keys, same muscle memory: `j`/`k`, `/` to filter, `:` for commands. Every action works without a mouse.
-- **Lightweight.** Measured in M0: 5.5 MiB container image, about 15 MB RSS with one viewer, 12.9 KB gzipped initial JS. Targets: idle RSS under 40 MB, image under 25 MB, runs with `requests: 20m CPU / 32Mi`.
-- **Secure by default.** Read-only defaults, nothing sensitive cached or logged, every risky capability opt-in. Kubernetes RBAC decides what a user may do; k9w adds no authorization layer of its own.
-- **Self-contained.** One binary, no database, no CDN assets, no telemetry, no outbound calls except to the Kubernetes API server (and, only if you turn on the [AI assistant](#ai-assistant), the model provider you configure).
+- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
+- **Small.** About 12 MB to pull (amd64), a 33 MB static binary, 95.6 KB of gzipped initial JavaScript. See [Footprint](#footprint).
+- **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor required. Every risky capability is opt-in and enforced by the server.
+- **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
+- **Self-contained.** One binary, no database, no CDN assets, no telemetry. It calls the Kubernetes API servers you configure and, only if you turn on the AI assistant, your model provider.
 
 ## Features
 
-**Available now (M0)**
+**Browse**
 
-- [Live pod list](docs/demo#pod-list) for a namespace, loaded through the Kubernetes Table API with a live watch.
-- Virtualized table: only visible rows are in the DOM, so 10,000 pods scroll smoothly.
-- [Filter](docs/demo#filter) with `/` (substring; a `!` prefix inverts the match).
-- [Command bar](docs/demo#command-bar) with `:` (`:pods`, `:ns`) and a namespace picker.
-- [Help overlay](docs/demo#help) with `?`, and `w` to toggle wide columns.
-- Deep-linkable URLs of the form `/ns/<namespace>/<resource>`.
+- Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
+- Sort, filter (`/`, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
+- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs.
+- Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.
+- CPU and memory columns and header charts (needs metrics-server).
+- 43 themes, an in-app user guide in English and Vietnamese (`:guide`), and a `?` help generated from the key table.
 
-**Coming next**
+**Operate**
 
-- **M1:** any resource including CRDs, describe, YAML with Secrets masked, logs, drill-down.
-- **M2:** local accounts with TOTP, impersonation, in-cluster deployment with Helm and Kustomize.
-- **M3:** edit, delete, scale, restart, shell and Secret reveal, behind feature flags with step-up and audit.
+- Interactive shell in a container (`--feature-exec`).
+- Edit (server-side apply, conflicts are shown, force is explicit), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
+- Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
+- Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
+
+**Accounts and administration**
+
+- Local users with password and TOTP, recovery codes, idle and absolute session timeouts, `:passwd`.
+- Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
+- Admin console (`:admin`): Users, Audit log, Security, Server, AI and Clusters. Audit log, Security, Server and creating groups work in [local mode](docs/local-mode.md) only.
+- Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
+
+**AI assistant** (off by default)
+
+- Investigates a workload with your own permissions: objects, events, logs, usage and Helm history.
+- Cannot write. A fix is a proposal card with the real change, which you confirm or reject.
+- Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, ...).
+
+## Screenshots
 
 <table>
   <tr>
-    <td><img src="docs/demo/assets/screenshot-pods.png" alt="Pod list with 10,000 pods"></td>
-    <td><img src="docs/demo/assets/screenshot-filter.png" alt="Filter active with the text crash"></td>
+    <td width="50%"><img src="site/img/pods.webp" alt="Pod list with live status and resource usage"><br><sub>Pods</sub></td>
+    <td width="50%"><img src="site/img/ai.webp" alt="AI assistant investigating a workload"><br><sub>AI assistant (captured with a scripted model server)</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/demo/assets/screenshot-command.png" alt="Command bar with :ns typed"></td>
-    <td><img src="docs/demo/assets/screenshot-help.png" alt="Help overlay listing the keys"></td>
+    <td width="50%"><img src="site/img/helm.webp" alt="Revision history of a Helm release"><br><sub>Helm release history</sub></td>
+    <td width="50%"><img src="site/img/admin-users.webp" alt="Admin console, users and groups"><br><sub>Admin console: users and groups</sub></td>
   </tr>
 </table>
 
-**[Every feature in detail, with screenshots →](docs/demo)**
+**[More screenshots →](docs/demo)**
 
 ## Quick start
 
-### Container image
+### 1. On your machine, from source (dev mode)
 
-Every push to the default branch publishes `ghcr.io/quanblue/k9w:edge` (linux/amd64 and linux/arm64), and every `v*` tag publishes versioned tags such as `:0.1.0`. In-cluster mode is not usable until M2, so for now the image is for trying out the build:
-
-```sh
-docker run --rm ghcr.io/quanblue/k9w:edge version
-```
-
-### Build from source (dev mode)
+Dev mode uses your kubeconfig, has **no login** and listens on `127.0.0.1` only. Anyone who can reach the port acts as you.
 
 Requirements: Go 1.27.4 or newer (an older 1.21+ toolchain downloads it on first build), Node 22 or newer, npm, and a working kubeconfig.
 
@@ -88,126 +100,182 @@ make build
 ./bin/k9w serve --dev-kubeconfig
 ```
 
-Open the address the server prints (`127.0.0.1:8080`). The server warns that login is skipped: it acts with the identity from your kubeconfig and refuses to bind any other address. To use a different kubeconfig, pass it with `=`: `--dev-kubeconfig=/path/to/config`.
+Open `http://127.0.0.1:8080`. Another kubeconfig needs `=`: `--dev-kubeconfig=/path/to/config`. Add `--feature-exec` for the shell or `--read-only=false` for writes.
 
-## AI assistant
+### 2. Container image, with login (local mode)
 
-An assistant that investigates a broken workload for you. Ask "why is this pod failing?" and it reads the object, its events, logs, usage and Helm history through the same identity and permissions you have, explains the cause with the evidence, and may ask you a question. It cannot change anything. A fix is a proposal: a card with the real current state and the exact change, which you confirm (with a TOTP step-up and the same checks as any write) or reject. Details: [ADR 0008](docs/decisions/0008-ai-assistant.md) and [docs/security.md](docs/security.md#ai-assistant).
-
-**Cluster data you can read (YAML, events, logs, metrics, Helm values) is sent to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. It is off by default.
-
-Turn it on with `--feature-ai` (`K9W_FEATURE_AI`) and a configuration file, `--ai-config` (`K9W_AI_CONFIG`). The file holds no key; it names a file or an environment variable that does. With accounts (local and in-cluster mode) the file is optional: an admin can set up providers, models, limits and API keys in the admin console instead (section AI, `:aiadmin`), and a configuration saved there replaces the file. Users can add an API key of their own where the admin allows it (`:aikeys`). Anthropic:
-
-```yaml
-providers:
-  - id: claude
-    type: anthropic
-    apiKeyEnv: ANTHROPIC_API_KEY
-    models:
-      - {id: claude-opus-5-5, label: Claude Opus 5.5}
-      - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
-allowedGroups: [k9w:editor, k9w:admin]   # the default
-```
-
-A local OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, Groq, ...). Use the type
-`openai-compatible`: `baseURL` is required and the key is optional. In the admin console (AI section), the
-models are loaded from the server as soon as the base URL (and key) are entered:
-
-```yaml
-providers:
-  - id: local
-    type: openai-compatible
-    baseURL: http://ollama.ai.svc:11434/v1
-    allowInsecure: true      # http:// needs this
-    redact: false            # your own model; the secret filter is optional
-    models:
-      - {id: qwen3-coder, label: Qwen (self-hosted)}
-```
+Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
 
 ```sh
-ANTHROPIC_API_KEY=... ./bin/k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml
-./bin/k9w ai check --ai-config ai.yaml   # one tiny request per model; exit 0 when all answer
+mkdir -p ~/.config/k9w
+
+# Create the first account; the password (12+ characters) is read from the terminal.
+docker run --rm -it --user "$(id -u):$(id -g)" \
+  -v "$HOME/.config/k9w:/data" \
+  ghcr.io/quanblue/k9w:edge \
+  user add admin --group k9w:admin --users-file /data/users.json
+
+# Start the server, then open http://localhost:8080
+docker run --rm --network host --user "$(id -u):$(id -g)" \
+  -v "$HOME/.config/k9w:/data" \
+  -v "$HOME/.kube/config:/kube/config:ro" \
+  ghcr.io/quanblue/k9w:edge \
+  serve --kubeconfig /kube/config --users-file /data/users.json \
+  --external-url http://localhost:8080
 ```
 
-In a cluster, set the `ai` values of the Helm chart ([docs/deploy.md](docs/deploy.md#ai-assistant)); `ai.config` is optional there too. Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
+- The kubeconfig identity must be allowed to impersonate users and groups, and your cluster needs [RBAC for the k9w groups](docs/local-mode.md#permissions-for-your-users). A cluster-admin kubeconfig can already impersonate.
+- The kubeconfig must be self-contained inside the container: certificate files referenced by path are not mounted, and the image has no other programs, so an `exec` credential plugin cannot run.
 
-Keys: `a` opens the panel in a list, describe, YAML or logs view; `:ai` opens it full screen. `Enter` sends, `Esc` leaves the input, `Ctrl-c` stops, `1`-`4` answer a question, `y` / `n` confirm or reject a proposal, `m` picks the model, `Ctrl-l` starts a new conversation. See [docs/keybindings.md](docs/keybindings.md#assistant-a-ai).
+### 3. In a cluster (Helm)
+
+Needs Kubernetes 1.29 or later and TLS in front of k9w (Ingress or Gateway API). **`--set image.tag=edge` is required:** the chart's default tag, `0.1.0`, is not published yet.
+
+```sh
+git clone https://github.com/QuanBlue/k9w
+cd k9w
+helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
+  --set externalURL=https://k9w.example.com \
+  --set ingress.enabled=true --set ingress.className=<class> \
+  --set ingress.tls.secretName=k9w-tls
+
+kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
+```
+
+Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).
+
+## Security defaults
+
+| Capability | Default | Change with |
+|---|---|---|
+| Write actions | **Off** (read-only) | `--read-only=false` |
+| Shell | **Off** | `--feature-exec` |
+| Secret values | **Masked** on the server | `--feature-secret-reveal` |
+| AI assistant | **Off** | `--feature-ai` |
+| Two-factor (TOTP) | **Required** (not used in dev mode) | `--require-2fa` |
+| Protected namespaces | k9w's own namespace in a cluster, none otherwise | `--protected-namespaces` |
+
+With login on, a write, a shell or a Secret reveal also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
+
+**The AI assistant sends cluster data you can read (YAML, events, logs, metrics, Helm releases) to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. Cost limits are off by default.
+
+The threat model and every control: [docs/security.md](docs/security.md). To report a vulnerability: [SECURITY.md](SECURITY.md).
+
+## Configuration
+
+Commands:
+
+| Command | What it does |
+|---|---|
+| `k9w serve` | Run the web server |
+| `k9w user` | Manage accounts: `add`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `delete` |
+| `k9w settings show\|reset` | Print or remove the settings saved in the admin console (local mode) |
+| `k9w ai check` | Send one small request to each configured model |
+| `k9w version` | Print version information |
+
+The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` with `--users-file` is local mode, and neither inside a pod is in-cluster mode. Main `serve` flags (`k9w serve -h` lists all of them):
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--listen` | `127.0.0.1:8080` | Address to listen on (dev mode: `127.0.0.1` only) |
+| `--external-url` | none | URL browsers use, may include a sub path; required outside dev mode; `https` unless loopback |
+| `--context` | current | Kubeconfig context (dev and local mode) |
+| `--groups` | the three built-in groups | Allowlist of groups k9w may impersonate |
+| `--session-idle-timeout` | `30m` | End idle sessions |
+| `--session-absolute-timeout` | `12h` | End sessions this long after login |
+| `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
+| `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
+| `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
+
+Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EXEC`); flags win. In a cluster, set the matching [chart values](docs/deploy.md#values). Assistant setup: [in a cluster](docs/deploy.md#ai-assistant), [on your machine](docs/local-mode.md#enable-the-ai-assistant).
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `j` `k`, `↓` `↑` | move down / up |
-| `g` `G` | jump to top / bottom |
-| `Ctrl-f` `Ctrl-b` | page down / up |
-| `/` | filter (substring; a `!` prefix inverts) |
-| `:` | command bar: `:pods`, `:ns` |
-| `w` | toggle wide columns |
-| `?` | help |
-| `Esc` | leave the filter, command bar or help |
+| `j` `k`, `↓` `↑` | Move down / up |
+| `Enter` / `Esc` | Drill down / go back |
+| `/` | Filter or search |
+| `:` | Command bar: `:pods`, `:deploy`, `:ns`, `:ctx`, `:helm` |
+| `d` `y` | Describe / YAML |
+| `l` `s` | Logs / shell (on pods) |
+| `a` | Assistant, when it is on |
+| `?` | Help for the current view |
 
-The full reference, including keys planned for later milestones, is in [docs/keybindings.md](docs/keybindings.md).
+Full reference: [docs/keybindings.md](docs/keybindings.md).
+
+## Project status
+
+- **No tagged release.** `ghcr.io/quanblue/k9w:edge` (linux/amd64 and linux/arm64) is published from the default branch. The chart's default tag does not exist yet.
+- **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. The Audit log, Security and Server sections of the admin console, and creating groups, work in local mode only.
+- **One replica only:** rate limits, lockouts and some session state live in memory.
+- **No independent security review** or penetration test.
+- **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
+- **Not implemented:** port forwarding, OIDC, WebAuthn, image signing.
+
+### Footprint
+
+| Measure | Value |
+|---|---|
+| Initial JavaScript, gzipped | 95.6 KB (budget 150 KB) |
+| Static binary with the UI | 33 MB |
+| Image download, compressed | about 12 MB (amd64), 11 MB (arm64) |
+| Memory, dev mode on a 1-node kind cluster, 39 pods | about 28 MB idle, 33 MB with one viewer |
+
+A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Large clusters have not been measured on the current build.
 
 ## Development
 
 ```sh
-make dev     # Go server (dev mode) on 127.0.0.1:8080 + Vite on localhost:5173 with hot reload
+make dev     # Go server (dev mode, shell on) on 127.0.0.1:8080 + Vite on localhost:5173 with hot reload
+make build   # bin/k9w with the frontend embedded
 make test    # Go tests (race) and frontend tests
 make lint    # gofmt, go vet, staticcheck, tsc --noEmit
-make size    # fail if the initial JS bundle exceeds 150 KB gzipped
+make size    # fail if the initial JS bundle exceeds 150 KB gzipped (after a build)
 make vuln    # govulncheck and npm audit
-make image   # build the container image and check it is under 25 MB
-make icons   # regenerate favicons from assets/logo.svg (needs ImageMagick)
+make e2e     # browser tests against a kind cluster (see hack/e2e/README.md)
+make image   # build the container image and run the size check
 make help    # all targets
 ```
 
-To work on the frontend without a cluster, `npm run mock` in `web/` starts a mock backend with about 10,000 simulated pods.
+To work on the frontend without a cluster, run `npm run mock` in `web/` (a mock backend on port 18080) and, in a second terminal, `K9W_BACKEND=http://127.0.0.1:18080 npm run dev`. Options: the header of [web/mock/server.mjs](web/mock/server.mjs).
 
 ### CI/CD
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| [ci.yml](.github/workflows/ci.yml) | push, pull request | Go lint and race tests, frontend typecheck, tests, build and bundle-size gate, govulncheck and npm audit. |
-| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, PRs touching the build | Builds the image, fails if it is over 25 MiB, smoke-tests `k9w version`, then pushes a multi-arch image with SBOM and provenance to `ghcr.io/quanblue/k9w`. PRs build without pushing. |
-| [pages.yml](.github/workflows/pages.yml) | push touching `site/` or assets | Publishes the landing page in [`site/`](site) to GitHub Pages. |
+| [ci.yml](.github/workflows/ci.yml) | push to `main`/`master`, pull request | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. The browser e2e is not part of CI. |
+| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size, smoke-tests `k9w version`, then pushes a multi-arch image with SBOM and provenance to `ghcr.io/quanblue/k9w`. Pull requests build without pushing. |
+| [pages.yml](.github/workflows/pages.yml) | push touching `site/` or the demo assets, manual | Publishes the landing page in [`site/`](site) to GitHub Pages. |
 
-To release, push a semver tag: `git tag v0.1.0 && git push origin v0.1.0`.
+A semver tag publishes versioned images: `git tag v0.1.0 && git push origin v0.1.0`.
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Backend | Go 1.27, client-go, Kubernetes Table API with `includeObject=Metadata` |
-| Frontend | SolidJS 1.9, Vite, TypeScript, a custom virtualized table |
-| Transport | HTTP API and one WebSocket per tab for watch events |
-| Packaging | One static binary with the frontend embedded via `go:embed`; distroless, non-root image |
+| Backend | Go 1.27, client-go, Kubernetes Table API |
+| Frontend | SolidJS 1.9, Vite, TypeScript, a custom virtualised table; CodeMirror and xterm.js loaded on demand |
+| Transport | HTTP API and one WebSocket per tab for watches, logs, shells and the assistant |
+| Packaging | One static binary with the frontend embedded via `go:embed`; distroless, non-root image; Helm chart and Kustomize |
 | CI/CD | GitHub Actions, Docker Buildx, GHCR, GitHub Pages |
-
-## Roadmap
-
-| Milestone | Scope |
-|---|---|
-| **M0** | Skeleton: single binary, dev mode, pod list with live watch, core keys. **Current.** |
-| M1 | Read-only browser: any resource including CRDs, describe, YAML with Secrets masked, logs, drill-down, reconnect, a published benchmark. |
-| M2 | Local accounts with TOTP, impersonation, in-cluster deployment with a Helm chart and Kustomize base, security documentation. |
-| M3 | Write actions behind feature flags: edit, delete, scale, restart, shell, Secret reveal. Step-up and audit on all of them. |
-| M4 | Release: OCI chart, signatures, install guide. |
-
-**Non-goals:** Helm release management, metrics charts, a plugin system, multi-tenant features, a database, telemetry.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [docs/demo](docs/demo) | Feature tour with screenshots. |
-| [docs/architecture.md](docs/architecture.md) | How k9w is built and why it stays small. |
-| [docs/keybindings.md](docs/keybindings.md) | Key reference by milestone. |
-| [docs/api.md](docs/api.md) | HTTP and WebSocket contract. |
-| [docs/security.md](docs/security.md) | Security posture (stub until M2). |
-| [docs/deploy.md](docs/deploy.md) | Helm and Kustomize install, values, the AI assistant in a cluster. |
-| [docs/decisions/](docs/decisions/README.md) | Architecture decision records. |
-| [docs/ideas.md](docs/ideas.md) | Parking lot for out-of-scope ideas. |
-| [SECURITY.md](SECURITY.md) | How to report a vulnerability. |
+| [docs/demo](docs/demo) | Walkthrough with screenshots |
+| [docs/deploy.md](docs/deploy.md) | Helm and Kustomize install, values, the AI assistant in a cluster |
+| [docs/local-mode.md](docs/local-mode.md) | Accounts on your machine, RBAC, admin settings, clusters |
+| [docs/security.md](docs/security.md) | Threat model, controls, limits |
+| [docs/keybindings.md](docs/keybindings.md) | Key and command reference |
+| [docs/architecture.md](docs/architecture.md) | How k9w is built and why it stays small |
+| [docs/api.md](docs/api.md) | HTTP and WebSocket contract |
+| [docs/decisions/](docs/decisions/README.md) | Architecture decision records |
+| [docs/ideas.md](docs/ideas.md) | Parking lot for out-of-scope ideas |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 
 ## License
 

@@ -1,8 +1,10 @@
-// The header's middle, next to the logo: CPU and memory of the whole cluster, two rows
-// each, drawn the way a terminal monitor would (htop meter, btop dot graph):
+// CPU and memory of the whole cluster. The info block has an htop meter per metric;
+// the header's middle, next to the logo, has their history as btop dot graphs, three
+// rows each, under a title that says what is measured and what the numbers are:
 //
-//   CPU[|||||||||          12%]  ⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀  18%
-//      avg 12% max 13%           ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿   7%
+//   CPU 8%           last 18m: low 8%, high 18%
+//   ⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀⡀⣀⣀⣠⣤⣀⣀⣀⣀⣀⣠⣤⣀⣀⣀⣀
+//   ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
 //
 // The meter's bars and the dots are drawn (the bundled font has no braille, and "|"
 // leaves wide gaps): two dots per character, four per row. One sample per stats frame
@@ -10,9 +12,9 @@
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { dots, levelOf, summary, type Level } from "./pulse";
+import { dots, levelOf, shown, summary, type Level } from "./pulse";
 
-const MIN_WIDTH = 360; // px; narrower than this, the charts say nothing
+const MIN_WIDTH = 300; // px; narrower than this, the charts say nothing
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
@@ -54,7 +56,7 @@ export function Meter(props: { name: string; samples: readonly (number | null)[]
   );
 }
 
-function Metric(props: { name: string; samples: (number | null)[] }): JSX.Element {
+function Metric(props: { name: string; what: string; samples: (number | null)[] }): JSX.Element {
   let box!: HTMLDivElement;
   let probe!: HTMLSpanElement;
   const [size, setSize] = createSignal({ w: 0, h: 0, ch: 0, row: 0 });
@@ -73,11 +75,26 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
     const px = ch / 2;
     const rows = Math.max(2, Math.floor(h / (row / 4)));
     const py = h / rows;
-    const dd = dots(props.samples, Math.floor(w / px), rows);
-    return { ...dd, paths: dotPaths(dd.cols, px, py, h, Math.max(1.5, Math.min(px, py) * 0.6)), any: dd.cols.some((c) => c.n > 0) };
+    const cols = Math.floor(w / px);
+    const dd = dots(props.samples, cols, rows);
+    return { paths: dotPaths(dd.cols, px, py, h, Math.max(1.5, Math.min(px, py) * 0.6)), shown: shown(props.samples, cols) };
   });
+  const range = () => {
+    const r = g()?.shown;
+    return r ? `last ${r.minutes}m: low ${r.min}%, high ${r.max}%` : "";
+  };
   return (
-    <figure class={`pulse-metric pl-${level()}`} aria-label={`${props.name} ${pct(s().now)}, average ${pct(s().avg)}, peak ${pct(s().max)}`}>
+    <figure
+      class={`pulse-metric pl-${level()}`}
+      aria-label={`${props.what}: ${pct(s().now)} now, average ${pct(s().avg)}, peak ${pct(s().max)}`}
+      title={`${props.what} of the whole cluster, in percent of what its nodes can allocate. One column every 15 s, newest on the right; the height is zoomed to the recent values, not 0-100%.`}
+    >
+      <figcaption class="pulse-head" aria-hidden="true">
+        <span class="pulse-title">
+          {props.name} <span class="pulse-value">{pct(s().now)}</span>
+        </span>
+        <span class="pulse-range">{range()}</span>
+      </figcaption>
       <div ref={box} class="pulse-plot" aria-hidden="true">
         <span ref={probe} class="probe">
           0000000000
@@ -89,14 +106,8 @@ function Metric(props: { name: string; samples: (number | null)[] }): JSX.Elemen
             </svg>
           )}
         </Show>
-        <Show when={g() && !g()!.any}>
+        <Show when={g() && !g()!.shown}>
           <span class="pulse-wait">collecting…</span>
-        </Show>
-      </div>
-      <div class="pulse-axis" aria-hidden="true">
-        <Show when={g()?.any}>
-          <span>{g()!.hi}%</span>
-          <span>{g()!.lo}%</span>
         </Show>
       </div>
     </figure>
@@ -122,8 +133,8 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
           fallback={<p class="pulse-na">cluster usage n/a (needs metrics-server and RBAC to read node metrics)</p>}
         >
           <div class="pulse-stack">
-            <Metric name="CPU" samples={cpu()} />
-            <Metric name="MEM" samples={mem()} />
+            <Metric name="CPU" what="CPU in use" samples={cpu()} />
+            <Metric name="Memory" what="Memory in use" samples={mem()} />
           </div>
         </Show>
       </Show>

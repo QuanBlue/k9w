@@ -183,7 +183,7 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   // Esc with changes asks; Esc again keeps editing.
   await editorText(page).click();
   await page.keyboard.press("Escape");
-  await expect(d).toContainText("Discard changes?");
+  await expect(d).toContainText("Unsaved changes in");
   await page.keyboard.press("Escape");
   await expect(d).toHaveCount(0);
   await expect(page).toHaveURL(/\/edit$/);

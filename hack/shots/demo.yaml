@@ -1,0 +1,199 @@
+# Demo workloads for the screenshots (hack/capture-shots.sh creates them and deletes the
+# namespace again). Everything lives in the namespace "shop"; all data is made up.
+# api x3, checkout x2, mailer, payments-sync (crash-looping), search x2, web x3, worker x2
+# and one bare busybox pod, each with requests 10m/20Mi and limits 100m/128Mi.
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: shop-scripts, namespace: shop}
+data:
+  # A service that logs made-up requests and uses a little CPU and memory.
+  run.sh: |
+    trap 'exit 0' TERM INT
+    dd if=/dev/zero of=/dev/shm/cache bs=1M count="${CACHE_MB:-4}" 2>/dev/null
+    mkdir -p /tmp/www && echo ok > /tmp/www/healthz && httpd -p 8080 -h /tmp/www
+    echo "level=info svc=$SERVICE msg=\"listening\" port=8080"
+    ( while :; do i=0; while [ "$i" -lt "${WORK:-3000}" ]; do i=$((i+1)); done; sleep 1; done ) &
+    n=0
+    while :; do
+      n=$((n+1))
+      echo "level=info svc=$SERVICE msg=\"request handled\" req=$n status=200 latency=$((RANDOM % 90 + 4))ms"
+      if [ $((RANDOM % 12)) = 0 ]; then
+        echo "level=warn svc=$SERVICE msg=\"slow upstream\" req=$n latency=$((RANDOM % 500 + 300))ms"
+      fi
+      sleep 1
+    done
+  # Fails because LEDGER_URL (ConfigMap payments-sync-config) names a host that does not exist.
+  sync.sh: |
+    echo "level=info svc=payments-sync msg=\"starting\""
+    echo "level=info svc=payments-sync msg=\"loading config\" ledger_url=$LEDGER_URL batch_size=$BATCH_SIZE"
+    sleep 2
+    if ! err=$(wget -q -T 20 -O /dev/null "$LEDGER_URL/healthz" 2>&1); then
+      echo "level=error svc=payments-sync msg=\"ledger health check failed\" url=$LEDGER_URL/healthz err=\"$err\""
+      echo "level=error svc=payments-sync msg=\"exiting\" code=1"
+      exit 1
+    fi
+    echo "level=info svc=payments-sync msg=\"ledger reachable\""
+    while :; do sleep 60; done
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ledger, namespace: shop, labels: {app: api}}
+spec:
+  selector: {app: api}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: shop, labels: {app: web}}
+spec:
+  selector: {app: web}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: shop, labels: {app: api, team: platform}}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: api
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: api}, {name: CACHE_MB, value: "11"}, {name: WORK, value: "6000"}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: shop, labels: {app: checkout, team: storefront}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: checkout
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: checkout}, {name: CACHE_MB, value: "8"}, {name: WORK, value: "4000"}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailer, namespace: shop, labels: {app: mailer, team: platform}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mailer}}
+  template:
+    metadata: {labels: {app: mailer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: mailer
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: mailer}, {name: CACHE_MB, value: "3"}, {name: WORK, value: "1500"}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: payments-sync, namespace: shop, labels: {app: payments-sync, team: payments}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: payments-sync}}
+  template:
+    metadata: {labels: {app: payments-sync}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: sync
+        image: busybox:1.36
+        command: ["sh", "/app/sync.sh"]
+        envFrom: [{configMapRef: {name: payments-sync-config}}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: search, namespace: shop, labels: {app: search, team: discovery}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: search}}
+  template:
+    metadata: {labels: {app: search}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: search
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: search}, {name: CACHE_MB, value: "14"}, {name: WORK, value: "9000"}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: shop, labels: {app: web, team: storefront}}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: web
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: web}, {name: CACHE_MB, value: "6"}, {name: WORK, value: "2500"}]
+        ports: [{containerPort: 8080}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: shop, labels: {app: worker, team: platform}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: worker
+        image: busybox:1.36
+        command: ["sh", "/app/run.sh"]
+        env: [{name: SERVICE, value: worker}, {name: CACHE_MB, value: "9"}, {name: WORK, value: "12000"}]
+        resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}]
+      volumes: [{name: app, configMap: {name: shop-scripts}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: toolbox, namespace: shop, labels: {app: toolbox}}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: toolbox
+    image: busybox:1.36
+    command: ["sh", "-c", "trap 'exit 0' TERM; while :; do sleep 5; done"]
+    resources: {requests: {cpu: 10m, memory: 20Mi}, limits: {cpu: 100m, memory: 128Mi}}

@@ -1,8 +1,8 @@
 # Local mode
 
-Local mode runs k9w on your workstation with a real login: local accounts, TOTP, and every Kubernetes request made as the logged-in user through impersonation. It exists to develop and test the login, the impersonation rules and the shell against a cluster such as kind.
+Local mode runs k9w on your workstation with a real login: local accounts, TOTP, and every Kubernetes request made as the logged-in user through impersonation. It is the way to try the login, the impersonation rules, the shell, writes and the admin console against a cluster such as kind.
 
-**This mode is for development and testing.** In-cluster deployment, with the user store in Secrets and a Helm chart, is not built yet. The `deploy/` directories are empty. Do not put local mode on a shared host or a network you do not control.
+**This mode is meant for development, testing and your own machine.** For a shared deployment inside a cluster, with accounts in Secrets, use the Helm chart ([deploy.md](deploy.md)). k9w itself serves plain HTTP: do not put local mode on a shared host or a network you do not control.
 
 ## Dev mode and local mode
 
@@ -54,9 +54,9 @@ Rules:
 | `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The TOTP encryption key, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 
-`clusters.json` (next to the users file; see below) holds the remote clusters an admin adds in the console.
+The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds) and `settings.json` (settings saved in the console).
 
-Both JSON files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
+The users and keys files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
 
 Do not delete or replace the keys file while accounts have TOTP enrolled. The TOTP secrets cannot be decrypted without the old key; every such user would then need `k9w user reset-2fa`. The session key can be rotated without logging everyone out by renaming `session-key` to `session-key-previous` in the keys file and removing `session-key`; a new one is generated on the next start. This is the behaviour of the code; it has no CLI command.
 
@@ -78,11 +78,11 @@ Then open `http://localhost:8080`.
 - `--require-2fa` defaults to true. With `--require-2fa=false` a user without TOTP can sign in with the password alone, and cannot pass a step-up, so the shell stays out of reach for that user.
 - Session timeouts: `--session-idle-timeout` (default 30 minutes) and `--session-absolute-timeout` (default 12 hours).
 - At start, k9w reads the users file. If it holds no accounts it logs a warning telling you to create one.
-- Audit lines are written to standard output as JSON. Operational logs go to standard error.
+- Audit lines are written to standard output as JSON, and also to `audit.jsonl` next to the users file, which the admin console shows. Operational logs go to standard error.
 
 Every flag has a `K9W_*` environment variable; run `k9w serve -h` for the list. Flags win over the environment.
 
-These are refused at startup because the build cannot provide them: `--read-only=false`, `--feature-secret-reveal` and `--feature-port-forward`.
+k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninstall need `--read-only=false`, and revealing Secret values needs `--feature-secret-reveal`. Port forwarding is not implemented, and `--feature-port-forward` is refused at startup.
 
 ## First login
 
@@ -137,7 +137,7 @@ Bind it to the user or ServiceAccount in your kubeconfig with a ClusterRoleBindi
 
 Kubernetes cannot limit impersonated user names by prefix, so the `users` rule above allows any name. The `k9w:` prefix is enforced by k9w in code, not by RBAC. Read [security.md](security.md) for what that means.
 
-The kubeconfig identity also reads `/readyz` and `/version` with its own credentials; nothing else is read as itself.
+With its own credentials, not impersonating anyone, k9w uses the kubeconfig identity for `/readyz` and `/version`, and for the role bindings behind [group management](#managing-groups-from-the-console).
 
 ### Permissions for your users
 
@@ -232,12 +232,38 @@ and `impersonate` on the new groups (the `groups` rule above lists only the defa
 
 ## Enable the AI assistant
 
-Add `--feature-ai` (or `K9W_FEATURE_AI=true`, or turn `feature-ai` on in the admin console, Server section). With accounts the configuration can come from a file, `--ai-config PATH` (or `K9W_AI_CONFIG`), or from the admin console, section AI; both are optional, and without either the assistant is on but has no provider. The file names the model providers, their models and keys; the README has an Anthropic example and a local OpenAI-compatible one:
+Add `--feature-ai` (or `K9W_FEATURE_AI=true`, or turn `feature-ai` on in the admin console, Server section). With accounts the configuration can come from a file, `--ai-config PATH` (or `K9W_AI_CONFIG`), or from the admin console, section AI; both are optional, and without either the assistant is on but has no provider. The file names the model providers and their models. It holds no API key; it names an environment variable (`apiKeyEnv`) or a file (`apiKeyFile`) that does. Anthropic:
+
+```yaml
+providers:
+  - id: claude
+    type: anthropic
+    apiKeyEnv: ANTHROPIC_API_KEY
+    models:
+      - {id: claude-opus-5-5, label: Claude Opus 5.5}
+      - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
+allowedGroups: [k9w:editor, k9w:admin]   # the default
+```
+
+A self-hosted or other OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, Groq, ...). Use the type `openai-compatible`: `baseURL` is required and the key is optional. In the admin console (AI section), the models are loaded from the server as soon as the base URL (and key) are entered:
+
+```yaml
+providers:
+  - id: local
+    type: openai-compatible
+    baseURL: http://ollama.ai.svc:11434/v1
+    allowInsecure: true      # http:// needs this
+    redact: false            # your own model; the secret filter is optional
+    models:
+      - {id: qwen3-coder, label: Qwen (self-hosted)}
+```
 
 ```sh
-k9w ai check --ai-config ai.yaml
+k9w ai check --ai-config ai.yaml   # one tiny request per model; exit 0 when all answer
 k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080 --feature-ai --ai-config ai.yaml
 ```
+
+Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
 
 A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
 
@@ -273,8 +299,8 @@ k9w serve ... --ignore-settings                             # start once without
 
 ## Reset and clean up
 
-To start over, stop the server and delete the users file, the keys file, the lock file and `settings.json` (or run `k9w settings reset`). Sessions held by browsers stop working, because their key is gone.
+To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `clusters.json` and `audit.jsonl` where present (keep the audit log if you need it). Sessions held by browsers stop working, because their key is gone.
 
 ## Not covered
 
-In-cluster mode, the Helm chart, and running `k9w user` inside a pod (where it reads the `k9w-users` Secret) have not been run in a real pod yet. See the status list in [security.md](security.md#not-implemented-or-not-verified-yet).
+This page is about local mode. In-cluster mode and the Helm chart are described in [deploy.md](deploy.md); they have been tested on kind, not on a production or managed cluster. See the status list in [security.md](security.md#not-implemented-or-not-verified-yet).

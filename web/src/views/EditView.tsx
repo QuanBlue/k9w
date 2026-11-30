@@ -6,7 +6,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "
 import { ApiError, applyYaml, errorText, getObjectYaml, objectPath, revealSecret } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { Banner, Frame } from "../components/Frame";
-import { ConfirmDialog } from "../components/Dialogs";
+import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
 import type { Editor } from "../editor/cm";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
@@ -29,7 +29,8 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   const [err, setErr] = createSignal<string | null>(reason);
   const [busy, setBusy] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
-  const [dialog, setDialog] = createSignal<{ kind: "conflict"; message: string } | { kind: "discard" } | null>(null);
+  // "then" and "go" are where the person was heading when the editor asked.
+  const [dialog, setDialog] = createSignal<{ kind: "conflict"; message: string; then: () => void } | { kind: "leave"; go: () => void } | null>(null);
   let host!: HTMLDivElement;
   let ed: Editor | undefined;
   let original = "";
@@ -66,7 +67,28 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   }
   onMount(() => phase() === "loading" && void load());
 
-  async function save(force: boolean) {
+  // Leaving with changes that were not applied, by any route (Esc, a command, a breadcrumb,
+  // the browser's back, signing out), asks first; closing the tab gets the browser's prompt.
+  onMount(() => {
+    const off = env.router.setGuard((_to, go) => {
+      if (!dirty()) return true;
+      setDialog({ kind: "leave", go });
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (!dirty()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", unload);
+    onCleanup(() => {
+      off();
+      window.removeEventListener("beforeunload", unload);
+    });
+  });
+
+  /** Applies the text, then goes: back one level, or to where the person was heading. */
+  async function save(force: boolean, then: () => void = env.back) {
     if (!ed || busy()) return;
     setBusy(true);
     setErr(null);
@@ -77,10 +99,10 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       original = text;
       setDirty(false);
       env.flash(`applied ${props.res.kind} ${scope}${force ? " (forced)" : ""}`);
-      env.back();
+      then();
     } catch (e) {
       if (!alive) return;
-      if (e instanceof ApiError && e.code === "apply_conflict") setDialog({ kind: "conflict", message: e.message });
+      if (e instanceof ApiError && e.code === "apply_conflict") setDialog({ kind: "conflict", message: e.message, then });
       else if (e instanceof ApiError && e.code === "masked_values")
         setErr("The YAML holds masked values (********). Masked values cannot be applied: they would overwrite the real data. Reveal the Secret (open it with e) and edit the real values.");
       else setErr(writeErrorText("apply", e));
@@ -92,8 +114,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
 
   function leave() {
     if (dialog()) return;
-    if (dirty()) setDialog({ kind: "discard" });
-    else env.back();
+    env.back(); // with changes, the router's guard asks first
   }
 
   function act(b: Binding) {
@@ -162,20 +183,23 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
               onCancel={closeDialog}
               onConfirm={() => {
                 setDialog(null);
-                void save(true);
+                void save(true, d.then);
               }}
             />
           ) : (
-            <ConfirmDialog
-              title="Discard changes?"
-              confirmLabel="Discard"
-              danger
-              message={<p>The YAML of {props.res.kind} {scope} has changes that were not applied.</p>}
+            <LeaveDialog
+              title={`Unsaved changes in ${props.res.kind} ${scope}`}
+              message="The YAML has changes that were not applied."
+              saveLabel="Apply"
               onCancel={closeDialog}
-              onConfirm={() => {
+              onSave={() => {
+                setDialog(null);
+                void save(false, d.go);
+              }}
+              onDiscard={() => {
                 setDialog(null);
                 setDirty(false);
-                env.back();
+                d.go();
               }}
             />
           )

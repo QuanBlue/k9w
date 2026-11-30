@@ -1,7 +1,7 @@
 # Deploying k9w in a cluster
 
 k9w runs as one pod with a ServiceAccount that may only impersonate users and the
-allowlisted groups, and read and update its own two Secrets. Every request a user makes
+allowlisted groups, and read and update its own four Secrets. Every request a user makes
 goes to the API server as `k9w:<username>` with the user's groups, so Kubernetes RBAC
 decides what each user can do. See [security.md](security.md) for the threat model.
 
@@ -20,8 +20,15 @@ when the two disagree.
 
 ## Install with Helm
 
+**Set `image.tag=edge`.** No release is published yet: the chart's default tag is its
+appVersion, `0.1.0`, and that image does not exist. `ghcr.io/quanblue/k9w:edge`
+(linux/amd64 and arm64) is built from the default branch. It moves, so pin it with
+`image.digest`, or set `image.pullPolicy=Always` to get the newest build when the pod
+restarts.
+
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com
 ```
 
@@ -29,6 +36,7 @@ With an Ingress (TLS is required; rendering fails without `ingress.tls.secretNam
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
@@ -43,6 +51,16 @@ not collide.
 
 ## Install with Kustomize
 
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`, which is not
+published. Until there is a release, add this to the `kustomization.yaml` of the overlay
+you apply:
+
+```yaml
+images:
+  - name: ghcr.io/quanblue/k9w
+    newTag: edge
+```
+
 ```sh
 kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CHANGE lines
 ```
@@ -53,14 +71,14 @@ kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CH
 | `overlays/read-only` | Viewers only: allowlist `k9w:viewer`, impersonation of that one group, no editor or admin binding, every feature off |
 | `overlays/gateway-api` | HTTPRoute for a Gateway (maintained option, e.g. Envoy Gateway); NetworkPolicy ingress from `envoy-gateway-system`. `gateway.example.yaml` shows a Gateway with an HTTPS listener |
 | `overlays/ingress-nginx` | Ingress for the community ingress-nginx controller, which is **retired** (see below); NetworkPolicy ingress from namespace `ingress-nginx` |
-| `overlays/example-prod` | On top of `gateway-api`: image pinned by digest (a **placeholder** digest until an image is published), trusted proxies, API server egress, resources |
+| `overlays/example-prod` | On top of `gateway-api`: image pinned by digest (a **placeholder** digest: replace it with the digest of the image you run), trusted proxies, API server egress, resources |
 
 Each overlay sets the external URL in two places, the `K9W_EXTERNAL_URL` variable and the
 route host, marked `# CHANGE`. Keep them equal. For a different namespace or a sub path,
 render your own manifests with Helm (`helm template ... > install.yaml`) instead of
 patching the base.
 
-`kubectl delete -k` deletes the two Secrets too, unlike `helm uninstall`. Back them up
+`kubectl delete -k` deletes the four Secrets too, unlike `helm uninstall`. Back them up
 first.
 
 ## Create the first user
@@ -85,6 +103,17 @@ Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
 Running `k9w user add` or `passwd` hashes the password with argon2id (64 MiB) in a
 second process in the pod. See [Memory](#memory).
 
+## Admin console in a cluster
+
+Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI** and
+**Clusters** sections work: manage accounts, set up the assistant, and add remote clusters
+(stored in the Secret `k9w-clusters`, with the credentials encrypted).
+
+The **Audit log**, **Security** and **Server** sections and creating or deleting groups
+exist in local mode only. In a cluster, read the audit lines with
+`kubectl -n k9w logs deploy/k9w`, change settings through the chart values, and manage
+groups with `auth.groups` and your own RBAC bindings.
+
 ## Values
 
 | Value | Default | Meaning |
@@ -96,10 +125,10 @@ second process in the pod. See [Memory](#memory).
 | `auth.sessionIdleTimeout` | `30m` | Go duration |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 30 days |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
-| `features.readOnly` | `true` | `false` enables edit, delete, scale, restart (needs a build with write actions) |
+| `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
-| `features.secretReveal` | `false` | Reveal Secret values (needs a build with reveal) |
-| `features.portForward` | `false` | Not available |
+| `features.secretReveal` | `false` | Reveal Secret values and Helm release values |
+| `features.portForward` | `false` | Not implemented; enabling it stops k9w at start |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
@@ -143,11 +172,11 @@ memory limit by itself.
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set features.exec=true
 ```
 
-Each feature is also checked by the backend (`403 feature_disabled` when off), and
-shell, delete, edit and reveal require a TOTP step-up within 15 minutes. Kubernetes RBAC
-still decides: a `k9w:viewer` gets `403` from the API server for a delete even with
-`readOnly=false`. A build that does not have a feature yet refuses to start when it is
-enabled (`features not available in this build`).
+Each feature is also checked by the backend (`403 feature_disabled` when off), and the
+shell, every write and Secret reveal require a TOTP step-up within 15 minutes. Kubernetes
+RBAC still decides: a `k9w:viewer` gets `403` from the API server for a delete even with
+`readOnly=false`. Port forwarding is not implemented: with `features.portForward=true`
+k9w refuses to start (`features not available in this build`).
 
 Enable write actions, shell or Secret reveal only on a dedicated host, not under a
 shared sub path (next section).
@@ -231,6 +260,7 @@ is no separate setting.
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://admin.a.com/a/k9w \
   --set ingress.enabled=true --set ingress.tls.secretName=admin-tls
 ```
@@ -277,6 +307,7 @@ helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace
 kubectl apply -f deploy/kustomize/overlays/gateway-api/gateway.example.yaml   # edit host, create k9w-tls first
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set httpRoute.enabled=true \
   --set 'httpRoute.parentRefs[0].name=public' \
@@ -329,9 +360,13 @@ The chart renders one NetworkPolicy for the k9w pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- k9w needs nothing else: logs, exec and metrics go through the API server. The one
-  exception is the AI assistant, which calls the model provider: see
-  [AI assistant](#ai-assistant) for `networkPolicy.ai`.
+- Logs, exec and metrics go through the API server. Two things need more egress:
+  - **Remote clusters** added in the admin console: k9w connects to each API server
+    directly. With `cidrs` empty only ports 443 and 6443 are open; otherwise, or for
+    another port, add the addresses to `networkPolicy.apiServer.cidrs` and `ports`, or a
+    rule in `networkPolicy.extraEgress`.
+  - **The AI assistant** calls the model provider: see [AI assistant](#ai-assistant) for
+    `networkPolicy.ai`.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
@@ -348,22 +383,23 @@ The Deployment uses `strategy: Recreate`: the old pod stops before the new one s
 so a short outage on every upgrade is expected. Sessions survive it (the cookie is
 sealed with the key in `k9w-keys`); rate limits and lockouts start over.
 
-The three Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
-a new install in the same namespace (Helm or Kustomize) uses the same accounts and keys.
-To remove everything:
+The four Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
+a new install in the same namespace (Helm or Kustomize) uses the same accounts, keys and
+clusters. To delete them:
 
 ```sh
-kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai
+kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters
 ```
 
 ## Backup
 
-All state is in the Secrets. Back up them together; a users Secret without its keys
+All state is in the Secrets. Back them up together; a users Secret without its keys
 Secret has TOTP secrets nobody can decrypt, and the same holds for the API keys in
-`k9w-ai`, which are sealed with a key in `k9w-keys`.
+`k9w-ai` and the cluster credentials in `k9w-clusters`, which are sealed with keys in
+`k9w-keys`.
 
 ```sh
-kubectl -n k9w get secret k9w-users k9w-keys k9w-ai -o yaml > k9w-backup.yaml   # contains key material
+kubectl -n k9w get secret k9w-users k9w-keys k9w-ai k9w-clusters -o yaml > k9w-backup.yaml   # contains key material
 ```
 
 Store the file encrypted (for example with `age` or `sops`) and with the same care as
@@ -374,8 +410,9 @@ restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp
 
 `k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
 plain form; `k9w-users` holds password hashes and encrypted TOTP secrets. Someone with
-both can forge sessions. `k9w-ai` holds the assistant's API keys encrypted with a key that
-is also in `k9w-keys`: someone who can read both can decrypt them. Enable
+both can forge sessions. `k9w-ai` holds the assistant's API keys, and `k9w-clusters` the
+credentials of remote clusters, each encrypted with a key that is also in `k9w-keys`:
+someone who can read both Secrets can decrypt them. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
 namespace limited to the k9w ServiceAccount and cluster administrators.
@@ -391,23 +428,21 @@ second).
 
 ## Memory
 
-An argon2id hash uses 64 MiB. The server runs one at a time; idle it uses about 6 MiB
-(`kubectl top`), and the container's memory peaks around 75 to 80 MB after a login.
-`k9w user add` or `passwd` in `kubectl exec` is a second process in the same container
-with its own 64 MiB hash.
+Measured on the current build (2026-11-29), in dev mode on a 1-node kind cluster with 39
+pods: about 28 MB idle and about 33 MB with one viewer. A password login adds an argon2id
+hash, which uses 64 MiB for a moment; the server runs one at a time. `k9w user add` or
+`passwd` in `kubectl exec` is a second process in the same container with its own 64 MiB
+hash.
 
-Measured on kind (Kubernetes 1.34, cgroup v2), one `k9w user add` overlapping logins:
-
-| Limit | Container peak | Result |
-|---|---|---|
-| 128Mi (spec 11.3) | 111 MB, then killed | `OOMKilled`, container restarted |
-| 192Mi (chart default) | 146 MB | no restart |
+In an earlier test on kind (cgroup v2) with an older build, one `k9w user add`
+overlapping logins got the container `OOMKilled` at a 128Mi limit, and not at 192Mi.
 
 On cgroup v2 the kubelet kills the whole container on an OOM, not just the CLI process,
 so the server restarts and its in-memory lockouts and rate limits start over. That
 reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
 at 32Mi: the request drives scheduling, the limit only caps the burst. Two `k9w user`
-commands at the same time as a login still exceed 192Mi; run CLI commands one at a time.
+commands at the same time as a login can still exceed 192Mi; run CLI commands one at a
+time.
 
 To run with 128Mi anyway, do not run `k9w user` while users log in, or run it from a
 separate one-off pod with the same image, ServiceAccount and `K9W_GROUPS`, so its hash

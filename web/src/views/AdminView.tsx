@@ -8,6 +8,7 @@ import { createEffect, createSignal, For, lazy, Match, onCleanup, onMount, Show,
 import { SECTIONS, adminRoute, stepSection, type AdminSection } from "../admin";
 import { isAdmin } from "../api";
 import type { AiKeep } from "../ai/admin/keep";
+import { chunkText, orElse, reloadPage } from "../components/ChunkFailed";
 import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
 import type { Binding, KeyCtx } from "../keys";
@@ -19,7 +20,22 @@ import { createSettingsStore } from "./settingsStore";
 import { UsersView } from "./UsersView";
 
 // The AI section (providers, keys, limits) is its own chunk, fetched when an admin opens it.
-const AdminAI = lazy(() => import("../ai/admin/AdminAI"));
+const AdminAI = lazy(orElse(() => import("../ai/admin/AdminAI"), AiMissing));
+
+function AiMissing(_props: { keep: AiKeep }): JSX.Element {
+  const env = useEnv();
+  env.setView({ ctxs: ["global"], helpTitle: "AI", act: (b) => b.action === "escape" && env.back() });
+  return (
+    <Frame title={{ name: "AI" }}>
+      <Banner level="err">
+        {chunkText("the AI section")}{" "}
+        <button type="button" class="tool" onClick={reloadPage}>
+          reload
+        </button>
+      </Banner>
+    </Frame>
+  );
+}
 
 export function AdminView(props: { section: AdminSection }): JSX.Element {
   const env = useEnv();
@@ -56,7 +72,8 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
   const inner = Object.create(env, { setView: { value: (h: ViewHandle | null) => setChild(h) } }) as Env;
   onMount(() => void store.reload());
 
-  const focusSide = () => queueMicrotask(() => side?.focus({ preventScroll: true }));
+  // Not while a dialog is open (the "unsaved changes" one a section change asks): it has the keys.
+  const focusSide = () => queueMicrotask(() => !document.querySelector("[data-modal]") && side?.focus({ preventScroll: true }));
   const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list")?.focus({ preventScroll: true }));
 
   function go(id: AdminSection) {

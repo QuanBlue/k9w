@@ -1,7 +1,7 @@
 // State of the AI section: the page as the server reports it, the form being edited, the
 // save (one PUT of the whole document, with step-up), the immediate key calls and the
-// model checks. Created once per console (kept while the admin moves between sections), so
-// edits survive. No key is ever stored here: the key calls take the input element, read it
+// model checks. Created once per console (kept while the admin moves between sections).
+// No key is ever stored here: the key calls take the input element, read it
 // when they start and clear it when they end (keyinput.ts).
 
 import { createMemo, createSignal, type Accessor } from "solid-js";

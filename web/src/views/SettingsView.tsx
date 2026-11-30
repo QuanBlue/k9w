@@ -23,7 +23,7 @@ import {
   valueProblem,
   type SettingsSection as SectionId,
 } from "../adminSettings";
-import { ConfirmDialog, Modal } from "../components/Dialogs";
+import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { useEnv } from "./env";
@@ -479,7 +479,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         {(l) => (
           <LeaveDialog
             title={unsavedTitle(TITLES[props.section], count())}
-            keys={st.changes().map((c) => c.key)}
+            message={`Leaving drops what you changed here: ${st.changes().map((c) => c.key).join(", ")}.`}
             onSave={() => {
               setLeave(null);
               st.requestSave(l.go);
@@ -494,30 +494,6 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         )}
       </Show>
     </Frame>
-  );
-}
-
-/** Asked when the admin leaves with unsaved edits: Save (then leave), Discard (and leave) or Cancel (stay). */
-export function LeaveDialog(props: { title: string; keys: string[]; onSave: () => void; onDiscard: () => void; onCancel: () => void }): JSX.Element {
-  let save!: HTMLButtonElement;
-  onMount(() => save.focus());
-  return (
-    <Modal title={props.title} onCancel={props.onCancel}>
-      <div class="confirm-msg">
-        <p>Leaving drops what you changed here: {props.keys.join(", ")}.</p>
-      </div>
-      <div class="row">
-        <button ref={save} type="button" class="btn" onClick={() => props.onSave()}>
-          &lt;Save&gt;
-        </button>
-        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
-          &lt;Discard&gt;
-        </button>
-        <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
-          &lt;Cancel&gt;
-        </button>
-      </div>
-    </Modal>
   );
 }
 

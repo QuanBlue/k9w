@@ -66,8 +66,14 @@ func (s *Server) helmWrite(action audit.Action, verb string, run helmRun) http.H
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := helmAttempt(r, action, verb, writeEnabled, "Helm changes are disabled on this server (read-only)")
 		a.proposal = action == audit.HelmRollback
-		a.run = func(r *http.Request, c *kube.Client, _ *audit.Event) error {
-			return run(w, r, c, r.PathValue("ns"), r.PathValue("name"))
+		a.run = func(r *http.Request, c *kube.Client, ev *audit.Event) error {
+			err := run(w, r, c, r.PathValue("ns"), r.PathValue("name"))
+			var ge *kube.GuardError
+			if errors.As(err, &ge) {
+				ev.Action = audit.ProtectedNamespaceDenied
+				return &refusal{status: http.StatusForbidden, code: "namespace_protected", msg: ge.Message, outcome: audit.Denied}
+			}
+			return err
 		}
 		s.gate(w, r, a)
 	})
@@ -206,6 +212,16 @@ func (s *Server) helmValues(w http.ResponseWriter, r *http.Request, c *kube.Clie
 	return nil
 }
 
+// manifestGuard applies the protect policy to every object a release
+// manifest names (a revision is data a user can write), as a write by the
+// caller on the cluster of the request.
+func (s *Server) manifestGuard(r *http.Request) kube.ObjectGuard {
+	id := requestScope(r).id
+	return func(gvr kube.GVR, ns, name string) string {
+		return s.protect.Target(id, gvr, ns, name, true)
+	}
+}
+
 func (s *Server) helmRollback(w http.ResponseWriter, r *http.Request, c *kube.Client, ns, name string) error {
 	var body struct {
 		Revision *int `json:"revision"`
@@ -219,7 +235,7 @@ func (s *Server) helmRollback(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	if err := claimProposal(r, ai.Executed{Kind: ai.ActionHelmRollback, GVR: kube.HelmGVR.String(), Namespace: ns, Name: name, Revision: *body.Revision}); err != nil {
 		return err
 	}
-	n, err := c.HelmRollback(r.Context(), ns, name, *body.Revision)
+	n, err := c.HelmRollback(r.Context(), ns, name, *body.Revision, s.manifestGuard(r))
 	if err != nil {
 		return err
 	}
@@ -231,7 +247,7 @@ func (s *Server) helmUninstall(w http.ResponseWriter, r *http.Request, c *kube.C
 	if err := decodeBody(r, &struct{}{}, true); err != nil {
 		return err
 	}
-	if err := c.HelmUninstall(r.Context(), ns, name); err != nil {
+	if err := c.HelmUninstall(r.Context(), ns, name, s.manifestGuard(r)); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})

@@ -569,7 +569,7 @@ func TestHelmRollback(t *testing.T) {
 	a.put(relSecret("default", "web", 1, "superseded", relOpts{manifest: manifestV1, config: cfg, notes: "n1"}))
 	a.put(relSecret("default", "web", 2, "deployed", relOpts{manifest: manifestV2, config: map[string]any{"x": 1}}))
 
-	n, err := c.HelmRollback(context.Background(), "default", "web", 1)
+	n, err := c.HelmRollback(context.Background(), "default", "web", 1, nil)
 	if err != nil || n != 3 {
 		t.Fatalf("rollback: %d %v", n, err)
 	}
@@ -620,7 +620,7 @@ func TestHelmRollbackFailureAndBusy(t *testing.T) {
 	a.put(relSecret("default", "web", 1, "superseded", relOpts{manifest: manifestV1}))
 	a.put(relSecret("default", "web", 2, "deployed", relOpts{manifest: manifestV2}))
 	a.fail["PATCH "+apiDep] = 403
-	_, err := c.HelmRollback(context.Background(), "default", "web", 1)
+	_, err := c.HelmRollback(context.Background(), "default", "web", 1, nil)
 	if se, ok := AsStatus(err); !ok || se.Code != 403 || !strings.Contains(se.Message, "Deployment default/web") {
 		t.Fatalf("got %v", err)
 	}
@@ -638,12 +638,12 @@ func TestHelmRollbackFailureAndBusy(t *testing.T) {
 	b, c2 := newFakeHelmAPI(t)
 	b.put(relSecret("default", "web", 1, "superseded", relOpts{manifest: manifestV1}))
 	b.put(relSecret("default", "web", 2, "pending-upgrade", relOpts{manifest: manifestV2}))
-	_, err = c2.HelmRollback(context.Background(), "default", "web", 1)
+	_, err = c2.HelmRollback(context.Background(), "default", "web", 1, nil)
 	if se, ok := AsStatus(err); !ok || se.Code != 409 || se.Reason != "ReleaseBusy" || len(b.writes()) != 0 {
 		t.Fatalf("busy: %v %v", err, b.writes())
 	}
 	// Unknown revision.
-	_, err = c2.HelmRollback(context.Background(), "default", "nope", 1)
+	_, err = c2.HelmRollback(context.Background(), "default", "nope", 1, nil)
 	if se, ok := AsStatus(err); !ok || se.Code != 404 {
 		t.Fatalf("unknown release: %v", err)
 	}
@@ -664,7 +664,7 @@ metadata: {name: x}
 `
 	a.put(relSecret("default", "web", 1, "superseded", relOpts{manifest: manifestV1}))
 	a.put(relSecret("default", "web", 2, "deployed", relOpts{manifest: manifestV2 + kept}))
-	if err := c.HelmUninstall(context.Background(), "default", "web"); err != nil {
+	if err := c.HelmUninstall(context.Background(), "default", "web", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -688,7 +688,7 @@ func TestHelmUninstallFailureKeepsHistory(t *testing.T) {
 	a, c := newFakeHelmAPI(t)
 	a.put(relSecret("default", "web", 1, "deployed", relOpts{manifest: manifestV2}))
 	a.fail["DELETE "+apiSvc] = 403
-	err := c.HelmUninstall(context.Background(), "default", "web")
+	err := c.HelmUninstall(context.Background(), "default", "web", nil)
 	if se, ok := AsStatus(err); !ok || se.Code != 403 || !strings.Contains(se.Message, "Service default/web") {
 		t.Fatalf("got %v", err)
 	}
@@ -704,7 +704,7 @@ func TestHelmUninstallFailureKeepsHistory(t *testing.T) {
 		t.Errorf("writes %q", a.writes())
 	}
 	// Uninstalling an unknown release.
-	if err := c.HelmUninstall(context.Background(), "default", "nope"); err == nil {
+	if err := c.HelmUninstall(context.Background(), "default", "nope", nil); err == nil {
 		t.Error("no error for an unknown release")
 	}
 }

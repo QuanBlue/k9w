@@ -20,6 +20,7 @@ type scopeKey struct{}
 type scope struct {
 	factory *kube.Factory
 	info    clusters.Info
+	id      kube.Identity
 }
 
 var errConflictingCluster = errors.New("the cluster is named twice, differently")
@@ -55,7 +56,7 @@ func (s *Server) scoped(w http.ResponseWriter, r *http.Request, id kube.Identity
 		writeError(w, http.StatusNotFound, "unknown_cluster", "unknown cluster")
 		return r, id, false
 	}
-	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope{factory: f, info: info})), id, true
+	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope{factory: f, info: info, id: id})), id, true
 }
 
 // requestScope is the scope scoped stored in r.

@@ -58,8 +58,13 @@ func (a *helmAPI) writes() []string {
 }
 
 func helmRelease(ns, name string, ver int, status string) map[string]any {
+	return helmReleaseWith(ns, name, ver, status, helmManifest)
+}
+
+// helmReleaseWith is a release revision Secret holding the given manifest.
+func helmReleaseWith(ns, name string, ver int, status, manifest string) map[string]any {
 	j, _ := json.Marshal(map[string]any{
-		"name": name, "namespace": ns, "version": ver, "manifest": helmManifest,
+		"name": name, "namespace": ns, "version": ver, "manifest": manifest,
 		"config": map[string]any{"password": helmValuesMarker},
 		"chart": map[string]any{
 			"metadata": map[string]any{"name": "web", "version": "1.0.0", "appVersion": "2.0"},
@@ -102,10 +107,13 @@ func newHelmAPI(t *testing.T) *helmAPI {
 		case "/api":
 			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{},"versions":[{"version":"v1","resources":[
 				{"resource":"configmaps","responseKind":{"kind":"ConfigMap"},"scope":"Namespaced","verbs":["list"]},
+				{"resource":"namespaces","responseKind":{"kind":"Namespace"},"scope":"Cluster","verbs":["list"]},
 				{"resource":"secrets","responseKind":{"kind":"Secret"},"scope":"Namespaced","verbs":["list"]}]}]}]}`)
 			return
 		case "/apis":
-			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
+			io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[{"metadata":{"name":"rbac.authorization.k8s.io"},"versions":[{"version":"v1","resources":[
+				{"resource":"roles","responseKind":{"kind":"Role"},"scope":"Namespaced","verbs":["list"]},
+				{"resource":"clusterrolebindings","responseKind":{"kind":"ClusterRoleBinding"},"scope":"Cluster","verbs":["list"]}]}]}]}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)

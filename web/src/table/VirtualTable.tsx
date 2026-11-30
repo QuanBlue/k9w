@@ -40,14 +40,30 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   let probe!: HTMLSpanElement;
   // Room in the frame and the width of one character: columns share the leftover width (k9s).
   const [room, setRoom] = createSignal({ avail: 0, ch: 0 }, { equals: (a, b) => a.avail === b.avail && a.ch === b.ch });
+  // Row buttons sit over the right end of their row: a last track as wide as the widest set of
+  // buttons seen so far keeps them off the cells (measured on the selected row, where they show).
+  const [actsW, setActsW] = createSignal(0);
+  createEffect(() => {
+    m.selectedKey();
+    win();
+    if (!props.rowActions) return;
+    queueMicrotask(() => {
+      const w = Math.ceil(el.querySelector<HTMLElement>(".tr.sel .adm-row-acts")?.offsetWidth ?? 0);
+      if (w > actsW()) {
+        setActsW(w);
+        measure();
+      }
+    });
+  });
   const template = createMemo(() => {
     const w = m.widths();
     const { avail, ch } = room();
-    return columnTemplate(
+    const t = columnTemplate(
       m.visibleCols().map((ci) => w[ci] ?? 0),
       avail,
       ch,
     );
+    return t && actsW() > 0 ? `${t} ${actsW()}px` : t;
   });
   const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 

@@ -383,3 +383,38 @@ func TestOnGoneOnRemoveAndOnCredentialChange(t *testing.T) {
 	}
 	expectNone("a refused removal")
 }
+
+// The first check of a cluster does not wait for the polling interval, neither
+// at the start of the monitor nor for a cluster added later.
+func TestMonitorChecksAtOnce(t *testing.T) {
+	api := newMonitorAPI(t)
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{MonitorInterval: time.Hour, HealthTTL: time.Hour})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := r.Add(ctx, api.spec("first"), false); err != nil {
+		t.Fatal(err)
+	}
+	r.StartMonitor(ctx)
+	if _, err := r.Add(ctx, api.spec("second"), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "second"} {
+		e := r.lookup(id)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			e.mu.Lock()
+			st := e.status
+			e.mu.Unlock()
+			if st == StatusOK {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		e.mu.Lock()
+		st := e.status
+		e.mu.Unlock()
+		if st != StatusOK {
+			t.Fatalf("%s: status %q after start, want %q within seconds of an hour-long interval", id, st, StatusOK)
+		}
+	}
+}

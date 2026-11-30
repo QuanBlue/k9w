@@ -103,6 +103,9 @@
 .ai-md li {
   white-space: pre-wrap;
 }
+.ai-md strong {
+  font-weight: 700;
+}
 .ai-ic {
   color: var(--yaml-val);
   background: var(--sep);

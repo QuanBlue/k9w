@@ -4,7 +4,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ClusterInfo } from "../api";
-import { matchClusters } from "../clusters";
+import { matchClusters, statusLabel } from "../clusters";
 
 export function ClusterPicker(props: {
   /** null while the list is being read. */
@@ -115,7 +115,7 @@ export function ClusterPicker(props: {
                 <span class="cp-mark">{c.id === props.current ? "*" : ""}</span>
                 <span class="cp-id">{c.id}</span>
                 <span class="cp-name">{c.displayName}</span>
-                <span class={`cp-status cl-${c.status === "ok" ? "ok" : c.status === "unreachable" ? "bad" : "dim"}`}>{c.status}</span>
+                <span class={`cp-status cl-${c.status === "ok" ? "ok" : c.status === "unreachable" ? "bad" : "dim"}`}>{statusLabel(c.status)}</span>
                 <span class="cp-ver">{c.version ?? "-"}</span>
                 <span class="cp-server">{c.server}</span>
               </div>

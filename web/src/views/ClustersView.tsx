@@ -34,8 +34,6 @@ import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
-/** Width kept free at the right end of a row for its buttons (edit, test, delete). */
-const PAD_CH = 17;
 
 type Dlg = { k: "form"; cluster?: AdminCluster; groups: string[] } | { k: "confirm"; id: string };
 
@@ -59,8 +57,7 @@ export function ClustersView(): JSX.Element {
     const uid = m.selectedKey();
     // Not in a batch: the cols frame must empty the grid before the rows come.
     m.apply({ id: "", t: "cols", cols: CLUSTER_COLS });
-    // The last column is padded: the buttons of the selected row sit over it, not over GROUPS.
-    m.apply({ id: "", t: "rows", rows: clusterRows(list()).map((r) => ({ ...r, cells: r.cells.map((c, i) => (i === r.cells.length - 1 ? `${c}${" ".repeat(PAD_CH)}` : c)) })) });
+    m.apply({ id: "", t: "rows", rows: clusterRows(list()) });
     if (uid !== undefined) m.selectKeyWhere((row) => row.uid === uid);
   }
 

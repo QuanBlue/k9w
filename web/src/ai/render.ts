@@ -5,7 +5,7 @@
 
 import { visible } from "./safe";
 
-export type Inline = { t: "text"; s: string } | { t: "code"; s: string };
+export type Inline = { t: "text"; s: string } | { t: "code"; s: string } | { t: "b"; s: string };
 
 export type Block =
   | { t: "p"; inl: Inline[] }
@@ -17,7 +17,7 @@ const FENCE = /^\s{0,3}```\s*([\w+.-]*)\s*$/;
 const BULLET = /^(\s*)-\s+(.*)$/;
 const NUMBERED = /^(\s*)(\d{1,4})[.)]\s+(.*)$/;
 
-/** `code` spans on one line; an unmatched backtick stays a backtick. */
+/** `code` and **bold** spans on one line; an unmatched marker stays as typed. */
 export function inline(s: string): Inline[] {
   const out: Inline[] = [];
   let i = 0;
@@ -34,6 +34,18 @@ export function inline(s: string): Inline[] {
         flush();
         out.push({ t: "code", s: s.slice(i + 1, end) });
         i = end + 1;
+        continue;
+      }
+    }
+    if (s[i] === "*" && s[i + 1] === "*") {
+      const end = s.indexOf("**", i + 2);
+      const nl = s.indexOf("\n", i + 2);
+      const body = end > i + 2 ? s.slice(i + 2, end) : "";
+      // Bold only wraps plain text on one line: no padding spaces, no backticks, no nesting.
+      if (body && (nl < 0 || end < nl) && !body.includes("`") && !body.includes("*") && body === body.trim()) {
+        flush();
+        out.push({ t: "b", s: body });
+        i = end + 2;
         continue;
       }
     }

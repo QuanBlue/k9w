@@ -84,6 +84,11 @@ export function statusClass(text: string): string | undefined {
   return text === "ok" ? "cl-ok" : text === "unreachable" ? "cl-bad" : text === "unknown" ? "cl-dim" : undefined;
 }
 
+/** What the header and the picker show for a status: "unknown" only means the first check has not finished. */
+export function statusLabel(status: string): string {
+  return status === "unknown" ? "checking…" : status;
+}
+
 /** True when the letters of q appear in text in order. */
 function fuzzy(text: string, q: string): boolean {
   const n = text.toLowerCase();

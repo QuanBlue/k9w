@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, testSummary } from "./clusters";
+import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", status]);
 
@@ -16,6 +16,12 @@ const prod: AdminCluster = {
   allowedGroups: ["k9w:ops", "k9w:dev"],
   updatedAt: "2026-01-01T00:00:00Z",
 };
+
+describe("status label", () => {
+  it("shows a pending first check as checking, not unknown", () => {
+    expect([statusLabel("unknown"), statusLabel("ok"), statusLabel("unreachable")]).toEqual(["checking…", "ok", "unreachable"]);
+  });
+});
 
 describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {

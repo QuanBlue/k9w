@@ -2397,10 +2397,9 @@ button.link:hover {
 }
 .set-help {
   color: var(--dim);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  /* The whole text shows: it wraps instead of being cut after two lines. */
+  display: block;
+  overflow-wrap: anywhere;
 }
 .set-dur {
   display: flex;

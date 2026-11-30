@@ -65,9 +65,25 @@ describe("answer renderer", () => {
   });
 
   it("markdown links, images, headings and emphasis are not interpreted", () => {
-    const src = "# Title\n**bold** _it_ [x](http://evil.test/a) ![i](http://evil.test/p.png)";
+    const src = "# Title\n_it_ [x](http://evil.test/a) ![i](http://evil.test/p.png)";
     const b = parseBlocks(src);
     expect(b).toEqual([{ t: "p", inl: [{ t: "text", s: src }] }]);
+  });
+
+  it("**bold** becomes a bold span of plain text; odd markers stay as typed", () => {
+    expect(inline("a **big <b>x</b>** deal")).toEqual([
+      { t: "text", s: "a " },
+      { t: "b", s: "big <b>x</b>" },
+      { t: "text", s: " deal" },
+    ]);
+    expect(inline("**one** and **two**")).toEqual([
+      { t: "b", s: "one" },
+      { t: "text", s: " and " },
+      { t: "b", s: "two" },
+    ]);
+    for (const s of ["2 ** 3", "**open", "** x **", "****", "**a\nb**", "**`c`**"]) {
+      expect(inline(s).some((x) => x.t === "b")).toBe(false);
+    }
   });
 
   it("a URL is plain text, not a link", () => {

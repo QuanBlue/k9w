@@ -716,7 +716,8 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         </div>
         {/* One row: where you are (crumbs) on the left, the status (messages, connection) in the
-            middle, what you can do (key buttons, logout) on the right. */}
+            middle, what you can do (key buttons) on the right. Logout is in the header, by the user
+            name, away from the buttons pressed all the time. */}
         <footer class="footer">
           <div class="footer-row">
           <nav class="crumbs" aria-label="Breadcrumbs">
@@ -763,18 +764,6 @@ export function App(props: AppProps): JSX.Element {
               onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
-            <Show when={props.me.mode === "local"}>
-              <button
-                type="button"
-                class="tool tool-logout"
-                tabindex="-1"
-                title={`Sign out ${props.me.username} (:logout)`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => doLogout(false)}
-              >
-                Logout {props.me.username}
-              </button>
-            </Show>
           </div>
         </footer>
         <Show when={pwOpen()}>

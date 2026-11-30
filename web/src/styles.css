@@ -1500,15 +1500,6 @@ button.link:hover {
   border-color: color-mix(in srgb, var(--dim) 30%, transparent);
   cursor: default;
 }
-.tool-logout {
-  flex: none;
-  color: var(--kill);
-  border-color: color-mix(in srgb, var(--kill) 45%, transparent);
-  white-space: nowrap;
-}
-.tool-logout:hover {
-  background: color-mix(in srgb, var(--kill) 18%, transparent);
-}
 .th [role="columnheader"] {
   cursor: pointer;
 }

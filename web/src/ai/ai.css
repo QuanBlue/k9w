@@ -82,11 +82,19 @@
   gap: 10px;
   padding-right: 2px;
 }
-/* clear space between the last entry (or the status line) and the input */
+/* Clear space between the last entry (or the status line) and the input, inside the scroller... */
 .ai-log::after {
   content: "";
   flex: none;
-  height: calc(var(--row-h) * 1.5);
+  height: calc(var(--row-h) * 0.5);
+}
+/* ...and outside it, so the input stays apart from the transcript while it is scrolled up too:
+   a gap, and the transcript fades out at its bottom edge. */
+.ai-body:not(.ai-fresh) > .ai-log {
+  margin-bottom: calc(var(--row-h) * 0.75);
+  padding-bottom: 6px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 .ai-dim {
   color: var(--dim);

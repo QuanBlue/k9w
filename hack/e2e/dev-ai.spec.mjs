@@ -477,6 +477,41 @@ test("cite: select text in an answer, the button and q add a quote chip, the quo
   expect(s.items.findLast((i) => i.kind === "user").text).toContain("> Plain answer: alpha.");
 });
 
+test("cite while the assistant waits for an answer: the quote goes with the typed answer and leaves the input", async () => {
+  await fake.reset();
+  await openPanel();
+  await page.keyboard.press("Control+l");
+  await ask(page, "why does it crash? [scenario:diagnose]");
+  await expect(page.locator(".ai-question")).toBeVisible();
+  await idle(page);
+  // Quote a piece of the answer above the question, then type an answer instead of picking an option.
+  await page.locator(".ai-md").last().locator("p").first().selectText();
+  await page.locator(".ai-cite-btn").click();
+  const chips = page.locator(".ai-cite-chip");
+  await expect(chips).toHaveCount(1);
+  const quoted = (await chips.first().innerText()).replace(/^\W+|\s*×$/g, "").slice(0, 20);
+  await U.input.fill("what does this mean?");
+  await page.keyboard.press("Enter");
+  await idle(page);
+  // The chip is gone once sent; the answer in the transcript shows the quote above it.
+  await expect(chips).toHaveCount(0);
+  const answer = page.locator(".ai-user.ai-answer").last();
+  await expect(answer.locator(".ai-cite-quote")).toBeVisible();
+  await expect(answer).toContainText("what does this mean?");
+  // The model got the quote in the answer to its question.
+  const tool = (await fake.requests()).at(-1).body.messages.findLast((m) => m.role === "tool");
+  const body = typeof tool.content === "string" ? tool.content : JSON.stringify(tool.content);
+  expect(body).toContain("> " + quoted);
+  expect(body).toContain("what does this mean?");
+  // A click in the transcript (no text selected) puts the caret back in the input.
+  await page.keyboard.press("Escape");
+  await expect(U.input).not.toBeFocused();
+  await page.locator(".ai-md").last().click();
+  await expect(U.input).toBeFocused();
+  await page.locator(".ai-status").click();
+  await expect(U.input).toBeFocused();
+});
+
 test("memory: the model gets the earlier turns, /compact summarises the old ones, the next request has the summary and not the old tool output", async () => {
   await fake.reset();
   await openPanel();

@@ -141,6 +141,19 @@ export function Conversation(props: ConversationProps): JSX.Element {
   function focusInput() {
     queueMicrotask(() => (input?.isConnected ? input.focus({ preventScroll: true }) : root?.focus({ preventScroll: true })));
   }
+  /**
+   * A click anywhere in the panel puts the caret in the input, unless it was on something that
+   * acts (a button, a link, an option, a tool line, a field) or it selected text (to quote it).
+   * A pending proposal keeps the focus outside the input, where y / n / f answer it.
+   */
+  function clickToInput(e: MouseEvent) {
+    const t = e.target as HTMLElement | null;
+    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash")) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim() !== "") return;
+    if (picking() || histOpen() || s().waiting === "proposal") return;
+    focusInput();
+  }
   function setInsideNow(v: boolean) {
     if (inside() === v) return;
     setInside(v);
@@ -241,22 +254,23 @@ export function Conversation(props: ConversationProps): JSX.Element {
   function sendText(text: string, cur: ReturnType<typeof s>) {
     setLocals([]);
     if (cur.running) return setHint("an answer is on its way: wait for it, or press ctrl-c to stop it");
+    // The quotes go with whatever is sent: a question, an answer to the assistant's question,
+    // or the reason for rejecting a proposal; once sent they leave the input.
+    const sent = () => (setQuotes([]), clearDraft(), setStick(true));
     if (cur.waiting === "proposal") {
       if (!text) return setHint("press y to confirm or n to reject; typed text is sent as the reason for rejecting");
-      st.reject(text);
-      return clearDraft();
+      st.reject(formatQuotes(quotes(), text));
+      return sent();
     }
     if (!text) return;
     if (cur.waiting === "question") {
-      st.answer(text);
-      return clearDraft();
+      st.answer(formatQuotes(quotes(), text));
+      return sent();
     }
     if (!cur.model) return setHint("no model is configured on this server");
     if (model() && !usable(model()!)) return setHint(UNAVAILABLE);
     st.ask(formatQuotes(quotes(), text), chip() ?? undefined);
-    setQuotes([]);
-    clearDraft();
-    setStick(true);
+    sent();
   }
 
   // ---- slash commands ----
@@ -950,7 +964,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
-      <div ref={root} class="ai-root" tabindex="-1">
+      <div ref={root} class="ai-root" tabindex="-1" onClick={clickToInput}>
         <Show when={info() !== null} fallback={<Banner level="warn">The assistant is not available for this account.</Banner>}>
           <Show
             when={!st.loadError()}

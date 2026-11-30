@@ -249,7 +249,9 @@ test("x decodes a Secret; the audit line names it without the value; leaving dro
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/secrets/k9w-reveal/decode$`));
   await expect(title(page)).toContainText(`Decode(${NS}/k9w-reveal)`);
   await expect(page.locator(".text-view")).toContainText(`token: ${NEW_VALUE}`);
-  await expect(page.locator(".banner.warn")).toContainText("not stored");
+  // Like k9s: the decoded data is coloured YAML, with no banner over it (the reveal step asked first).
+  await expect(page.locator(".text-view .tl").first().locator("span").first()).toBeVisible();
+  await expect(page.locator(".banner.warn")).toHaveCount(0);
   await xshot(page, "reveal");
 
   const log = serverLog();

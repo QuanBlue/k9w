@@ -130,7 +130,8 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     });
     return map;
   });
-  const plain = decode || props.kind === "notes";
+  // Decoded Secret data is YAML too (k9s colours it like the YAML view); only Helm notes are plain text.
+  const plain = props.kind === "notes";
   const tokens = createMemo(() => lines().map((l) => (plain ? [{ text: l, cls: "" as const }] : tokenizeYaml(l))));
 
   const maxCols = createMemo(() => lines().reduce((m, l) => Math.max(m, l.length), 0));
@@ -394,7 +395,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
             : "Decoding shows the values of Secret " + scope() + " in clear. Press <enter> to reveal them, or <esc> to go back."}
         </Banner>
       </Show>
-      <Show when={sensitive && !ask() && !err() && !loading()}>
+      <Show when={hvalues && !ask() && !err() && !loading()}>
         <Banner level="warn">{hvalues ? "Values in clear. They are not stored; leaving this view drops them." : "Secret values in clear. They are not stored; leaving this view drops them."}</Banner>
       </Show>
       <Show when={loading()}>

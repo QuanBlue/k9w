@@ -817,6 +817,37 @@ test("admin console: the Save and Discard buttons do what the keys do, and the s
   await page.keyboard.press("Escape");
 });
 
+test("admin console: turning read-only off applies at once, without a reload: the header says RW and e edits", async () => {
+  test.setTimeout(240_000);
+  await command(page, "settings");
+  await page.keyboard.press("4");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  await settingRow("read-only").locator(".set-help").click();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await saveSettings();
+  await restartGone();
+  await expect(page.locator(".flash").first()).toContainText("settings saved: k9w restarted");
+  // No reload: the app follows the restarted server's features.
+  await expect(page.locator(".info")).toContainText(/\[RW/);
+  await command(page, "configmaps");
+  await loaded(page);
+  await selectRow(page, "text-check");
+  await page.keyboard.press("e");
+  await expect(page.locator(".cm-editor, [data-editor]").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Back to the default (read-only) for the tests after this one.
+  await command(page, "settings");
+  await page.keyboard.press("4");
+  await settingRow("read-only").locator(".set-help").click();
+  await page.keyboard.press("r");
+  await saveSettings();
+  await restartGone();
+  await expect(page.locator(".info")).toContainText(/\[RO/);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+});
+
 test("admin console: refused settings show their message inline", async () => {
   test.setTimeout(120_000);
   await command(page, "settings");

@@ -152,42 +152,143 @@ func (s *Store) mutate(ctx context.Context, fn func(data map[string][]byte) erro
 	return ErrStoreConflict
 }
 
-// putDoc stores d and deletes every key of a provider d does not have.
-func (s *Store) putDoc(ctx context.Context, d ConfigDoc) error {
+// KeyClear says which stored keys of one provider were deleted because the
+// provider's endpoint (type, base URL or allowInsecure) changed, or because
+// the provider is not what the key was entered for.
+type KeyClear struct {
+	Provider string
+	// Shared is true when the shared key stored on the web was deleted.
+	Shared bool
+	// Users is how many personal keys were deleted.
+	Users int
+}
+
+// sameEndpoint reports whether two providers send their requests to the same
+// server in the same way: a stored key is bound to it.
+func sameEndpoint(a, b ProviderDoc) bool {
+	return a.Type == b.Type && a.AllowInsecure == b.AllowInsecure && sameBase(a.Type, a.BaseURL, b.BaseURL)
+}
+
+// rebindKeys deletes from data the keys that must not outlive a change of
+// configuration: those of a provider next does not have, and those of a
+// provider whose endpoint is not the one it had in old (a provider old does
+// not have, or an old that is unknown, counts as changed). It returns the
+// deletions caused by an endpoint change, so that they can be audited.
+func rebindKeys(data map[string][]byte, old []ProviderDoc, next []ProviderDoc) []KeyClear {
+	oldBy := map[string]ProviderDoc{}
+	for _, p := range old {
+		oldBy[p.ID] = p
+	}
+	nextBy := map[string]ProviderDoc{}
+	for _, p := range next {
+		nextBy[p.ID] = p
+	}
+	// drop says whether the keys of provider id are deleted, and whether it is
+	// because of an endpoint change (to be reported).
+	drop := func(id string) (del, report bool) {
+		n, ok := nextBy[id]
+		if !ok {
+			return true, false
+		}
+		o, ok := oldBy[id]
+		return !ok || !sameEndpoint(o, n), true
+	}
+	clears := map[string]*KeyClear{}
+	note := func(id string) *KeyClear {
+		c := clears[id]
+		if c == nil {
+			c = &KeyClear{Provider: id}
+			clears[id] = c
+		}
+		return c
+	}
+	for name := range data {
+		if p, ok := strings.CutPrefix(name, entrySharedPfx); ok {
+			if del, rep := drop(p); del {
+				delete(data, name)
+				if rep {
+					note(p).Shared = true
+				}
+			}
+			continue
+		}
+		if _, p, ok := parseUserEntry(name); ok {
+			if del, rep := drop(p); del {
+				delete(data, name)
+				if rep {
+					note(p).Users++
+				}
+			}
+		}
+	}
+	out := make([]KeyClear, 0, len(clears))
+	for _, id := range sortedNames(clears) {
+		out = append(out, *clears[id])
+	}
+	return out
+}
+
+// storedProviders is the providers of the document in data: known is false
+// when there is none, or it does not parse (then nothing is known of what
+// the keys were entered for).
+func storedProviders(data map[string][]byte) (ps []ProviderDoc, known bool) {
+	raw, ok := data[entryConfig]
+	if !ok {
+		return nil, false
+	}
+	d, err := DecodeDoc(raw)
+	if err != nil {
+		return nil, false
+	}
+	return d.Providers, true
+}
+
+// putDoc stores d. In the same write it deletes every key of a provider d
+// does not have and every key of a provider whose type, base URL or
+// allowInsecure is not what it was: a key is only kept for the server it was
+// entered for. What it was is the stored document, else fallback (the
+// providers of the file configuration, whose keys applied until now). The
+// result lists the keys deleted for a changed endpoint.
+func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc) ([]KeyClear, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	keep := map[string]bool{}
-	for _, p := range d.Providers {
-		keep[p.ID] = true
-	}
-	return s.mutate(ctx, func(data map[string][]byte) error {
+	var clears []KeyClear
+	err = s.mutate(ctx, func(data map[string][]byte) error {
+		old, known := storedProviders(data)
+		if _, has := data[entryConfig]; !has {
+			old, known = fallback, true
+		}
+		if !known {
+			old = nil
+		}
 		data[entryConfig] = raw
-		dropKeysExcept(data, keep)
+		clears = rebindKeys(data, old, d.Providers)
 		return nil
 	})
+	return clears, err
 }
 
-// deleteDoc removes the web configuration and the keys of every provider not
-// in keep (the providers of the file configuration).
-func (s *Store) deleteDoc(ctx context.Context, keep map[string]bool) error {
-	return s.mutate(ctx, func(data map[string][]byte) error {
+// deleteDoc removes the web configuration; file is the providers of the file
+// configuration that applies again. The keys of every provider file does not
+// have are deleted, and so are those of a provider whose endpoint in file is
+// not the one the web configuration had.
+func (s *Store) deleteDoc(ctx context.Context, file []ProviderDoc) ([]KeyClear, error) {
+	var clears []KeyClear
+	err := s.mutate(ctx, func(data map[string][]byte) error {
+		old, known := storedProviders(data)
+		if _, has := data[entryConfig]; !has {
+			old, known = file, true
+		}
+		if !known {
+			old = nil
+		}
 		delete(data, entryConfig)
-		dropKeysExcept(data, keep)
+		clears = rebindKeys(data, old, file)
 		return nil
 	})
-}
-
-func dropKeysExcept(data map[string][]byte, keep map[string]bool) {
-	for name := range data {
-		if p, ok := strings.CutPrefix(name, entrySharedPfx); ok && !keep[p] {
-			delete(data, name)
-		}
-		if _, p, ok := parseUserEntry(name); ok && !keep[p] {
-			delete(data, name)
-		}
-	}
+	return clears, err
 }
 
 // setShared seals and stores the shared key of provider.

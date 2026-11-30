@@ -54,7 +54,7 @@ import {
 } from "./form";
 import type { AiKeep } from "./keep";
 import { ModelCombo } from "./ModelCombo";
-import { checkPlan, createModelList, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
+import { checkPlan, createModelList, endpointChanged, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
@@ -665,6 +665,11 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         </label>
                       </div>
                     </div>
+                    <Show when={endpointChanged(p(), (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()))}>
+                      <p class="aia-dim aia-note aia-rebind" role="note">
+                        Changing the type, base URL or allow http moves this provider to another server. Saving deletes its stored shared key and everyone&apos;s personal keys, and a key from the config file stops applying; enter the key again afterwards.
+                      </p>
+                    </Show>
                     <div class="aia-keyline">
                       <span class="aia-lim-name">shared key</span>
                       <input

@@ -150,7 +150,7 @@ func (e *adminEnv) put(doc string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.adm.PutConfig(context.Background(), d); err != nil {
+	if _, _, err := e.adm.PutConfig(context.Background(), d); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -590,7 +590,7 @@ func TestDeletingAProviderDeletesItsKeys(t *testing.T) {
 	if v := e.adm.View(ctx); v.UserKeys["claude"] != 2 || v.Keys["claude"] != SourceWeb {
 		t.Fatalf("view %+v", v)
 	}
-	e.put(`{"providers":[{"id":"local","type":"openai","models":[{"id":"qwen"}]}]}`)
+	e.put(`{"providers":[{"id":"local","type":"openai","baseURL":"http://ollama:11434/v1","allowInsecure":true,"models":[{"id":"qwen"}]}]}`)
 	if got := strings.Join(e.entries(), " "); got != "config key.local" {
 		t.Fatalf("entries after removing claude: %s", got)
 	}
@@ -613,7 +613,7 @@ func TestResetKeepsKeysOfFileProviders(t *testing.T) {
 	if v := e.adm.View(ctx); v.Source != SourceWeb || v.Keys["corp"] != SourceFile || v.Keys["web"] != SourceWeb {
 		t.Fatalf("view %+v", v)
 	}
-	if err := e.adm.ResetConfig(ctx); err != nil {
+	if _, err := e.adm.ResetConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(e.entries(), " "); got != "ukey.alice.corp" {
@@ -648,7 +648,7 @@ func TestAdminWithoutServiceOrStore(t *testing.T) {
 	if v.Enabled || v.Source != SourceNone || v.Writable || v.StoreProblem == "" || v.Usage == nil || v.UsageSince == "" {
 		t.Fatalf("view %+v", v)
 	}
-	if _, err := off.PutConfig(ctx, ConfigDoc{}); !errors.Is(err, ErrDisabled) {
+	if _, _, err := off.PutConfig(ctx, ConfigDoc{}); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("put with the feature off: %v", err)
 	}
 	if _, err := off.Check(ctx, "p", "m"); !errors.Is(err, ErrDisabled) {
@@ -661,10 +661,10 @@ func TestAdminWithoutServiceOrStore(t *testing.T) {
 	defer svc.Close()
 	noStore := NewAdmin(ctx, AdminOptions{Service: svc, Groups: func() []string { return testAllowlist }, StoreProblem: "Secret k9w-ai does not exist"})
 	for name, err := range map[string]error{
-		"put":   func() error { _, err := noStore.PutConfig(ctx, ConfigDoc{}); return err }(),
+		"put":   func() error { _, _, err := noStore.PutConfig(ctx, ConfigDoc{}); return err }(),
 		"key":   noStore.SetSharedKey(ctx, "p", "k"),
 		"user":  noStore.SetUserKey(ctx, "alice", "p", "k"),
-		"reset": noStore.ResetConfig(ctx),
+		"reset": func() error { _, err := noStore.ResetConfig(ctx); return err }(),
 	} {
 		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "k9w-ai") {
 			t.Errorf("%s: %v", name, err)
@@ -769,7 +769,7 @@ func TestDeletedGroupStopsMatchingWithoutBreakingTheAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.adm.PutConfig(ctx, d); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "allowedGroups") {
+	if _, _, err := e.adm.PutConfig(ctx, d); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "allowedGroups") {
 		t.Fatalf("a deleted group was accepted on save: %v", err)
 	}
 	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":["k9w:admin"]}`)

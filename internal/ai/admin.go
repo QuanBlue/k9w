@@ -181,36 +181,57 @@ func (a *Admin) write(ctx context.Context, fn func(st *state) error) error {
 	return nil
 }
 
+// fileProviders is the providers of the file configuration as documents.
+func (a *Admin) fileProviders() []ProviderDoc {
+	if a.file == nil {
+		return nil
+	}
+	return a.file.Doc().Providers
+}
+
 // PutConfig validates d and saves it as the configuration, replacing the
-// file's. Keys of providers d does not have are deleted. It returns the
-// configuration now in effect.
-func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, error) {
+// file's. Keys of providers d does not have are deleted. A key is bound to
+// the type, base URL and allowInsecure it was stored for: when one of them
+// changes for a provider id, the shared key stored on the web and every
+// personal key of that provider are deleted in the same write (the file's key
+// no longer applies either, see buildState), so the key has to be entered
+// again; nothing is ever sent to a server it was not entered for. It returns
+// the configuration now in effect and the keys deleted for that reason.
+func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear, error) {
 	if err := a.writable(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c, err := d.Config(a.groups())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	err = a.write(ctx, func(*state) error { return storeErr(a.store.putDoc(ctx, c.Doc())) })
+	var clears []KeyClear
+	err = a.write(ctx, func(*state) error {
+		var perr error
+		clears, perr = a.store.putDoc(ctx, c.Doc(), a.fileProviders())
+		return storeErr(perr)
+	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return c, nil
+	return c, clears, nil
 }
 
 // ResetConfig deletes the web configuration: the file configuration (or none)
-// applies again. Stored keys are kept only for providers the file has.
-func (a *Admin) ResetConfig(ctx context.Context) error {
-	return a.write(ctx, func(*state) error {
-		keep := map[string]bool{}
-		if a.file != nil {
-			for _, p := range a.file.Providers {
-				keep[p.ID] = true
-			}
-		}
-		return storeErr(a.store.deleteDoc(ctx, keep))
+// applies again. Stored keys are kept only for providers the file has with the
+// endpoint the web configuration had; the others are deleted, and the keys
+// deleted for a changed endpoint are returned.
+func (a *Admin) ResetConfig(ctx context.Context) ([]KeyClear, error) {
+	var clears []KeyClear
+	err := a.write(ctx, func(*state) error {
+		var perr error
+		clears, perr = a.store.deleteDoc(ctx, a.fileProviders())
+		return storeErr(perr)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return clears, nil
 }
 
 func providerOf(st *state, id string) *ProviderConfig {

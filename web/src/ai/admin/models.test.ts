@@ -15,7 +15,7 @@ import {
   type AiProviderDoc,
   type FProvider,
 } from "./form";
-import { createModelList, filterModels, MAX_SHOWN, MODELS_DEBOUNCE_MS, modelsStatus, planList, sameBase } from "./models";
+import { createModelList, filterModels, MAX_SHOWN, MODELS_DEBOUNCE_MS, modelsStatus, planList, sameBase, endpointChanged } from "./models";
 import { createAiAdminStore, type AiAdminApi } from "./store";
 import { reduce, emptyConv } from "../state";
 
@@ -113,6 +113,15 @@ describe("when a listing is asked for", () => {
     expect(planList(prov({ type: "openai", baseURL: "https://other.example/v1" }), o).req).toBeUndefined();
     expect(planList(prov({ type: "openai", id: "renamed", baseURL: "" }), o).req).toBeUndefined();
     expect(sameBase("openai", "", "https://api.openai.com/v1")).toBe(true);
+  });
+  it("a change of the server warns that the keys are deleted on save", () => {
+    const sv = saved({ type: "openai", baseURL: "", allowInsecure: false });
+    expect(endpointChanged(prov({ type: "openai", baseURL: "", allowInsecure: false }), sv)).toBe(false);
+    expect(endpointChanged(prov({ type: "openai", baseURL: "https://api.openai.com/v1/", allowInsecure: false }), sv)).toBe(false);
+    expect(endpointChanged(prov({ type: "openai", baseURL: "https://other.example/v1", allowInsecure: false }), sv)).toBe(true);
+    expect(endpointChanged(prov({ type: "openai-compatible", baseURL: "", allowInsecure: false }), sv)).toBe(true);
+    expect(endpointChanged(prov({ type: "openai", baseURL: "", allowInsecure: true }), sv)).toBe(true);
+    expect(endpointChanged(prov({ type: "openai", baseURL: "https://other.example/v1" }), undefined)).toBe(false);
   });
   it("the signature changes with the key being typed", () => {
     const a = planList(prov(), base).sig;

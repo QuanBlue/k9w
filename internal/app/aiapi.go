@@ -87,6 +87,19 @@ func (s *aiAdminAPI) record(r *http.Request, sess auth.Session, action audit.Act
 	})
 }
 
+// recordCleared audits the keys deleted because the endpoint of their provider
+// changed: one ai_key_delete per provider and scope, never a key.
+func (s *aiAdminAPI) recordCleared(r *http.Request, sess auth.Session, clears []ai.KeyClear) {
+	for _, c := range clears {
+		if c.Shared {
+			s.record(r, sess, audit.AIKeyDelete, c.Provider, "scope=shared reason=endpoint_changed")
+		}
+		if c.Users > 0 {
+			s.record(r, sess, audit.AIKeyDelete, c.Provider, "scope=user keys="+strconv.Itoa(c.Users)+" reason=endpoint_changed")
+		}
+	}
+}
+
 // probe applies the rate limit and the step-up rule to a request that makes k9w
 // connect to a provider, and returns the function that audits it.
 // storedKey says the request uses a key that is stored; then the step-up is
@@ -144,20 +157,23 @@ func (s *aiAdminAPI) putConfig(w http.ResponseWriter, r *http.Request, sess auth
 	if err != nil {
 		return aiError(s.log, err)
 	}
-	c, err := s.admin.PutConfig(r.Context(), d)
+	c, clears, err := s.admin.PutConfig(r.Context(), d)
 	if err != nil {
 		return aiError(s.log, err)
 	}
 	s.record(r, sess, audit.AIConfigChange, "", ai.ConfigSummary(c))
+	s.recordCleared(r, sess, clears)
 	s.view(w, r)
 	return nil
 }
 
 func (s *aiAdminAPI) resetConfig(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := s.admin.ResetConfig(r.Context()); err != nil {
+	clears, err := s.admin.ResetConfig(r.Context())
+	if err != nil {
 		return aiError(s.log, err)
 	}
 	s.record(r, sess, audit.AIConfigReset, "", "")
+	s.recordCleared(r, sess, clears)
 	s.view(w, r)
 	return nil
 }

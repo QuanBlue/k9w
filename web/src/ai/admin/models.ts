@@ -34,6 +34,15 @@ export function sameBase(type: string, a: string, b: string): boolean {
   return def(a) === def(b);
 }
 
+/**
+ * Saving would move the saved provider to another server (type, base URL or allow http): the
+ * server then deletes its shared key and every personal key, and a key from the --ai-config
+ * file stops applying, so the key has to be entered again.
+ */
+export function endpointChanged(p: FProvider, saved: AiProviderDoc | undefined): boolean {
+  return !!saved && (saved.type !== p.type || saved.allowInsecure !== p.allowInsecure || !sameBase(p.type, saved.baseURL, p.baseURL));
+}
+
 /** The shared key stored for the saved provider may be used: same id, type and base URL. */
 export function storedKey(p: FProvider, saved: AiProviderDoc | undefined, keyState: KeySource | undefined): boolean {
   return !!saved && saved.id === p.id.trim() && saved.type === p.type && sameBase(p.type, saved.baseURL, p.baseURL) && (keyState === "web" || keyState === "file");

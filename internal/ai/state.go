@@ -60,22 +60,28 @@ func buildState(file *Config, web stored, webCfg *Config, userKeys bool) *state 
 	default:
 		st.cfg, st.source = EmptyConfig(), SourceNone
 	}
-	fileKeys := map[string]string{}
+	fileBy := map[string]*ProviderConfig{}
 	if file != nil {
-		for _, p := range file.Providers {
-			if p.key != "" {
-				fileKeys[p.ID] = p.key
-			}
+		for i := range file.Providers {
+			fileBy[file.Providers[i].ID] = &file.Providers[i]
 		}
 	}
 	for _, p := range st.cfg.Providers {
 		if k := web.shared[p.ID]; k != "" {
 			st.shared[p.ID] = keyRef{k, SourceWeb}
-		} else if k := fileKeys[p.ID]; k != "" {
-			st.shared[p.ID] = keyRef{k, SourceFile}
+		} else if fp := fileBy[p.ID]; fp != nil && fp.key != "" && fileKeyFits(fp, &p) {
+			st.shared[p.ID] = keyRef{fp.key, SourceFile}
 		}
 	}
 	return st
+}
+
+// fileKeyFits reports whether the key the file gives to fp may be used for p,
+// the provider of the same id in the configuration in effect: only when p
+// sends its requests to the same server in the same way, so that a web
+// configuration cannot make a file or Helm key follow the id to another host.
+func fileKeyFits(fp, p *ProviderConfig) bool {
+	return fp.Type == p.Type && fp.AllowInsecure == p.AllowInsecure && sameBase(fp.Type, fp.BaseURL, p.BaseURL)
 }
 
 // EmptyConfig is the configuration with no provider: the assistant is on but

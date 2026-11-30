@@ -923,6 +923,13 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
 - **Audit.** `ai_config_change` (resource `ai`, detail like
   `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
   `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.
+- **Keys follow the server.** Saving (`PUT /api/admin/ai/config`) a provider id with another `type`,
+  `baseURL` or `allowInsecure` than it had deletes that provider's stored shared key and all
+  personal keys in the same write, and a key from the `--ai-config` file no longer applies to it
+  unless it has the file's type, base URL and `allowInsecure`; `DELETE /api/admin/ai/config` does the
+  same for a provider whose endpoint differs from the file's. The answer is the usual view (`keys`
+  shows `none` again, `userKeys` drops). Each deletion is audited as `ai_key_delete` with detail
+  `scope=shared reason=endpoint_changed` or `scope=user keys=<n> reason=endpoint_changed`.
 - Deleting an account in the admin console deletes its personal keys, and a new account
   starts without any.
 

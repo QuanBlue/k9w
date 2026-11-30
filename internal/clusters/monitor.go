@@ -43,11 +43,13 @@ func pct(v, total int64) *int {
 	return &p
 }
 
+// A probe ends with parent: the monitor of the entry, or the life of the entry
+// (cancelled when the cluster is removed or replaced).
 // probe checks one cluster with the cluster's own credential (the one that
 // impersonates, used without impersonating anyone) and stores the snapshot.
 // The node and metrics reads go through a read-only client: only GET leaves.
-func (r *Registry) probe(e *entry) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*r.opt.ProbeTimeout)
+func (r *Registry) probe(parent context.Context, e *entry) {
+	ctx, cancel := context.WithTimeout(parent, 2*r.opt.ProbeTimeout)
 	defer cancel()
 	now := time.Now() // not r.opt.Now: that clock is the one of the stored timestamps
 	h := Health{CheckedAt: &now}
@@ -152,15 +154,21 @@ func (r *Registry) startEntry(e *entry) {
 
 // stopEntry ends the polling of e (it was removed or replaced).
 func stopEntry(e *entry) {
-	if e != nil && e.stop != nil {
+	if e == nil {
+		return
+	}
+	if e.stop != nil {
 		e.stop()
+	}
+	if e.end != nil {
+		e.end()
 	}
 }
 
 func (r *Registry) monitor(ctx context.Context, e *entry) {
 	failures := 0
 	for {
-		r.probe(e)
+		r.probe(ctx, e)
 		e.mu.Lock()
 		ok := e.status == StatusOK
 		e.mu.Unlock()

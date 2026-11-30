@@ -55,8 +55,11 @@ type pending struct {
 	// used is set by BeginProposal; finished and the two fields after it by
 	// finish, with what the write handler saw.
 	used, finished bool
-	execOutcome    string
-	execDetail     string
+	// conflicted: an apply was refused over a field conflict and released, so a
+	// force apply of the same card is what the person may confirm next.
+	conflicted  bool
+	execOutcome string
+	execDetail  string
 }
 
 // ---- ids and text ----

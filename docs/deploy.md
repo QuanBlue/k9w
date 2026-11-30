@@ -153,7 +153,7 @@ Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
 | `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
-| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); the release namespace is always protected |
+| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
 | `serviceAccount.annotations` | `{}` | |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
@@ -161,11 +161,12 @@ Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**
 | `ingress.tls.secretName` | `""` | Required when the Ingress is enabled |
 | `httpRoute.enabled` / `annotations` / `parentRefs` | `false` / `{}` / `[]` | Gateway API route; `parentRefs` required when enabled |
 | `networkPolicy.enabled` | `true` | |
-| `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source |
-| `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` limits by port only |
+| `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source (`helm install` prints a warning) |
+| `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` allows any address on those ports (warning) |
 | `networkPolicy.dns.enabled` / `to` | `true` / kube-dns in kube-system | DNS egress |
 | `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
+| `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or (with the assistant and `networkPolicy.ai.enabled` on) `ai.to` is empty, instead of only warning in the install notes |
 | `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
 | `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema |
@@ -257,7 +258,7 @@ Notes:
 - **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a TOTP step-up.
-- **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 0 (no limit). Set a spending cap at the provider too.
+- **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
 - **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 512 KiB, and at most 100 exist; the `192Mi` limit needs no change.
 
 ## Sub paths
@@ -357,7 +358,7 @@ The chart renders one NetworkPolicy for the k9w pod:
 
 - **Ingress**: TCP 8080 only, from `networkPolicy.ingressFrom`. Set it to the namespace
   (and pods) of your ingress controller or gateway data plane. Left empty, any pod can
-  reach port 8080 (still behind the login).
+  reach port 8080 (still behind the login); the install notes warn about it, and `networkPolicy.strict=true` turns the warning into an error.
 - **Egress**: DNS to kube-dns, and the API server. A NetworkPolicy cannot select the API
   server by name. Most CNIs evaluate egress after the `kubernetes` Service is translated
   to the endpoint addresses, so the rule must name the endpoint IPs and their port

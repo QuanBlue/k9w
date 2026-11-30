@@ -47,9 +47,17 @@ the admin console, or use a provider without a key.
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
 
-NetworkPolicy: networkPolicy.ingressFrom is empty, so any pod may reach port 8080.
-Set it to your ingress controller or gateway pods.
+WARNING: networkPolicy.ingressFrom is empty, so any pod in the cluster may reach port 8080.
+Set it to your ingress controller or gateway pods (networkPolicy.strict=true makes this an error).
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
-NetworkPolicy: networkPolicy.apiServer.cidrs is empty, so egress is limited by port only.
+
+WARNING: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API
+server ports. Set it to the API server endpoint IPs (networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.ai.enabled .Values.networkPolicy.ai.enabled (not .Values.networkPolicy.ai.to) }}
+
+WARNING: networkPolicy.ai.to is empty, so egress to the model provider is open to any address
+on networkPolicy.ai.ports. Narrow it if the provider has stable ranges or runs in the cluster
+(networkPolicy.strict=true makes this an error).
 {{- end }}

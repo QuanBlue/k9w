@@ -276,6 +276,12 @@ type Executed struct {
 	// Body is the request body of an apply, byte for byte.
 	Body     []byte
 	Revision int
+	// Force is the force flag of an apply or of a delete; GracePeriodSeconds and
+	// PropagationPolicy are options of a delete the request carried. A card
+	// proposes none of them (see matchesCard).
+	Force              bool
+	GracePeriodSeconds *int64
+	PropagationPolicy  string
 }
 
 // ---- events sent to the browser ----

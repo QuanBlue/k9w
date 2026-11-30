@@ -1,5 +1,10 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy -}}
+{{- if $np.strict }}
+{{- if not $np.ingressFrom }}{{ fail "networkPolicy.strict: networkPolicy.ingressFrom is empty, so any pod could reach k9w; set it to your ingress controller or gateway pods" }}{{ end }}
+{{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
+{{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
+{{- end }}
 # Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
 # Egress: the API server and DNS only. The API server cannot be selected by name:
 # set networkPolicy.apiServer.cidrs to its endpoint IPs, else only the ports are limited.

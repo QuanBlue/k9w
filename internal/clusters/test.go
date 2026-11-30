@@ -136,16 +136,16 @@ func errorClass(err error) string {
 		case code > 0:
 			return fmt.Sprintf("the server refused the request (HTTP %d)", code)
 		}
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
-		return "no answer in time"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout(), strings.Contains(low, "connection refused"):
+		// One class for "closed" and "filtered": telling them apart would make a
+		// test a port scan of the addresses the policy allows.
+		return "cannot reach the server (refused, or no answer in time)"
 	case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
 		return "the server certificate is not trusted"
 	case strings.Contains(low, "tls"), strings.Contains(low, "http: server gave http response"):
 		return "the TLS handshake failed"
 	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
 		return "the host name does not resolve"
-	case strings.Contains(low, "connection refused"):
-		return "connection refused"
 	}
 	return "cannot reach the server"
 }

@@ -64,6 +64,7 @@ good httproute --set externalURL=https://admin.example.com/m/k9w --set httpRoute
 good features "${url[@]}" --set features.exec=true --set features.readOnly=false --set auth.totpIssuer='Acme Corp' \
   --set execIdleTimeout=5m --set 'trustedProxies={10.244.0.0/16,10.0.0.1}'
 good no-netpol-no-bindings "${url[@]}" --set networkPolicy.enabled=false --set rbac.createDefaultBindings=false
+good netpol-strict "${url[@]}" --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/32}' \
   --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=envoy-gateway-system'
 good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --set 'clusters.denyCidrs={10.9.0.0/16,192.168.0.0/16}' \
@@ -111,7 +112,10 @@ for f in defaults rbac-namespaces rbac-cluster-wide; do
     fail=1
   fi
   grep -q 'name: POD_NAMESPACE' "$out/$f.yaml" || { echo "FAIL  $f: POD_NAMESPACE missing"; fail=1; }
-  grep -q 'name: K9W_PROTECTED_NAMESPACES' "$out/$f.yaml" || { echo "FAIL  $f: K9W_PROTECTED_NAMESPACES missing"; fail=1; }
+  # Without protectedNamespaces the variable is left out: the pod namespace is the default.
+  if [ "$f" = defaults ] || [ "$f" = rbac-cluster-wide ]; then
+    ! grep -q "name: K9W_PROTECTED_NAMESPACES" "$out/$f.yaml" || { echo "FAIL  $f: K9W_PROTECTED_NAMESPACES set without protectedNamespaces"; fail=1; }
+  fi
 done
 # By default editors get no write binding at all, only the cluster-wide view.
 if grep -q 'kind: RoleBinding' "$out/defaults.yaml" && grep -B2 -A12 'kind: RoleBinding' "$out/defaults.yaml" | grep -q -- '-edit$'; then
@@ -214,6 +218,8 @@ bad bad-digest "digest" "${url[@]}" --set image.digest=latest
 bad writable-root "readOnlyRootFilesystem" "${url[@]}" --set securityContext.readOnlyRootFilesystem=false
 bad priv-esc "allowPrivilegeEscalation" "${url[@]}" --set securityContext.allowPrivilegeEscalation=true
 bad root-user "runAsNonRoot" "${url[@]}" --set podSecurityContext.runAsNonRoot=false
+bad netpol-strict-open "networkPolicy.strict" "${url[@]}" --set networkPolicy.strict=true
+bad netpol-strict-ai-open "networkPolicy.ai.to" "${url[@]}" --set networkPolicy.strict=true --set ai.enabled=true --set networkPolicy.ai.enabled=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 bad add-cap "capabilities" "${url[@]}" --set 'securityContext.capabilities.add={NET_ADMIN}'
 # The templates refuse the same input when schema validation is skipped.
 nos=(--skip-schema-validation)

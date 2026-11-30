@@ -143,7 +143,7 @@ func allToolDefs() []ToolDef {
 			objSchema(pNSAl)},
 		{ToolHelmHistory, "List every revision of one Helm release with status and description. Use it to see what changed and when.",
 			objSchema(pNS, pRel)},
-		{ToolHelmValues, "Get the values of a Helm release as YAML. Values that look like credentials are replaced by [REDACTED].",
+		{ToolHelmValues, "Get the values of a Helm release as YAML. Everything under a key that looks like a credential is replaced by [REDACTED], always; the unmasked values are only in the web UI after a step-up.",
 			objSchema(pNS, pRel,
 				prop{"revision", tInt, "Revision number; 0 for the latest."},
 				prop{"all", tBool, "Include the chart's default values, not only the ones the user set."})},
@@ -205,10 +205,65 @@ func decodeArgs(in json.RawMessage) (args, error) {
 	if len(bytes.TrimSpace(in)) == 0 {
 		return a, nil
 	}
-	if err := json.Unmarshal(in, &a); err != nil {
-		return args{}, errors.New("input is not a JSON object that matches the tool schema")
+	errBad := errors.New("input is not a JSON object that matches the tool schema")
+	if dupKeys(in) {
+		return args{}, errBad
+	}
+	dec := json.NewDecoder(bytes.NewReader(in))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&a); err != nil {
+		return args{}, errBad
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return args{}, errBad
 	}
 	return a, nil
+}
+
+// dupKeys reports whether any JSON object in in has the same key twice (or in
+// is not valid JSON): encoding/json keeps the last one silently, which would
+// let two readers of the same input disagree.
+func dupKeys(in []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(in))
+	var walk func() bool // true: a duplicate or a syntax error
+	walk = func() bool {
+		tok, err := dec.Token()
+		if err != nil {
+			return true
+		}
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return false
+		}
+		switch d {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				k, err := dec.Token()
+				ks, isStr := k.(string)
+				if err != nil || !isStr || seen[ks] {
+					return true
+				}
+				ks = strings.ToLower(ks) // the decoder matches names without regard to case
+				if seen[ks] {
+					return true
+				}
+				seen[ks] = true
+				if walk() {
+					return true
+				}
+			}
+		case '[':
+			for dec.More() {
+				if walk() {
+					return true
+				}
+			}
+		}
+		_, err = dec.Token() // the closing delimiter
+		return err != nil
+	}
+	return walk()
 }
 
 // intArg returns f as a whole number in [lo, hi].
@@ -1172,13 +1227,55 @@ func (t *Toolbox) helmValues(ctx context.Context, a args) outcome {
 	if err := yaml.Unmarshal([]byte(y), &v); err != nil {
 		return fail("error", "the release values could not be parsed, so they are not shown")
 	}
-	RedactObject(v)
+	v = maskSecretValues(v)
 	b, err := yaml.Marshal(v)
 	if err != nil {
 		return fail("error", "the release values could not be rendered")
 	}
 	out := Redact(string(b))
 	return ok(out, plural(lineCount(out), "line"))
+}
+
+// maskSecretValues is RedactObject for Helm values, which hold credentials in
+// any shape: the whole value under a key that looks secret (a map or list as
+// well as a string or number) is replaced, not only the strings inside it. The
+// tool has no step-up like the web endpoint that shows the real values, so it
+// must never return them.
+func maskSecretValues(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if looksSecretKey(k) {
+				switch s := e.(type) {
+				case nil, bool:
+					continue
+				case string:
+					if !isSecretValue(s) {
+						continue
+					}
+				}
+				x[k] = Redacted
+				continue
+			}
+			if s, ok := e.(string); ok {
+				x[k] = Redact(s)
+				continue
+			}
+			x[k] = maskSecretValues(e)
+		}
+		RedactObject(x)
+		return x
+	case []any:
+		for i, e := range x {
+			if s, ok := e.(string); ok {
+				x[i] = Redact(s)
+				continue
+			}
+			x[i] = maskSecretValues(e)
+		}
+		return x
+	}
+	return v
 }
 
 func (t *Toolbox) helmManifest(ctx context.Context, a args) outcome {

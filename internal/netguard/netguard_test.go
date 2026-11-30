@@ -3,6 +3,8 @@ package netguard
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -104,5 +106,23 @@ func TestGuardProxyChecksTheDestinationTheProxyWouldReach(t *testing.T) {
 	}
 	if got, err := p.GuardProxy(none)(req("https://169.254.169.254/")); err != nil || got != nil {
 		t.Fatalf("without a proxy the dialer decides: %v %v", got, err)
+	}
+}
+
+// IsBlocked goes by type, never by words: text from a remote server that
+// happens to hold the policy's phrase is not the policy.
+func TestIsBlockedMatchesTheTypeNotTheText(t *testing.T) {
+	be := &BlockedError{Addr: netip.MustParseAddr("169.254.169.254"), Reason: "metadata"}
+	if !IsBlocked(be) || !IsBlocked(fmt.Errorf("dial: %w", be)) || !IsBlocked(&net.OpError{Op: "dial", Err: be}) || !IsBlocked(ErrBlocked) {
+		t.Error("a typed policy error is not recognised")
+	}
+	for _, err := range []error{
+		nil,
+		errors.New("the address 10.0.0.1 is refused (SSRF protection): a remote server said so"),
+		fmt.Errorf("server answered: %s", be.Error()),
+	} {
+		if IsBlocked(err) {
+			t.Errorf("%v counted as the policy", err)
+		}
 	}
 }

@@ -41,7 +41,7 @@ func adminEnv(t *testing.T) (e *env, root, bob *client) {
 
 func TestClusterTestsAndSavesAreRateLimited(t *testing.T) {
 	old := envClusterLimit
-	envClusterLimit = 0 // the default: 10 a minute
+	envClusterLimit = 0 // the default: 5 a minute
 	defer func() { envClusterLimit = old }()
 	e, root, bob := adminEnv(t)
 	e.addUser("root2", "k9w:admin")

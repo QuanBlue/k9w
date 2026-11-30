@@ -798,7 +798,7 @@ fields are refused, and so is a body above 64 KiB:
      "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0}]}
   ],
   "allowedGroups": ["k9w:editor", "k9w:admin"],
-  "limits": {"requestsPerMinute": 0, "tokensPerDay": 0, "toolCallsPerTurn": 25},
+  "limits": {"requestsPerMinute": 20, "tokensPerDay": 2000000, "toolCallsPerTurn": 25},
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
   "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}},
@@ -819,7 +819,9 @@ fields are refused, and so is a body above 64 KiB:
   list); empty `allowedGroups` gets the default. A group deleted later is dropped from the
   configuration in effect (a warning is logged once) and stops matching; the next save must not
   name it. Custom group names need no `k9w:` prefix here (the file configuration still does).
-- `0` means unlimited for `requestsPerMinute` and `tokensPerDay`. For a turn on a shared key
+- A configuration that does not set `requestsPerMinute` and `tokensPerDay` gets 20 requests per
+  minute and 2 000 000 tokens per day per user (`limits`). Written as `0`, a limit means unlimited,
+  so configurations saved earlier (which hold explicit zeros) keep working as they were. For a turn on a shared key
   the limits are `userLimits[user]` if present, else, for each number, the most permissive
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
   turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
@@ -930,6 +932,12 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   same for a provider whose endpoint differs from the file's. The answer is the usual view (`keys`
   shows `none` again, `userKeys` drops). Each deletion is audited as `ai_key_delete` with detail
   `scope=shared reason=endpoint_changed` or `scope=user keys=<n> reason=endpoint_changed`.
+- **Keys are bound to their endpoint.** Every stored key records the endpoint it was entered for (a
+  fingerprint of type, normalised base URL and `allowInsecure`, in the entry `bind.<key entry>`).
+  If the file configuration changes under a stored key (edited, then k9w restarted), the key is
+  not used for the new endpoint: `keys[id]` is `"stale"`, `GET /api/ai/keys` marks the provider
+  `ownKeyStale` or `sharedKeyStale`, and the key has to be entered again. Keys stored before this
+  have no record and are bound to the endpoint they meet on the first load.
 - Deleting an account in the admin console deletes its personal keys, and a new account
   starts without any.
 
@@ -1103,8 +1111,8 @@ lets a range through the default refusals (never link-local or unspecified). The
 text. A stored cluster whose address is refused later is shown as `unreachable` with that error.
 
 **Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
-requests, which make k9w dial an address an admin chose, share one budget of 10 per minute per
-administrator (a sliding window). The eleventh gets `429 {"error":{"code":"rate_limited","message":"..."}}`
+requests, which make k9w dial an address an admin chose, share one budget of 5 per minute per
+administrator (a sliding window). The sixth gets `429 {"error":{"code":"rate_limited","message":"..."}}`
 with a `Retry-After` header in seconds. Deleting and listing are not counted.
 
 **RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:

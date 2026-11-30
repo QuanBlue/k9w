@@ -650,7 +650,11 @@ func TestProposalApplyConflictThenForce(t *testing.T) {
 	}
 	// Force changes how the cluster is asked, not what the proposal is.
 	got := fp.begun()
-	if len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) {
+	if len(got) != 2 || got[0].Force || !got[1].Force {
+		t.Fatalf("force is not carried to the proposal: %+v", got)
+	}
+	got[1].Force = false
+	if !reflect.DeepEqual(got[0], got[1]) {
 		t.Fatalf("executed differs with force: %+v", got)
 	}
 

@@ -91,6 +91,20 @@ type RateLimits struct {
 	TokensPerDay      int `json:"tokensPerDay"`
 }
 
+// Defaults of Limits for a configuration that does not set them. A limit that
+// is written as 0 is still "no limit": only an absent field gets the default,
+// so configurations saved before the defaults existed (which hold explicit
+// zeros) keep working as they were.
+const (
+	DefaultRequestsPerMinute = 20
+	DefaultTokensPerDay      = 2_000_000
+)
+
+// defaultLimits is what a decoder starts from before it reads a configuration.
+func defaultLimits() Limits {
+	return Limits{RequestsPerMinute: DefaultRequestsPerMinute, TokensPerDay: DefaultTokensPerDay}
+}
+
 // DefaultToolCallsPerTurn is the tool call cap of one turn when none is set.
 const DefaultToolCallsPerTurn = 25
 
@@ -160,7 +174,7 @@ func LoadConfig(path string, getenv func(string) string) (*Config, error) {
 
 // ParseConfig is LoadConfig for bytes; readFile reads key files (os.ReadFile in production).
 func ParseConfig(data []byte, getenv func(string) string, readFile func(string) ([]byte, error)) (*Config, error) {
-	var c Config
+	c := Config{Limits: defaultLimits()}
 	if err := yaml.UnmarshalStrict(data, &c); err != nil {
 		return nil, fmt.Errorf("ai config: %w", err)
 	}

@@ -34,7 +34,7 @@ type clustersAPI struct {
 	// problem is why clusters cannot be saved ("" when they can).
 	problem string
 	// limit bounds how often one admin makes k9w connect to a cluster (test,
-	// add, update): 10 a minute. Nil: no limit.
+	// add, update): 5 a minute. Nil: no limit.
 	limit *netLimiter
 }
 

@@ -2155,6 +2155,19 @@ button.link:hover {
 .tr.sel .td.oc-warn {
   color: inherit;
 }
+/* RBAC rules: a green tick where the role allows the verb, a dimmed red cross where it does not */
+.td.rb-yes {
+  color: var(--on);
+}
+.td.rb-no {
+  color: var(--error);
+  opacity: 0.7;
+}
+.tr.sel .td.rb-yes,
+.tr.sel .td.rb-no {
+  color: inherit;
+  opacity: 1;
+}
 .audit-bar {
   flex: none;
   display: flex;

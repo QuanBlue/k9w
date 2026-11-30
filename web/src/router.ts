@@ -12,7 +12,7 @@ import { stripBase } from "./base";
 import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
 import { isNamespace, isResourceName } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";

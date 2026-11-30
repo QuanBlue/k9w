@@ -51,6 +51,7 @@ export type Action =
   | "values"
   | "history"
   | "rollback"
+  | "rules"
   | "userAdd"
   | "clusterAdd"
   | "clusterEdit"
@@ -161,6 +162,7 @@ export type KeyCtx =
   | "helm"
   | "helmhist"
   | "hvalues"
+  | "rbac"
   | "users"
   | "clusters"
   | "assist"
@@ -230,6 +232,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },
   { keys: ["r"], action: "rollback", help: "Rollback to...", ctx: "helmhist", group: "resource", hint: true },
   { keys: ["v"], action: "values", help: "Toggle All Values", ctx: "hvalues", group: "resource", hint: true },
+  // RBAC: (Cluster)RoleBindings open the rules of their role (Enter on a role does it too)
+  { keys: ["r"], action: "rules", help: "Rules of the role", ctx: "rbac", group: "resource", hint: true },
   // account administration
   { keys: ["a"], action: "userAdd", help: "Add user", ctx: "users", group: "resource", hint: true },
   { keys: ["e"], action: "userGroups", help: "Edit groups", ctx: "users", group: "resource", hint: true },

@@ -77,7 +77,12 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | Services | Pods selected by the service |
 | Nodes | Pods scheduled on the node |
 | Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs | Pods selected by the object's selector |
+| Roles, ClusterRoles | The rules of the role (`d` and `y` still describe it and show its YAML) |
 | Anything else | Describe |
+
+### RBAC rules
+
+The rules view (`:rbac`, `Enter` on a Role or ClusterRole, `r` on a RoleBinding or ClusterRoleBinding, which opens the role its `roleRef` names) is the k9s Rbac table: one row per resource and API group with the columns `NAME`, `APIGROUP`, `GET`, `LIST`, `WATCH`, `CREATE`, `PATCH`, `UPDATE`, `DELETE`, `DEL-LIST` (the `deletecollection` verb), `EXTRAS` and `RESOURCE-NAMES`. A green `✓` means the role allows the verb, a red `×` that it does not. The verb `*` marks every column and is listed in `EXTRAS`; other verbs (`bind`, `escalate`, `impersonate`, `use`, `approve`, `sign`...) appear in `EXTRAS`. A subresource such as `pods/exec` shows as `exec`; non-resource URLs (`/healthz`) come last. Rules with the same resource and group merge; a rule limited by `resourceNames` stays on its own row, with the names in `RESOURCE-NAMES`. Rows are sorted by group (core first), then resource. The role is read with your own identity, so a protected namespace or a role you may not read shows the usual error. The table follows changes to the role. `/` filters, `d` and `y` describe the role, `Esc` goes back.
 
 A service without a selector, or a workload with an empty selector, shows a message instead of a list. `Esc` returns to where you came from, with the cursor on the row you left.
 
@@ -193,6 +198,9 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
+| `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
+| `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |
+| `:rbac <namespace>/<role>` | The rules of a namespaced Role |
 | `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
 | `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |

@@ -1,6 +1,6 @@
 // Dev mode without --feature-exec: the shell key explains itself and sends nothing.
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, expectClean, loaded, names, NS, PREFIX, selectRow, title, trackCsp, watch } from "./lib.mjs";
+import { api, BASE, command, expectClean, loaded, names, NS, PREFIX, selectRow, title, trackCsp, watch, filter, headers, row, rows, xshot } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -118,7 +118,60 @@ test(":about opens, shows the repo link, Esc closes", async () => {
   await expect(page.locator(".overlay")).toHaveCount(0);
 });
 
+test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules of a row, Esc returns", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "rbac");
+  await expect(title(page)).toContainText("ClusterRoles");
+  await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles$"));
+  await loaded(page, 3);
+
+  // The built-in view role: pods can be read, not created.
+  await command(page, "rbac view");
+  await expect(title(page)).toContainText("Rbac(view)");
+  await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles/view/rules$"));
+  await loaded(page);
+  expect(await headers(page)).toEqual(expect.arrayContaining(["NAME", "APIGROUP", "GET", "LIST", "WATCH", "CREATE", "PATCH", "UPDATE", "DELETE", "DEL-LIST", "EXTRAS"]));
+  const pods = row(page, "pods");
+  await expect(pods).toHaveCount(1);
+  const cell = (i) => pods.locator("[role=gridcell]").nth(i);
+  for (const i of [2, 3, 4]) await expect(cell(i)).toHaveText("✓"); // GET LIST WATCH
+  for (const i of [5, 6, 7, 8, 9]) await expect(cell(i)).toHaveText("×"); // CREATE PATCH UPDATE DELETE DEL-LIST
+  await expect(cell(2)).toHaveClass(/rb-yes/);
+  await expect(cell(5)).toHaveClass(/rb-no/);
+  await xshot(page, "rbac");
+  await page.screenshot({ path: "/tmp/rbac.png" });
+
+  // / filters on the rows; Esc clears it, then goes back to the list.
+  await filter(page, "deployments");
+  await expect.poll(() => rows(page).count()).toBeLessThan(5);
+  expect(await names(page)).toContain("deployments");
+  await page.keyboard.press("Escape");
+  await expect(title(page)).not.toContainText("</");
+  await page.keyboard.press("Escape");
+  await expect(title(page)).toContainText("ClusterRoles");
+
+  // Enter on a ClusterRole row opens its rules; d still describes it.
+  await selectRow(page, "edit");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles/edit/rules$"));
+  await expect(title(page)).toContainText("Rbac(edit)");
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(title(page)).toContainText("ClusterRoles");
+  await expect(row(page, "edit")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("d");
+  await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles/edit/describe$"));
+
+  // A role that does not exist shows the normal error; the namespaced form parses.
+  await command(page, "rbac nope-not-a-role");
+  await expect(page.locator(".banner.err")).toContainText("cannot read ClusterRole nope-not-a-role");
+  await command(page, "rbac default/nope");
+  await expect(page).toHaveURL(new RegExp("/ns/default/roles/nope/rules$"));
+  await expect(page.locator(".banner.err")).toContainText("cannot read Role default/nope");
+});
+
 test("no console errors and no CSP violations", async () => {
   // The browser logs the refused assistant endpoints (403) by itself.
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of 403/]);
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (403|404)/]);
 });

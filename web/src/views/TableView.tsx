@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX }
 import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
+import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
@@ -213,6 +214,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (!drill() && listRes().namespaced) c.push("nsKeys");
     if (isPods()) c.push("pod");
     if (helm()) c.push("helm");
+    if (isBindingRes(listRes())) c.push("rbac");
     c.push(...writeCtxs(listRes()));
     return c;
   });
@@ -280,6 +282,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return "Switch namespace (pods)";
       case "logs":
         return "Logs";
+      case "rules":
+        return "Rules";
       default:
         return "Describe";
     }
@@ -302,7 +306,21 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       env.router.navigate({ ns: row.name, resource: "pods" }, { child: true });
       return;
     }
-    child(row, a === "containers" ? "containers" : a === "pods" ? "pods" : "describe");
+    child(row, a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe");
+  }
+
+  /** r on a (Cluster)RoleBinding: the rules of the role its roleRef names. */
+  function openRoleRules(row: Row) {
+    getObjectJson(rowPath(row)).then(
+      ({ object }) => {
+        const t = roleRefTarget(object);
+        if (!t) return env.flash(`${rowText(row)} has no usable roleRef`, "err");
+        const res = env.reg.byGroupResource(RBAC_GROUP, t.clusterScoped ? "clusterroles" : "roles");
+        env.rememberCursor(path(), row.ns, row.name);
+        env.router.navigate({ ns: t.clusterScoped ? "_" : t.ns, resource: res?.urlName ?? (t.clusterScoped ? "clusterroles" : "roles"), name: t.name, view: "rules" }, { child: true });
+      },
+      (e) => env.flash(errorText(e), "err"),
+    );
   }
 
   function act(b: Binding, e: KeyboardEvent) {
@@ -341,6 +359,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       }
       case "history":
         if (row) child(row, "history");
+        return;
+      case "rules":
+        if (row) openRoleRules(row);
         return;
       case "nsFav": {
         const favs = favourites();

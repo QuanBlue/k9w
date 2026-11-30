@@ -71,6 +71,9 @@ func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	if ct.Kind == TurnAsk && ct.Goal != "" {
+		text += "\n" + ct.Goal // the pinned goal reaches the model with the message
+	}
 	v := CheckInput(text, mode)
 	if !v.Blocked {
 		return nil

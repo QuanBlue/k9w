@@ -12,7 +12,7 @@ import (
 const (
 	// maxConvsPerIdentity is how many conversations one identity keeps; a new
 	// one past that drops the identity's least recently used idle one.
-	maxConvsPerIdentity = 3
+	maxConvsPerIdentity = 10
 	// maxConvsTotal bounds the whole process.
 	maxConvsTotal = 100
 	// maxConvBytes bounds one conversation: the bytes of all message text, tool

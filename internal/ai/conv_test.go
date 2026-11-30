@@ -181,7 +181,7 @@ func TestPerIdentityEviction(t *testing.T) {
 	e := newEnv(t)
 	e.prov.fallback = stepText("ok")
 	var cs []string
-	for i := range 3 {
+	for i := range maxConvsPerIdentity {
 		cs = append(cs, convOf(e.ask(idAlice, "", fmt.Sprint("q", i))))
 		e.clk.Advance(time.Minute)
 	}
@@ -191,13 +191,13 @@ func TestPerIdentityEviction(t *testing.T) {
 	if _, ok := e.svc.Conversation(idAlice, cs[1]); ok {
 		t.Error("the least recently used conversation survived")
 	}
-	for _, id := range []string{cs[0], cs[2], d} {
+	for _, id := range append([]string{cs[0], d}, cs[2:]...) {
 		if _, ok := e.svc.Conversation(idAlice, id); !ok {
 			t.Errorf("%s was dropped", id)
 		}
 	}
-	if len(e.svc.Conversations(idAlice)) != 3 {
-		t.Error("more than 3 conversations")
+	if len(e.svc.Conversations(idAlice)) != maxConvsPerIdentity {
+		t.Error("more conversations than the cap")
 	}
 	// Bob is untouched by Alice's churn.
 	b := convOf(e.ask(idBob, "", "mine"))

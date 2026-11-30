@@ -64,10 +64,11 @@ describe("assistant keys", () => {
   });
 
   it("plain letters never act while typing; chords do", () => {
-    for (const k of ["m", "z", "x", "i", "j", "k", "g", "G", "a", "Tab"]) expect(key(ev(k), typing)).toBeNull();
+    for (const k of ["m", "z", "x", "i", "j", "k", "g", "G", "a"]) expect(key(ev(k), typing)).toBeNull();
     expect(key(ctrl("l"), typing)).toEqual({ cmd: "new" });
     expect(key(ctrl("o"), typing)).toEqual({ cmd: "model" });
     expect(key(ctrl("e"), typing)).toEqual({ cmd: "size" });
+    expect(key(ev("Tab"), typing)).toEqual({ cmd: "view" }); // Tab leaves the input for the next pane
   });
 
   it("outside the input the letters work", () => {

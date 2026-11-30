@@ -173,4 +173,15 @@ describe("conversation reducer", () => {
     expect(shownItems(new Array(10))).toEqual({ hidden: 0, from: 0 });
     expect(shownItems(new Array(MAX_SHOWN + 25))).toEqual({ hidden: 25, from: 25 });
   });
+
+  it("scope keeps the namespace and the goal; restore takes them from the server; reset clears them", () => {
+    let s = reduce(emptyConv("m"), { type: "scope", ns: "prod" });
+    s = reduce(s, { type: "scope", goal: "keep it up" });
+    expect(s).toMatchObject({ ns: "prod", goal: "keep it up" });
+    s = reduce(s, { type: "scope", ns: "" });
+    expect(s).toMatchObject({ ns: "", goal: "keep it up" });
+    const r = reduce(s, { type: "restore", snap: { id: "c1", model: "m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 }, ns: "dev", goal: "g" } });
+    expect(r).toMatchObject({ conv: "c1", ns: "dev", goal: "g" });
+    expect(reduce(r, { type: "reset" })).toMatchObject({ conv: "", ns: "", goal: "" });
+  });
 });

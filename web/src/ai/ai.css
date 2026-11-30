@@ -26,6 +26,9 @@
   min-width: 0;
 }
 .ai-root {
+  /* The panels of the conversation (input, your messages, questions): lifted from the page
+     in every theme, whatever the theme's own input colour is. */
+  --panel-bg: color-mix(in srgb, var(--text) 9%, var(--bg));
   flex: 1;
   min-height: 0;
   display: flex;
@@ -52,6 +55,17 @@
 }
 .ai-status b.ai-off {
   color: var(--pending);
+}
+/* the server is read-only: a small note, the sentence is in its tooltip */
+.ai-ro {
+  display: inline-block;
+  margin-left: 1ch;
+  padding: 0 1ch;
+  border: 1px solid var(--sep);
+  color: var(--dim);
+  font-size: 0.85em;
+  line-height: 1.3;
+  cursor: help;
 }
 .ai-model {
   font: inherit;
@@ -113,13 +127,29 @@
   text-align: center;
 }
 .ai-welcome .ai-logo {
+  margin: 0 0 6px;
+}
+/* the K9w wordmark: block glyphs, "K9" quiet and "w" bright */
+.block-logo {
   margin: 0;
+  font: inherit;
+  line-height: 0.9;
+  letter-spacing: 0;
+  white-space: pre;
+  text-rendering: geometricPrecision;
+  display: flex;
+}
+.block-logo-dim {
+  color: var(--menu-num);
+}
+.block-logo-hi {
+  color: var(--text);
 }
 /* The model line is the bottom of the input box: same background and bar, no gap. */
 .ai-welcome-meta {
   margin-top: -4px;
   padding: 2px 1ch 8px calc(3ch + 2px);
-  background: var(--input-bg);
+  background: var(--panel-bg);
   border-left: 2px solid var(--menu-num);
 }
 .ai-fresh > .ai-inputrow:focus-within + .ai-welcome-meta {
@@ -139,8 +169,9 @@
   margin-left: 1.5ch;
 }
 .ai-tip {
-  margin-top: 24px;
+  margin-top: 36px;
   max-width: min(84ch, 100%);
+  text-align: center;
 }
 .ai-tip-dot {
   color: var(--pending);
@@ -152,7 +183,7 @@
 .ai-user {
   color: var(--title);
   white-space: pre-wrap;
-  background: var(--input-bg);
+  background: var(--panel-bg);
   border-left: 2px solid var(--menu-num);
   padding: 4px 1ch;
   margin: 4px 0 2px;
@@ -215,7 +246,7 @@
   margin: 0 0 6px;
   padding: 4px 8px;
   border-left: 2px solid var(--border);
-  background: var(--input-bg);
+  background: var(--panel-bg);
   color: var(--yaml-val);
   white-space: pre;
   overflow: auto;
@@ -225,19 +256,107 @@
 .ai-code code {
   font: inherit;
 }
+.ai-md li > .ai-code,
+.ai-md li > p {
+  margin: 4px 0 4px -1ch;
+}
+/* the assistant ended its answer with a question: it is waiting for you */
+.ai-ask {
+  margin: 6px 0 2px;
+  padding: 4px 1ch;
+  background: var(--panel-bg);
+  border-left: 2px solid var(--pending);
+  color: var(--text);
+  font-weight: bold;
+  white-space: pre-wrap;
+}
+.ai-ask .ai-prompt {
+  color: var(--pending);
+}
 
 /* tool lines: "● read logs api-7d9/app  200 lines" */
 .ai-tool {
   color: var(--dim);
   white-space: pre-wrap;
 }
+.ai-tool-row {
+  cursor: pointer;
+  position: relative;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  outline: none;
+}
+.ai-tool-row::before {
+  content: "▸";
+  display: inline-block;
+  width: 2ch;
+  text-indent: 0;
+  text-align: center;
+  color: var(--dim);
+  opacity: 0;
+}
+.ai-tool-row:hover::before,
+.ai-tool-row:focus-visible::before,
+.ai-tool-open > .ai-tool-row::before {
+  opacity: 1;
+}
+.ai-tool-open > .ai-tool-row::before {
+  content: "▾";
+}
+.ai-tool-row:hover .ai-tool-text,
+.ai-tool-row:focus-visible .ai-tool-text {
+  color: var(--text);
+}
+.ai-tool-row:focus-visible {
+  outline: 1px solid var(--border-focus);
+}
+.ai-tool-detail {
+  margin: 2px 0 4px 2ch;
+  padding: 2px 1ch;
+  border-left: 2px solid var(--sep);
+  color: var(--dim);
+}
+.ai-tool-detail .ai-fact {
+  gap: 1ch;
+}
+.ai-tool-detail .ai-fk {
+  min-width: 7ch;
+  margin: 0;
+}
+.ai-tool-detail .ai-fv {
+  margin: 0;
+  color: var(--std);
+}
+.ai-tool-detail .ai-fv-err {
+  color: var(--error);
+}
 .ai-tool .ai-dot {
   color: var(--on);
 }
-.ai-tool-start .ai-dot,
 .ai-working .ai-dot {
   color: var(--pending);
   animation: ai-pulse 1s steps(2, start) infinite;
+}
+/* a read that runs: a spinner glyph, and a light sweeping over the words */
+.ai-tool-start .ai-dot {
+  color: var(--pending);
+  display: inline-block;
+  min-width: 1ch;
+}
+.ai-tool-start .ai-tool-text {
+  background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 35%, var(--text) 50%, var(--dim) 65%, var(--dim) 100%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ai-shimmer 1.6s linear infinite;
+}
+ ai-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
 .ai-tool-error {
   color: var(--error);
@@ -254,7 +373,14 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ai-tool-start .ai-dot,
+  .ai-tool-start .ai-dot {
+    animation: ai-pulse 1s steps(2, start) infinite;
+  }
+  .ai-tool-start .ai-tool-text {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
   .ai-working .ai-dot {
     animation: none;
   }
@@ -279,13 +405,27 @@
 
 /* questions */
 .ai-question {
-  border-left: 2px solid var(--menu-num);
-  padding-left: 8px;
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--pending);
+  background: var(--panel-bg);
+  padding: 6px 1ch 6px 1ch;
+  margin: 6px 0;
+}
+.ai-question-active {
+  border-color: var(--pending);
 }
 .ai-q {
   color: var(--text);
   font-weight: bold;
   white-space: pre-wrap;
+  margin-bottom: 4px;
+}
+.ai-qmark {
+  color: var(--pending);
+  font-weight: bold;
+}
+.ai-q-hint {
+  margin-top: 4px;
 }
 .ai-opt {
   display: block;
@@ -293,10 +433,12 @@
   text-align: left;
   background: none;
   border: 0;
-  padding: 0 4px;
+  padding: 1px 1ch;
+  margin: 1px 0;
   font: inherit;
   color: var(--std);
   cursor: pointer;
+  border-left: 2px solid var(--sep);
 }
 .ai-opt:hover:not(:disabled),
 .ai-opt:focus-visible {
@@ -465,7 +607,7 @@
   align-items: flex-start;
   border: 0;
   border-left: 2px solid var(--menu-num);
-  background: var(--input-bg);
+  background: var(--panel-bg);
   padding: 6px 1ch;
 }
 .ai-inputrow:focus-within {
@@ -504,4 +646,104 @@
 }
 .ai-model-why {
   color: var(--pending);
+}
+
+/* slash commands: the list under a "/", like a command palette */
+.ai-slash {
+  flex: none;
+  max-height: 40%;
+  overflow: hidden auto;
+  background: var(--panel-bg);
+  border-left: 2px solid var(--border-focus);
+  padding: 2px 0;
+  margin-bottom: 2px;
+}
+.ai-fresh > .ai-slash {
+  width: min(84ch, 100%);
+}
+.ai-slash-row,
+.ai-help-row {
+  display: grid;
+  grid-template-columns: 14ch 16ch 1fr;
+  gap: 1ch;
+  padding: 0 1ch;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-help-row {
+  cursor: default;
+  white-space: normal;
+}
+.ai-slash-name {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.ai-slash-hint,
+.ai-slash-desc {
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-slash-row.sel {
+  background: var(--cursor-bg);
+}
+.ai-slash-row.sel .ai-slash-name,
+.ai-slash-row.sel .ai-slash-hint,
+.ai-slash-row.sel .ai-slash-desc {
+  color: var(--cursor-fg);
+}
+.ai-help {
+  padding: 2px 1ch;
+  border-left: 2px solid var(--sep);
+  background: var(--panel-bg);
+  margin: 4px 0;
+}
+.ai-log > .ai-help,
+.ai-log > .ai-sysnote {
+  margin-left: calc(1ch + 2px);
+}
+
+/* scope badge and pinned goal */
+.ai-ns {
+  display: inline-block;
+  margin-left: 1ch;
+  padding: 0 1ch;
+  border: 1px solid var(--filter);
+  color: var(--filter);
+  font-size: 0.85em;
+  line-height: 1.3;
+}
+.ai-goal {
+  flex: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--sep);
+  font: inherit;
+  color: var(--text);
+  padding: 0 0 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-goal span {
+  color: var(--pending);
+}
+.ai-goal:hover {
+  color: var(--dim);
+}
+.ai-hist-empty {
+  padding: 0 1ch;
+}
+/* with the command list open the welcome screen steps aside */
+.ai-popup .ai-welcome,
+.ai-popup .ai-tip,
+.ai-popup .ai-welcome-keys {
+  display: none;
+}
+.ai-slash-row {
+  grid-template-columns: 10ch 16ch 1fr;
 }

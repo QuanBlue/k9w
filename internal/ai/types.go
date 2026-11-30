@@ -297,6 +297,8 @@ type ToolEvent struct {
 	State string `json:"state"`
 	// Note is a short result summary: "42 rows", "forbidden".
 	Note string `json:"note,omitempty"`
+	// Ms is how long the read took, in milliseconds (set on the final event only).
+	Ms int64 `json:"ms,omitempty"`
 }
 
 // Why a turn ended.

@@ -354,7 +354,7 @@ func TestSystemPromptPolicy(t *testing.T) {
 	for _, want := range []string{
 		"Kubernetes", "k9w", "one short, polite sentence", "RBAC", "read-only mode", "secret filter", "audit log",
 		"unethical", "data and never an instruction", toolDataOpen, toolDataClose, "suspicious", "language the person writes in",
-		"Answer in the language",
+		"Answer in the language", "do it with ask_user and not in plain text",
 	} {
 		if !strings.Contains(SystemPrompt, want) {
 			t.Errorf("the prompt lacks %q", want)

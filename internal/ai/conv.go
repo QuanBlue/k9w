@@ -31,6 +31,7 @@ type conv struct {
 	size          int
 	items         []Item
 	usage         Usage
+	ns, goal      string // scope and pinned goal of the last question
 
 	running bool
 	cancel  context.CancelFunc
@@ -156,6 +157,10 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 		return ClientTurn{}, badTurn("the detail is too long")
 	}
 	ct.Text, ct.Detail = cleanText(ct.Text), cleanText(ct.Detail)
+	if !kube.ValidNamespace(ct.NS) {
+		return ClientTurn{}, badTurn("the namespace is not valid")
+	}
+	ct.Goal = cleanGoal(ct.Goal)
 	switch ct.Kind {
 	case TurnAsk:
 		if strings.TrimSpace(ct.Text) == "" {
@@ -185,6 +190,21 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 	}
 	ct.Context = validContext(ct.Context)
 	return ct, nil
+}
+
+// cleanGoal turns a pinned goal into one short line: control characters and line
+// breaks become spaces, and it is cut to MaxGoalRunes.
+func cleanGoal(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if utf8.RuneCountInString(s) > MaxGoalRunes {
+		s = string([]rune(s)[:MaxGoalRunes])
+	}
+	return s
 }
 
 // validContext keeps the fields of c that are valid and blanks the others.
@@ -225,6 +245,8 @@ func (c *conv) snapshot() Snapshot {
 		Waiting: c.waiting(),
 		Running: c.running,
 		Usage:   c.usage,
+		NS:      c.ns,
+		Goal:    c.goal,
 	}
 }
 

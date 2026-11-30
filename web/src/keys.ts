@@ -76,6 +76,7 @@ export type Action =
   | "aiModel"
   | "aiSize"
   | "aiChip"
+  | "aiTools"
   | "aiInput"
   | "aiView"
   | "groupAdd"
@@ -261,8 +262,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["C-o", "m"], action: "aiModel", help: "Choose the model", ctx: "ai", group: "general", hint: true },
   { keys: ["C-e", "z"], action: "aiSize", help: "Panel / full screen", ctx: "ai", group: "general", hint: true },
   { keys: ["x"], action: "aiChip", help: "Drop the context chip", ctx: "ai", group: "general" },
+  { keys: ["t"], action: "aiTools", help: "Expand or collapse the details of the reads", ctx: "ai", group: "general" },
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
-  { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
+  { keys: ["Tab"], action: "aiView", help: "Next pane: the view, then back here (Shift-Tab: previous)", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
   // "n" (new group), not "g": "g" is "top" in the nav context and a key may be bound once per view.
   { keys: ["n"], action: "groupAdd", help: "Add group", ctx: "users", group: "resource", hint: true },
@@ -288,7 +290,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "clusterRefresh", help: "Read the clusters and their status again", ctx: "clusters", group: "resource" },
   // admin console
   { keys: digits(1, 6), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters", ctx: "admin", group: "navigation" },
-  { keys: ["Tab"], action: "adminFocus", help: "Sidebar / content (Shift-Tab too)", ctx: "admin", group: "navigation", hint: true },
+  { keys: ["Tab"], action: "adminFocus", help: "Next pane (Shift-Tab: back)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "adminSide", group: "general", hint: true },

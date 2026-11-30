@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -403,7 +404,7 @@ func (w *watch) poll(ctx context.Context, ms MetricsSource, out chan<- pollResul
 				r.usage, err = ms.NodeMetrics(pctx, w.key.sel)
 				if time.Now().After(podsRetry) {
 					var perr error
-					r.pods, perr = ms.NodePods(pctx)
+					r.pods, perr = w.nodePods(pctx, ms)
 					if perr != nil {
 						// No cluster-wide pod list: PODS is n/a; retry now and then.
 						podsRetry = time.Now().Add(opt.UsageBackoff)
@@ -439,6 +440,31 @@ func (w *watch) poll(ctx context.Context, ms MetricsSource, out chan<- pollResul
 			return
 		}
 	}
+}
+
+// FilteredNodePods is implemented by sources that can leave the pods of some
+// namespaces out of the per-node counts.
+type FilteredNodePods interface {
+	NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error)
+}
+
+func (s clientSource) NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error) {
+	return s.c.NodePodsExcept(ctx, hide)
+}
+
+// nodePods counts the pods per node without those of the namespaces the
+// watch's identity must not see (protected namespaces): a count that includes
+// them would tell a non-admin that something runs there. A source that cannot
+// filter gives no count (the PODS cell shows n/a) rather than a leaking one.
+func (w *watch) nodePods(ctx context.Context, ms MetricsSource) (map[string]int, error) {
+	if w.hide == nil {
+		return ms.NodePods(ctx)
+	}
+	f, ok := ms.(FilteredNodePods)
+	if !ok {
+		return nil, errors.New("node pod counts cannot be filtered")
+	}
+	return f.NodePodsExcept(ctx, func(ns string) bool { return w.hide(ns, "") })
 }
 
 func (w *watch) hasSubs() bool {

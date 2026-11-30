@@ -15,6 +15,9 @@ type AuditEvent struct {
 	Namespace string
 	Name      string // pod
 	Container string
+	// Command is the program the shell runs (argv[0] only); empty for events
+	// that have none.
+	Command string
 	// Cluster is the id of a remote cluster; empty for the primary one.
 	Cluster string
 	// Outcome: "started", "exited", "closed", "disconnected", "idle_timeout",
@@ -39,7 +42,7 @@ func (a SlogAuditor) Audit(ctx context.Context, e AuditEvent) {
 	attrs := []slog.Attr{
 		slog.String("action", e.Action), slog.String("user", e.User), slog.String("sourceIP", e.SourceIP),
 		slog.String("resource", e.Resource), slog.String("namespace", e.Namespace), slog.String("name", e.Name),
-		slog.String("container", e.Container), slog.String("outcome", e.Outcome),
+		slog.String("container", e.Container), slog.String("command", e.Command), slog.String("outcome", e.Outcome),
 	}
 	if e.ExitCode != nil {
 		attrs = append(attrs, slog.Int("exitCode", *e.ExitCode))

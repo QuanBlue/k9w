@@ -96,6 +96,15 @@ func (s *Server) CloseCluster(id string) {
 	s.ws.CloseCluster(id)
 }
 
+// RecheckCluster re-checks the open sockets on a cluster whose allowed groups
+// changed and closes those of users that lost access. The registry calls it.
+func (s *Server) RecheckCluster(id string) {
+	if id == clusters.DefaultID {
+		id = ""
+	}
+	s.ws.RecheckCluster(id)
+}
+
 // clusterDetail adds the cluster to the audit note of an action on a
 // cluster other than the primary one. Ids are DNS labels, valid in a note.
 func clusterDetail(detail, cluster string) string {

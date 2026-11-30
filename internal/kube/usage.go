@@ -368,6 +368,13 @@ func (c *Client) NodeAllocatable(ctx context.Context) (map[string]Usage, error) 
 // NodePods counts non-terminated pods per node across all namespaces. It
 // lists Table cells only (no objects) and reads the Node column.
 func (c *Client) NodePods(ctx context.Context) (map[string]int, error) {
+	return c.NodePodsExcept(ctx, nil)
+}
+
+// NodePodsExcept is NodePods without the pods of the namespaces hide reports
+// (protected namespaces, for a user who must not learn what runs there). With
+// hide set the rows carry their metadata so that the namespace is known.
+func (c *Client) NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error) {
 	out := map[string]int{}
 	cont := ""
 	for {
@@ -377,11 +384,20 @@ func (c *Client) NodePods(ctx context.Context) (map[string]int, error) {
 			} `json:"metadata"`
 			Columns []Column `json:"columnDefinitions"`
 			Rows    []struct {
-				Cells []json.RawMessage `json:"cells"`
+				Cells  []json.RawMessage `json:"cells"`
+				Object struct {
+					Metadata struct {
+						Namespace string `json:"namespace"`
+					} `json:"metadata"`
+				} `json:"object"`
 			} `json:"rows"`
 		}
+		include := "None"
+		if hide != nil {
+			include = "Metadata"
+		}
 		q := url.Values{
-			"includeObject": {"None"},
+			"includeObject": {include},
 			"fieldSelector": {"status.phase!=Succeeded,status.phase!=Failed"},
 			"limit":         {strconv.Itoa(PageSize)},
 		}
@@ -396,6 +412,9 @@ func (c *Client) NodePods(ctx context.Context) (map[string]int, error) {
 			return nil, errNoTable
 		}
 		for _, r := range t.Rows {
+			if hide != nil && hide(r.Object.Metadata.Namespace) {
+				continue
+			}
 			var node string
 			if col < len(r.Cells) && json.Unmarshal(r.Cells[col], &node) == nil && node != "" && node != "<none>" {
 				out[node]++

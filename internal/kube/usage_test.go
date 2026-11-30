@@ -288,6 +288,27 @@ func TestMetricsErrors(t *testing.T) {
 	}
 }
 
+// NodePodsExcept asks for the metadata of the rows and leaves out the pods of
+// the namespaces hide names.
+func TestNodePodsExcept(t *testing.T) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("includeObject"); got != "Metadata" {
+			t.Errorf("includeObject=%q", got)
+		}
+		fmt.Fprint(w, `{"kind":"Table","metadata":{},"columnDefinitions":[{"name":"Name"},{"name":"Node"}],"rows":[`+
+			`{"cells":["a","n1"],"object":{"metadata":{"namespace":"default"}}},`+
+			`{"cells":["b","n1"],"object":{"metadata":{"namespace":"k9w"}}},`+
+			`{"cells":["c","n2"],"object":{"metadata":{"namespace":"k9w"}}}]}`)
+	}))
+	got, err := c.NodePodsExcept(context.Background(), func(ns string) bool { return ns == "k9w" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got["n1"] != 1 {
+		t.Fatalf("counts %v", got)
+	}
+}
+
 func TestNodePods(t *testing.T) {
 	calls := 0
 	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

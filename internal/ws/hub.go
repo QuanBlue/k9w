@@ -233,6 +233,10 @@ type Hub struct {
 	watches map[watchKey]*watch
 	stats   map[string]*statsPoll // by identity key
 	hidden  func(kube.Identity, kube.GVR) func(ns, name string) bool
+
+	rmu     sync.Mutex     // leaf lock: the row counters
+	rowsBy  map[string]int // rows cached per identity
+	rowsAll int
 }
 
 type watchKey struct {
@@ -259,10 +263,28 @@ type Sub struct {
 	// Ended is called after the server sent a terminal err frame and
 	// released the subscription.
 	Ended func()
+	// Wait, when set, blocks until the subscriber can take more frames and
+	// returns false when it is gone. The snapshot of a cached table is replayed
+	// in chunks paced by it, so that a table larger than the send queue does not
+	// make the client "too slow". Nil replays the snapshot at once.
+	Wait func() bool
 
 	w  *watch     // guarded by Hub.mu
 	st *statsPoll // guarded by Hub.mu
+
+	// Snapshot replay; guarded by the watch's mu. While replaying, the frames
+	// the watch broadcasts are held back, so they follow the snapshot.
+	replaying bool
+	backlog   [][]byte
+	backBytes int
 }
+
+// Held-back frames of a subscriber that is still being replayed its snapshot
+// beyond which it is ended: it is not reading fast enough to catch up.
+const (
+	maxBacklogFrames = 4096
+	maxBacklogBytes  = 16 << 20
+)
 
 // Subscribe attaches s to the watch for key, starting it if needed. The
 // subscriber receives cols and rows for the current table right away when
@@ -348,6 +370,7 @@ func (h *Hub) expire(w *watch, gen uint64) {
 // dropLocked stops w and forgets it. Both h.mu and w.mu are held.
 func (h *Hub) dropLocked(w *watch) {
 	w.closed = true
+	w.syncRowsLocked()
 	if w.linger != nil {
 		w.linger.Stop()
 		w.linger = nil
@@ -380,13 +403,13 @@ func (h *Hub) makeRoomLocked(identity string) bool {
 	}
 	// Rows: a new watch is refused while the rows already cached fill a budget.
 	mine := func(k watchKey) bool { return k.identity == identity }
-	for h.rowsLocked(mine) >= h.opt.MaxRowsPerIdentity {
+	for h.rowsOf(identity) >= h.opt.MaxRowsPerIdentity {
 		if !h.evictLocked(mine) {
 			return false
 		}
 	}
 	all := func(watchKey) bool { return true }
-	for h.rowsLocked(all) >= h.opt.MaxRows {
+	for h.rowsOf("") >= h.opt.MaxRows {
 		if !h.evictLocked(all) {
 			return false
 		}
@@ -394,30 +417,61 @@ func (h *Hub) makeRoomLocked(identity string) bool {
 	return true
 }
 
-// rowsLocked counts the rows cached by the watches that match.
-func (h *Hub) rowsLocked(match func(watchKey) bool) int {
-	n := 0
-	for k, w := range h.watches {
-		if match(k) {
-			w.mu.Lock()
-			n += len(w.table)
-			w.mu.Unlock()
-		}
+// Row accounting. Every watch reports the size of its table to the hub when
+// the table changes (a list page, a flushed tick, the watch ending), so the
+// budgets are checked against counters instead of walking the watches.
+// rmu is a leaf lock.
+
+// addRows changes the rows cached for an identity by d.
+func (h *Hub) addRows(identity string, d int) {
+	h.rmu.Lock()
+	defer h.rmu.Unlock()
+	if h.rowsBy == nil {
+		h.rowsBy = map[string]int{}
 	}
-	return n
+	if n := h.rowsBy[identity] + d; n == 0 {
+		delete(h.rowsBy, identity)
+	} else {
+		h.rowsBy[identity] = n
+	}
+	h.rowsAll += d
+}
+
+// rowsOf returns the rows cached for an identity, or for all ("").
+func (h *Hub) rowsOf(identity string) int {
+	h.rmu.Lock()
+	defer h.rmu.Unlock()
+	if identity == "" {
+		return h.rowsAll
+	}
+	return h.rowsBy[identity]
+}
+
+// syncRowsLocked reports the table size to the hub. w.mu is held. A closed
+// watch holds no rows.
+func (w *watch) syncRowsLocked() {
+	n := len(w.table)
+	if w.closed {
+		n = 0
+	}
+	if n != w.counted {
+		w.hub.addRows(w.key.identity, n-w.counted)
+		w.counted = n
+	}
 }
 
 // overBudget reports whether the rows cached have outgrown a budget. It is
-// checked as a list pages in: a watch admitted while empty can still grow.
+// checked as a list pages in and after every flushed tick: a watch admitted
+// while empty can still grow, by its list or by add events.
 func (w *watch) overBudget() bool {
-	h := w.hub
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.watches[w.key] != w {
+	w.mu.Lock()
+	closed := w.closed
+	w.mu.Unlock()
+	if closed {
 		return false
 	}
-	return h.rowsLocked(func(k watchKey) bool { return k.identity == w.key.identity }) > h.opt.MaxRowsPerIdentity ||
-		h.rowsLocked(func(watchKey) bool { return true }) > h.opt.MaxRows
+	h := w.hub
+	return h.rowsOf(w.key.identity) > h.opt.MaxRowsPerIdentity || h.rowsOf("") > h.opt.MaxRows
 }
 
 func (h *Hub) evictLocked(match func(watchKey) bool) bool {
@@ -502,6 +556,7 @@ func (h *Hub) Close() {
 	for k, w := range h.watches {
 		w.mu.Lock()
 		w.closed = true
+		w.syncRowsLocked()
 		w.mu.Unlock()
 		w.cancel()
 		delete(h.watches, k)
@@ -540,6 +595,7 @@ type watch struct {
 	lingerGen uint64
 	idleSince time.Time // when the last subscriber left
 	closed    bool
+	counted   int              // rows reported to the hub's counters
 	lay       *layout          // extended tables: current layout
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
 }
@@ -600,8 +656,15 @@ func (w *watch) run(ctx context.Context) {
 			}
 		case <-t.C:
 			w.mu.Lock()
+			before := w.counted
 			w.flushLocked()
+			grew := w.counted > before
 			w.mu.Unlock()
+			// Add events can grow a watch past the budget; the watch that grew ends.
+			if grew && w.overBudget() {
+				w.terminate(errReasonBody(http.StatusTooManyRequests, "too_many_watches", tooManyWatchesMsg))
+				return
+			}
 		}
 	}
 }
@@ -643,6 +706,7 @@ func (w *watch) apply(m msg) {
 		}
 		w.table[e.uid] = e
 	}
+	w.syncRowsLocked()
 	w.broadcast(rowsBody(m.rows, m.more))
 	if !m.more {
 		w.carried = nil
@@ -676,6 +740,7 @@ func (w *watch) flushLocked() {
 		}
 	}
 	clear(w.pending)
+	w.syncRowsLocked()
 	if len(add)+len(upd)+len(del) > 0 {
 		w.broadcast(diffBody(add, upd, del))
 	}
@@ -694,19 +759,85 @@ func (w *watch) snapshotLocked(s *Sub) {
 	slices.SortFunc(rows, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.ns, b.ns), cmp.Compare(a.name, b.name))
 	})
+	more := w.listing
+	if s.Wait != nil && len(rows) > kube.PageSize {
+		// A big table: replay it from a goroutine, a chunk each time the
+		// subscriber has room, and hold the live frames back meanwhile. Nothing
+		// blocks while the hub or the watch is locked.
+		s.replaying = true
+		go w.replay(s, rows, more)
+		return
+	}
 	for i := 0; ; i += kube.PageSize {
 		end := min(i+kube.PageSize, len(rows))
 		last := end == len(rows)
-		s.Send(withID(s.ID, rowsBody(rows[i:end], !last || w.listing)))
+		s.Send(withID(s.ID, rowsBody(rows[i:end], !last || more)))
 		if last {
 			return
 		}
 	}
 }
 
+// replay sends the snapshot rows chunk by chunk, then the frames held back.
+func (w *watch) replay(s *Sub, rows []entry, more bool) {
+	for i := 0; i < len(rows); i += kube.PageSize {
+		if !s.Wait() {
+			w.abortReplay(s)
+			return
+		}
+		end := min(i+kube.PageSize, len(rows))
+		w.mu.Lock()
+		if _, ok := w.subs[s]; !ok {
+			s.replaying, s.backlog = false, nil
+			w.mu.Unlock()
+			return
+		}
+		s.Send(withID(s.ID, rowsBody(rows[i:end], end < len(rows) || more)))
+		w.mu.Unlock()
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.subs[s]; !ok {
+		s.replaying, s.backlog = false, nil
+		return
+	}
+	s.replaying = false
+	for _, b := range s.backlog {
+		s.Send(b)
+	}
+	s.backlog, s.backBytes = nil, 0
+}
+
+func (w *watch) abortReplay(s *Sub) {
+	w.mu.Lock()
+	s.replaying, s.backlog, s.backBytes = false, nil, 0
+	w.mu.Unlock()
+}
+
 func (w *watch) broadcast(body []byte) {
 	for s := range w.subs {
-		s.Send(withID(s.ID, body))
+		f := withID(s.ID, body)
+		if !s.replaying {
+			s.Send(f)
+			continue
+		}
+		s.backlog = append(s.backlog, f)
+		s.backBytes += len(f)
+		if len(s.backlog) > maxBacklogFrames || s.backBytes > maxBacklogBytes {
+			// Cannot catch up: end it, the client resubscribes.
+			s.replaying, s.backlog, s.backBytes = false, nil, 0
+			delete(w.subs, s)
+			go w.endSlow(s)
+		}
+	}
+}
+
+// endSlow tells a subscriber that fell behind its snapshot that it was ended.
+func (w *watch) endSlow(s *Sub) {
+	w.hub.Unsubscribe(s) // lets the watch linger if nobody else uses it
+	s.Send(withID(s.ID, errReasonBody(http.StatusServiceUnavailable, "client_too_slow", "the table is too large to keep up with; narrow the view")))
+	if s.Ended != nil {
+		s.Ended()
 	}
 }
 
@@ -719,6 +850,7 @@ func (w *watch) terminate(body []byte) {
 	}
 	w.mu.Lock()
 	w.closed = true
+	w.syncRowsLocked()
 	if w.linger != nil {
 		w.linger.Stop()
 	}

@@ -54,7 +54,7 @@ Rules:
 | `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The TOTP encryption key, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 
-The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds) and `settings.json` (settings saved in the console).
+The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console) and `stats.json` (the counts and durations behind the Statistics section, written every minute, 90 days, no text).
 
 The users and keys files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
 

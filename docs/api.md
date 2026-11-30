@@ -356,12 +356,66 @@ Local and in-cluster mode, admin group, read only. In local mode the log is also
 routes read it: `"source":"file"`. A pod has no file: the routes serve the latest 5000
 events kept in memory since the pod started, with `"source":"memory"` and `"since"` (RFC 3339,
 when the pod started collecting). Same filters and paging; a restart clears the list and
-each replica has its own; the full log is the pod's standard output.
+each replica has its own; the full log is the pod's standard output. With `persistence.enabled`
+in the chart (a data dir) a pod has the file too and answers like local mode.
 
 | Method | Path | Answer |
 |---|---|---|
 | GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
+
+### B.8a Statistics
+
+Admin only (`403 admin_required` for anyone else), read only: no CSRF header and no step-up,
+not audited. It works in local mode and in a cluster.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/admin/stats?range=24h\|7d\|30d` | `Stats` (below); `range` defaults to `7d`; another value is `400 bad_request` |
+
+```jsonc
+{
+  "range": "7d", "step": "day",          // 24h: step "hour", 24 points; 7d: 7 days; 30d: 30 days (UTC)
+  "from": 1795000000, "to": 1795604800,  // unix seconds: the first point, and the end of the last
+  "now": 1795600000,
+  "points": [{                           // oldest first, empty steps are zeros
+    "t": 1795000000,                     // the start of the hour or UTC day
+    "questions": 3, "turns": 5,          // turns that began with a question / all turns
+    "tokensIn": 1200, "tokensOut": 340,
+    "cost": 0.0087,                      // estimate, USD (see priced)
+    "p50": 2100, "p95": 5400,            // turn duration in ms, from a histogram; 0 without turns
+    "outcomes": {"done": 4, "stopped": 0, "failed": 1, "limit": 0, "blocked": 0},
+    "toolCalls": 9, "loginsOk": 2, "loginsFailed": 0,
+    "sessions": 3,                       // the most active sessions seen in the step
+    "actions": 4, "refused": 1
+  }],
+  "totals": {                            // the same fields for the whole range, plus
+    "errorRate": 0.2,                    // failed turns / turns
+    "activeSessions": 2                  // now
+  },
+  "top": {
+    "users":  [{"name": "alice", "questions": 3, "tokensIn": 1200, "tokensOut": 340, "cost": 0.0087}],  // by tokens, at most 10, "other" last
+    "models": [{"name": "provider/model", "questions": 3, "tokensIn": 1200, "tokensOut": 340, "cost": 0.0087}],
+    "tools": [{"name": "get_resource", "count": 9}], "actions": [{"name": "scale", "count": 2}],
+    "refused": [{"name": "forbidden", "count": 1}], "proposals": [{"name": "done", "count": 1}]
+  },
+  "persisted": true,                     // false: in memory only, lost at a restart (no data dir)
+  "since": 1794000000,                   // when this process started collecting
+  "priced": true, "unpricedTokens": 0,   // cost covers the models with a price; the rest is left out
+  "ai": true                             // the assistant is on
+}
+```
+
+Collected: assistant turns (tokens, duration, outcome `done`, `stopped`, `failed`, `limit` for a cut
+off turn, `blocked` for the input guard), tool calls by tool name, decisions on proposals
+(`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
+audited actions by kind (apply, delete, scale, restart, exec_start, secret_reveal, helm_rollback,
+and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,
+`feature_disabled`). Never collected: message text, prompts, object names, secrets. Bounds: 200 users, 50
+models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M
+input and output tokens the admin set per model (`priceIn`, `priceOut` of `AIConfigDoc`).
+Buckets are hourly for the last 48 hours and daily before, for 90 days, in `stats.json` next to
+`audit.jsonl` (local mode, or the volume of `persistence.enabled`).
 
 ### B.9 Groups
 
@@ -812,7 +866,8 @@ fields are refused, and so is a body above 64 KiB:
   "providers": [
     {"id": "claude", "label": "Claude", "type": "anthropic", "baseURL": "",
      "allowInsecure": false, "redact": true, "allowUserKeys": true,
-     "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0, "contextTokens": 200000}]}
+     "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0, "contextTokens": 200000,
+                 "priceIn": 5, "priceOut": 25}]}
   ],
   "allowedGroups": ["k9w:editor", "k9w:admin"],
   "limits": {"requestsPerMinute": 20, "tokensPerDay": 2000000, "toolCallsPerTurn": 25, "compactAt": 75, "keepToolResults": 6},
@@ -823,6 +878,8 @@ fields are refused, and so is a body above 64 KiB:
 }
 ```
 
+- `priceIn` and `priceOut` (optional, default 0 = unset) are USD per million input and output
+  tokens, between 0 and 100000, used only for the cost estimate of Statistics (B.8a).
 - `type` is `anthropic`, `openai` or `openai-compatible`. The last one speaks the OpenAI Chat
   Completions format to any server (vLLM, Ollama, LM Studio, OpenRouter, LiteLLM, Groq, ...): its
   `baseURL` is required (https, or http with `allowInsecure`, like the others), the key is optional,

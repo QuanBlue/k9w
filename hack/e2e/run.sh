@@ -251,6 +251,8 @@ run_mode() {
     local-ai)
       start_fake || { result[$mode]=1; return 0; }
       add_users "$work/users-ai.json"
+      # E2E_SEED_STATS=1: 60 days of made-up usage in stats.json, to look at the Statistics charts.
+      [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
       ;;
     *)

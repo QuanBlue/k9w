@@ -1,6 +1,6 @@
 // :admin — the admin console for members of k9w:admin (local mode): a sidebar of sections
-// (Users, Audit log, Security, Server, AI, Clusters) and the section on the right, inside the main frame.
-// 1-6 jump to a section, Tab moves between the sidebar and the content, j/k move in the
+// (Users, Audit log, Security, Server, AI, Clusters, Statistics) and the section on the right, inside the main frame.
+// 1-7 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
@@ -15,6 +15,7 @@ import type { Binding, KeyCtx } from "../keys";
 import { AuditView } from "./AuditView";
 import { ClustersView } from "./ClustersView";
 import { EnvCtx, useEnv, type Env, type ViewHandle } from "./env";
+import { StatsSection } from "./StatsView";
 import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
 import { createSettingsStore } from "./settingsStore";
 import { UsersView } from "./UsersView";
@@ -74,7 +75,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
 
   // Not while a dialog is open (the "unsaved changes" one a section change asks): it has the keys.
   const focusSide = () => queueMicrotask(() => !document.querySelector("[data-modal]") && side?.focus({ preventScroll: true }));
-  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list")?.focus({ preventScroll: true }));
+  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list, #stats-root")?.focus({ preventScroll: true }));
 
   function go(id: AdminSection) {
     if (id !== section()) env.router.navigate(adminRoute(id), { replace: true });
@@ -179,6 +180,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             </Match>
             <Match when={section() === "clusters"}>
               <ClustersView />
+            </Match>
+            <Match when={section() === "stats"}>
+              <StatsSection />
             </Match>
             <Match when={section() === "ai"}>
               <Suspense

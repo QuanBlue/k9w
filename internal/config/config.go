@@ -88,6 +88,9 @@ type Config struct {
 	Context string
 	// UsersFile is the file-backed user store (local mode only).
 	UsersFile string
+	// DataDir is a directory for audit.jsonl and stats.json in a cluster (--data-dir,
+	// a mounted volume); empty keeps both in memory. Local mode uses the directory of UsersFile.
+	DataDir string
 	// AIConfig is the assistant configuration file (--ai-config). It is read
 	// later by the app, not here. Ignored unless Features.AI is on.
 	AIConfig string
@@ -240,6 +243,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
+		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster: writable directory (a volume) for the audit log and the statistics of the admin console; empty keeps them in memory (env K9W_DATA_DIR)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
@@ -325,6 +329,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		Listen:           *listen,
 		Context:          *kubeCtx,
 		UsersFile:        ExpandHome(*usersFile, getenv),
+		DataDir:          ExpandHome(*dataDir, getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
 		TOTPIssuer:       totpIssuer,
 		SessionIdle:      idle,
@@ -460,6 +465,9 @@ func (c *Config) Validate() error {
 		case c.Mode == ModeInCluster && c.UsersFile != "":
 			return errors.New("--users-file is for local mode; in-cluster accounts live in a Secret")
 		}
+	}
+	if c.DataDir != "" && c.Mode != ModeInCluster {
+		return errors.New("--data-dir is for a cluster; local mode keeps its data next to the users file")
 	}
 	if c.SessionIdle < time.Minute || c.SessionMax < time.Minute || c.SessionIdle > c.SessionMax {
 		return errors.New("session timeouts: need 1m <= --session-idle-timeout <= --session-absolute-timeout")

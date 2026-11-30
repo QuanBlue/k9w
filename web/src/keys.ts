@@ -102,6 +102,10 @@ export type Action =
   | "settingUndo"
   | "settingSave"
   | "settingDiscard"
+  | "statsDay"
+  | "statsWeek"
+  | "statsMonth"
+  | "statsRefresh"
   | "aiaEdit"
   | "aiaAdd"
   | "aiaModel"
@@ -144,7 +148,7 @@ export type Action =
  *   because most of them mean something else while the input has focus
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
- *   aiadmin: the AI section (providers, keys, limits)
+ *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r)
  */
 export type KeyCtx =
   | "global"
@@ -178,7 +182,8 @@ export type KeyCtx =
   | "adminSide"
   | "audit"
   | "settings"
-  | "aiadmin";
+  | "aiadmin"
+  | "stats";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -291,7 +296,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["r"], action: "clusterRefresh", help: "Read the clusters and their status again", ctx: "clusters", group: "resource" },
   // admin console
-  { keys: digits(1, 6), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters", ctx: "admin", group: "navigation" },
+  { keys: digits(1, 7), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters, 7 Statistics", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Next pane (Shift-Tab: back)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
@@ -323,6 +328,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["A"], action: "aiaAddAll", help: "Add every listed model", ctx: "aiadmin", group: "resource" },
   { keys: ["r"], action: "aiaReset", help: "Reset to the file (drop the web configuration)", ctx: "aiadmin", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "aiadmin", group: "general", hint: true },
+  { keys: ["d"], action: "statsDay", help: "Last 24 hours", ctx: "stats", group: "resource", hint: true },
+  { keys: ["w"], action: "statsWeek", help: "Last 7 days", ctx: "stats", group: "resource", hint: true },
+  { keys: ["m"], action: "statsMonth", help: "Last 30 days", ctx: "stats", group: "resource", hint: true },
+  { keys: ["r"], action: "statsRefresh", help: "Read the numbers again", ctx: "stats", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "stats", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },
   { keys: ["n"], action: "searchNext", help: "Next match", ctx: "text", group: "navigation", hint: true },

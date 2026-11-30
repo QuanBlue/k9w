@@ -17,6 +17,9 @@ export interface AiModelDoc {
   maxTokens: number;
   /** 0 (absent) or 8000..2000000: the context window the conversation is kept within. */
   contextTokens?: number;
+  /** USD per million input and output tokens, for the cost estimate of Statistics; 0 or absent is unset. */
+  priceIn?: number;
+  priceOut?: number;
 }
 
 export interface AiProviderDoc {
@@ -141,6 +144,9 @@ export interface FModel {
   maxTokens: string;
   /** "" is 0, the default (128000). */
   contextTokens?: string;
+  /** USD per million tokens, "" is unset. */
+  priceIn?: string;
+  priceOut?: string;
 }
 export interface FProvider {
   id: string;
@@ -199,7 +205,7 @@ export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
       allowInsecure: !!p.allowInsecure,
       redact: p.redact !== false,
       allowUserKeys: !!p.allowUserKeys,
-      models: (p.models ?? []).map((m) => ({ id: m.id ?? "", label: m.label ?? "", effort: m.effort ?? "", maxTokens: num(m.maxTokens), ...(m.contextTokens ? { contextTokens: num(m.contextTokens) } : {}) })),
+      models: (p.models ?? []).map((m) => ({ id: m.id ?? "", label: m.label ?? "", effort: m.effort ?? "", maxTokens: num(m.maxTokens), ...(m.contextTokens ? { contextTokens: num(m.contextTokens) } : {}), ...(m.priceIn ? { priceIn: num(m.priceIn) } : {}), ...(m.priceOut ? { priceOut: num(m.priceOut) } : {}) })),
     })),
     allowedGroups: [...(d.allowedGroups ?? [])],
     limits: { ...fLimits(d.limits), toolCallsPerTurn: num(d.limits?.toolCallsPerTurn), ...(d.limits?.compactAt ? { compactAt: num(d.limits.compactAt) } : {}), ...(d.limits?.keepToolResults ? { keepToolResults: num(d.limits.keepToolResults) } : {}) },
@@ -221,6 +227,23 @@ export function parseCount(s: string): number | null {
 }
 
 const count = (s: string): number => parseCount(s) ?? -1;
+
+export const MAX_PRICE = 100000;
+/** A price in USD per million tokens: "" is 0 (unset), else a plain decimal up to MAX_PRICE; null when it is not. */
+export function parsePrice(s: string | undefined): number | null {
+  const t = (s ?? "").trim();
+  if (t === "") return 0;
+  if (!/^\d{1,6}(\.\d{1,6})?$/.test(t)) return null;
+  const n = Number(t);
+  return n <= MAX_PRICE ? n : null;
+}
+const price = (s: string | undefined): number => parsePrice(s) ?? -1;
+/** The price fields of a model for the document: left out when unset. */
+const priced = (m: FModel) => {
+  const pi = price(m.priceIn);
+  const po = price(m.priceOut);
+  return { ...(pi !== 0 ? { priceIn: pi } : {}), ...(po !== 0 ? { priceOut: po } : {}) };
+};
 const rate = (l: FLimits): RateLimits => ({ requestsPerMinute: count(l.requestsPerMinute), tokensPerDay: count(l.tokensPerDay) });
 const rowsToMap = (rows: FRow[]): Record<string, RateLimits> => Object.fromEntries(rows.map((r) => [r.name.trim(), rate(r.limits)]));
 
@@ -239,7 +262,7 @@ export function toDoc(f: FForm): AIConfigDoc {
       allowInsecure: p.allowInsecure,
       redact: p.redact,
       allowUserKeys: p.allowUserKeys,
-      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens), ...(count(m.contextTokens ?? "") ? { contextTokens: count(m.contextTokens ?? "") } : {}) })),
+      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens), ...(count(m.contextTokens ?? "") ? { contextTokens: count(m.contextTokens ?? "") } : {}), ...priced(m) })),
     })),
     allowedGroups: [...f.allowedGroups],
     limits: { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn), ...(count(f.limits.compactAt ?? "") ? { compactAt: count(f.limits.compactAt ?? "") } : {}), ...(count(f.limits.keepToolResults ?? "") ? { keepToolResults: count(f.limits.keepToolResults ?? "") } : {}) },
@@ -312,7 +335,7 @@ export function addModelProblem(f: FForm, i: number, d: FModel): string {
 /** Provider i with the model of the add row appended (trimmed); unchanged when the row is not valid. */
 export function appendModel(f: FForm, i: number, d: FModel): FForm {
   if (addModelProblem(f, i, d) !== "") return f;
-  const m: FModel = { id: d.id.trim(), label: d.label.trim(), effort: d.effort, maxTokens: d.maxTokens.trim(), ...(d.contextTokens?.trim() ? { contextTokens: d.contextTokens.trim() } : {}) };
+  const m: FModel = { id: d.id.trim(), label: d.label.trim(), effort: d.effort, maxTokens: d.maxTokens.trim(), ...(d.contextTokens?.trim() ? { contextTokens: d.contextTokens.trim() } : {}), ...(d.priceIn?.trim() ? { priceIn: d.priceIn.trim() } : {}), ...(d.priceOut?.trim() ? { priceOut: d.priceOut.trim() } : {}) };
   return { ...f, providers: at(f.providers, i, (p) => ({ ...p, models: [...p.models, m] })) };
 }
 export const removeModel = (f: FForm, i: number, j: number): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: without(p.models, j) })) });
@@ -367,7 +390,7 @@ export function promMoved(form: PromDoc | null, saved: PromDoc | null | undefine
 export function addListedModels(f: FForm, i: number, list: readonly { id: string; label?: string }[]): { form: FForm; added: number } {
   const p = f.providers[i];
   if (!p) return { form: f, added: 0 };
-  const kept = p.models.filter((m) => m.id.trim() !== "" || m.label.trim() !== "" || m.effort !== "" || m.maxTokens.trim() !== "" || (m.contextTokens ?? "").trim() !== "");
+  const kept = p.models.filter((m) => m.id.trim() !== "" || m.label.trim() !== "" || m.effort !== "" || m.maxTokens.trim() !== "" || (m.contextTokens ?? "").trim() !== "" || (m.priceIn ?? "").trim() !== "" || (m.priceOut ?? "").trim() !== "");
   const have = new Set(kept.map((m) => m.id.trim()));
   const fresh: FModel[] = [];
   for (const m of list) {
@@ -490,6 +513,7 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
       const ct = parseCount(m.contextTokens ?? "");
       if (ct === null) bad(`${mat}.contextTokens`, `a whole number, or empty for the default (${DEFAULT_CONTEXT_TOKENS})`);
       else if (ct !== 0 && (ct < MIN_CONTEXT_TOKENS || ct > MAX_CONTEXT_TOKENS)) bad(`${mat}.contextTokens`, `empty (default ${DEFAULT_CONTEXT_TOKENS}), or between ${MIN_CONTEXT_TOKENS} and ${MAX_CONTEXT_TOKENS}`);
+      for (const k of ["priceIn", "priceOut"] as const) if (parsePrice(m[k]) === null) bad(`${mat}.${k}`, `USD per 1M tokens: a number from 0 to ${MAX_PRICE}, or empty`);
     });
   });
   if (f.metrics) {

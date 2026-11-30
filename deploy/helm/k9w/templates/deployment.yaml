@@ -11,6 +11,12 @@
 {{- $promOn := and $aiFile (not (empty $prom.url)) -}}
 {{- $promSecret := and $promOn (not (empty $prom.auth.existingSecret)) (ne $prom.auth.type "none") -}}
 {{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
+{{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl and stats.json (the data dir). */ -}}
+{{- $persist := .Values.persistence.enabled -}}
+{{- $psc := deepCopy .Values.podSecurityContext -}}
+{{- if and $persist (not (hasKey $psc "fsGroup")) -}}
+{{- $_ := set $psc "fsGroup" (default 65532 $psc.runAsGroup) -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,7 +67,7 @@ spec:
       priorityClassName: {{ . }}
       {{- end }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- toYaml $psc | nindent 8 }}
       containers:
         - name: k9w
           image: {{ include "k9w.image" . | quote }}
@@ -117,6 +123,11 @@ spec:
               value: {{ join "," .Values.trustedProxies | quote }}
             - name: K9W_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
+            {{- if $persist }}
+            # The audit log (audit.jsonl) and the statistics (stats.json) are kept here.
+            - name: K9W_DATA_DIR
+              value: /var/lib/k9w
+            {{- end }}
             {{- if $vs.enabled }}
             # Used space of volumes (USED, %USED), read from the kubelets with short-lived tokens
             # of a ServiceAccount that can only read node statistics (`volumeStats` in values.yaml).
@@ -171,8 +182,12 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          {{- if or $aiFile $aiKeys $volCA }}
+          {{- if or $aiFile $aiKeys $volCA $persist }}
           volumeMounts:
+            {{- if $persist }}
+            - name: data
+              mountPath: /var/lib/k9w
+            {{- end }}
             {{- if $promSecret }}
             - name: ai-prom-secret
               mountPath: /etc/k9w/ai/prom-secret
@@ -200,8 +215,13 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or $aiFile $aiKeys $volCA }}
+      {{- if or $aiFile $aiKeys $volCA $persist }}
       volumes:
+        {{- if $persist }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+        {{- end }}
         {{- if $promSecret }}
         - name: ai-prom-secret
           secret:

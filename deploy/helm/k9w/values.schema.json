@@ -29,6 +29,17 @@
     "port": {"type": "integer", "minimum": 1, "maximum": 65535}
   },
   "properties": {
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "size": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti)$"},
+        "storageClass": {"type": "string"},
+        "accessModes": {"type": "array", "minItems": 1, "items": {"enum": ["ReadWriteOnce", "ReadWriteOncePod", "ReadWriteMany", "ReadOnlyMany"]}},
+        "existingClaim": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+      }
+    },
     "global": {"type": "object"},
     "externalURL": {
       "description": "URL browsers use to reach k9w: https (http only for a loopback host), optional base path.",

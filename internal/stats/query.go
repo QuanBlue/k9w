@@ -1,0 +1,287 @@
+package stats
+
+import (
+	"fmt"
+	"sort"
+	"time"
+)
+
+// Ranges of a query: the number of points and their step.
+var ranges = map[string]struct {
+	n    int
+	step time.Duration
+	name string
+}{
+	"24h": {24, time.Hour, "hour"},
+	"7d":  {7, 24 * time.Hour, "day"},
+	"30d": {30, 24 * time.Hour, "day"},
+}
+
+// PriceFunc returns the price in USD per million input and output tokens of a
+// model ("provider/model"); ok is false when the admin entered none.
+type PriceFunc func(model string) (in, out float64, ok bool)
+
+// Point is one step of the series (or, as Totals, the whole range).
+type Point struct {
+	T            int64          `json:"t"`
+	Questions    int64          `json:"questions"`
+	Turns        int64          `json:"turns"`
+	TokensIn     int64          `json:"tokensIn"`
+	TokensOut    int64          `json:"tokensOut"`
+	Cost         float64        `json:"cost"`
+	P50          int64          `json:"p50"` // ms; 0 without turns
+	P95          int64          `json:"p95"`
+	Outcomes     map[string]int `json:"outcomes"`
+	ToolCalls    int            `json:"toolCalls"`
+	LoginsOK     int            `json:"loginsOk"`
+	LoginsFailed int            `json:"loginsFailed"`
+	Sessions     int            `json:"sessions"` // the most active sessions seen in the step
+	Actions      int            `json:"actions"`
+	Refused      int            `json:"refused"`
+}
+
+// Row is a line of a top list.
+type Row struct {
+	Name      string  `json:"name"`
+	Questions int64   `json:"questions"`
+	TokensIn  int64   `json:"tokensIn"`
+	TokensOut int64   `json:"tokensOut"`
+	Cost      float64 `json:"cost"`
+}
+
+// Count is a named count.
+type Count struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// Top holds the top-N lists of the range.
+type Top struct {
+	Users     []Row   `json:"users"`
+	Models    []Row   `json:"models"`
+	Tools     []Count `json:"tools"`
+	Actions   []Count `json:"actions"`
+	Refused   []Count `json:"refused"`
+	Proposals []Count `json:"proposals"`
+}
+
+// Totals are the numbers of the whole range.
+type Totals struct {
+	Point
+	ErrorRate      float64 `json:"errorRate"` // failed turns / turns
+	ActiveSessions int     `json:"activeSessions"`
+}
+
+// Result is what the API returns.
+type Result struct {
+	Range string `json:"range"`
+	Step  string `json:"step"` // "hour" or "day"
+	From  int64  `json:"from"`
+	To    int64  `json:"to"`
+	// Now is the server time, unix seconds.
+	Now    int64   `json:"now"`
+	Points []Point `json:"points"`
+	Totals Totals  `json:"totals"`
+	Top    Top     `json:"top"`
+	// Persisted: the data is written to a file; false means it is lost at a restart.
+	Persisted bool  `json:"persisted"`
+	Since     int64 `json:"since"` // the collector started (unix seconds)
+	// Priced is true when at least one model with usage has a price; UnpricedTokens
+	// are the tokens of models without one, which the cost leaves out.
+	Priced         bool  `json:"priced"`
+	UnpricedTokens int64 `json:"unpricedTokens"`
+}
+
+// ParseRange reports whether r is a range of Snapshot.
+func ParseRange(r string) bool { _, ok := ranges[r]; return ok }
+
+// Snapshot builds the result for range rng ("24h", "7d", "30d"). prices may be
+// nil; active is the number of sessions now.
+func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, error) {
+	spec, ok := ranges[rng]
+	if !ok {
+		return Result{}, fmt.Errorf("range: want 24h, 7d or 30d")
+	}
+	if prices == nil {
+		prices = func(string) (float64, float64, bool) { return 0, 0, false }
+	}
+	now := time.Now()
+	if c != nil {
+		now = c.now()
+	}
+	stepSec := int64(spec.step / time.Second)
+	end := now.UTC().Truncate(spec.step).Unix()
+	first := end - int64(spec.n-1)*stepSec
+	acc := make([]*Bucket, spec.n)
+	for i := range acc {
+		acc[i] = &Bucket{T: first + int64(i)*stepSec}
+	}
+	res := Result{Range: rng, Step: spec.name, From: first, To: end + stepSec, Now: now.Unix(), Points: make([]Point, spec.n)}
+	if c != nil {
+		c.mu.Lock()
+		res.Persisted, res.Since = c.path != "", c.started.Unix()
+		for _, m := range []map[int64]*Bucket{c.hours, c.days} {
+			for t, b := range m {
+				pt := t - ((t%stepSec)+stepSec)%stepSec
+				if pt < first || pt > end {
+					continue
+				}
+				merge(acc[(pt-first)/stepSec], b)
+			}
+		}
+		c.mu.Unlock()
+	}
+	total := &Bucket{}
+	for i, b := range acc {
+		merge(total, b)
+		res.Points[i] = point(b, prices)
+	}
+	res.Totals = Totals{Point: point(total, prices), ActiveSessions: active}
+	res.Totals.T = first
+	if t := res.Totals.Turns; t > 0 {
+		res.Totals.ErrorRate = float64(res.Totals.Outcomes[OutFailed]) / float64(t)
+	}
+	res.Top, res.Priced, res.UnpricedTokens = top(total, prices)
+	return res, nil
+}
+
+func point(b *Bucket, prices PriceFunc) Point {
+	p := Point{T: b.T, Outcomes: map[string]int{}}
+	for _, q := range b.Pairs {
+		p.Questions += q.Q
+		p.Turns += q.T
+		p.TokensIn += q.In
+		p.TokensOut += q.Out
+		if pi, po, ok := prices(q.M); ok {
+			p.Cost += cost(q.In, q.Out, pi, po)
+		}
+	}
+	for k, v := range b.Outcomes {
+		p.Outcomes[k] = v
+	}
+	for _, v := range b.Tools {
+		p.ToolCalls += v
+	}
+	for _, v := range b.Actions {
+		p.Actions += v
+	}
+	for _, v := range b.Refused {
+		p.Refused += v
+	}
+	p.LoginsOK, p.LoginsFailed, p.Sessions = b.LoginOK, b.LoginFail, b.SessMax
+	p.P50, p.P95 = quantile(b.Dur, 0.5), quantile(b.Dur, 0.95)
+	return p
+}
+
+func cost(in, out int64, pin, pout float64) float64 {
+	return (float64(in)*pin + float64(out)*pout) / 1e6
+}
+
+// quantile estimates the q-th quantile (ms) from the histogram by linear
+// interpolation inside the bucket; what is above the last bound counts as it.
+func quantile(h []int, q float64) int64 {
+	var n int
+	for _, v := range h {
+		n += v
+	}
+	if n == 0 {
+		return 0
+	}
+	target := q * float64(n)
+	var cum float64
+	for i, v := range h {
+		if v == 0 {
+			continue
+		}
+		if cum+float64(v) >= target {
+			if i >= len(durBounds) {
+				return durBounds[len(durBounds)-1]
+			}
+			lo := int64(0)
+			if i > 0 {
+				lo = durBounds[i-1]
+			}
+			frac := (target - cum) / float64(v)
+			return lo + int64(frac*float64(durBounds[i]-lo))
+		}
+		cum += float64(v)
+	}
+	return durBounds[len(durBounds)-1]
+}
+
+const (
+	topUsers  = 10
+	topModels = 10
+	topCounts = 12
+)
+
+func top(b *Bucket, prices PriceFunc) (t Top, priced bool, unpriced int64) {
+	users, models := map[string]*Row{}, map[string]*Row{}
+	row := func(m map[string]*Row, k string) *Row {
+		if m[k] == nil {
+			m[k] = &Row{Name: k}
+		}
+		return m[k]
+	}
+	for _, p := range b.Pairs {
+		c := 0.0
+		if pi, po, ok := prices(p.M); ok {
+			c = cost(p.In, p.Out, pi, po)
+			priced = true
+		} else {
+			unpriced += p.In + p.Out
+		}
+		for _, r := range []*Row{row(users, p.U), row(models, p.M)} {
+			r.Questions += p.Q
+			r.TokensIn += p.In
+			r.TokensOut += p.Out
+			r.Cost += c
+		}
+	}
+	t.Users, t.Models = rows(users, topUsers), rows(models, topModels)
+	t.Tools, t.Actions = counts(b.Tools, topCounts), counts(b.Actions, topCounts)
+	t.Refused, t.Proposals = counts(b.Refused, topCounts), counts(b.Proposals, topCounts)
+	return t, priced, unpriced
+}
+
+// rows sorts by tokens, then questions, then name; "other" goes last.
+func rows(m map[string]*Row, n int) []Row {
+	out := make([]Row, 0, len(m))
+	for _, r := range m {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if (a.Name == Other) != (b.Name == Other) {
+			return b.Name == Other
+		}
+		if ta, tb := a.TokensIn+a.TokensOut, b.TokensIn+b.TokensOut; ta != tb {
+			return ta > tb
+		}
+		if a.Questions != b.Questions {
+			return a.Questions > b.Questions
+		}
+		return a.Name < b.Name
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+func counts(m map[string]int, n int) []Count {
+	out := make([]Count, 0, len(m))
+	for k, v := range m {
+		out = append(out, Count{k, v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}

@@ -79,6 +79,11 @@ good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
 good rbac-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set 'protectedNamespaces={vault}'
 good rbac-cluster-wide "${url[@]}" --set rbac.editorClusterWide=true
+good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
+good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
+bad persistence-bad-size "size" "${url[@]}" --set persistence.enabled=true --set persistence.size=lots
+# The chart runs exactly one pod (a ReadWriteOnce volume cannot be shared): there is no replicaCount to raise.
+bad persistence-replicas "replicaCount" "${url[@]}" --set persistence.enabled=true --set replicaCount=2
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic'
   --set 'ai.config.providers[0].apiKeyFile=/etc/k9w/ai/keys/anthropic'
@@ -115,6 +120,16 @@ grep -q 'port: 9090' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: no 
 grep -q 'url: http://prometheus-server.monitoring:9090' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: the url is not in the config"; fail=1; }
 ! grep -q 'prom-secret' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: a secret is mounted without auth"; fail=1; }
 ! grep -q 'metrics:' "$out/ai.yaml" || { echo "FAIL  ai: metrics in the config without a url"; fail=1; }
+
+# Persistence: a PVC (unless existingClaim), the data dir, a writable group, one pod that is replaced, not overlapped.
+grep -q 'kind: PersistentVolumeClaim' "$out/persistence.yaml" || { echo "FAIL  persistence: no PVC"; fail=1; }
+grep -q 'storageClassName: "fast"' "$out/persistence.yaml" || { echo "FAIL  persistence: no storageClass"; fail=1; }
+grep -q 'K9W_DATA_DIR' "$out/persistence.yaml" || { echo "FAIL  persistence: no data dir"; fail=1; }
+grep -q 'fsGroup: 65532' "$out/persistence.yaml" || { echo "FAIL  persistence: no fsGroup"; fail=1; }
+grep -q 'type: Recreate' "$out/persistence.yaml" || { echo "FAIL  persistence: strategy is not Recreate"; fail=1; }
+grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: claim not mounted"; fail=1; }
+! grep -q 'kind: PersistentVolumeClaim' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: a PVC was created"; fail=1; }
+! grep -q 'K9W_DATA_DIR' "$out/defaults.yaml" || { echo "FAIL  defaults: a data dir without persistence"; fail=1; }
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/k9w$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/k9w missing"; fail=1; }

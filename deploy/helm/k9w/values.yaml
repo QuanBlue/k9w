@@ -302,6 +302,20 @@ securityContext:
   capabilities:
     drop: [ALL]
 
+# A volume for the data dir (/var/lib/k9w): the audit log (audit.jsonl, rotated) and the
+# statistics of the admin console (stats.json). Off: the Audit section keeps the latest 5000
+# events of the pod in memory, the Statistics section is lost at a restart, and the full audit
+# log is the pod's standard output. The chart runs one pod (strategy Recreate), which a
+# ReadWriteOnce volume needs. A PVC created here is kept when the release is uninstalled.
+persistence:
+  enabled: false
+  size: 1Gi
+  # Empty: the cluster's default StorageClass.
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  # Use this PVC instead of creating one.
+  existingClaim: ""
+
 podAnnotations: {}
 podLabels: {}
 priorityClassName: ""

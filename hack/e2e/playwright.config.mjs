@@ -25,6 +25,6 @@ export default defineConfig({
     { name: "local-write", testMatch: "local-write.spec.mjs" },
     { name: "dev-ai", testMatch: "dev-ai.spec.mjs" },
     { name: "dev-ai-readonly", testMatch: "dev-ai-readonly.spec.mjs" },
-    { name: "local-ai", testMatch: ["local-ai-admin.spec.mjs", "local-ai.spec.mjs"] },
+    { name: "local-ai", testMatch: ["local-ai-admin.spec.mjs", "local-ai.spec.mjs", "local-ai-stats.spec.mjs"] },
   ],
 });

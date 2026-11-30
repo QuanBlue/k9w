@@ -1006,6 +1006,34 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { contextTokens: e.currentTarget.value }))}
                               />
                             </Fld>
+                            <Fld label="price in $/1M" path={`providers.${i}.models.${j}.priceIn`}>
+                              <input
+                                class="set-input aia-num aia-price"
+                                aria-label="Price per million input tokens (USD)"
+                                inputmode="decimal"
+                                placeholder="none"
+                                autocomplete="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().priceIn ?? ""}
+                                aria-invalid={bad(`providers.${i}.models.${j}.priceIn`) !== ""}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { priceIn: e.currentTarget.value }))}
+                              />
+                            </Fld>
+                            <Fld label="price out $/1M" path={`providers.${i}.models.${j}.priceOut`}>
+                              <input
+                                class="set-input aia-num aia-price"
+                                aria-label="Price per million output tokens (USD)"
+                                inputmode="decimal"
+                                placeholder="none"
+                                autocomplete="off"
+                                spellcheck={false}
+                                disabled={ro()}
+                                value={m().priceOut ?? ""}
+                                aria-invalid={bad(`providers.${i}.models.${j}.priceOut`) !== ""}
+                                onInput={(e) => st.edit((f) => editModel(f, i, j, { priceOut: e.currentTarget.value }))}
+                              />
+                            </Fld>
                             <div class="aia-end">
                               <button
                                 type="button"

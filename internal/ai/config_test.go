@@ -110,6 +110,8 @@ func TestParseConfigErrors(t *testing.T) {
 		{"empty model id", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{label: x}]\n", "models[0].id"},
 		{"bad effort", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, effort: huge}]\n", `model "m1": effort`},
 		{"max tokens low", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, maxTokens: 10}]\n", `model "m1": maxTokens`},
+		{"price in negative", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, priceIn: -1}]\n", `model "m1": priceIn`},
+		{"price out too high", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, priceOut: 1000000}]\n", `model "m1": priceOut`},
 		{"max tokens high", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, maxTokens: 128001}]\n", `model "m1": maxTokens`},
 		{"anthropic needs key", "providers:\n  - id: p1\n    type: anthropic\n    models: [{id: m1}]\n", "API key is required"},
 		{"both key sources", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    apiKeyEnv: SET\n    models: [{id: m1}]\n", "exclude each other"},

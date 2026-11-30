@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 // Texts the model reads as tool results. They are fixed on purpose: the model
@@ -71,6 +72,9 @@ type turn struct {
 	// that fails after some text was shown keeps it (keepPartial).
 	partialMu sync.Mutex
 	partial   strings.Builder
+
+	ask bool      // the turn began with a question of the person
+	t0  time.Time // when it began
 
 	acquired bool // holds the identity's running slot
 	finished bool
@@ -132,9 +136,26 @@ func (t *turn) finish(end endInfo) {
 			Outcome:  o,
 			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
 		})
+		s.opt.Stats.Turn(stats.TurnRec{
+			User: t.id.Username, Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
+			In: t.usage.InputTokens, Out: t.usage.OutputTokens, Dur: now.Sub(t.t0), Outcome: statsOutcome(end),
+		})
 	}
 	u := t.usage
 	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi})
+}
+
+// statsOutcome is the outcome class of a turn for the statistics.
+func statsOutcome(end endInfo) string {
+	switch {
+	case end.failed, end.End == EndError, end.End == EndRefusal:
+		return stats.OutFailed
+	case end.End == EndStopped:
+		return stats.OutStopped
+	case end.End == EndLimit:
+		return stats.OutLimit
+	}
+	return stats.OutDone
 }
 
 // appendMsg appends m to the history; false when that would pass the size cap.
@@ -399,6 +420,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		case over:
 			res[i] = errResult(c.ID, resToolLimit)
 		case c.Name == ToolAskUser:
+			t.s.opt.Stats.Tool(c.Name)
 			q, err := ParseQuestion(c)
 			if err != nil {
 				res[i] = errResult(c.ID, "invalid question: "+err.Error())
@@ -407,6 +429,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 			qs[i] = q
 			asks = append(asks, i)
 		case c.Name == ToolProposeAction:
+			t.s.opt.Stats.Tool(c.Name)
 			a, err := ParseAction(c)
 			if err != nil {
 				res[i] = errResult(c.ID, "invalid proposal: "+err.Error())
@@ -488,6 +511,9 @@ func (t *turn) runReads(calls []ToolCall, reads []int, res []ToolResult) {
 		}()
 	}
 	wg.Wait()
+	for _, i := range reads {
+		t.s.opt.Stats.Tool(calls[i].Name)
+	}
 	for k := range evs {
 		ev := evs[k]
 		t.em.send(Event{Ev: EvTool, Tool: &ev})

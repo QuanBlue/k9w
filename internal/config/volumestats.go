@@ -99,6 +99,11 @@ func (v VolumeStats) validate(mode Mode) error {
 	if v.TokenFile != "" && v.ServiceAccount != "" {
 		return errors.New("--volume-stats-token-file and --volume-stats-service-account exclude each other")
 	}
+	// In a cluster the fallback credential would be k9w's own ServiceAccount, which may
+	// impersonate users: a compromised node must not be able to collect it.
+	if mode == ModeInCluster && v.TokenFile == "" && v.ServiceAccount == "" {
+		return errors.New("--volume-stats in a cluster needs --volume-stats-service-account or --volume-stats-token-file: k9w's own token is never sent to the kubelets")
+	}
 	if v.ServiceAccount != "" {
 		if mode != ModeInCluster {
 			return errors.New("--volume-stats-service-account is for in-cluster mode; use --volume-stats-token-file elsewhere")

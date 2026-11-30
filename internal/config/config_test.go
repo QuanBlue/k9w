@@ -640,6 +640,11 @@ func TestVolumeStatsFlags(t *testing.T) {
 	}
 	// In a cluster the service account is accepted; insecure with it too.
 	cc := &Config{Mode: ModeInCluster, VolumeStats: VolumeStats{Enabled: true, Port: 10250, Interval: time.Minute, ServiceAccount: "k9w-volstats", InsecureSkipTLSVerify: true}}
+	// In a cluster k9w's own (impersonating) token is never the fallback.
+	own := VolumeStats{Enabled: true, Port: 10250, Interval: time.Minute}
+	if err := own.validate(ModeInCluster); err == nil {
+		t.Error("in-cluster without a dedicated token accepted")
+	}
 	if err := cc.VolumeStats.validate(cc.Mode); err != nil {
 		t.Errorf("in-cluster service account: %v", err)
 	}

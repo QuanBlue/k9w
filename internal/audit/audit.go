@@ -277,10 +277,10 @@ func clean(s string, max int, ok func(byte) bool) string {
 }
 
 // cleanObjectName accepts what a request path can name (kube.ValidName): any
-// valid UTF-8 of at most 253 bytes without ASCII controls, space, DEL, '/',
+// valid UTF-8 of at most 253 bytes, other than "." and "..", without ASCII controls, space, DEL, '/',
 // '%' or '\'.
 func cleanObjectName(s string) string {
-	if len(s) > 253 || !utf8.ValidString(s) || strings.ContainsAny(s, `/%\`) ||
+	if s == "." || s == ".." || len(s) > 253 || !utf8.ValidString(s) || strings.ContainsAny(s, `/%\`) ||
 		strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
 		return invalid
 	}

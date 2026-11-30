@@ -28,6 +28,24 @@ const rbacGroup = "rbac.authorization.k8s.io"
 
 var rbacResources = []string{"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
 
+// openshiftProjectGroup holds Project and ProjectRequest, which mirror
+// namespaces: a project has the name of its namespace, and creating a
+// ProjectRequest creates the namespace.
+const openshiftProjectGroup = "project.openshift.io"
+
+// mirrorsNamespace reports whether the objects of gvr are named like the
+// namespace they stand for: Namespaces and OpenShift Projects and
+// ProjectRequests.
+func mirrorsNamespace(gvr kube.GVR) bool {
+	switch gvr.Group {
+	case "":
+		return gvr.Resource == "namespaces"
+	case openshiftProjectGroup:
+		return gvr.Resource == "projects" || gvr.Resource == "projectrequests"
+	}
+	return false
+}
+
 // Policy is the set of protected namespaces. The zero value and nil protect
 // nothing.
 type Policy struct {
@@ -94,7 +112,8 @@ func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
 // It returns the message to answer with, or "" when the request may go on.
 //
 //   - anything in a protected namespace is refused to non-admins, reads too;
-//   - the Namespace object of a protected namespace is refused likewise;
+//   - the Namespace object of a protected namespace is refused likewise, and so
+//     are the OpenShift Project and ProjectRequest of that name;
 //   - roles, rolebindings, clusterroles and clusterrolebindings cannot be
 //     written by non-admins while protection is on: with them a user could
 //     bind themselves to a role in the protected namespace.
@@ -105,7 +124,7 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 	if home(id) && p.IsProtected(ns) {
 		return Message(ns)
 	}
-	if home(id) && gvr.Group == "" && gvr.Resource == "namespaces" && p.IsProtected(name) {
+	if home(id) && mirrorsNamespace(gvr) && p.IsProtected(name) {
 		return Message(name)
 	}
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
@@ -148,7 +167,7 @@ func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bo
 	if !p.Enabled() || IsAdmin(id) || !home(id) {
 		return nil
 	}
-	if gvr.Group == "" && gvr.Resource == "namespaces" {
+	if mirrorsNamespace(gvr) {
 		return func(_, name string) bool { return p.IsProtected(name) }
 	}
 	return func(ns, _ string) bool { return p.IsProtected(ns) }

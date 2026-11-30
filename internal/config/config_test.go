@@ -600,3 +600,52 @@ func TestAICIDRFlags(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestVolumeStatsFlags(t *testing.T) {
+	base := []string{"--kubeconfig=/k", "--users-file=/tmp/u.json", "--external-url", "http://localhost:8080"}
+	load := func(args []string, e map[string]string) (*Config, error) {
+		return Load(append(append([]string{}, base...), args...), env(e), io.Discard)
+	}
+	c, err := load(nil, nil)
+	if err != nil || c.VolumeStats.Enabled || c.VolumeStats.Port != 10250 || c.VolumeStats.Interval != time.Minute {
+		t.Fatalf("defaults: %v %+v", err, c.VolumeStats)
+	}
+	c, err = load([]string{"--volume-stats", "--volume-stats-interval=30s", "--volume-stats-token-file=/t", "--volume-stats-insecure-skip-tls-verify"}, nil)
+	if err != nil || !c.VolumeStats.Enabled || !c.VolumeStats.InsecureSkipTLSVerify || c.VolumeStats.Interval != 30*time.Second {
+		t.Fatalf("flags: %v %+v", err, c.VolumeStats)
+	}
+	c, err = load(nil, map[string]string{"K9W_VOLUME_STATS": "true", "K9W_VOLUME_STATS_PORT": "10255", "K9W_VOLUME_STATS_CA_FILE": "/ca"})
+	if err != nil || !c.VolumeStats.Enabled || c.VolumeStats.Port != 10255 || c.VolumeStats.CAFile != "/ca" || c.Sources["volume-stats"] != "env" {
+		t.Fatalf("env: %v %+v", err, c.VolumeStats)
+	}
+	for name, args := range map[string][]string{
+		// The kubeconfig credentials never go over an unverified connection.
+		"insecure without a dedicated token": {"--volume-stats", "--volume-stats-insecure-skip-tls-verify"},
+		"insecure with a CA file":            {"--volume-stats", "--volume-stats-insecure-skip-tls-verify", "--volume-stats-token-file=/t", "--volume-stats-ca-file=/ca"},
+		"token file and service account":     {"--volume-stats", "--volume-stats-token-file=/t", "--volume-stats-service-account=sa"},
+		"service account outside a cluster":  {"--volume-stats", "--volume-stats-service-account=sa"},
+		"interval too short":                 {"--volume-stats", "--volume-stats-interval=1s"},
+		"bad port":                           {"--volume-stats", "--volume-stats-port=70000"},
+	} {
+		if _, err := load(args, nil); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// Off: nothing is checked, the settings stay inert.
+	if _, err := load([]string{"--volume-stats-insecure-skip-tls-verify"}, nil); err != nil {
+		t.Errorf("settings of a disabled feature rejected: %v", err)
+	}
+	if _, err := load(nil, map[string]string{"K9W_VOLUME_STATS": "maybe"}); err == nil {
+		t.Error("bad boolean accepted")
+	}
+	// In a cluster the service account is accepted; insecure with it too.
+	cc := &Config{Mode: ModeInCluster, VolumeStats: VolumeStats{Enabled: true, Port: 10250, Interval: time.Minute, ServiceAccount: "k9w-volstats", InsecureSkipTLSVerify: true}}
+	// In a cluster k9w's own (impersonating) token is never the fallback.
+	own := VolumeStats{Enabled: true, Port: 10250, Interval: time.Minute}
+	if err := own.validate(ModeInCluster); err == nil {
+		t.Error("in-cluster without a dedicated token accepted")
+	}
+	if err := cc.VolumeStats.validate(cc.Mode); err != nil {
+		t.Errorf("in-cluster service account: %v", err)
+	}
+}

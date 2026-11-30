@@ -71,6 +71,9 @@ good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --se
   --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32,198.51.100.0/24}' --set 'networkPolicy.egressToClusters[0].ports={6443}' \
   --set 'networkPolicy.egressToClusters[1].cidrs={192.0.2.0/24}'
 good ai-cidrs "${url[@]}" --set 'ai.allowCidrs={127.0.0.0/8}' --set 'ai.denyCidrs={10.244.0.0/16,10.96.0.0/12}'
+good volstats "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
+good volstats-ca "${url[@]}" --set volumeStats.enabled=true --set volumeStats.caConfigMap=kubelet-ca --set volumeStats.port=10255
+good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
@@ -135,6 +138,30 @@ grep -q 'K9W_PROTECTED_NAMESPACES' -A1 "$out/rbac-namespaces.yaml" && grep -A1 '
 # editorClusterWide: a ClusterRoleBinding of the edit role and no RoleBinding for editors.
 grep -A14 'name: k9w-k9w-editor$' "$out/rbac-cluster-wide.yaml" | grep -q 'name: k9w-k9w-edit$' || { echo "FAIL  rbac-cluster-wide: editors are not bound cluster-wide"; fail=1; }
 
+# Volume statistics: off by default, and then nothing of it is rendered. When on, the
+# dedicated ServiceAccount may only list nodes and read nodes/stats (never nodes/proxy),
+# k9w's own account may only create tokens for that account, and egress to the kubelets is open.
+for pat in 'volstats' 'K9W_VOLUME_STATS' 'nodes/stats' 'serviceaccounts/token'; do
+  if grep -q "$pat" "$out/defaults.yaml"; then
+    echo "FAIL  defaults: '$pat' was rendered without volumeStats.enabled"
+    fail=1
+  fi
+done
+if grep -q 'nodes/proxy' "$out/volstats.yaml" "$out/volstats-ca.yaml" "$out/volstats-strict.yaml"; then
+  echo "FAIL  volstats: nodes/proxy was rendered"
+  fail=1
+fi
+grep -B1 -A4 'resources: \[nodes\]' "$out/volstats.yaml" | grep -q 'verbs: \[get, list\]' || { echo "FAIL  volstats: the ClusterRole does not read nodes with get, list"; fail=1; }
+grep -A2 'resources: \[nodes/stats\]' "$out/volstats.yaml" | grep -q 'verbs: \[get\]$' || { echo "FAIL  volstats: nodes/stats is not get only"; fail=1; }
+grep -A3 'resources: \[serviceaccounts/token\]' "$out/volstats.yaml" | grep -q 'resourceNames: \[k9w-volstats\]' || { echo "FAIL  volstats: the token Role is not limited to one ServiceAccount"; fail=1; }
+grep -A3 'resources: \[serviceaccounts/token\]' "$out/volstats.yaml" | grep -q 'verbs: \[create\]' || { echo "FAIL  volstats: the token Role does not create"; fail=1; }
+grep -A1 'name: K9W_VOLUME_STATS_SERVICE_ACCOUNT' "$out/volstats.yaml" | grep -q 'value: k9w-volstats' || { echo "FAIL  volstats: K9W_VOLUME_STATS_SERVICE_ACCOUNT is not set"; fail=1; }
+grep -A1 'name: K9W_VOLUME_STATS_INSECURE_SKIP_TLS_VERIFY' "$out/volstats.yaml" | grep -q 'value: "true"' || { echo "FAIL  volstats: insecureSkipTLSVerify not passed"; fail=1; }
+grep -A1 'name: K9W_VOLUME_STATS_INSECURE_SKIP_TLS_VERIFY' "$out/volstats-ca.yaml" | grep -q 'value: "false"' || { echo "FAIL  volstats-ca: insecureSkipTLSVerify is not false"; fail=1; }
+grep -q 'name: K9W_VOLUME_STATS_CA_FILE' "$out/volstats-ca.yaml" || { echo "FAIL  volstats-ca: the CA file is not passed"; fail=1; }
+grep -B2 -A6 'port: 10255' "$out/volstats-ca.yaml" | grep -q 'protocol: TCP' || { echo "FAIL  volstats-ca: no egress to the kubelet port"; fail=1; }
+grep -A8 'port: 10250' "$out/volstats.yaml" | grep -q 'cidr: 10.0.0.0/24' || { echo "FAIL  volstats: egress to the kubelets is not limited to networkPolicy.kubelet.cidrs"; fail=1; }
+
 grep -q 'checksum/ai-config:' "$out/ai.yaml" || { echo "FAIL  ai: checksum annotation missing"; fail=1; }
 if grep -q 'K9W_FEATURE_AI' "$out/defaults.yaml"; then
   echo "FAIL  defaults: the assistant is on"
@@ -180,6 +207,11 @@ if grep -q 'cidr: 203.0.113.10/32' "$out/defaults.yaml"; then
 fi
 
 echo "== refuse"
+bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca
+bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+bad volstats-bad-interval "interval" "${url[@]}" --set volumeStats.interval=soon
+bad volstats-bad-port "port" "${url[@]}" --set volumeStats.port=0
+bad volstats-unknown-key "volumeStats" "${url[@]}" --set volumeStats.nodeProxy=true
 bad empty-url "externalURL"
 bad blank-url "externalURL" --set 'externalURL= '
 bad http-url "externalURL" --set externalURL=http://k9w.example.com

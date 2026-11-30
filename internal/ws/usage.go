@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/volstats"
 )
 
 // MetricsSource reads metrics.k8s.io and the extra data of the pods and
@@ -42,10 +43,26 @@ const (
 	extNone = iota
 	extPods
 	extNodes
+	extPVCs // persistentvolumeclaims, with the used space read from the kubelets
+	extPVs  // persistentvolumes, the same through their claim
 )
 
-func extKind(gvr kube.GVR, src Source) int {
-	if _, ok := src.(MetricsSource); !ok || gvr.Group != "" || gvr.Version != "v1" {
+// volumeKind reports whether an extended table shows the used space of volumes.
+func volumeKind(kind int) bool { return kind == extPVCs || kind == extPVs }
+
+func (h *Hub) extKind(gvr kube.GVR, src Source) int {
+	if gvr.Group != "" || gvr.Version != "v1" {
+		return extNone
+	}
+	if h.opt.Volumes != nil {
+		switch gvr.Resource {
+		case "persistentvolumeclaims":
+			return extPVCs
+		case "persistentvolumes":
+			return extPVs
+		}
+	}
+	if _, ok := src.(MetricsSource); !ok {
 		return extNone
 	}
 	switch gvr.Resource {
@@ -127,12 +144,16 @@ type layout struct {
 	static []func(*kube.Row) []byte
 	spanAt int // index of the first usage column
 	span   int // number of usage columns
+	claim  int // persistent volumes: Table cell index of the Claim column, else -1
 }
 
 func newLayout(kind int, tcols []kube.Column) *layout {
 	spec, drop := podCols, []string(nil)
-	if kind == extNodes {
+	switch {
+	case kind == extNodes:
 		spec, drop = nodeCols, nodeDropped
+	case volumeKind(kind):
+		spec = volumeSpec(tcols)
 	}
 	find := func(name string) int {
 		for i, c := range tcols {
@@ -142,7 +163,10 @@ func newLayout(kind int, tcols []kube.Column) *layout {
 		}
 		return -1
 	}
-	l := &layout{kind: kind}
+	l := &layout{kind: kind, claim: -1}
+	if kind == extPVs {
+		l.claim = find("Claim")
+	}
 	used := make([]bool, len(tcols))
 	for _, d := range drop {
 		if i := find(d); i >= 0 {
@@ -193,6 +217,28 @@ func (l *layout) colsBody() []byte {
 	return b
 }
 
+// volumeSpec is the persistent volume tables: the columns of the server in
+// their order, with USED and %USED after Capacity.
+func volumeSpec(tcols []kube.Column) []xcol {
+	used := []xcol{{name: "USED", typ: colBytes, usage: true}, computed("%USED")}
+	var spec []xcol
+	placed := false
+	for _, c := range tcols {
+		spec = append(spec, xcol{src: c.Name})
+		if !placed && strings.EqualFold(c.Name, "Capacity") {
+			spec = append(spec, used...)
+			placed = true
+		}
+	}
+	if !placed {
+		spec = append(spec, used...)
+	}
+	return spec
+}
+
+// colBytes is the type of a column of byte counts; the web formats it (1.2Gi).
+const colBytes = "bytes"
+
 // usage is what a row of an extended table keeps to re-render its usage
 // cells: the reduced object and the last measured values.
 type usage struct {
@@ -202,6 +248,9 @@ type usage struct {
 	// pods: cpu request, cpu limit, mem request, mem limit;
 	// nodes: cpu allocatable, mem allocatable, GPU allocatable, GPU capacity.
 	res [4]int64
+	// volumes: the claim ("ns/name") whose figures the row shows. cpu holds the
+	// used bytes and mem the capacity.
+	claim string
 }
 
 func (u *usage) measured() bool {
@@ -217,6 +266,13 @@ func (l *layout) encode(r *kube.Row) (entry, error) {
 		u.res = [4]int64{r.Pod.CPUReq, r.Pod.CPULim, r.Pod.MemReq, r.Pod.MemLim}
 	case l.kind == extNodes && r.Node != nil:
 		u.res = [4]int64{r.Node.CPUAlloc, r.Node.MemAlloc, r.Node.GPUAlloc, r.Node.GPUCap}
+	}
+	if l.claim >= 0 && l.claim < len(r.Cells) {
+		// "namespace/name"; an unbound volume has an empty cell.
+		var c string
+		if json.Unmarshal(r.Cells[l.claim], &c) == nil {
+			u.claim = c
+		}
 	}
 	var b bytes.Buffer
 	b.Grow(64 + len(m.UID) + len(m.Namespace) + len(m.Name) + 24*len(l.cols))
@@ -268,6 +324,11 @@ func (l *layout) renderSpan(u *usage) []byte {
 		} else {
 			b = strconv.AppendInt(b, v, 10)
 		}
+	}
+	if volumeKind(l.kind) {
+		cell(u.cpu)
+		cell(percent(u.cpu, u.mem))
+		return b
 	}
 	if l.kind == extPods {
 		cpuReq, cpuLim, memReq, memLim := u.res[0], u.res[1], u.res[2], u.res[3]
@@ -333,12 +394,31 @@ func (l *layout) carry(e, prior entry) entry {
 
 // pollResult is one metrics poll for a watch.
 type pollResult struct {
-	usage map[string]kube.Usage // pods: "ns/name"; nodes: node name. nil when failed
-	pods  map[string]int        // nodes only; nil when unknown
+	usage map[string]kube.Usage     // pods: "ns/name"; nodes: node name. nil when failed
+	pods  map[string]int            // nodes only; nil when unknown
+	vols  map[string]volstats.Usage // volumes: "ns/claim"; nil when unknown
 }
 
-func (r *pollResult) values(kind int, e entry) (cpu, mem, pods int64) {
+func (r *pollResult) values(kind int, e entry, hide func(ns, name string) bool) (cpu, mem, pods int64) {
 	cpu, mem, pods = kube.Unset, kube.Unset, kube.Unset
+	if volumeKind(kind) {
+		key := e.ns + "/" + e.name
+		if kind == extPVs {
+			// A volume is shown with the figures of its claim, unless the claim is in a
+			// namespace this identity must not see (protected namespaces).
+			key = ""
+			if e.u != nil {
+				key = e.u.claim
+			}
+			if ns, _, ok := strings.Cut(key, "/"); !ok || (hide != nil && hide(ns, "")) {
+				return cpu, mem, pods
+			}
+		}
+		if u, ok := r.vols[key]; ok {
+			cpu, mem = u.Used, u.Capacity
+		}
+		return cpu, mem, pods
+	}
 	key := e.name
 	if kind == extPods {
 		key = e.ns + "/" + e.name
@@ -362,7 +442,7 @@ func (w *watch) applyUsageLocked(r pollResult) {
 		if e.u == nil {
 			return
 		}
-		cpu, mem, pods := r.values(w.lay.kind, e)
+		cpu, mem, pods := r.values(w.lay.kind, e, w.hide)
 		if cpu == e.u.cpu && mem == e.u.mem && pods == e.u.pods {
 			return
 		}

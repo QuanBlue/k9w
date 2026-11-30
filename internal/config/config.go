@@ -114,6 +114,9 @@ type Config struct {
 	// Groups is the impersonation group allowlist.
 	Groups []string
 
+	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
+	VolumeStats VolumeStats
+
 	Features Features
 
 	// MaxSubscriptions per WebSocket connection (subscriptions plus logs).
@@ -252,6 +255,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 	f := DefaultFeatures()
 	var err error
+	vs, err := volumeStatsFlags(fs, getenv)
+	if err != nil {
+		return nil, err
+	}
 	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
@@ -324,6 +331,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		SessionMax:       absolute,
 		ExecIdleTimeout:  execIdle,
 		Features:         f,
+		VolumeStats:      *vs,
 		MaxSubscriptions: 12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:  2,
 		IgnoreSettings:   *ignoreSettings,
@@ -475,6 +483,9 @@ func (c *Config) Validate() error {
 	// file is optional; dev mode has no admin console.
 	if c.Features.AI && c.AIConfig == "" && c.Dev {
 		return errors.New("--feature-ai requires --ai-config in dev mode")
+	}
+	if err := c.VolumeStats.validate(c.Mode); err != nil {
+		return err
 	}
 	return validateFeatures(c.Features)
 }

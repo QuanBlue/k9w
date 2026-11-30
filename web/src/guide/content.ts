@@ -162,6 +162,7 @@ const en: Section[] = [
       },
       { p: "The rules view (`:rbac`, `Enter` on a role, or `r` on a RoleBinding or ClusterRoleBinding to open the role it points to) is a table of resources and verbs: a green ✓ means the role allows the verb, a red × that it does not. `EXTRAS` lists other verbs (`bind`, `impersonate`, `*`...) and `RESOURCE-NAMES` the names a rule is limited to. `/` filters, `Esc` goes back." },
       { p: "Namespace shortcuts: `0` is all namespaces, `1` is `default`, `2`-`9` are the namespaces you visited most recently in this browser. The header shows the current list." },
+      { p: "PersistentVolumeClaims and PersistentVolumes show `USED` (space in use) and `%USED` (turns orange from 75 and red from 90) when your administrator turned on volume statistics (`--volume-stats`, Helm `volumeStats.enabled`). k9w reads them from the kubelets of the nodes with a token that can only read node statistics. `n/a` means the volume is not mounted by a running pod, its storage type reports nothing (for example a hostPath or a local-path volume), the kubelet could not be reached, or the claim is in a namespace you may not see. Volumes of other clusters (`:ctx`) always show `n/a`." },
     ],
   },
   {
@@ -499,6 +500,7 @@ const vi: Section[] = [
       },
       { p: "Màn hình quy tắc (`:rbac`, `Enter` trên một role, hoặc `r` trên RoleBinding/ClusterRoleBinding để mở role mà nó trỏ tới) là bảng tài nguyên và động từ: dấu ✓ xanh nghĩa là role cho phép động từ đó, dấu × đỏ là không. Cột `EXTRAS` liệt kê các động từ khác (`bind`, `impersonate`, `*`...) và `RESOURCE-NAMES` là các tên mà quy tắc bị giới hạn. `/` lọc, `Esc` quay lại." },
       { p: "Phím tắt namespace: `0` là mọi namespace, `1` là `default`, `2`-`9` là các namespace bạn mở gần đây nhất trên trình duyệt này. Header hiển thị danh sách hiện tại." },
+      { p: "PersistentVolumeClaim và PersistentVolume có thêm cột `USED` (dung lượng đã dùng) và `%USED` (chuyển cam từ 75, đỏ từ 90) khi quản trị viên đã bật thống kê volume (`--volume-stats`, Helm `volumeStats.enabled`). k9w đọc số liệu từ kubelet của các node bằng một token chỉ có quyền đọc thống kê node. `n/a` nghĩa là volume không được pod đang chạy gắn vào, loại lưu trữ không báo số liệu (ví dụ hostPath hoặc local-path), không kết nối được kubelet, hoặc claim nằm trong namespace bạn không được xem. Volume của cluster khác (`:ctx`) luôn hiện `n/a`." },
     ],
   },
   {

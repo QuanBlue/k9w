@@ -210,6 +210,11 @@ type GroupSource interface{ Allowed() []string }
 // check, instead of the list it was built with.
 func (f *Factory) UseAllowlist(src GroupSource) { f.live = src }
 
+// RESTConfig returns a copy of the credentials k9w itself holds: the kubeconfig,
+// or the pod's ServiceAccount. It is not an impersonated identity; the volume
+// statistics use it only when no dedicated token is configured.
+func (f *Factory) RESTConfig() *rest.Config { return rest.CopyConfig(f.base) }
+
 // OwnClientset returns a typed client with k9w's own credentials (the
 // kubeconfig, or the ServiceAccount in a cluster), not an impersonated
 // identity. It is for what k9w itself manages, such as the RBAC bindings of

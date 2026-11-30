@@ -8,10 +8,10 @@ import type { Col } from "../ws/protocol";
 export const GAP_CH = 3;
 
 /** Counts and usage columns k9s right-aligns even when the Table API types them as strings. */
-const NUMERIC_NAMES = /^(RESTARTS|PODS|%?(CPU|MEM|GPU)(\/[A-Z])?)$/;
+const NUMERIC_NAMES = /^(RESTARTS|PODS|%?(CPU|MEM|GPU)(\/[A-Z])?|%?USED)$/;
 
 export function isNumericCol(c: Col): boolean {
-  return c.type === "integer" || c.type === "number" || NUMERIC_NAMES.test(c.name.toUpperCase());
+  return c.type === "integer" || c.type === "number" || c.type === "bytes" || NUMERIC_NAMES.test(c.name.toUpperCase());
 }
 
 /**

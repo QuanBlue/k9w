@@ -4,6 +4,7 @@
 {{- if not $np.ingressFrom }}{{ fail "networkPolicy.strict: networkPolicy.ingressFrom is empty, so any pod could reach k9w; set it to your ingress controller or gateway pods" }}{{ end }}
 {{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
 {{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
+{{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- end }}
 # Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
 # Egress: the API server and DNS only. The API server cannot be selected by name:
@@ -63,6 +64,20 @@ spec:
       {{- with $np.ai.to }}
       to:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if $.Values.volumeStats.enabled }}
+    # The kubelets (volumeStats.enabled): the kubelet port of the nodes. Without
+    # networkPolicy.kubelet.cidrs, any address on that port.
+    - ports:
+        - port: {{ $.Values.volumeStats.port }}
+          protocol: TCP
+      {{- with $np.kubelet.cidrs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
       {{- end }}
     {{- end }}
     {{- range $np.egressToClusters }}

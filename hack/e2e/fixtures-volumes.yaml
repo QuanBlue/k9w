@@ -1,0 +1,108 @@
+# Fixtures of the volume statistics e2e (USED and %USED of the PVC and PV tables), applied by
+# run.sh after fixtures.yaml. They live in their own namespace so that the object counts of
+# k9w-e2e stay as they are. Two static volumes, each bound to a claim that a running pod mounts:
+#   local-claim    a `local` PV: the kubelet reports its used space (statfs of the node disk)
+#   hostpath-claim a `hostPath` PV: the kubelet reports nothing, so k9w shows n/a
+# Objects labelled k9w-e2e-phase=use are applied after `volprep` runs: it creates the host
+# directories that the local volume needs before a pod may mount it.
+apiVersion: v1
+kind: Namespace
+metadata: {name: k9w-e2e-vol}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: volprep, namespace: k9w-e2e-vol}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: main
+    image: busybox:1.36
+    command: ["sh", "-c", "sleep 1000000"]
+    volumeMounts:
+    - {name: local, mountPath: /local}
+    - {name: hostpath, mountPath: /hostpath}
+  volumes:
+  - {name: local, hostPath: {path: /var/k9w-e2e/local, type: DirectoryOrCreate}}
+  - {name: hostpath, hostPath: {path: /var/k9w-e2e/hostpath, type: DirectoryOrCreate}}
+---
+# No storage class object: the volumes are bound by name.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: k9w-e2e-local}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: k9w-e2e-static
+  claimRef: {namespace: k9w-e2e-vol, name: local-claim}
+  local: {path: /var/k9w-e2e/local}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - {key: kubernetes.io/os, operator: In, values: [linux]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: local-claim, namespace: k9w-e2e-vol}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: k9w-e2e-static
+  volumeName: k9w-e2e-local
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: k9w-e2e-hostpath}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: k9w-e2e-static
+  claimRef: {namespace: k9w-e2e-vol, name: hostpath-claim}
+  hostPath: {path: /var/k9w-e2e/hostpath, type: DirectoryOrCreate}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: hostpath-claim, namespace: k9w-e2e-vol}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: k9w-e2e-static
+  volumeName: k9w-e2e-hostpath
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: volpod, namespace: k9w-e2e-vol, labels: {k9w-e2e-phase: use}}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: main
+    image: busybox:1.36
+    command: ["sh", "-c", "dd if=/dev/zero of=/data/fill bs=1M count=8 2>/dev/null; sleep 1000000"]
+    volumeMounts:
+    - {name: data, mountPath: /data}
+    - {name: hostpath, mountPath: /hostpath}
+  volumes:
+  - {name: data, persistentVolumeClaim: {claimName: local-claim}}
+  - {name: hostpath, persistentVolumeClaim: {claimName: hostpath-claim}}
+---
+# The credential of the e2e k9w for the kubelets, the same rules as the chart's
+# <fullname>-volstats ClusterRole: list nodes and read nodes/stats, nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: k9w-e2e-volstats, namespace: k9w-e2e-vol}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: k9w-e2e-volstats}
+rules:
+- {apiGroups: [""], resources: [nodes], verbs: [get, list]}
+- {apiGroups: [""], resources: [nodes/stats], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: k9w-e2e-volstats}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: k9w-e2e-volstats}
+subjects:
+- {kind: ServiceAccount, name: k9w-e2e-volstats, namespace: k9w-e2e-vol}

@@ -312,3 +312,20 @@ To start over, stop the server and delete the users file, the keys file, the loc
 ## Not covered
 
 This page is about local mode. In-cluster mode and the Helm chart are described in [deploy.md](deploy.md); they have been tested on kind, not on a production or managed cluster. See the status list in [security.md](security.md#not-implemented-or-not-verified-yet).
+
+## Volume statistics
+
+`--volume-stats` adds `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables, read from the kubelets (`https://<node IP>:10250/stats/summary`). Without `--volume-stats-token-file` the kubeconfig credentials are sent to the kubelets, over verified TLS only (the CA of the kubeconfig, or `--volume-stats-ca-file`); that user then needs `get` and `list` on `nodes` and `get` on `nodes/stats`. A kubelet with a self-signed certificate (kind) does not verify: create a token of a minimal account and pass it, and then `--volume-stats-insecure-skip-tls-verify` is allowed:
+
+```sh
+kubectl create clusterrole k9w-volstats --verb=get,list --resource=nodes
+kubectl patch clusterrole k9w-volstats --type=json \
+  -p '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["nodes/stats"],"verbs":["get"]}}]'
+kubectl -n kube-system create serviceaccount k9w-volstats
+kubectl create clusterrolebinding k9w-volstats --clusterrole=k9w-volstats --serviceaccount=kube-system:k9w-volstats
+kubectl -n kube-system create token k9w-volstats --duration=24h > ~/.k9w/volstats.token
+k9w serve --kubeconfig=... --users-file=... --volume-stats \
+  --volume-stats-token-file=$HOME/.k9w/volstats.token --volume-stats-insecure-skip-tls-verify
+```
+
+The token file is read again on every poll, so a renewed token is picked up without a restart. See [security.md](security.md#volume-statistics) for why this is `nodes/stats` and not `nodes/proxy`.

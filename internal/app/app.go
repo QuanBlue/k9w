@@ -91,6 +91,9 @@ type Deps struct {
 	// AdminRBAC replaces the client that acts as the admin who changes a group
 	// (the impersonated one, used for the "bind" permission check), for tests.
 	AdminRBAC func(kube.Identity) (kubernetes.Interface, error)
+
+	// VolumeStats replaces the kubelet poller of --volume-stats, for tests.
+	VolumeStats ws.VolumeStats
 }
 
 // App is an assembled server.
@@ -306,7 +309,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 	}
-	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{Logger: log})
+	vs, err := newVolumeStats(cfg, d, factory, log)
+	if err != nil {
+		return fail(err)
+	}
+	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{Logger: log, Volumes: vs})
 	opts.Hub = a.hub
 	srv, err := server.New(opts)
 	if err != nil {

@@ -57,6 +57,10 @@ type settingsAPI struct {
 	// policy is the live group allowlist: the groups API changes it without
 	// a restart, so it, not the start-up config, is what is shown.
 	policy *auth.GroupPolicy
+	// managed: in a cluster the settings are read-only, set by the chart
+	// values. get shows the effective values; put and confirm answer 409.
+	managed bool
+	started time.Time
 }
 
 func settingsErr(status int, code, msg string) *auth.Error {
@@ -65,6 +69,7 @@ func settingsErr(status int, code, msg string) *auth.Error {
 
 var (
 	errSettingsUnavailable = settingsErr(http.StatusNotImplemented, "settings_unavailable", "settings are not editable here (server started with --ignore-settings, or without the supervisor)")
+	errSettingsManaged     = settingsErr(http.StatusConflict, "settings_managed", "in a cluster the settings come from the Helm chart values: change them with helm upgrade --set")
 	errNothingToChange     = settingsErr(http.StatusBadRequest, "nothing_to_change", "no setting would change")
 	errNothingPending      = settingsErr(http.StatusConflict, "nothing_pending", "no change is waiting for confirmation")
 	errChangePending       = settingsErr(http.StatusConflict, "change_pending", "a previous change is waiting for confirmation; confirm it or wait for the rollback first")
@@ -94,18 +99,15 @@ type pendingView struct {
 	SecondsLeft int       `json:"secondsLeft"`
 }
 
-func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
-	if s.sup == nil {
-		return errSettingsUnavailable
-	}
-	f, err := s.sup.Store().Load()
-	if err != nil {
-		return settingsErr(http.StatusInternalServerError, "settings_unreadable", "cannot read the settings file")
-	}
+// rows lists the settings with their effective values. web holds the keys the
+// settings file overrides (nil in a cluster, where there is none). None of the
+// settings is a secret: they are flags such as timeouts, feature switches and
+// addresses.
+func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	rows := make([]settingRow, 0, len(settings.Keys))
 	for _, k := range settings.Keys {
 		src := s.cfg.Sources[k.Name]
-		if _, ok := f.Values[k.Name]; ok {
+		if _, ok := web[k.Name]; ok {
 			src = "web"
 		}
 		if src == "" {
@@ -120,6 +122,34 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name],
 		})
 	}
+	return rows
+}
+
+// managedHint tells the console why the settings cannot be edited in a cluster.
+const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
+
+// getManaged answers GET in a cluster: the effective values, read-only.
+func (s *settingsAPI) getManaged(w http.ResponseWriter) {
+	writeSettingsJSON(w, http.StatusOK, map[string]any{
+		"settings": s.rows(nil), "pending": nil, "file": "",
+		"restartedAt": s.started.UTC().Format(time.RFC3339),
+		"readOnly":    true, "hint": managedHint,
+	})
+}
+
+func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
+	if s.managed {
+		s.getManaged(w)
+		return nil
+	}
+	if s.sup == nil {
+		return errSettingsUnavailable
+	}
+	f, err := s.sup.Store().Load()
+	if err != nil {
+		return settingsErr(http.StatusInternalServerError, "settings_unreadable", "cannot read the settings file")
+	}
+	rows := s.rows(f.Values)
 	var pending *pendingView
 	if p := f.Pending; p != nil {
 		pending = &pendingView{Deadline: p.Deadline, Keys: p.Keys, SecondsLeft: max(0, int(p.Deadline.Sub(s.now()).Round(time.Second)/time.Second))}
@@ -140,6 +170,9 @@ type putRequest struct {
 }
 
 func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.managed {
+		return errSettingsManaged
+	}
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}
@@ -241,6 +274,9 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 }
 
 func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.managed {
+		return errSettingsManaged
+	}
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}

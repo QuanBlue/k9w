@@ -20,8 +20,24 @@ func writeAuditJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// auditList serves GET /api/admin/audit from the audit file at path.
+// auditList serves GET /api/admin/audit from the audit file at path (local
+// mode): "source" is "file".
 func auditList(path string) func(http.ResponseWriter, *http.Request, auth.Session) error {
+	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) { return audit.Read(path, q) },
+		map[string]any{"source": "file"})
+}
+
+// auditRingList serves GET /api/admin/audit from the events the pod kept in
+// memory (a cluster has no audit file): "source" is "memory" and "since" is
+// when the pod started collecting. The full log is the pod's stdout.
+func auditRingList(r *audit.Ring) func(http.ResponseWriter, *http.Request, auth.Session) error {
+	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
+		events, more := r.Query(q)
+		return events, more, nil
+	}, map[string]any{"source": "memory", "since": r.Since().UTC().Format(time.RFC3339)})
+}
+
+func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	return func(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 		v := r.URL.Query()
 		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), Q: v.Get("q")}
@@ -39,14 +55,18 @@ func auditList(path string) func(http.ResponseWriter, *http.Request, auth.Sessio
 			}
 			q.Before = t
 		}
-		events, more, err := audit.Read(path, q)
+		events, more, err := read(q)
 		if err != nil {
 			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}
 		}
 		if events == nil {
 			events = []audit.Entry{}
 		}
-		writeAuditJSON(w, map[string]any{"events": events, "more": more})
+		out := map[string]any{"events": events, "more": more}
+		for k, x := range meta {
+			out[k] = x
+		}
+		writeAuditJSON(w, out)
 		return nil
 	}
 }

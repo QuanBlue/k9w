@@ -179,6 +179,13 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			auditOut = io.MultiWriter(d.Audit, af)
 		}
 	}
+	var ring *audit.Ring
+	if cfg.Mode == config.ModeInCluster && cfg.UsersFile == "" {
+		// A cluster has no audit file: the admin console shows the latest
+		// events of this pod from memory; the full log is the pod's stdout.
+		ring = audit.NewRing(audit.RingSize, now())
+		auditOut = io.MultiWriter(d.Audit, ring)
+	}
 	auditLog := audit.New(auditOut)
 	fail := func(err error) (*App, error) {
 		if a.auditFile != nil {
@@ -232,9 +239,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthHandler = svc.Handler()
 		adm := http.NewServeMux()
 		adm.Handle("/api/admin/", svc.AdminHandler())
-		if auditPath != "" {
+		switch {
+		case auditPath != "":
 			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, auditList(auditPath)))
 			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
+		case ring != nil:
+			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, auditRingList(ring)))
+			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
+		}
+		if cfg.Mode == config.ModeInCluster {
+			// Settings and groups come from the chart values: shown, not edited.
+			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: true, started: now()}).mount(adm)
+			mountManagedGroups(adm, svc)
 		}
 		if cfg.UsersFile != "" {
 			(&settingsAPI{

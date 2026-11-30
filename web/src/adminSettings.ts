@@ -135,6 +135,17 @@ export function movedTo(url: string | undefined, here: string): boolean {
   }
 }
 
+/** In a cluster the settings are the Helm chart's: the console shows them and does not edit. */
+export const MANAGED_SETTINGS_TEXT = "In a cluster the settings come from the Helm chart values and cannot be changed here: run helm upgrade <release> <chart> --reuse-values --set <value> and the pod restarts.";
+export const MANAGED_GROUPS_TEXT = "In a cluster the group allowlist comes from the Helm chart values (groups): change it with helm upgrade --set, and create the RBAC bindings with Helm or kubectl.";
+
+/** The keys of the Users view that manage groups: in a cluster they explain instead of failing. */
+const GROUP_ACTIONS: readonly string[] = ["groupAdd", "groupDelete", "groupMembers", "memberRemove", "treeToggle"];
+export const isGroupAction = (action: string): boolean => GROUP_ACTIONS.includes(action);
+
+/** Whether the server reports its settings as read-only (a cluster). */
+export const isReadOnly = (s: { readOnly?: boolean } | null | undefined): boolean => s?.readOnly === true;
+
 /** What the server's refusals mean for an admin, in words (the server's own text when it says it well). */
 export function settingsErrorText(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
@@ -157,6 +168,10 @@ export function settingsErrorText(e: unknown): string {
       return `this server does not know that setting: ${e.message}`;
     case "nothing_pending":
       return "there is nothing to confirm (it was confirmed or rolled back already)";
+    case "settings_managed":
+      return MANAGED_SETTINGS_TEXT;
+    case "groups_managed":
+      return MANAGED_GROUPS_TEXT;
     default:
       return e.status ? `${e.status} ${e.message}` : e.message;
   }

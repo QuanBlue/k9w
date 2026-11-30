@@ -109,10 +109,20 @@ Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**
 **Clusters** sections work: manage accounts, set up the assistant, and add remote clusters
 (stored in the Secret `k9w-clusters`, with the credentials encrypted).
 
-The **Audit log**, **Security** and **Server** sections and creating or deleting groups
-exist in local mode only. In a cluster, read the audit lines with
-`kubectl -n k9w logs deploy/k9w`, change settings through the chart values, and manage
-groups with `auth.groups` and your own RBAC bindings.
+- **Audit log.** There is no audit file in a pod, so the section shows the latest 5000
+  events the pod kept **in memory**, since the pod started (the section says so). The same
+  filters and paging work as in local mode. A restart of the pod clears the list. The full
+  log is the pod's standard output: `kubectl -n k9w logs deploy/k9w`, or wherever you ship it.
+  With several replicas each pod shows its own events.
+- **Security** and **Server.** They show the values the pod runs with (value, default, and
+  where it comes from: flag, environment or default), **read-only**. They come from the chart
+  values, so change them with `helm upgrade <release> <chart> --reuse-values --set ...` (for
+  example `auth.sessionIdleTimeout`, `auth.groups`, `externalURL`) and the pod restarts.
+  Nothing there is a secret.
+- **Groups.** Creating or deleting groups, and changing their members, is for local mode.
+  In a cluster the console says so (`409 groups_managed`): set the allowlist with
+  `auth.groups` and make your own RBAC bindings. A user's groups can still be edited in
+  **Users**.
 
 ## Values
 

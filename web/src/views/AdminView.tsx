@@ -93,6 +93,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
         return focus() === "side" ? focusContent() : focusSide();
       case "adminConfirm":
         if (store.state()?.pending) void store.confirm();
+        else if (store.readOnly()) env.flash("the settings come from the Helm chart: nothing to confirm", "warn");
         else env.flash("nothing is waiting for a confirmation", "warn");
         return;
     }

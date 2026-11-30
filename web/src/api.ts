@@ -23,6 +23,8 @@ export interface Me {
   features: Features;
   csrfToken: string;
   mode?: "dev" | "local";
+  /** Running in a cluster: settings and the group allowlist come from the Helm chart, the audit log is the pod's memory. */
+  inCluster?: boolean;
   /** Display name of the selected cluster. */
   cluster?: string;
   /** Id of the selected cluster ("default" for the primary one). */
@@ -422,7 +424,16 @@ export interface AuditQuery {
 }
 
 export const listAudit = (q: AuditQuery, o: { background?: boolean } = {}) =>
-  request<{ events: AuditEvent[]; more: boolean }>(`/api/admin/audit?${auditQueryString(q)}`, o);
+  request<AuditPage>(`/api/admin/audit?${auditQueryString(q)}`, o);
+
+/** One page of the audit log. `source` is "file" (local mode) or "memory": the latest events of this pod since `since` (a cluster). */
+export interface AuditPage {
+  events: AuditEvent[];
+  more: boolean;
+  source?: "file" | "memory";
+  /** RFC 3339: when the pod started collecting; only with source "memory". */
+  since?: string;
+}
 export const auditActions = () => request<{ actions: string[]; outcomes: string[] }>("/api/admin/audit/actions");
 
 // ---- server settings (admin console) ----
@@ -455,6 +466,10 @@ export interface SettingsState {
   pending: PendingSettings | null;
   file: string;
   restartedAt: string;
+  /** In a cluster: the values come from the Helm chart and cannot be edited here. */
+  readOnly?: boolean;
+  /** Why they are read-only, as the server says it. */
+  hint?: string;
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);

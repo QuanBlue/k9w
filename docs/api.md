@@ -135,6 +135,7 @@ See `docs/decisions/0002-m1-m3-contract.md`.
 ```jsonc
 {"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
  "mode":"dev" | "local",          // dev = no login; local = login with local accounts (also in-cluster)
+ "inCluster":true,                // only in-cluster: settings and groups are the Helm chart's (B.7, B.9)
  "cluster":"kind-k9w-dev",        // display name of the cluster the request is for: the kubeconfig context
                                   // ("in-cluster" otherwise) for the primary one, see Appendix G
  "clusterId":"default",           // id of that cluster (Appendix G)
@@ -289,7 +290,16 @@ could both succeed; the CLI (`k9w user`) still works then.
 
 ### B.7 Server settings
 
-Local mode only, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
+**In a cluster** the settings are the Helm chart's: `GET /api/admin/settings` answers the
+same rows (effective `value`, `default`, `source` of `default`, `env` or `flag`, `help`;
+no setting is a secret) plus `"readOnly": true`, `"hint"` (the settings come from the chart
+values: change them with `helm upgrade --set`), `pending: null`, `file: ""` and `restartedAt`
+(when the pod started). `PUT /api/admin/settings` and `POST /api/admin/settings/confirm`
+answer `409 settings_managed` and change nothing. The group routes of B.9 answer
+`409 groups_managed` there. `/api/me` carries `"inCluster": true`. The rest of this section
+is local mode.
+
+Local mode, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
 JSON body and a TOTP step-up within 5 minutes). The settings are an overlay of the `serve`
 flags, saved in `settings.json` next to the users file (mode 0600): at start its values
 are appended to the serve arguments as `--key=value`, so they win over the command line and
@@ -341,17 +351,22 @@ Editable keys (anything else is `400 unknown_setting`):
 
 ### B.8 Audit log
 
-Local mode only, admin group, read only. The log is also kept in `audit.jsonl` next to the
-users file (rotated to `audit.jsonl.1` above 10 MiB).
+Local and in-cluster mode, admin group, read only. In local mode the log is also kept in
+`audit.jsonl` next to the users file (rotated to `audit.jsonl.1` above 10 MiB) and the
+routes read it: `"source":"file"`. A pod has no file: the routes serve the latest 5000
+events kept in memory since the pod started, with `"source":"memory"` and `"since"` (RFC 3339,
+when the pod started collecting). Same filters and paging; a restart clears the list and
+each replica has its own; the full log is the pod's standard output.
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome}], more}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
 ### B.9 Groups
 
-Local mode only. Same gates as B.6 (admin group, `Origin`, CSRF token, step-up within 5
+Local mode only (in a cluster all four routes answer `409 groups_managed`: the allowlist is
+`auth.groups` in the chart). Same gates as B.6 (admin group, `Origin`, CSRF token, step-up within 5
 minutes for changes). A group is an impersonation group name matching
 `^[a-z0-9]([a-z0-9:._-]{0,62}[a-z0-9])?$` (never `system:`). Its permissions are
 Kubernetes RBAC: creating a group also creates the binding, with k9w's own identity (the

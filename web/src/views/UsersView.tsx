@@ -21,6 +21,7 @@ import {
   type AdminGroup,
   type AdminUser,
 } from "../api";
+import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
 import { AdminBar, RowActions, type BarItem } from "../components/AdminBar";
@@ -71,6 +72,7 @@ interface Cur {
 /** What the API refusals mean for an admin, in words. */
 function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.code === "groups_managed") return `${what}: ${MANAGED_GROUPS_TEXT}`;
     if (e.code === "stepup_required") return `${what}: cancelled, it needs your authenticator code`;
     if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
     if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
@@ -156,7 +158,11 @@ export function UsersView(): JSX.Element {
       return;
     }
     inflight = true;
-    Promise.all([listUsers({ background }), listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }))])
+    // In a cluster the groups are the chart's (no groups API): the flat list, without an error.
+    const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true }> = env.me.inCluster
+      ? Promise.resolve({ managed: true })
+      : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
+    Promise.all([listUsers({ background }), readGroups])
       .then(([r, g]) => {
         if (!alive) return;
         batch(() => {
@@ -256,6 +262,7 @@ export function UsersView(): JSX.Element {
   function act(b: Binding) {
     if (b.action.startsWith("sort") && tree()) return env.flash("the groups tree keeps its order; press v for the flat list, which sorts", "warn");
     if (tableKeys(env, m, b)) return;
+    if (env.me.inCluster && isGroupAction(b.action)) return env.flash(MANAGED_GROUPS_TEXT, "warn");
     let u: AdminUser | undefined;
     let g: AdminGroup | undefined;
     switch (b.action) {

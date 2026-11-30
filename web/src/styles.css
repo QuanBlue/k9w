@@ -2181,6 +2181,11 @@ button.link:hover {
 .audit-note {
   margin-left: auto;
 }
+.audit-source {
+  flex: none;
+  margin: 4px 0 0;
+  color: var(--dim);
+}
 .audit-detail {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -2315,6 +2320,10 @@ button.link:hover {
 }
 .set-edit {
   min-width: 0;
+}
+.set-value {
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 .set-input {
   width: 100%;

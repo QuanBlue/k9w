@@ -17,6 +17,8 @@ export interface FilterTarget {
 }
 
 /** Registered by the active view; drives key dispatch, hints and help. */
+import type { Panes } from "../panes";
+
 export interface ViewHandle {
   ctxs: readonly KeyCtx[];
   /** Overrides for binding labels, e.g. Enter -> "Containers". */
@@ -30,6 +32,8 @@ export interface ViewHandle {
   hidden?: readonly Action[];
   /** The row under the cursor of a list, for the assistant's context chip. */
   selection?(): { ns: string; name: string } | undefined;
+  /** The areas Tab moves between inside the view (panes.ts); with the assistant open it joins the cycle. */
+  panes?: Panes;
 }
 
 export interface Env {

@@ -186,6 +186,80 @@ test("rich answer: a tool line opens its details, fences nest in list items, a c
   await xshot(page, "ai-rich");
 });
 
+test("slash commands: the popup, completion, unknown, goal, ns, new/history, export, quit", async () => {
+  await fake.reset();
+  await openPanel();
+  const slash = async (text) => {
+    await U.input.fill(text);
+    await page.keyboard.press("Enter");
+  };
+  // "/" opens the list of commands above the input.
+  await U.input.fill("/");
+  const pop = page.locator(".ai-slash");
+  await expect(pop).toBeVisible();
+  expect(await pop.locator(".ai-slash-row").count()).toBeGreaterThanOrEqual(13);
+  await expect(pop.locator(".ai-slash-row").first().locator(".ai-slash-name")).toHaveText("/help");
+  await xshot(page, "ai-slash");
+  // Esc closes the list only; the panel stays.
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+  await expect(U.dock).toBeVisible();
+  // "/mo" + Tab completes the name.
+  await U.input.fill("/mo");
+  await expect(pop.locator(".ai-slash-row").first()).toContainText("/model");
+  await page.keyboard.press("Tab");
+  await expect(U.input).toHaveValue("/model");
+  // arrows move the selection
+  await U.input.fill("/");
+  await page.keyboard.press("ArrowDown");
+  await expect(pop.locator(".ai-slash-row.sel .ai-slash-name")).toHaveText("/model");
+  await page.keyboard.press("Escape");
+  await U.input.fill("");
+  // An unknown command is an error line and nothing is sent.
+  await slash("/xyz");
+  await expect(U.notes.filter({ hasText: "unknown command /xyz" })).toBeVisible();
+  expect((await fake.requests()).length).toBe(0);
+  // /help lists the commands in the log.
+  await slash("/help");
+  await expect(page.locator(".ai-help")).toContainText("/history");
+  // /goal pins a goal: a banner, and the model gets it with the question.
+  await slash("/goal keep the pod healthy");
+  await expect(page.locator(".ai-goal")).toContainText("keep the pod healthy");
+  await slash(`/ns ${NS}`);
+  await expect(page.locator(".ai-ns")).toHaveText(`ns: ${NS}`);
+  await ask(page, "first question [scenario:plain]");
+  await idle(page);
+  const body = JSON.stringify((await fake.requests()).at(-1).body.messages);
+  expect(body).toContain("keep the pod healthy");
+  expect(body).toContain(`namespace ${NS}`);
+  expect((await snapshot(page)).goal).toBe("keep the pod healthy");
+  // /new keeps the old conversation; the new one has no goal and no scope.
+  await slash("/new");
+  await expect(page.locator(".ai-goal")).toHaveCount(0);
+  await expect(page.locator(".ai-ns")).toHaveCount(0);
+  await ask(page, "second question [scenario:plain]");
+  await idle(page);
+  await slash("/history");
+  const items = page.locator(".ai-hist-item");
+  await expect(items.nth(1)).toBeVisible();
+  await xshot(page, "ai-history");
+  await items.filter({ hasText: "first question" }).click();
+  await expect(page.locator(".ai-user").first()).toContainText("first question");
+  await expect(page.locator(".ai-goal")).toContainText("keep the pod healthy"); // restored with the conversation
+  // /copy says what happened, /export downloads a Markdown file.
+  await slash("/copy");
+  await expect(page.locator(".ai-sysnote, .ai-note").filter({ hasText: /copied|could not copy/ })).toBeVisible();
+  const [dl] = await Promise.all([page.waitForEvent("download"), slash("/export")]);
+  expect(dl.suggestedFilename()).toMatch(/^k9w-assistant-\d{4}-\d\d-\d\d\.md$/);
+  // //text is sent as a literal "/text".
+  await slash("//not a command");
+  await idle(page);
+  await expect(page.locator(".ai-user").last()).toContainText("/not a command");
+  // /quit closes the assistant.
+  await slash("/quit");
+  await expect(U.dock).toHaveCount(0);
+});
+
 test("diagnose: tool lines, a question card answered with a digit, the final text; the provider saw real data", async () => {
   await fake.reset();
   await openPanel();
@@ -204,7 +278,7 @@ test("diagnose: tool lines, a question card answered with a digit, the final tex
   await expect(q).toContainText("Did you change the image or the command recently?");
   await expect(q.locator(".ai-opt")).toHaveCount(3);
   await expect(q.locator(".ai-opt").nth(1)).toContainText("<2> Yes, the command");
-  await expect(U.input).toHaveAttribute("placeholder", /press 1-4/);
+  await expect(U.input).toHaveAttribute("placeholder", /press 1-3/);
   // The tool line of the describe is a link to the object (it names its namespace).
   await expect(U.tools.nth(0).locator(".ai-link")).toHaveText(`${NS}/crashy`);
   // The logs line carries no namespace, so it is not a link (the namespace is not guessed).
@@ -259,7 +333,7 @@ test("reload mid-conversation: the same transcript comes back, a pending questio
   await expect(page.locator(".ai-question")).toBeVisible();
   await expect(page.locator(".ai-tool")).toHaveCount(2);
   expect(await logText(page)).toBe(before);
-  await expect(U.input).toHaveAttribute("placeholder", /press 1-4/);
+  await expect(U.input).toHaveAttribute("placeholder", /press 1-3/);
   // The restored question works.
   await page.keyboard.press("1");
   await idle(page);
@@ -272,16 +346,16 @@ test("reload mid-conversation: the same transcript comes back, a pending questio
   await expect(page.locator(".ai-foot")).toContainText("tokens 3000/150");
 });
 
-test("Ctrl-l starts a new conversation and the old one is gone from the server", async () => {
+test("Ctrl-l starts a new conversation; the old one stays on the server for /history", async () => {
   const old = await convId(page);
   await U.input.click();
   await page.keyboard.press("Control+l");
   await expect(page.locator(".ai-user")).toHaveCount(0);
   await expect(U.input).toBeFocused();
   expect(await convId(page)).toBeNull();
-  await expect.poll(async () => (await api(page, "GET", `/api/ai/conversations/${old}`)).status).toBe(404);
+  expect((await api(page, "GET", `/api/ai/conversations/${old}`)).status).toBe(200);
   const list = await api(page, "GET", "/api/ai/conversations");
-  expect(list.body.conversations.some((c) => c.id === old)).toBe(false);
+  expect(list.body.conversations.some((c) => c.id === old)).toBe(true);
 });
 
 test("model picker: m, a digit, the next turn names that model", async () => {
@@ -740,6 +814,10 @@ test("the welcome screen, a read with its details, and a question are legible in
     });
     expect(bg.input).not.toBe(bg.page);
     await xshot(page, `ai-welcome-${theme}`);
+    await U.input.fill("/m");
+    await xshot(page, `ai-slash-${theme}`);
+    await page.keyboard.press("Escape");
+    await U.input.fill("");
     await ask(page, "what runs in crashy? [scenario:rich]");
     await idle(page);
     await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });

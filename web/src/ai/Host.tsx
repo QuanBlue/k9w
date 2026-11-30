@@ -19,9 +19,10 @@ export interface HostProps {
   open: (r: Route) => void;
   onClose: () => void;
   onToggleSize: () => void;
-  onFocusView: () => void;
+  onFocusView: (dir: 1 | -1) => void;
   onFocusChange: (inside: boolean) => void;
   onKeys?: () => void;
+  namespaces?: Accessor<string[]>;
 }
 
 export default function AiHost(props: HostProps): JSX.Element {
@@ -39,6 +40,7 @@ export default function AiHost(props: HostProps): JSX.Element {
         onFocusView={props.onFocusView}
         onFocusChange={props.onFocusChange}
         onKeys={props.onKeys}
+        namespaces={props.namespaces}
       />
     </aside>
   );

@@ -15,11 +15,16 @@ export interface ConvState {
   /** What the conversation waits for from the person. */
   waiting: Waiting;
   usage: Usage;
+  /** The namespace this conversation is scoped to ("": none) and its pinned goal ("": none). */
+  ns: string;
+  goal: string;
 }
 
 export type Act =
   | { type: "restore"; snap: Snapshot }
   | { type: "model"; model: string }
+  /** /ns and /goal: what the next question carries. */
+  | { type: "scope"; ns?: string; goal?: string }
   | { type: "reset"; model?: string }
   /** The person asked something: a new turn starts. */
   | { type: "asked"; text: string }
@@ -39,7 +44,7 @@ export const BLOCKED = "blocked";
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
-  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage() };
+  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "" };
 }
 
 /** What a note says when the server sent none. */
@@ -143,9 +148,13 @@ export function reduce(s: ConvState, a: Act): ConvState {
         running: a.snap.running,
         waiting: a.snap.waiting ?? "",
         usage: a.snap.usage ?? emptyUsage(),
+        ns: a.snap.ns ?? "",
+        goal: a.snap.goal ?? "",
       };
     case "model":
       return { ...s, model: a.model };
+    case "scope":
+      return { ...s, ns: a.ns ?? s.ns, goal: a.goal ?? s.goal };
     case "reset":
       return emptyConv(a.model ?? s.model);
     case "asked":

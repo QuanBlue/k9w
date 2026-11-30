@@ -54,6 +54,7 @@ type turn struct {
 
 	reader Reader
 	tb     *Toolbox
+	ns     string // the namespace the person scoped the conversation to
 	prov   Provider
 
 	vi        bool // the person writes Vietnamese: fixed notes are too
@@ -174,6 +175,7 @@ func (t *turn) loop() endInfo {
 	}
 	t.reader, t.prov = r, prov
 	t.tb = NewToolbox(r, t.pc.RedactOn())
+	t.tb.scopeNS = t.ns
 	if t.s.opt.SecretReveal {
 		t.tb.EnableHelmValues(t.auditHelmValues)
 	}

@@ -385,6 +385,22 @@ type Toolbox struct {
 	// helm is true when helm_values may run; onHelm is told about each read.
 	helm   bool
 	onHelm func(ns, name string, err error)
+
+	// scopeNS is the namespace the person scoped the conversation to: a read
+	// that names none looks there. Guidance only; RBAC still decides.
+	scopeNS string
+}
+
+// scoped fills in the scoped namespace for a read that names none.
+func (t *Toolbox) scoped(name string, a args) args {
+	if a.Namespace != "" || t.scopeNS == "" {
+		return a
+	}
+	switch name {
+	case ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolHelmValues, ToolHelmManifest:
+		a.Namespace = t.scopeNS
+	}
+	return a
 }
 
 // EnableHelmValues lets Run answer helm_values. onRead (may be nil) is called
@@ -493,6 +509,7 @@ func target(name string, a args) string {
 // Describe returns the "start" event for call (Target filled) without running it.
 func (t *Toolbox) Describe(call ToolCall) ToolEvent {
 	a, _ := decodeArgs(call.Input) // bad input is reported by Run
+	a = t.scoped(call.Name, a)
 	return ToolEvent{Call: call.ID, Name: call.Name, Target: strings.TrimSpace(target(call.Name, a)), State: "start"}
 }
 
@@ -562,6 +579,7 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 	if err != nil {
 		return bad("input", "is not a JSON object that matches the tool schema")
 	}
+	a = t.scoped(call.Name, a)
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	return h(ctx, a)

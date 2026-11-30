@@ -23,6 +23,7 @@ const (
 	MaxTurnBytes   = 64 << 10
 	MaxTextRunes   = 8000
 	MaxDetailRunes = 500
+	MaxGoalRunes   = 300
 )
 
 // ClientTurn is the payload of the WebSocket op "ai" (field "ai" of the
@@ -47,6 +48,12 @@ type ClientTurn struct {
 	Proposal string `json:"proposal,omitempty"`
 	Outcome  string `json:"outcome,omitempty"`
 	Detail   string `json:"detail,omitempty"`
+	// NS scopes the conversation to one namespace and Goal pins a goal for it;
+	// both are only read with Kind ask, and an empty value clears them. They are
+	// guidance for the model, not a limit: the reads still run with the person's
+	// own permissions.
+	NS   string `json:"ns,omitempty"`
+	Goal string `json:"goal,omitempty"`
 }
 
 // ViewContext is where the person is in the UI. It is a hint for the model,
@@ -135,6 +142,9 @@ type Snapshot struct {
 	Waiting string `json:"waiting"`
 	Running bool   `json:"running"`
 	Usage   Usage  `json:"usage"`
+	// NS and Goal are the scope and the pinned goal of the last question.
+	NS   string `json:"ns,omitempty"`
+	Goal string `json:"goal,omitempty"`
 }
 
 // Summary is one line of GET /api/ai/conversations.

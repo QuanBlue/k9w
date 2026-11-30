@@ -18,6 +18,7 @@ import { crumbsFor } from "./crumbs";
 import { drillsToPods, enterAction } from "./drill";
 import { favourites, useNamespace } from "./favs";
 import { finishStepUp } from "./auth/stepup";
+import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
@@ -566,6 +567,14 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     if (!v) return;
+    // Tab cycles the panes of the view and the assistant (panes.ts).
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && aiMode() === "panel" && v !== aiView && v.panes) {
+      const to = stepFromView(v.panes.current(), v.panes.count, e.shiftKey ? -1 : 1);
+      e.preventDefault();
+      if (to === "assistant") (document.querySelector<HTMLElement>(".ai-input") ?? document.querySelector<HTMLElement>(".ai-root"))?.focus({ preventScroll: true });
+      else v.panes.go(to);
+      return;
+    }
     const b = bindingFor(e, ctxs());
     if (!b) return;
     // The assistant reads its own keys (they mean other things while its input has focus).
@@ -705,12 +714,15 @@ export function App(props: AppProps): JSX.Element {
               open={(r: Route) => router.navigate(r, { child: true })}
               onClose={closeAi}
               onToggleSize={() => setAiMode((m) => (m === "full" ? "panel" : "full"))}
-              onFocusView={() => {
+              onFocusView={(dir) => {
                 setAiFocused(false);
-                focusView();
+                const p = view()?.panes;
+                if (p) p.go(enterView(p.count, dir));
+                else focusView();
               }}
               onFocusChange={setAiFocused}
               onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
+              namespaces={nsNames}
             />
           </Suspense>
           </ErrorBoundary>

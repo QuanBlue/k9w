@@ -130,6 +130,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
       filter: onSide ? undefined : c?.filter,
       numHints: numHints(),
       hidden: onSide ? undefined : c?.hidden,
+      panes: { count: 2, current: () => (focus() === "side" ? 0 : 1), go: (i) => (i === 0 ? focusSide() : focusContent()) },
     });
   });
 

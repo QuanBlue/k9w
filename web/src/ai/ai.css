@@ -647,3 +647,103 @@
 .ai-model-why {
   color: var(--pending);
 }
+
+/* slash commands: the list under a "/", like a command palette */
+.ai-slash {
+  flex: none;
+  max-height: 40%;
+  overflow: hidden auto;
+  background: var(--panel-bg);
+  border-left: 2px solid var(--border-focus);
+  padding: 2px 0;
+  margin-bottom: 2px;
+}
+.ai-fresh > .ai-slash {
+  width: min(84ch, 100%);
+}
+.ai-slash-row,
+.ai-help-row {
+  display: grid;
+  grid-template-columns: 14ch 16ch 1fr;
+  gap: 1ch;
+  padding: 0 1ch;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-help-row {
+  cursor: default;
+  white-space: normal;
+}
+.ai-slash-name {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.ai-slash-hint,
+.ai-slash-desc {
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-slash-row.sel {
+  background: var(--cursor-bg);
+}
+.ai-slash-row.sel .ai-slash-name,
+.ai-slash-row.sel .ai-slash-hint,
+.ai-slash-row.sel .ai-slash-desc {
+  color: var(--cursor-fg);
+}
+.ai-help {
+  padding: 2px 1ch;
+  border-left: 2px solid var(--sep);
+  background: var(--panel-bg);
+  margin: 4px 0;
+}
+.ai-log > .ai-help,
+.ai-log > .ai-sysnote {
+  margin-left: calc(1ch + 2px);
+}
+
+/* scope badge and pinned goal */
+.ai-ns {
+  display: inline-block;
+  margin-left: 1ch;
+  padding: 0 1ch;
+  border: 1px solid var(--filter);
+  color: var(--filter);
+  font-size: 0.85em;
+  line-height: 1.3;
+}
+.ai-goal {
+  flex: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--sep);
+  font: inherit;
+  color: var(--text);
+  padding: 0 0 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-goal span {
+  color: var(--pending);
+}
+.ai-goal:hover {
+  color: var(--dim);
+}
+.ai-hist-empty {
+  padding: 0 1ch;
+}
+/* with the command list open the welcome screen steps aside */
+.ai-popup .ai-welcome,
+.ai-popup .ai-tip,
+.ai-popup .ai-welcome-keys {
+  display: none;
+}
+.ai-slash-row {
+  grid-template-columns: 10ch 16ch 1fr;
+}

@@ -648,6 +648,7 @@ One message is one turn of a conversation. Client to server:
 | `kind` | `ask` (a question or follow-up), `answer` (the answer to a `question` event) or `result` (the decision on a proposal) |
 | `text` | the question (`ask`) or a typed answer (`answer`) |
 | `context` | `{namespace, gvr, name, view}`: what the person is looking at; read with `ask` only; a hint for the model, it grants nothing |
+| `ns`, `goal` | with `ask`: the namespace the conversation is scoped to (a valid namespace name) and a pinned goal (one line, cut to 300 characters); an empty value clears them. Guidance for the model only: the reads still run with the person's own permissions, and a read that names no namespace looks in `ns` |
 | `question`, `choice` | with `answer`: the question id, and the index (number) of the chosen option; a typed answer leaves `choice` out |
 | `proposal`, `outcome`, `detail` | with `result`: the proposal id, `done`, `failed` or `rejected`, and the reason or error text. The server trusts `rejected` only; whether a write happened is what the write endpoint recorded |
 
@@ -710,7 +711,7 @@ hexadecimal characters; anything else is `404 not_found`.
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
 | `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
-| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"}}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
+| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
 
 Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the

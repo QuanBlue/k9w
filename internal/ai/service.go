@@ -521,7 +521,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		decision string   // its outcome
 		p        *pending
 	)
-	userMsg := Message{Role: RoleUser, Text: contextNote(ct.Context) + ct.Text}
+	userMsg := Message{Role: RoleUser, Text: scopeNote(ct.NS, ct.Goal) + contextNote(ct.Context) + ct.Text}
 	if !fresh {
 		p = c.pend
 	}
@@ -571,6 +571,10 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	}
 	c.model = model
 	c.last = now
+	if ct.Kind == TurnAsk {
+		c.ns, c.goal = ct.NS, ct.Goal
+	}
+	t.ns = c.ns
 	c.running, c.cancel = true, t.cancel
 	s.running[t.key] = c
 	t.c, t.pc, t.mc, t.acquired = c, pc, mc, true

@@ -6,6 +6,7 @@ import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
+import { ago } from "../clusters";
 import { BlockLogo } from "../components/BlockLogo";
 import type { Registry } from "../resources";
 import type { Route } from "../router";
@@ -14,13 +15,16 @@ import { aiKey, optionKey, type KeyState } from "./input";
 import { toolFacts } from "./tool";
 import { cardRoute, toolLink } from "./links";
 import { keyNote, UNAVAILABLE, usable } from "./models";
+import { exportName, toMarkdown } from "./exportmd";
+import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
+import { deleteConversation, listConversations } from "./api";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { confirmBlock } from "./propose";
 import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
 import type { Store } from "./store";
-import type { Item, ToolEvent, ViewContext } from "./wire";
+import type { ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
 
 export type Mode = "panel" | "full";
 
@@ -44,11 +48,19 @@ export interface ConversationProps {
   onClose: () => void;
   onToggleSize: () => void;
   /** Give the keyboard back to the view, leaving the panel open. */
-  onFocusView: () => void;
+  onFocusView: (dir: 1 | -1) => void;
   /** The keyboard focus moved into or out of the assistant. */
   onFocusChange: (inside: boolean) => void;
   /** Open "My API keys" (:aikeys); offered in the model list when a provider takes personal keys. */
   onKeys?: () => void;
+  /** Namespace names, for /ns completion. */
+  namespaces?: Accessor<string[]>;
+}
+
+/** A line the assistant UI itself writes under the transcript (a command's answer or error); never sent anywhere. */
+interface Local {
+  kind: "info" | "err" | "help";
+  text: string;
 }
 
 /** When each proposal card was first on screen: its confirm keys wait (guard.ts). Survives panel/full toggles. */
@@ -86,6 +98,14 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [dismissed, setDismissed] = createSignal("");
   /** Every tool line shows its details (t). */
   const [toolsOpen, setToolsOpen] = createSignal(false);
+  // slash commands
+  const [locals, setLocals] = createSignal<Local[]>([]);
+  const [popDismissed, setPopDismissed] = createSignal(false);
+  const [popAt, setPopAt] = createSignal(0);
+  const [histOpen, setHistOpen] = createSignal(false);
+  const [hist, setHist] = createSignal<ConversationSummary[]>([]);
+  const [histAt, setHistAt] = createSignal(0);
+  const [histErr, setHistErr] = createSignal("");
   const [inside, setInside] = createSignal(false);
   /** The pending card has been on screen long enough to be confirmed. */
   const [armed, setArmed] = createSignal(false);
@@ -186,6 +206,19 @@ export function Conversation(props: ConversationProps): JSX.Element {
     const text = draft().trim();
     const cur = s();
     setHint("");
+    // A slash command is the assistant's own: it never goes to the model, whatever it waits for.
+    const sl = parseSlash(text);
+    if (sl.kind === "run") {
+      clearDraft();
+      return void runCommand(sl.cmd, sl.arg);
+    }
+    if (sl.kind === "unknown") return say("err", `unknown command /${sl.name}: /help lists them (//${sl.name} sends it as text)`);
+    if (sl.kind === "escape") return sendText(sl.text, cur);
+    return sendText(text, cur);
+  }
+
+  function sendText(text: string, cur: ReturnType<typeof s>) {
+    setLocals([]);
     if (cur.running) return setHint("an answer is on its way: wait for it, or press ctrl-c to stop it");
     if (cur.waiting === "proposal") {
       if (!text) return setHint("press y to confirm or n to reject; typed text is sent as the reason for rejecting");
@@ -202,6 +235,203 @@ export function Conversation(props: ConversationProps): JSX.Element {
     st.ask(text, chip() ?? undefined);
     clearDraft();
     setStick(true);
+  }
+
+  // ---- slash commands ----
+  const slashCtx = () => ({
+    models: (info()?.models ?? []).map((m) => ({ ref: m.ref, label: m.label })),
+    namespaces: props.namespaces?.() ?? [],
+    keys: offerKeys(),
+  });
+  const sugg = createMemo<Suggestion[]>(() => (popDismissed() || !ready() ? [] : suggest(draft(), slashCtx())));
+  const popup = () => sugg().length > 0;
+  createEffect(on(draft, () => (setPopDismissed(false), setPopAt(0)), { defer: true }));
+
+  /** A line under the transcript, from the UI itself. */
+  function say(kind: Local["kind"], text: string) {
+    setLocals((l) => [...l, { kind, text }]);
+    setStick(true);
+  }
+
+  function setInput(v: string) {
+    setDraft(v);
+    if (input) {
+      input.value = v;
+      autosize();
+      input.setSelectionRange(v.length, v.length);
+    }
+  }
+
+  /** The popup entry: Tab completes, Enter runs (or completes what still needs an argument). */
+  function pickEntry(x: Suggestion, run: boolean) {
+    if (!run || !x.run) {
+      setInput(x.insert);
+      focusInput();
+      return;
+    }
+    clearDraft();
+    const sl = parseSlash(x.insert);
+    if (sl.kind === "run") void runCommand(sl.cmd, sl.arg);
+    focusInput();
+  }
+
+  function lastAnswer(): string {
+    const items = s().items;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === "text") return items[i]!.text ?? "";
+    return "";
+  }
+
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    }
+  }
+
+  function download() {
+    const now = new Date();
+    const md = toMarkdown(s().items, { model: model()?.label, goal: s().goal, ns: s().ns, date: now });
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = exportName(now);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say("info", `exported to ${a.download}`);
+  }
+
+  async function openHistory() {
+    setHistErr("");
+    setHistAt(0);
+    setPicking(false);
+    setHistOpen(true);
+    try {
+      const r = await listConversations();
+      const list = (r.conversations ?? []).slice().sort((a, b) => (a.updated < b.updated ? 1 : -1));
+      setHist(list);
+      const cur = list.findIndex((c) => c.id === s().conv);
+      setHistAt(Math.max(0, cur));
+    } catch (e) {
+      setHist([]);
+      setHistErr("cannot read the conversations: " + String(e instanceof Error ? e.message : e));
+    }
+  }
+
+  async function openFromHistory(i: number) {
+    const c = hist()[i];
+    if (!c) return;
+    setHistOpen(false);
+    try {
+      if (c.id !== s().conv) await st.open(c.id);
+      setLocals([]);
+      setStick(true);
+    } catch (e) {
+      say("err", "cannot open that conversation: " + String(e instanceof Error ? e.message : e));
+    }
+    focusInput();
+  }
+
+  async function deleteFromHistory(i: number) {
+    const c = hist()[i];
+    if (!c) return;
+    try {
+      await deleteConversation(c.id);
+    } catch (e) {
+      setHistErr("cannot delete it: " + String(e instanceof Error ? e.message : e));
+      return;
+    }
+    if (c.id === s().conv) st.newConversation();
+    setHist((l) => l.filter((x) => x.id !== c.id));
+    setHistAt((a) => Math.max(0, Math.min(a, hist().length - 1)));
+  }
+
+  async function runCommand(cmd: Cmd, arg: string) {
+    setLocals([]);
+    setHint("");
+    switch (cmd.name) {
+      case "help":
+        return say("help", "");
+      case "model": {
+        if (!arg) {
+          setPickAt(Math.max(0, (info()?.models ?? []).findIndex((m) => m.ref === s().model)));
+          return setPicking(true);
+        }
+        const m = matchModel(info()?.models ?? [], arg);
+        if (!m) return say("err", `no model matches "${arg}": /model lists them`);
+        if (!usable(m)) return say("err", `${m.label}: ${UNAVAILABLE}`);
+        st.setModel(m.ref);
+        return say("info", `model: ${m.label}`);
+      }
+      case "new":
+        st.newConversation();
+        clearDraft();
+        setStick(true);
+        return;
+      case "history":
+        return void openHistory();
+      case "stop":
+        if (!s().running) return say("info", "nothing is running");
+        return st.stop();
+      case "full":
+      case "panel":
+        if ((cmd.name === "full") !== (props.mode === "full")) props.onToggleSize();
+        return;
+      case "keys":
+        if (!offerKeys()) return say("err", "personal API keys are not offered on this server");
+        return props.onKeys?.();
+      case "context": {
+        const a = arg.toLowerCase();
+        if (a === "off") {
+          if (chip()) setDismissed(JSON.stringify(chip()));
+          return say("info", "context dropped");
+        }
+        if (a === "on") {
+          setDismissed("");
+          return say("info", props.context() ? `context: ${chipLabel(props.context()!)}` : "no context: nothing is selected");
+        }
+        if (a) return say("err", "usage: /context [on|off]");
+        return say("info", chip() ? `context: ${chipLabel(chip()!)}` : props.context() ? "context is off: /context on restores it" : "no context: nothing is selected");
+      }
+      case "ns": {
+        if (!arg) return say("info", s().ns ? `scoped to the namespace ${s().ns}` : "not scoped to a namespace: /ns <namespace>");
+        const ns = parseNs(arg);
+        if (ns === null) return say("err", `"${arg}" is not a namespace name`);
+        st.scope({ ns });
+        return say("info", ns ? `scoped to the namespace ${ns} (sent with your next question)` : "namespace scope removed");
+      }
+      case "goal": {
+        if (!arg) return say("info", s().goal ? `goal: ${s().goal}` : "no goal: /goal <text> pins one");
+        if (arg.toLowerCase() === "clear") {
+          st.scope({ goal: "" });
+          return say("info", "goal removed");
+        }
+        const g = cleanGoal(arg);
+        st.scope({ goal: g });
+        return say("info", "goal pinned (sent with every question)");
+      }
+      case "copy": {
+        const t = lastAnswer();
+        if (!t) return say("err", "there is no answer to copy yet");
+        const ok = await copyText(t);
+        return say(ok ? "info" : "err", ok ? "copied" : "could not copy: the browser refused");
+      }
+      case "export":
+        return download();
+      case "quit":
+        return props.onClose();
+    }
   }
 
   /** A confirm or force that may not act yet (the card just appeared, or the key is repeating) does nothing. */
@@ -261,6 +491,20 @@ export function Conversation(props: ConversationProps): JSX.Element {
       else if (e.key === "Escape") (consume(), props.onClose());
       return;
     }
+    // The conversation list (/history).
+    if (histOpen()) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const n = hist().length;
+      let handled = true;
+      if (e.key === "j" || e.key === "ArrowDown") setHistAt((i) => Math.min(n - 1, i + 1));
+      else if (e.key === "k" || e.key === "ArrowUp") setHistAt((i) => Math.max(0, i - 1));
+      else if (e.key === "Enter") void openFromHistory(histAt());
+      else if (e.key === "d" || e.key === "Delete") void deleteFromHistory(histAt());
+      else if (e.key === "Escape") (setHistOpen(false), focusInput());
+      else handled = false;
+      if (handled) consume();
+      return;
+    }
     // The model list.
     if (picking()) {
       const ms = info()?.models ?? [];
@@ -287,6 +531,17 @@ export function Conversation(props: ConversationProps): JSX.Element {
     // A tool line has the focus: Enter and Space open its details (its own handler).
     if (t?.classList?.contains("ai-tool-row") && (e.key === "Enter" || e.key === " ")) return;
     const typing = t === input;
+    // The command list under a "/": it takes the arrows, Tab, Enter and Esc while it is open.
+    if (typing && popup() && !e.shiftKey && !e.altKey && !e.metaKey) {
+      const n = sugg().length;
+      const key = e.ctrlKey ? (e.key === "p" ? "ArrowUp" : e.key === "n" ? "ArrowDown" : "") : e.key;
+      const cur = sugg()[Math.min(popAt(), n - 1)]!;
+      if (key === "ArrowDown") return (consume(), setPopAt((i) => (i + 1) % n));
+      if (key === "ArrowUp") return (consume(), setPopAt((i) => (i - 1 + n) % n));
+      if (key === "Tab") return (consume(), pickEntry(cur, false));
+      if (key === "Enter") return (consume(), pickEntry(cur, true));
+      if (key === "Escape") return (consume(), setPopDismissed(true));
+    }
     if (!typing && isTypingTarget(t)) return; // the command bar, a dialog field...
     if (!ready()) {
       if (e.key === "Escape") (consume(), props.onClose());
@@ -339,14 +594,16 @@ export function Conversation(props: ConversationProps): JSX.Element {
       case "input":
         return focusInput();
       case "view":
-        return props.onFocusView();
+        return props.onFocusView(e.shiftKey ? -1 : 1);
       case "scroll":
         return scroll(cmd.by);
     }
   }
 
   /** The person may add their own API key from the model list. */
-  const offerKeys = () => !!props.onKeys && !!info()?.userKeys;
+  function offerKeys() {
+    return !!props.onKeys && !!info()?.userKeys;
+  }
 
   function choose(i: number) {
     const m = info()?.models[i];
@@ -541,13 +798,16 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const placeholder = () => {
     const c = s();
     if (c.running) return "working…  ctrl-c stops";
-    if (c.waiting === "question") return "type your answer, or press 1-4";
+    if (c.waiting === "question") {
+      const n = question()?.options.length ?? 0;
+      return n > 0 ? `type your answer, or press 1-${Math.min(n, 4)}` : "type your answer";
+    }
     if (c.waiting === "proposal") return card() && st.conflicts()[card()!.id] ? "f force apply · n reject · or type why you reject" : "y confirm · n reject · or type why you reject";
     return "ask about this cluster (enter sends, shift-enter new line)";
   };
 
   /** No message yet: the welcome screen (not while the model list is open). */
-  const fresh = () => s().items.length === 0 && !s().running && !picking();
+  const fresh = () => s().items.length === 0 && !s().running && !picking() && !histOpen() && locals().length === 0;
   const tip = TIPS[Math.floor(Math.random() * TIPS.length)];
 
   // ctrl-e, not z: the input has the focus most of the time, and there z is just a letter.
@@ -588,10 +848,40 @@ export function Conversation(props: ConversationProps): JSX.Element {
                       <Show when={!fresh()}>
                         <ReadOnlyBadge />
                       </Show>
+                      <Show when={s().ns}>
+                        <span class="ai-ns" title="The conversation is scoped to this namespace (/ns all clears it)">
+                          ns: {s().ns}
+                        </span>
+                      </Show>
                     </>
                   )}
                 </Show>
               </div>
+              <Show when={s().goal}>
+                <button type="button" class="ai-goal" tabindex="-1" title="Remove the goal (/goal clear)" onMouseDown={(e) => e.preventDefault()} onClick={() => st.scope({ goal: "" })}>
+                  <span aria-hidden="true">◎</span> goal: {visible(s().goal)}
+                </button>
+              </Show>
+
+              <Show when={histOpen()}>
+                <div class="ai-models ai-hist" role="listbox" aria-label="Conversations">
+                  <Show when={histErr()}>
+                    <div class="ai-note">{histErr()}</div>
+                  </Show>
+                  <Show when={hist().length === 0 && !histErr()}>
+                    <div class="ai-dim ai-hist-empty">no conversations</div>
+                  </Show>
+                  <For each={hist()}>
+                    {(c, i) => (
+                      <div role="option" class="picker-item ai-model-item ai-hist-item" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())}>
+                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span> {c.id === s().conv ? "* " : ""}
+                        {visible(c.title || "(untitled)")} <span class="picker-note">{ago(c.updated)} ago</span>
+                      </div>
+                    )}
+                  </For>
+                  <div class="dialog-foot">&lt;j/k&gt; move · &lt;enter&gt; open · &lt;d&gt; delete · &lt;esc&gt; back</div>
+                </div>
+              </Show>
 
               <Show when={picking()}>
                 <div class="ai-models" role="listbox" aria-label="Models">
@@ -646,7 +936,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
               >
                 {/* A new conversation starts on a welcome screen: the logo, then the input in
                     the middle with the model under it. The first message moves the input down. */}
-                <div class="ai-body" classList={{ "ai-fresh": fresh() }}>
+                <div class="ai-body" classList={{ "ai-fresh": fresh(), "ai-popup": popup() }}>
                 <Show when={fresh()}>
                   <div class="ai-welcome">
                     <BlockLogo class="ai-logo" />
@@ -660,6 +950,35 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
                   <Index each={shown().items}>{(it, i) => <ItemView it={it()} last={i === shown().items.length - 1} />}</Index>
+                  <For each={locals()}>
+                    {(l) => (
+                      <Show
+                        when={l.kind !== "help"}
+                        fallback={
+                          <div class="ai-help" role="note" aria-label="Slash commands">
+                            <For each={COMMANDS}>
+                              {(c) => (
+                                <div class="ai-help-row">
+                                  <span class="ai-slash-name">/{c.name}</span>
+                                  <span class="ai-slash-hint">{c.args ?? ""}</span>
+                                  <span class="ai-dim">
+                                    {c.desc}
+                                    {c.aliases ? ` (also /${c.aliases.join(", /")})` : ""}
+                                  </span>
+                                </div>
+                              )}
+                            </For>
+                            <div class="ai-dim">//text sends a message that starts with a slash</div>
+                          </div>
+                        }
+                      >
+                        <div class={l.kind === "err" ? "ai-note" : "ai-sysnote"} role="status">
+                          {l.kind === "err" ? "! " : ""}
+                          {visible(l.text)}
+                        </div>
+                      </Show>
+                    )}
+                  </For>
                   <Show when={s().running && s().items.at(-1)?.kind !== "tool"}>
                     <div class="ai-dim ai-working">
                       <span class="ai-dot">●</span> working…
@@ -673,6 +992,27 @@ export function Conversation(props: ConversationProps): JSX.Element {
                       context: {chipLabel(c())} <span aria-hidden="true">×</span>
                     </button>
                   )}
+                </Show>
+                <Show when={popup()}>
+                  <div class="ai-slash" role="listbox" aria-label="Commands">
+                    <For each={sugg()}>
+                      {(x, i) => (
+                        <div
+                          role="option"
+                          class="ai-slash-row"
+                          classList={{ sel: Math.min(popAt(), sugg().length - 1) === i() }}
+                          aria-selected={Math.min(popAt(), sugg().length - 1) === i()}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onMouseMove={() => setPopAt(i())}
+                          onClick={() => pickEntry(x, true)}
+                        >
+                          <span class="ai-slash-name">{x.label}</span>
+                          <span class="ai-slash-hint">{x.hint}</span>
+                          <span class="ai-slash-desc">{x.desc}</span>
+                        </div>
+                      )}
+                    </For>
+                  </div>
                 </Show>
                 <div class="ai-inputrow">
                   <span class="ai-prompt" aria-hidden="true">
@@ -703,7 +1043,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                         <ReadOnlyBadge />
                       </div>
                       <div class="ai-welcome-keys ai-dim">
-                        <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> back to the view
+                        <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
                       </div>
                     </>
                   )}

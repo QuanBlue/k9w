@@ -43,7 +43,7 @@ export type AiCmd =
 const AI_CTXS = ["ai", "nav"] as const;
 
 /** Keys that mean something while typing; the plain letters only count once the box lost focus. */
-const WHILE_TYPING: ReadonlySet<string> = new Set(["Enter", "Escape", "C-c", "C-l", "C-o", "C-e", "1", "2", "3", "4"]);
+const WHILE_TYPING: ReadonlySet<string> = new Set(["Enter", "Escape", "Tab", "C-c", "C-l", "C-o", "C-e", "1", "2", "3", "4"]);
 
 function find(name: string): Action | null {
   for (const b of BINDINGS) if ((AI_CTXS as readonly string[]).includes(b.ctx) && b.keys.includes(name)) return b.action;

@@ -2,6 +2,7 @@
 // RESOURCE / GENERAL / NAVIGATION columns, plus the commands).
 
 import { For, onMount, type JSX } from "solid-js";
+import { COMMANDS as SLASH } from "../ai/slash";
 import { displayKey, type Binding, type HelpGroup } from "../keys";
 
 const GROUPS: [HelpGroup, string][] = [
@@ -26,6 +27,12 @@ const COMMANDS: [string, string][] = [
   [":help", "This help"],
   [":guide", "User guide (English / Tiếng Việt)"],
   [":about", "About k9w: version, license, repository"],
+];
+
+/** The assistant's slash commands (type "/" in its input), as help rows. */
+const slashRows = (): [string, string][] => [
+  ...SLASH.map((c): [string, string] => [`/${c.name}${c.args ? " " + c.args : ""}`, c.desc + (c.aliases ? ` (also /${c.aliases.join(", /")})` : "")]),
+  ["//text", "Send a message that starts with a slash"],
 ];
 
 export interface HelpProps {
@@ -84,10 +91,10 @@ export function Help(props: HelpProps): JSX.Element {
             )}
           </For>
           <section class="help-col" aria-label="COMMANDS">
-            <h2 class="help-h">COMMANDS</h2>
+            <h2 class="help-h">{props.title === "Assistant" ? "SLASH COMMANDS" : "COMMANDS"}</h2>
             <table class="help">
               <tbody>
-                <For each={COMMANDS}>
+                <For each={props.title === "Assistant" ? slashRows() : COMMANDS}>
                   {([c, d]) => (
                     <tr>
                       <td class="help-keys">{c}</td>

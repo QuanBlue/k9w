@@ -6,7 +6,7 @@ import { createRoot, createSignal, type Accessor } from "solid-js";
 import { ApiError, errorText } from "../api";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle, WsClient } from "../ws/client";
-import { deleteConversation, getAiInfo, getConversation } from "./api";
+import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
 import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
@@ -49,7 +49,12 @@ export interface Store {
   confirm(force?: boolean): Promise<void>;
   reject(reason?: string): void;
   stop(): void;
+  /** A fresh conversation. The old one stays on the server (see /history). */
   newConversation(): void;
+  /** Reopens a conversation of the server. */
+  open(id: string): Promise<void>;
+  /** /ns and /goal: kept with the conversation, sent with the next question. "" clears. */
+  scope(s: { ns?: string; goal?: string }): void;
   dispose(): void;
 }
 
@@ -185,7 +190,8 @@ function create(ws: WsClient): Store {
     ask(text, context) {
       if (state().running || !text.trim()) return;
       dispatch({ type: "asked", text });
-      turn({ kind: "ask", text, context });
+      const { ns, goal } = state();
+      turn({ kind: "ask", text, context, ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
     },
     answer(text, choice) {
       const q = pendingQuestion(state());
@@ -228,12 +234,24 @@ function create(ws: WsClient): Store {
     newConversation() {
       handle?.close();
       handle = undefined;
-      const old = state().conv;
-      if (old) void deleteConversation(old).catch(() => {});
       remember("");
       setDetails({});
       setConflicts({});
       dispatch({ type: "reset" });
+    },
+    async open(id) {
+      handle?.close();
+      handle = undefined;
+      const snap = await getConversation(id);
+      if (!alive) return;
+      const ms = info()?.models ?? [];
+      setDetails({});
+      setConflicts({});
+      dispatch({ type: "restore", snap: { ...snap, running: false, model: ms.some((m) => m.ref === snap.model) ? snap.model : state().model } });
+      remember(snap.id);
+    },
+    scope(s) {
+      dispatch({ type: "scope", ...s });
     },
     dispose() {
       alive = false;

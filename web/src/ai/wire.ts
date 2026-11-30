@@ -24,6 +24,9 @@ export interface ClientTurn {
   proposal?: string;
   outcome?: Outcome;
   detail?: string;
+  /** The namespace the conversation is scoped to and its pinned goal (ask only; empty clears). */
+  ns?: string;
+  goal?: string;
 }
 
 export interface Usage {
@@ -111,6 +114,8 @@ export interface Snapshot {
   waiting: Waiting;
   running: boolean;
   usage: Usage;
+  ns?: string;
+  goal?: string;
 }
 
 /** Which key a model call will use: the person's own, the shared one, or none. */

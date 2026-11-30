@@ -839,6 +839,56 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   await noLeak(adm, [...SECRETS, "sk-nope"]);
 });
 
+test("tab cycles the panes: admin sidebar, content, assistant, and round again (Shift-Tab reverses)", async () => {
+  const { page } = adm;
+  await command(page, "admin");
+  await expect(page).toHaveURL(/\/admin(\/|$)/);
+  await expect(page.locator("#admin-side")).toBeVisible();
+  // The Assistant button of the footer opens the panel next to the console; the input takes the keyboard.
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
+  await acceptNotice(page);
+  const input = page.locator(".ai-input");
+  await expect(input).toBeFocused();
+  const where = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      if (!a) return "none";
+      if (a.classList.contains("ai-input")) return "assistant";
+      if (a.closest(".admin-side")) return "sidebar";
+      if (a.closest(".admin")) return "content";
+      return `other ${a.tagName}.${a.className}#${a.id}`;
+    });
+  const border = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).borderTopColor);
+  const idleBorder = await border(".admin-side");
+
+  // From the assistant Tab goes to the first pane of the view: the sidebar.
+  await page.keyboard.press("Tab");
+  await expect.poll(where).toBe("sidebar");
+  expect(await border(".admin-side")).not.toBe(idleBorder); // the focused frame is lit
+  await page.keyboard.press("Tab");
+  await expect.poll(where).toBe("content");
+  await page.keyboard.press("Tab");
+  await expect.poll(where).toBe("assistant");
+  await page.keyboard.press("Tab");
+  await expect.poll(where).toBe("sidebar");
+  // Shift-Tab goes the other way round.
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(where).toBe("assistant");
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(where).toBe("content");
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(where).toBe("sidebar");
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(where).toBe("assistant");
+  await page.locator(".ai-frame").evaluate((el) => el.matches(":focus-within") || Promise.reject(new Error("the assistant frame is not lit")));
+  await xshot(page, "ai-tab-cycle");
+  // /quit closes the assistant and the keyboard goes back to the view.
+  await input.fill("/quit");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ai-dock")).toHaveCount(0);
+});
+
 test("no console errors and no CSP violations in the admin's page", async () => {
   // 502: the model list of the server that wanted a key (test g) was refused, as it should be.
   await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404|502)/]);

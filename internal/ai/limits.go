@@ -16,8 +16,13 @@ const (
 	// maxConvsTotal bounds the whole process.
 	maxConvsTotal = 100
 	// maxConvBytes bounds one conversation: the bytes of all message text, tool
-	// inputs, tool results and Raw, plus the cards shown.
-	maxConvBytes = 512 << 10
+	// inputs, tool results and Raw, plus the cards shown and the summary. The
+	// history of a long conversation is compacted before it gets here (at 75%
+	// of this size, or of the model's context window, whichever is first), and
+	// compaction gives the room of the summarised messages back. The cap is
+	// 1 MiB: at most 100 conversations are kept (100 MiB in the worst case,
+	// where the process limit is 192Mi, and in practice nowhere near it).
+	maxConvBytes = 1 << 20
 	// convIdleExpiry drops a conversation nobody touched for this long.
 	convIdleExpiry = 30 * time.Minute
 	// proposalTTL is how long a proposal waits for a decision.

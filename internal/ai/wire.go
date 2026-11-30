@@ -8,6 +8,8 @@ const (
 	TurnAsk    = "ask"    // a new question or follow-up from the person
 	TurnAnswer = "answer" // the answer to a Question
 	TurnResult = "result" // the decision on a proposal: carried out, failed or rejected
+	// TurnCompact asks the server to summarise the older turns of the conversation now (/compact).
+	TurnCompact = "compact"
 )
 
 // Outcomes a browser may report for a proposal. The server trusts "rejected"
@@ -21,7 +23,7 @@ const (
 // Limits on what a browser may send.
 const (
 	MaxTurnBytes   = 64 << 10
-	MaxTextRunes   = 8000
+	MaxTextRunes   = 10500 // 8000 of the person plus up to 3 quotes of 2000 (web/src/ai/cite.ts)
 	MaxDetailRunes = 500
 	MaxGoalRunes   = 300
 )
@@ -73,6 +75,7 @@ const (
 	EvTool     = "tool"     // a read started or ended
 	EvQuestion = "question" // the model asks the person
 	EvProposal = "proposal" // a checked proposal to confirm
+	EvSys      = "sys"      // a line about the conversation itself ("context compacted")
 	EvDone     = "done"     // last event of a turn
 )
 
@@ -93,6 +96,8 @@ type Event struct {
 	Usage *Usage `json:"usage,omitempty"`
 	Note  string `json:"note,omitempty"`
 	Code  string `json:"code,omitempty"`
+	// Ctx comes with EvDone: how full the context window is.
+	Ctx *CtxInfo `json:"ctx,omitempty"`
 }
 
 // EndError is the End value of a turn that failed; Code and Note say how.
@@ -119,6 +124,7 @@ const (
 	ItemAnswer   = "answer"   // Text: the person's answer
 	ItemProposal = "proposal" // Proposal, and Outcome once decided
 	ItemNote     = "note"     // Text: a limit, an error, a stop
+	ItemSys      = "sys"      // Text: a line about the conversation itself, shown dim
 )
 
 // Item is one thing the conversation view shows.
@@ -145,6 +151,8 @@ type Snapshot struct {
 	// NS and Goal are the scope and the pinned goal of the last question.
 	NS   string `json:"ns,omitempty"`
 	Goal string `json:"goal,omitempty"`
+	// Ctx is how full the context window was at the end of the last turn.
+	Ctx *CtxInfo `json:"ctx,omitempty"`
 }
 
 // Summary is one line of GET /api/ai/conversations.

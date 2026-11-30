@@ -56,8 +56,13 @@ ai:
   #       type: anthropic
   #       apiKeyFile: /etc/k9w/ai/keys/anthropic
   #       models:
-  #         - {id: claude-opus-5-5, label: Claude Opus 5.5}
+  #         - {id: claude-opus-5-5, label: Claude Opus 5.5, contextTokens: 200000}
+  #   limits: {compactAt: 75, keepToolResults: 6}
   #   allowedGroups: [k9w:editor, k9w:admin]
+  # Memory of long conversations: a model's optional contextTokens (8000..2000000, default
+  # 128000) is its context window; limits.compactAt (50..95, default 75) is the percent of it at
+  # which older turns are summarised by the model, limits.keepToolResults (1..50, default 6) how
+  # many of the latest tool results are sent in full. Both are also set in the admin console.
   config: {}
   # Name of an existing Secret (same namespace). Each key becomes a file under
   # /etc/k9w/ai/keys/, mounted read-only: key `anthropic` is /etc/k9w/ai/keys/anthropic.

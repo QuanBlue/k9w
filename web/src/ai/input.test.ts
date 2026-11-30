@@ -66,8 +66,17 @@ describe("assistant keys", () => {
     expect(b[0]!.help).toMatch(/force/i);
   });
 
+  it("q quotes the selection of the transcript, outside the input only; it is in the key table", () => {
+    expect(key(ev("q"), idle)).toEqual({ cmd: "cite" });
+    expect(key(ev("q"), typing)).toBeNull();
+    const b = BINDINGS.filter((x) => x.action === "aiCite");
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ keys: ["q"], ctx: "ai" });
+    expect(b[0]!.help).toMatch(/selected/i);
+  });
+
   it("plain letters never act while typing; chords do", () => {
-    for (const k of ["m", "z", "x", "i", "j", "k", "g", "G", "a"]) expect(key(ev(k), typing)).toBeNull();
+    for (const k of ["m", "z", "x", "i", "j", "k", "g", "G", "a", "q"]) expect(key(ev(k), typing)).toBeNull();
     expect(key(ctrl("l"), typing)).toEqual({ cmd: "new" });
     expect(key(ctrl("o"), typing)).toEqual({ cmd: "model" });
     expect(key(ctrl("e"), typing)).toEqual({ cmd: "size" });
@@ -87,7 +96,7 @@ describe("assistant keys", () => {
   });
 
   it("leaves keys it does not own, and browser combos, alone", () => {
-    expect(key(ev("q"), idle)).toBeNull();
+    expect(key(ev("w"), idle)).toBeNull();
     expect(key(ev(":"), idle)).toBeNull();
     expect(key(ev("?"), idle)).toBeNull();
     expect(key(ev("m", { metaKey: true }), idle)).toBeNull();

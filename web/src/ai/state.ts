@@ -2,7 +2,7 @@
 // of transcript items out. No framework, no network, so a whole scripted turn can be
 // replayed in a test. A Snapshot (GET /api/ai/conversations/{id}) restores the same shape.
 
-import type { AiEvent, Card, End, Item, ItemOutcome, Outcome, Question, Snapshot, ToolEvent, Usage, Waiting } from "./wire";
+import type { AiEvent, Card, CtxInfo, End, Item, ItemOutcome, Outcome, Question, Snapshot, ToolEvent, Usage, Waiting } from "./wire";
 
 export interface ConvState {
   /** Conversation id; "" until the first turn names it. */
@@ -18,6 +18,8 @@ export interface ConvState {
   /** The namespace this conversation is scoped to ("": none) and its pinned goal ("": none). */
   ns: string;
   goal: string;
+  /** The context window in use, from the last done (null: not known yet). */
+  ctx: CtxInfo | null;
 }
 
 export type Act =
@@ -30,6 +32,8 @@ export type Act =
   | { type: "asked"; text: string }
   /** The person answered the pending question. */
   | { type: "answered"; text: string }
+  /** /compact: a compaction turn starts. */
+  | { type: "compacting" }
   /** The person decided on the pending proposal; the turn goes on. */
   | { type: "decided"; outcome: Outcome; detail?: string }
   | { type: "event"; ev: AiEvent }
@@ -44,7 +48,7 @@ export const BLOCKED = "blocked";
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
-  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "" };
+  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "", ctx: null };
 }
 
 /** What a note says when the server sent none. */
@@ -125,6 +129,8 @@ function onEvent(s: ConvState, ev: AiEvent): ConvState {
       return ev.question ? { ...s, items: [...s.items, { kind: "question", question: ev.question }], waiting: "question" } : s;
     case "proposal":
       return ev.proposal ? { ...s, items: [...s.items, { kind: "proposal", proposal: ev.proposal }], waiting: "proposal" } : s;
+    case "sys":
+      return ev.text ? { ...s, items: [...s.items, { kind: "sys", text: ev.text }] } : s;
     case "done": {
       const end = ev.end ?? "answer";
       let items = settle(s.items);
@@ -132,7 +138,7 @@ function onEvent(s: ConvState, ev: AiEvent): ConvState {
       if (text) items = [...items, { kind: ev.code === BLOCKED ? "notice" : "note", text }];
       const usage = ev.usage ? { in: s.usage.in + ev.usage.in, out: s.usage.out + ev.usage.out } : s.usage;
       const waiting: Waiting = end === "question" ? "question" : end === "proposal" ? "proposal" : "";
-      return { ...s, items, running: false, waiting, usage };
+      return { ...s, items, running: false, waiting, usage, ctx: ev.ctx ?? s.ctx };
     }
   }
   return s;
@@ -150,6 +156,7 @@ export function reduce(s: ConvState, a: Act): ConvState {
         usage: a.snap.usage ?? emptyUsage(),
         ns: a.snap.ns ?? "",
         goal: a.snap.goal ?? "",
+        ctx: a.snap.ctx ?? null,
       };
     case "model":
       return { ...s, model: a.model };
@@ -159,6 +166,8 @@ export function reduce(s: ConvState, a: Act): ConvState {
       return emptyConv(a.model ?? s.model);
     case "asked":
       return { ...s, items: [...s.items, { kind: "user", text: a.text }], running: true, waiting: "" };
+    case "compacting":
+      return { ...s, running: true, waiting: "" };
     case "answered":
       return { ...s, items: [...s.items, { kind: "answer", text: a.text }], running: true, waiting: "" };
     case "decided": {

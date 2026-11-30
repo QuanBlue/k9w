@@ -15,6 +15,8 @@ export interface AiModelDoc {
   effort: string;
   /** 0 or 256..128000. */
   maxTokens: number;
+  /** 0 (absent) or 8000..2000000: the context window the conversation is kept within. */
+  contextTokens?: number;
 }
 
 export interface AiProviderDoc {
@@ -36,7 +38,7 @@ export interface RateLimits {
 export interface AIConfigDoc {
   providers: AiProviderDoc[];
   allowedGroups: string[];
-  limits: RateLimits & { toolCallsPerTurn: number };
+  limits: RateLimits & { toolCallsPerTurn: number; compactAt?: number; keepToolResults?: number };
   ownKeyLimits: RateLimits;
   groupLimits: Record<string, RateLimits>;
   userLimits: Record<string, RateLimits>;
@@ -119,6 +121,11 @@ export const MAX_MODELS = 32;
 export const MAX_MODEL_ID = 128;
 export const MAX_LABEL = 80;
 export const DEFAULT_TOOL_CALLS = 25;
+export const DEFAULT_CONTEXT_TOKENS = 128000;
+export const MIN_CONTEXT_TOKENS = 8000;
+export const MAX_CONTEXT_TOKENS = 2000000;
+export const DEFAULT_COMPACT_AT = 75;
+export const DEFAULT_KEEP_RESULTS = 6;
 export const MIN_MAX_TOKENS = 256;
 export const MAX_MAX_TOKENS = 128000;
 /** Not more than 1..512 printable ASCII characters, after trimming. */
@@ -132,6 +139,8 @@ export interface FModel {
   effort: string;
   /** "" is 0, the adapter default. */
   maxTokens: string;
+  /** "" is 0, the default (128000). */
+  contextTokens?: string;
 }
 export interface FProvider {
   id: string;
@@ -156,7 +165,7 @@ export interface FForm {
   providers: FProvider[];
   allowedGroups: string[];
   /** toolCallsPerTurn "" is 0: the default. */
-  limits: FLimits & { toolCallsPerTurn: string };
+  limits: FLimits & { toolCallsPerTurn: string; compactAt?: string; keepToolResults?: string };
   ownKeyLimits: FLimits;
   groupLimits: FRow[];
   userLimits: FRow[];
@@ -190,10 +199,10 @@ export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
       allowInsecure: !!p.allowInsecure,
       redact: p.redact !== false,
       allowUserKeys: !!p.allowUserKeys,
-      models: (p.models ?? []).map((m) => ({ id: m.id ?? "", label: m.label ?? "", effort: m.effort ?? "", maxTokens: num(m.maxTokens) })),
+      models: (p.models ?? []).map((m) => ({ id: m.id ?? "", label: m.label ?? "", effort: m.effort ?? "", maxTokens: num(m.maxTokens), ...(m.contextTokens ? { contextTokens: num(m.contextTokens) } : {}) })),
     })),
     allowedGroups: [...(d.allowedGroups ?? [])],
-    limits: { ...fLimits(d.limits), toolCallsPerTurn: num(d.limits?.toolCallsPerTurn) },
+    limits: { ...fLimits(d.limits), toolCallsPerTurn: num(d.limits?.toolCallsPerTurn), ...(d.limits?.compactAt ? { compactAt: num(d.limits.compactAt) } : {}), ...(d.limits?.keepToolResults ? { keepToolResults: num(d.limits.keepToolResults) } : {}) },
     ownKeyLimits: fLimits(d.ownKeyLimits),
     groupLimits: fRows(d.groupLimits),
     userLimits: fRows(d.userLimits),
@@ -230,10 +239,10 @@ export function toDoc(f: FForm): AIConfigDoc {
       allowInsecure: p.allowInsecure,
       redact: p.redact,
       allowUserKeys: p.allowUserKeys,
-      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens) })),
+      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens), ...(count(m.contextTokens ?? "") ? { contextTokens: count(m.contextTokens ?? "") } : {}) })),
     })),
     allowedGroups: [...f.allowedGroups],
-    limits: { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn) },
+    limits: { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn), ...(count(f.limits.compactAt ?? "") ? { compactAt: count(f.limits.compactAt ?? "") } : {}), ...(count(f.limits.keepToolResults ?? "") ? { keepToolResults: count(f.limits.keepToolResults ?? "") } : {}) },
     ownKeyLimits: rate(f.ownKeyLimits),
     groupLimits: rowsToMap(f.groupLimits),
     userLimits: rowsToMap(f.userLimits),
@@ -294,13 +303,16 @@ export function addModelProblem(f: FForm, i: number, d: FModel): string {
   const t = parseCount(d.maxTokens);
   if (t === null) return "max tokens: a whole number, or empty for the default";
   if (t !== 0 && (t < MIN_MAX_TOKENS || t > MAX_MAX_TOKENS)) return `max tokens: empty, or between ${MIN_MAX_TOKENS} and ${MAX_MAX_TOKENS}`;
+  const c = parseCount(d.contextTokens ?? "");
+  if (c === null) return "context tokens: a whole number, or empty for the default";
+  if (c !== 0 && (c < MIN_CONTEXT_TOKENS || c > MAX_CONTEXT_TOKENS)) return `context tokens: empty, or between ${MIN_CONTEXT_TOKENS} and ${MAX_CONTEXT_TOKENS}`;
   return "";
 }
 
 /** Provider i with the model of the add row appended (trimmed); unchanged when the row is not valid. */
 export function appendModel(f: FForm, i: number, d: FModel): FForm {
   if (addModelProblem(f, i, d) !== "") return f;
-  const m: FModel = { id: d.id.trim(), label: d.label.trim(), effort: d.effort, maxTokens: d.maxTokens.trim() };
+  const m: FModel = { id: d.id.trim(), label: d.label.trim(), effort: d.effort, maxTokens: d.maxTokens.trim(), ...(d.contextTokens?.trim() ? { contextTokens: d.contextTokens.trim() } : {}) };
   return { ...f, providers: at(f.providers, i, (p) => ({ ...p, models: [...p.models, m] })) };
 }
 export const removeModel = (f: FForm, i: number, j: number): FForm => ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: without(p.models, j) })) });
@@ -355,7 +367,7 @@ export function promMoved(form: PromDoc | null, saved: PromDoc | null | undefine
 export function addListedModels(f: FForm, i: number, list: readonly { id: string; label?: string }[]): { form: FForm; added: number } {
   const p = f.providers[i];
   if (!p) return { form: f, added: 0 };
-  const kept = p.models.filter((m) => m.id.trim() !== "" || m.label.trim() !== "" || m.effort !== "" || m.maxTokens.trim() !== "");
+  const kept = p.models.filter((m) => m.id.trim() !== "" || m.label.trim() !== "" || m.effort !== "" || m.maxTokens.trim() !== "" || (m.contextTokens ?? "").trim() !== "");
   const have = new Set(kept.map((m) => m.id.trim()));
   const fresh: FModel[] = [];
   for (const m of list) {
@@ -475,6 +487,9 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
       const t = parseCount(m.maxTokens);
       if (t === null) bad(`${mat}.maxTokens`, "a whole number, or empty for the default");
       else if (t !== 0 && (t < MIN_MAX_TOKENS || t > MAX_MAX_TOKENS)) bad(`${mat}.maxTokens`, `empty, or between ${MIN_MAX_TOKENS} and ${MAX_MAX_TOKENS}`);
+      const ct = parseCount(m.contextTokens ?? "");
+      if (ct === null) bad(`${mat}.contextTokens`, `a whole number, or empty for the default (${DEFAULT_CONTEXT_TOKENS})`);
+      else if (ct !== 0 && (ct < MIN_CONTEXT_TOKENS || ct > MAX_CONTEXT_TOKENS)) bad(`${mat}.contextTokens`, `empty (default ${DEFAULT_CONTEXT_TOKENS}), or between ${MIN_CONTEXT_TOKENS} and ${MAX_CONTEXT_TOKENS}`);
     });
   });
   if (f.metrics) {
@@ -496,6 +511,10 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
   lim("limits", f.limits);
   const tc = parseCount(f.limits.toolCallsPerTurn);
   if (tc === null || tc > 100) bad("limits.toolCallsPerTurn", `empty (default ${DEFAULT_TOOL_CALLS}) or 1 to 100`);
+  const ca = parseCount(f.limits.compactAt ?? "");
+  if (ca === null || (ca !== 0 && (ca < 50 || ca > 95))) bad("limits.compactAt", `empty (default ${DEFAULT_COMPACT_AT}) or 50 to 95`);
+  const kr = parseCount(f.limits.keepToolResults ?? "");
+  if (kr === null || kr > 50) bad("limits.keepToolResults", `empty (default ${DEFAULT_KEEP_RESULTS}) or 1 to 50`);
   lim("ownKeyLimits", f.ownKeyLimits);
   for (const kind of ["groupLimits", "userLimits"] as const) {
     const seen = new Set<string>();

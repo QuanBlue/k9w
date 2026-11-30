@@ -128,6 +128,12 @@ func TestParseConfigErrors(t *testing.T) {
 		{"negative tokens", prov("limits: {tokensPerDay: -1}\n"), "tokensPerDay"},
 		{"tool calls too high", prov("limits: {toolCallsPerTurn: 101}\n"), "toolCallsPerTurn"},
 		{"tool calls negative", prov("limits: {toolCallsPerTurn: -2}\n"), "toolCallsPerTurn"},
+		{"context tokens low", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, contextTokens: 7999}]\n", `model "m1": contextTokens`},
+		{"context tokens high", "providers:\n  - id: p1\n    type: anthropic\n    apiKeyFile: /k/ok\n    models: [{id: m1, contextTokens: 2000001}]\n", `model "m1": contextTokens`},
+		{"compact at low", prov("limits: {compactAt: 49}\n"), "compactAt"},
+		{"compact at high", prov("limits: {compactAt: 96}\n"), "compactAt"},
+		{"keep results high", prov("limits: {keepToolResults: 51}\n"), "keepToolResults"},
+		{"keep results negative", prov("limits: {keepToolResults: -1}\n"), "keepToolResults"},
 		{"group prefix", prov("allowedGroups: [admins]\n"), "k9w:"},
 		{"group bare prefix", prov("allowedGroups: ['k9w:']\n"), "k9w:"},
 	}

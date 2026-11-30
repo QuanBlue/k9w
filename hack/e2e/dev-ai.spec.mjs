@@ -426,6 +426,99 @@ test("reload mid-conversation: the same transcript comes back, a pending questio
   await expect(page.locator(".ai-foot")).toContainText("tokens 3000/150");
 });
 
+/** The text of the last user message of the newest request the fake model received. */
+const lastUserText = async () => {
+  const r = (await fake.requests()).at(-1);
+  const u = r.body.messages.findLast((m) => m.role === "user");
+  return typeof u.content === "string" ? u.content : u.content.map((p) => p.text ?? "").join("");
+};
+
+test("cite: select text in an answer, the button and q add a quote chip, the quote goes with the question as a blockquote", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "what runs in crashy? [scenario:plain:alpha]");
+  await idle(page);
+  await expect(lastText()).toContainText("Plain answer: alpha.");
+  // Selecting text in the answer shows the floating button near it.
+  await lastText().locator("p").first().selectText();
+  const btn = page.locator(".ai-cite-btn");
+  await expect(btn).toBeVisible();
+  await expect(btn).toContainText("Ask about this");
+  await xshot(page, "ai-cite-button");
+  await btn.click();
+  const chips = page.locator(".ai-cite-chip");
+  await expect(chips).toHaveCount(1);
+  await expect(chips.first()).toContainText("Plain answer: alpha.");
+  await expect(btn).toHaveCount(0);
+  await expect(U.input).toBeFocused();
+  await xshot(page, "ai-cite-chip");
+  // q does the same from the keyboard (input not focused); a second quote makes a second chip.
+  await page.keyboard.press("Escape");
+  await U.log.locator(".ai-user").first().locator("xpath=.").selectText();
+  await page.keyboard.press("q");
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(1)).toContainText("what runs in crashy?");
+  // A click on a chip drops it.
+  await chips.nth(1).click();
+  await expect(chips).toHaveCount(1);
+  // Sent: the model got the quote as a blockquote above the question; the transcript shows it dimmed.
+  await page.keyboard.press("i");
+  await ask(page, "and why? [scenario:plain:beta]");
+  await idle(page);
+  // The context note comes first, then the quote, then the question.
+  expect(await lastUserText()).toMatch(/\](?:.|\n)*\n> Plain answer: alpha\.\n\nand why\? \[scenario:plain:beta\]$/);
+  await expect(chips).toHaveCount(0);
+  const sent = page.locator(".ai-user").last();
+  await expect(sent.locator(".ai-cite-quote")).toContainText("Plain answer: alpha.");
+  await expect(sent).toContainText("and why?");
+  // The same after a reload: the server kept the text.
+  await xshot(page, "ai-cite-sent");
+  const s = await snapshot(page);
+  expect(s.items.findLast((i) => i.kind === "user").text).toContain("> Plain answer: alpha.");
+});
+
+test("memory: the model gets the earlier turns, /compact summarises the old ones, the next request has the summary and not the old tool output", async () => {
+  await fake.reset();
+  await openPanel();
+  await page.keyboard.press("Control+l");
+  await ask(page, "what runs in crashy? [scenario:rich]");
+  await idle(page);
+  await ask(page, "and one more thing [scenario:plain:two]");
+  await idle(page);
+  await ask(page, "and a third [scenario:plain:three]");
+  await idle(page);
+  // Every request carried the turns before it: the third question had both earlier ones, and the tool result.
+  const before = await fake.requests();
+  const third = before.at(-1).body.messages;
+  expect(third.filter((m) => m.role === "user").length).toBe(3);
+  expect(third.some((m) => m.role === "tool")).toBe(true);
+  // The status line shows how full the context window is.
+  await expect(page.locator(".ai-ctx")).toContainText(/context \d+%/);
+  // /compact: a dim note, the summary request went to the model.
+  await ask(page, "/compact");
+  await expect(page.locator(".ai-sysnote").last()).toContainText(/context compacted: ~\d+ → ~\d+ tokens/);
+  await idle(page);
+  const after = await fake.requests();
+  expect(after.length).toBe(before.length + 1);
+  expect(JSON.stringify(after.at(-1).body.messages)).toContain("Summarise this conversation");
+  await xshot(page, "ai-compact");
+  // The next question is sent with the summary instead of the first turn: no tool output any more.
+  await ask(page, "so what now? [scenario:plain:four]");
+  await idle(page);
+  const next = (await fake.requests()).at(-1).body.messages;
+  const all = JSON.stringify(next);
+  expect(all).toContain("FAKE-SUMMARY");
+  expect(next.some((m) => m.role === "tool")).toBe(false);
+  expect(all).not.toContain("what runs in crashy?");
+  expect(all).toContain("and one more thing");
+  // The transcript still shows the whole conversation, the tool line of the first turn included.
+  await expect(U.tools).toHaveCount(1);
+  await expect(page.locator(".ai-user").first()).toContainText("what runs in crashy?");
+  const s = await snapshot(page);
+  expect(s.items.some((i) => i.kind === "sys" && /context compacted/.test(i.text))).toBe(true);
+  expect(s.ctx.max).toBeGreaterThan(0);
+});
+
 test("Ctrl-l starts a new conversation; the old one stays on the server for /history", async () => {
   const old = await convId(page);
   await U.input.click();

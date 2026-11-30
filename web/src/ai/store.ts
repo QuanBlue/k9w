@@ -45,6 +45,8 @@ export interface Store {
   confirm(force?: boolean): Promise<void>;
   reject(reason?: string): void;
   stop(): void;
+  /** /compact: the server summarises the older turns now. */
+  compact(): void;
   /** A fresh conversation. The old one stays on the server (see /history). */
   newConversation(): void;
   /** Reopens a conversation of the server. */
@@ -210,6 +212,12 @@ function create(ws: WsClient): Store {
       if (detail) setDetails((d) => ({ ...d, [card.id]: detail }));
       dispatch({ type: "decided", outcome: "rejected", detail });
       turn({ kind: "result", text: "", proposal: card.id, outcome: "rejected", detail });
+    },
+    compact() {
+      const s = state();
+      if (!s.conv || s.running || s.waiting) return;
+      dispatch({ type: "compacting" });
+      turn({ kind: "compact", text: "" });
     },
     stop() {
       if (!state().running) return;

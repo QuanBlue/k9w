@@ -76,6 +76,9 @@ type ModelConfig struct {
 	Effort string `json:"effort"`
 	// MaxTokens is 0 (the adapter default) or 256..128000.
 	MaxTokens int `json:"maxTokens"`
+	// ContextTokens is the context window the conversation is kept within:
+	// 0 (DefaultContextTokens) or 8000..2000000. See memory.go.
+	ContextTokens int `json:"contextTokens,omitempty"`
 }
 
 // Limits are the usage limits. For RequestsPerMinute and TokensPerDay, 0 means
@@ -84,6 +87,12 @@ type Limits struct {
 	RequestsPerMinute int `json:"requestsPerMinute"`
 	TokensPerDay      int `json:"tokensPerDay"`
 	ToolCallsPerTurn  int `json:"toolCallsPerTurn"`
+	// CompactAt is the percent of a model's context window at which the
+	// conversation is compacted: 0 (DefaultCompactAt) or 50..95.
+	CompactAt int `json:"compactAt,omitempty"`
+	// KeepToolResults is how many of the latest tool results go to the model in
+	// full: 0 (DefaultKeepToolResults) or 1..50.
+	KeepToolResults int `json:"keepToolResults,omitempty"`
 }
 
 // RateLimits are the per-user limits that can differ by group, by user and
@@ -288,6 +297,12 @@ func (l *Limits) validate() error {
 	if l.ToolCallsPerTurn == 0 {
 		l.ToolCallsPerTurn = DefaultToolCallsPerTurn
 	}
+	if l.CompactAt != 0 && (l.CompactAt < 50 || l.CompactAt > 95) {
+		return errors.New("ai config: limits.compactAt: must be between 50 and 95 (0 means the default)")
+	}
+	if l.KeepToolResults < 0 || l.KeepToolResults > 50 {
+		return errors.New("ai config: limits.keepToolResults: must be between 1 and 50 (0 means the default)")
+	}
 	return nil
 }
 
@@ -380,6 +395,9 @@ func (p *ProviderConfig) check() error {
 		}
 		if m.MaxTokens != 0 && (m.MaxTokens < 256 || m.MaxTokens > 128000) {
 			return fmt.Errorf("%s: maxTokens: must be 0 or between 256 and 128000", mname)
+		}
+		if m.ContextTokens != 0 && (m.ContextTokens < MinContextTokens || m.ContextTokens > MaxContextTokens) {
+			return fmt.Errorf("%s: contextTokens: must be 0 or between %d and %d", mname, MinContextTokens, MaxContextTokens)
 		}
 		if m.Label == "" {
 			m.Label = m.ID

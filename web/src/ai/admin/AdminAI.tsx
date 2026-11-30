@@ -22,6 +22,7 @@ import {
   COMPAT,
   EFFORTS,
   editGuard,
+  editMetrics,
   emptyModel,
   editLimits,
   editModel,
@@ -35,12 +36,16 @@ import {
   hasProblemUnder,
   keyStateText,
   limitText,
+  PROM_AUTH,
+  PROM_AUTH_LABEL,
+  promMoved,
   problemAt,
   removeModel,
   removeProvider,
   removeRow,
   resetTarget,
   rowNameProblem,
+  setMetricsOn,
   statusLine,
   toggleGroup,
   TYPES,
@@ -59,7 +64,7 @@ import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
 type Leave = { go: () => void };
-type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string };
+type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string } | { kind: "metricsSecret" };
 
 const OFF = 'the assistant is off: turn on "feature-ai" in the Server section';
 
@@ -302,6 +307,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     if (e.key !== "Enter" || !(t instanceof HTMLInputElement) || t.type === "checkbox") return;
     e.preventDefault();
     if (t.classList.contains("aia-key-input")) return void submitKey(Number(t.dataset.p), t);
+    if (t.classList.contains("aia-mkey-input")) return void submitMetricsSecret(t);
     const addRow = t.closest<HTMLElement>(".aia-addmrow");
     if (addRow) return void adders.get(Number(addRow.dataset.p))?.();
     if (t.id === "aia-add-user") return addUserRow(t);
@@ -316,6 +322,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   async function submitKey(p: number, input: HTMLInputElement) {
     const id = st.form().providers[p]?.id.trim() ?? "";
     if (await st.setKey(id, input)) env.flash(`key of ${id} saved: it is never shown again`);
+  }
+
+  async function submitMetricsSecret(input: HTMLInputElement) {
+    if (await st.setMetricsSecret(input)) env.flash("secret of the Prometheus saved: it is never shown again");
   }
 
   function addGroupRow() {
@@ -342,6 +352,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       move(sel());
     } else if (a.kind === "reset") {
       if (await st.reset()) env.flash("back to the file configuration");
+    } else if (a.kind === "metricsSecret") {
+      if (await st.deleteMetricsSecret()) env.flash("secret of the Prometheus deleted");
     } else if (await st.deleteKey(a.id)) env.flash(`shared key of ${a.id} deleted`);
     focusList();
   }
@@ -415,6 +427,189 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     );
   }
 
+  function MetricsSection(): JSX.Element {
+    const m = () => st.form().metrics;
+    const savedProm = () => v()?.config.metrics?.prometheus ?? null;
+    const secretState = () => v()?.metricsSecret ?? "";
+    const res = () => st.metricsCheck();
+    const resText = () => {
+      const r = res();
+      if (!r) return "";
+      if (r.state === "running") return "testing…";
+      return r.state === "ok" ? `ok, ${r.ms} ms${r.version ? `, Prometheus ${r.version}` : ""}` : `failed: ${r.error}`;
+    };
+    const busy = () => ro() || st.metricsBusy();
+    return (
+      <section class="set-group aia-section aia-metrics" aria-label="Metrics (Prometheus)">
+        <h3 class="set-group-title">Metrics (Prometheus)</h3>
+        <p class="aia-dim aia-note">
+          Lets the assistant read metrics history (CPU, memory, restarts, throttling, OOM kills, network, disk) from a Prometheus, or a server that speaks its API: Thanos, VictoriaMetrics, Mimir. PromQL does not know Kubernetes permissions, so k9w builds every query itself from fixed
+          templates, and checks that the person may list the pods (or nodes) before it asks. Node metrics show the load of every namespace on the node.
+        </p>
+        <div id="aia-row-metrics" class="aia-row aia-metricsrow" classList={{ "aia-sel": isSel("aia-row-metrics") }} onClick={() => moveTo("aia-row-metrics")}>
+          <span class="aia-mark" aria-hidden="true">
+            {isSel("aia-row-metrics") ? "▶" : ""}
+          </span>
+          <label class="check aia-flag">
+            <input id="aia-prom-on" type="checkbox" class="aia-first" disabled={ro()} checked={m() !== null} onChange={(e) => st.edit((f) => setMetricsOn(f, e.currentTarget.checked))} />
+            <span>connect a Prometheus</span>
+          </label>
+        </div>
+        <Show when={m()}>
+          {(p) => (
+            <div class="aia-prom">
+              <Fld label="URL" cls="aia-f-url" path="metrics.url">
+                <input
+                  id="aia-prom-url"
+                  class="set-input"
+                  placeholder="http://prometheus.monitoring:9090"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  disabled={ro()}
+                  value={p().url}
+                  aria-invalid={bad("metrics.url") !== ""}
+                  onInput={(e) => st.edit((f) => editMetrics(f, { url: e.currentTarget.value }))}
+                />
+              </Fld>
+              <Fld label="authentication" path="metrics.authType">
+                <select id="aia-prom-auth" class="set-input" disabled={ro()} onChange={(e) => st.edit((f) => editMetrics(f, { authType: e.currentTarget.value }))}>
+                  <For each={PROM_AUTH}>
+                    {(a) => (
+                      <option value={a} selected={a === p().authType}>
+                        {PROM_AUTH_LABEL[a]}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              </Fld>
+              <Show when={p().authType === "basic"}>
+                <Fld label="user name" path="metrics.username">
+                  <input
+                    id="aia-prom-user"
+                    class="set-input"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    disabled={ro()}
+                    value={p().username}
+                    aria-invalid={bad("metrics.username") !== ""}
+                    onInput={(e) => st.edit((f) => editMetrics(f, { username: e.currentTarget.value }))}
+                  />
+                </Fld>
+              </Show>
+              <Fld label="timeout" path="metrics.timeout">
+                <input
+                  id="aia-prom-timeout"
+                  class="set-input aia-num"
+                  placeholder="10s"
+                  autocomplete="off"
+                  spellcheck={false}
+                  disabled={ro()}
+                  value={p().timeout}
+                  aria-invalid={bad("metrics.timeout") !== ""}
+                  onInput={(e) => st.edit((f) => editMetrics(f, { timeout: e.currentTarget.value }))}
+                />
+              </Fld>
+              <Show when={p().authType !== "none"}>
+                <div class="aia-keyline aia-mkeyline">
+                  <span class="aia-lim-name">{p().authType === "basic" ? "password" : "token"}</span>
+                  <input
+                    id="aia-prom-secret"
+                    class="set-input aia-mkey-input"
+                    type="password"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    maxlength="600"
+                    aria-label={p().authType === "basic" ? "Prometheus password" : "Prometheus bearer token"}
+                    placeholder={secretState() === "web" ? "new secret (replaces the stored one)" : "paste it (never shown again)"}
+                    disabled={busy()}
+                  />
+                  <button type="button" class="tool aia-mkey-set" disabled={busy()} onClick={(e) => void submitMetricsSecret(e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-mkey-input")!)}>
+                    {secretState() === "web" ? "replace" : "set"}
+                  </button>
+                  <Show when={secretState() === "web"}>
+                    <button type="button" class="tool aia-mkey-del" disabled={busy()} onClick={() => setAsk({ kind: "metricsSecret" })}>
+                      delete secret
+                    </button>
+                  </Show>
+                  <span class={`aia-keystate aia-keystate-${secretState() || "none"}`} title="Where the secret comes from">
+                    {keyStateText((secretState() || "none") as "web" | "file" | "none" | "stale")}
+                  </span>
+                  <Show when={st.metricsNote()}>
+                    <span class="aia-keynote" role="status">
+                      {" "}
+                      {st.metricsNote()}
+                    </span>
+                  </Show>
+                </div>
+                <Show when={promMoved(p(), savedProm()) && secretState() === "web"}>
+                  <p class="aia-dim aia-note aia-rebind" role="note">
+                    Changing the URL or the authentication moves this to another server. Saving deletes the stored secret; enter it again afterwards.
+                  </p>
+                </Show>
+                <Show when={p().url.trim().startsWith("http:")}>
+                  <p class="aia-guard-warn aia-prom-http" role="alert">
+                    This URL is plain http: the {p().authType === "basic" ? "password" : "token"} would travel unencrypted. Use https unless the network is trusted.
+                  </p>
+                </Show>
+              </Show>
+              <Fld label="extra CA certificate (PEM, for https)" cls="aia-f-ca" path="metrics.caPEM">
+                <textarea
+                  id="aia-prom-ca"
+                  class="set-input aia-ca"
+                  rows="3"
+                  placeholder="-----BEGIN CERTIFICATE-----"
+                  spellcheck={false}
+                  disabled={ro()}
+                  value={p().caPEM}
+                  aria-invalid={bad("metrics.caPEM") !== ""}
+                  onInput={(e) => st.edit((f) => editMetrics(f, { caPEM: e.currentTarget.value }))}
+                />
+              </Fld>
+              <div class="aia-flags">
+                <label class="check aia-flag" title="Do not check the certificate of the server">
+                  <input id="aia-prom-insecure" type="checkbox" disabled={ro()} checked={p().insecureSkipTLSVerify} onChange={(e) => st.edit((f) => editMetrics(f, { insecureSkipTLSVerify: e.currentTarget.checked }))} />
+                  <span>skip the TLS certificate check</span>
+                </label>
+                <label class="check aia-flag" title="Members of k9w:admin may send their own PromQL through the assistant">
+                  <input id="aia-prom-raw" type="checkbox" disabled={ro()} checked={p().allowRawPromQL} onChange={(e) => st.edit((f) => editMetrics(f, { allowRawPromQL: e.currentTarget.checked }))} />
+                  <span>allow raw PromQL for k9w:admin</span>
+                </label>
+              </div>
+              <Show when={p().insecureSkipTLSVerify}>
+                <p class="aia-guard-warn aia-prom-tls" role="alert">
+                  The certificate of the Prometheus is not checked: anyone on the path can read the answers and the credentials, and pose as the server. Prefer adding its CA above.
+                </p>
+              </Show>
+              <Show when={p().allowRawPromQL}>
+                <p class="aia-dim aia-note aia-prom-raw-note" role="note">
+                  Raw PromQL is not limited by Kubernetes permissions: an administrator can read the metrics of every namespace through it. Only k9w:admin may use it; every use is written to the audit log.
+                </p>
+              </Show>
+              <div class="aia-modelbar">
+                <button
+                  type="button"
+                  id="aia-prom-test"
+                  class="tool aia-prom-test"
+                  disabled={ro() || res()?.state === "running" || bad("metrics.url") !== ""}
+                  title="Ask the Prometheus for its version (or a trivial query), with what is typed above"
+                  onClick={() => void st.checkMetrics(document.getElementById("aia-prom-secret") as HTMLInputElement | null)}
+                >
+                  Test connection
+                </button>
+                <span class="aia-check" classList={{ "aia-check-ok": res()?.state === "ok", "aia-check-err": res()?.state === "err" }} role="status" data-state={res()?.state ?? ""}>
+                  {resText()}
+                </span>
+              </div>
+            </div>
+          )}
+        </Show>
+      </section>
+    );
+  }
+
   const confirmBody = (a: Ask): JSX.Element => {
     if (a.kind === "reset") {
       return (
@@ -429,6 +624,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           Delete the shared key of <b>{a.id}</b>? Questions to this provider stop working for people without their own key, until a key is set again.
         </p>
       );
+    }
+    if (a.kind === "metricsSecret") {
+      return <p>Delete the stored secret of the Prometheus? The metrics tool then fails to authenticate until a secret is set again.</p>;
     }
     const id = st.form().providers[a.p]?.id.trim() ?? "";
     const n = v()?.userKeys[id] ?? 0;
@@ -954,6 +1152,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             </Show>
           </section>
 
+          <MetricsSection />
+
           <section class="set-group aia-section aia-limits" aria-label="Limits">
             <h3 class="set-group-title">Limits</h3>
             <p class="aia-dim aia-note">0 or empty means unlimited. The most specific row wins: user, then group (the most permissive of the user's groups), then global.</p>
@@ -1097,7 +1297,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       <Show when={ask()} keyed>
         {(a) => (
           <ConfirmDialog
-            title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : "Delete the provider"}
+            title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : a.kind === "metricsSecret" ? "Delete the Prometheus secret" : "Delete the provider"}
             confirmLabel={a.kind === "reset" ? "Reset" : "Delete"}
             danger
             message={confirmBody(a)}

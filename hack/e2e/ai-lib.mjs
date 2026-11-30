@@ -17,6 +17,14 @@ export const fake = {
   reset: async () => void (await fetch(`${FAKE}/_reset`, { method: "POST" })),
 };
 
+/** The fake Prometheus (fake-prom.mjs): the API requests it received, and a reset. */
+export const prom = {
+  url: process.env.E2E_FAKE_PROM ?? "",
+  /** [{ path, query, start, end, step, authorization }], oldest first. */
+  requests: async () => (await fetch(`${process.env.E2E_FAKE_PROM}/_requests`)).json(),
+  reset: async () => void (await fetch(`${process.env.E2E_FAKE_PROM}/_reset`, { method: "POST" })),
+};
+
 /** Server-side apply as the field manager k9w, so a later k9w apply does not conflict. */
 export const kubectlApplySSA = (yaml) =>
   execFileSync("kubectl", ["apply", "--server-side", "--field-manager=k9w", "-f", "-"], {

@@ -108,6 +108,9 @@ describe("the live check through the store", () => {
       check: async () => ({ ok: true, ms: 1 }),
       models: async () => [],
       checkDraft: async (req) => (calls.push(req), draftAnswer),
+      setMetricsSecret: async () => undefined,
+      deleteMetricsSecret: async () => undefined,
+      checkMetrics: async () => ({ ok: true, ms: 1 }),
     };
     return { st: createRoot(() => createAiAdminStore(api)), calls };
   }

@@ -98,16 +98,23 @@ func ToolDefs() []ToolDef { return ToolDefsWith(false) }
 // ToolDefsWith is ToolDefs with helm_values included when helmValues is true.
 // Helm values are treated like Secrets: the tool exists only on a server that
 // runs with the secret-reveal feature.
-func ToolDefsWith(helmValues bool) []ToolDef {
+func ToolDefsWith(helmValues bool) []ToolDef { return ToolDefsFor(helmValues, false, false) }
+
+// ToolDefsFor is ToolDefsWith with query_metrics, offered only when metrics is
+// true (a Prometheus is configured); with rawPromQL the tool also takes raw
+// PromQL, which the server still refuses to anyone but k9w:admin. The tool
+// sits after the read tools and before ask_user.
+func ToolDefsFor(helmValues, metrics, rawPromQL bool) []ToolDef {
 	all := allToolDefs()
-	if helmValues {
-		return all
-	}
-	out := make([]ToolDef, 0, len(all)-1)
+	out := make([]ToolDef, 0, len(all)+1)
 	for _, d := range all {
-		if d.Name != ToolHelmValues {
-			out = append(out, d)
+		if d.Name == ToolHelmValues && !helmValues {
+			continue
 		}
+		if d.Name == ToolAskUser && metrics {
+			out = append(out, metricsToolDef(rawPromQL))
+		}
+		out = append(out, d)
 	}
 	return out
 }
@@ -198,6 +205,10 @@ type args struct {
 	Undo          string  `json:"undo"`
 	Question      string  `json:"question"`
 	Options       []any   `json:"options"`
+	Template      string  `json:"template"`
+	Range         string  `json:"range"`
+	PromQL        string  `json:"promql"`
+	Node          string  `json:"node"`
 }
 
 func decodeArgs(in json.RawMessage) (args, error) {
@@ -389,6 +400,9 @@ type Toolbox struct {
 	// scopeNS is the namespace the person scoped the conversation to: a read
 	// that names none looks there. Guidance only; RBAC still decides.
 	scopeNS string
+
+	// metrics answers query_metrics; nil when no Prometheus is configured.
+	metrics *MetricsSource
 }
 
 // scoped fills in the scoped namespace for a read that names none.
@@ -399,6 +413,10 @@ func (t *Toolbox) scoped(name string, a args) args {
 	switch name {
 	case ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolHelmValues, ToolHelmManifest:
 		a.Namespace = t.scopeNS
+	case ToolQueryMetrics:
+		if tpl := findMetricTemplate(a.Template); tpl == nil || tpl.scope != scopeNodes {
+			a.Namespace = t.scopeNS
+		}
 	}
 	return a
 }
@@ -498,6 +516,8 @@ func target(name string, a args) string {
 		return "helm values " + objLabel(a.Namespace, a.Name)
 	case ToolHelmManifest:
 		return "helm manifest " + objLabel(a.Namespace, a.Name)
+	case ToolQueryMetrics:
+		return metricsTarget(a)
 	case ToolAskUser:
 		return truncRunes(a.Question, 60)
 	case ToolProposeAction:
@@ -570,6 +590,8 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 		h = t.helmValues
 	case ToolHelmManifest:
 		h = t.helmManifest
+	case ToolQueryMetrics:
+		h = t.queryMetrics
 	case ToolAskUser, ToolProposeAction:
 		return fail("not a read tool", call.Name+" is handled by the agent loop, not run against the cluster")
 	default:

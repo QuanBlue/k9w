@@ -58,6 +58,10 @@ type Admin struct {
 	// hc is the client of the probes: the service's own when it has one, else a
 	// guarded one. It never connects to an address the policy refuses.
 	hc *http.Client
+	// net and promHC reach the Prometheus of a test: the policy of the
+	// providers, and a client injected by tests.
+	net    *netguard.Policy
+	promHC *http.Client
 
 	// mu serialises writes and reloads; the store's compare-and-swap guards
 	// against other processes.
@@ -79,6 +83,13 @@ func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	a.net = o.Net
+	if a.net == nil && o.Service != nil {
+		a.net = o.Service.opt.Net
+	}
+	if o.Service != nil {
+		a.promHC = o.Service.opt.PromHTTPClient
 	}
 	if o.Service != nil && o.Service.opt.HTTPClient != nil {
 		a.hc = o.Service.opt.HTTPClient
@@ -235,7 +246,7 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	var clears []KeyClear
 	err = a.write(ctx, func(*state) error {
 		var perr error
-		clears, perr = a.store.putDoc(ctx, c.Doc(), a.fileProviders())
+		clears, perr = a.store.putDoc(ctx, c.Doc(), a.fileProviders(), a.file.Prom().Doc())
 		return storeErr(perr)
 	})
 	if err != nil {
@@ -252,7 +263,7 @@ func (a *Admin) ResetConfig(ctx context.Context) ([]KeyClear, error) {
 	var clears []KeyClear
 	err := a.write(ctx, func(*state) error {
 		var perr error
-		clears, perr = a.store.deleteDoc(ctx, a.fileProviders())
+		clears, perr = a.store.deleteDoc(ctx, a.fileProviders(), a.file.Prom().Doc())
 		return storeErr(perr)
 	})
 	if err != nil {
@@ -364,11 +375,15 @@ type AdminView struct {
 	// Keys is where the shared key of each provider comes from.
 	Keys map[string]string `json:"keys"`
 	// UserKeys counts the personal keys stored per provider.
-	UserKeys   map[string]int `json:"userKeys"`
-	Groups     []string       `json:"groups"`
-	Usage      []UsageRow     `json:"usage"`
-	UsageSince string         `json:"usageSince"`
-	File       string         `json:"file"`
+	UserKeys map[string]int `json:"userKeys"`
+	Groups   []string       `json:"groups"`
+	// MetricsSecret is where the Prometheus secret comes from: SourceWeb,
+	// SourceFile, SourceNone, SourceStale, or "" when there is no Prometheus
+	// or it needs no secret.
+	MetricsSecret string     `json:"metricsSecret"`
+	Usage         []UsageRow `json:"usage"`
+	UsageSince    string     `json:"usageSince"`
+	File          string     `json:"file"`
 	// Writable is false when changes cannot be stored (see StoreProblem).
 	Writable     bool   `json:"writable"`
 	StoreProblem string `json:"storeProblem,omitempty"`
@@ -410,6 +425,16 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		}
 		if n > 0 {
 			v.UserKeys[p.ID] = n
+		}
+	}
+	if pc := st.cfg.Prom(); pc != nil && pc.Auth.Type != PromAuthNone {
+		switch {
+		case st.promSecret.key != "":
+			v.MetricsSecret = st.promSecret.source
+		case st.stalePromSecret:
+			v.MetricsSecret = SourceStale
+		default:
+			v.MetricsSecret = SourceNone
 		}
 	}
 	since := a.created

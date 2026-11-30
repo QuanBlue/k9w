@@ -103,7 +103,35 @@
           "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
           "maxLength": 253
         },
-        "env": {"type": "array", "items": {"type": "object", "required": ["name"]}}
+        "env": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+        "metrics": {
+          "description": "The metrics source of the assistant (tool query_metrics): a Prometheus, or Thanos, VictoriaMetrics, Mimir. Needs ai.config.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prometheus": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": {"description": "http or https URL. Empty: no metrics source.", "type": "string", "maxLength": 512, "pattern": "^(https?://[^\\s?#@]+)?$"},
+                "auth": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {"enum": ["none", "bearer", "basic"]},
+                    "username": {"type": "string", "maxLength": 128, "pattern": "^[^:]*$"},
+                    "existingSecret": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
+                    "secretKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]*$", "maxLength": 253}
+                  }
+                },
+                "caConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
+                "insecureSkipTLSVerify": {"type": "boolean"},
+                "timeout": {"description": "1s to 60s.", "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m)$"},
+                "allowRawPromQL": {"type": "boolean"}
+              }
+            }
+          }
+        }
       }
     },
     "trustedProxies": {"type": "array", "items": {"$ref": "#/definitions/ipOrCidr"}},
@@ -207,6 +235,15 @@
           }
         },
         "ai": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "to": {"type": "array", "items": {"type": "object"}},
+            "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "prometheus": {
           "type": "object",
           "additionalProperties": false,
           "properties": {

@@ -19,6 +19,7 @@ import {
   kubectlApplySSA,
   lastProposal,
   logText,
+  prom,
   snapshot,
   ui,
 } from "./ai-lib.mjs";
@@ -229,6 +230,36 @@ test("markdown answer: a table is a real table, headings, emphasis, quote, task 
   }
   await page.evaluate(() => localStorage.removeItem("k9w.theme"));
   await page.reload();
+});
+
+test("metrics: the model reads the CPU history through query_metrics; the query is scoped to the namespace and the line says what was read", async () => {
+  await fake.reset();
+  await prom.reset();
+  await openPanel();
+  await ask(page, "how busy are the pods? [scenario:metrics]");
+  await idle(page);
+  await expect(U.tools).toHaveCount(1);
+  // "read metrics pod_cpu in k9w-e2e 1h 3 series": what, where, how far back, how many series.
+  await expect(U.tools.first().locator(".ai-tool-row")).toContainText(`metrics pod_cpu in ${NS} 1h 3 series`);
+  // It is not a link to an object.
+  await expect(U.tools.first().locator(".ai-link")).toHaveCount(0);
+  await expect(U.md.last()).toContainText("The metrics answer begins");
+  await expect(U.md.last()).toContainText("Metrics from Prometheus");
+  // The tool was offered to the model, and only the template and its parameters came from it.
+  const reqs = await fake.requests();
+  const defs = reqs[0].body.tools.map((t) => t.function.name);
+  expect(defs).toContain("query_metrics");
+  // The PromQL the Prometheus received is built by k9w and limited to the namespace.
+  const got = (await prom.requests()).filter((r) => r.path === "/api/v1/query_range");
+  expect(got.length).toBeGreaterThan(0);
+  for (const r of got) {
+    expect(r.query).toContain(`namespace="${NS}"`);
+    expect(Number(r.end) - Number(r.start)).toBe(3600);
+  }
+  // The detail panel names the tool and the target.
+  await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });
+  await expect(U.tools.first().locator(".ai-tool-detail")).toContainText("query_metrics");
+  await xshot(page, "ai-metrics");
 });
 
 test("slash commands: the popup, completion, unknown, goal, ns, new/history, export, quit", async () => {

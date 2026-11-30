@@ -4,7 +4,7 @@
 
 import { request } from "../api";
 import { withStepUp } from "../auth/stepup";
-import { normalizeView, type AdminAIView, type AIConfigDoc, type CheckResult, type DraftCheckResult } from "./admin/form";
+import { normalizeView, type AdminAIView, type AIConfigDoc, type CheckResult, type DraftCheckResult, type MetricsCheckResult } from "./admin/form";
 
 const prov = (id: string) => `/api/admin/ai/providers/${encodeURIComponent(id)}`;
 
@@ -17,6 +17,24 @@ export const putSharedKey = (provider: string, key: string) => withStepUp(() => 
 export const deleteSharedKey = (provider: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "DELETE" }));
 /** CSRF, no step-up. */
 export const checkModel = (provider: string, model: string) => request<CheckResult>(`${prov(provider)}/check`, { method: "POST", body: { model } });
+
+// ---- the Prometheus ----
+
+/** The Prometheus as typed, to test; the secret goes in this one request only. */
+export interface MetricsCheckRequest {
+  url: string;
+  authType: string;
+  username: string;
+  caPEM: string;
+  insecureSkipTLSVerify: boolean;
+  timeout: string;
+  secret?: string;
+}
+
+export const putMetricsSecret = (secret: string) => withStepUp(() => request<object>("/api/admin/ai/metrics/secret", { method: "PUT", body: { secret } }));
+export const deleteMetricsSecret = () => withStepUp(() => request<object>("/api/admin/ai/metrics/secret", { method: "DELETE" }));
+/** CSRF; the step-up is asked only when the stored secret would be sent. */
+export const checkMetrics = (req: MetricsCheckRequest) => withStepUp(() => request<MetricsCheckResult>("/api/admin/ai/metrics/check", { method: "POST", body: req }));
 
 // ---- personal keys ----
 

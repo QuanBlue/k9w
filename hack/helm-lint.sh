@@ -87,7 +87,34 @@ good ai "${url[@]}" "${ai[@]}"
 good ai-netpol "${url[@]}" "${ai[@]}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24'
 # No ai.config: an admin sets the assistant up in the admin console.
 good ai-web-only "${url[@]}" --set ai.enabled=true
+# The metrics source: a Prometheus in the same file as the providers, its secret and CA as files, and its egress.
+prom=(--set ai.metrics.prometheus.url=http://prometheus-server.monitoring:9090)
+good ai-prom "${url[@]}" "${ai[@]}" "${prom[@]}"
+good ai-prom-full "${url[@]}" "${ai[@]}" --set ai.metrics.prometheus.url=https://prom.example.com --set ai.metrics.prometheus.auth.type=basic \
+  --set ai.metrics.prometheus.auth.username=k9w --set ai.metrics.prometheus.auth.existingSecret=prom-auth --set ai.metrics.prometheus.auth.secretKey=password \
+  --set ai.metrics.prometheus.caConfigMap=prom-ca --set ai.metrics.prometheus.timeout=20s --set ai.metrics.prometheus.allowRawPromQL=true \
+  --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=monitoring' \
+  --set 'networkPolicy.prometheus.ports={9090}'
+good ai-prom-strict "${url[@]}" "${ai[@]}" "${prom[@]}" --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" \
+  --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' \
+  --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].ipBlock.cidr=10.0.0.0/24'
+bad ai-prom-no-config "ai.metrics.prometheus.url needs ai.config" "${url[@]}" --set ai.enabled=true "${prom[@]}"
+bad ai-prom-bad-url "url" "${url[@]}" "${ai[@]}" --set ai.metrics.prometheus.url=ftp://prom
+bad ai-prom-bad-auth "type" "${url[@]}" "${ai[@]}" "${prom[@]}" --set ai.metrics.prometheus.auth.type=digest
+bad ai-prom-strict "networkPolicy.prometheus.to is empty" "${url[@]}" "${ai[@]}" "${prom[@]}" --set networkPolicy.strict=true \
+  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
+  --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' --set networkPolicy.prometheus.enabled=true
 good ai-web-only-secret "${url[@]}" --set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
+
+# Rendered facts of the metrics source.
+grep -q 'secretFile: /etc/k9w/ai/prom-secret/secret' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the secret file is not in the config"; fail=1; }
+grep -q 'caFile: /etc/k9w/ai/prom-ca/ca.crt' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the CA file is not in the config"; fail=1; }
+grep -q 'secretName: prom-auth' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the secret is not mounted"; fail=1; }
+grep -q 'name: prom-ca' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the CA ConfigMap is not mounted"; fail=1; }
+grep -q 'port: 9090' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: no egress to the Prometheus port"; fail=1; }
+grep -q 'url: http://prometheus-server.monitoring:9090' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: the url is not in the config"; fail=1; }
+! grep -q 'prom-secret' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: a secret is mounted without auth"; fail=1; }
+! grep -q 'metrics:' "$out/ai.yaml" || { echo "FAIL  ai: metrics in the config without a url"; fail=1; }
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/k9w$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/k9w missing"; fail=1; }

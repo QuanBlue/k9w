@@ -6,9 +6,9 @@
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { ApiError, getMe } from "../../api";
-import { checkDraft, checkModel, deleteAiConfig, deleteSharedKey, getAdminAi, listModels, putAiConfig, putSharedKey, type DraftCheckRequest, type ListedModel, type ModelsRequest } from "../adminApi";
+import { checkDraft, checkMetrics, checkModel, deleteAiConfig, deleteMetricsSecret, deleteSharedKey, getAdminAi, listModels, putAiConfig, putMetricsSecret, putSharedKey, type DraftCheckRequest, type ListedModel, type MetricsCheckRequest, type ModelsRequest } from "../adminApi";
 import { sendKey, takeKey, type KeyField } from "../keyinput";
-import { aiErrorText, changeSummary, fromDoc, parseCount, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type DraftCheckResult, type FForm, type Problem } from "./form";
+import { aiErrorText, changeSummary, fromDoc, parseCount, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type DraftCheckResult, type FForm, type MetricsCheckResult, type Problem } from "./form";
 
 /** Everything the store asks of the server; tests give fakes. */
 export interface AiAdminApi {
@@ -22,9 +22,12 @@ export interface AiAdminApi {
   /** Reads /api/me again after a save, so the assistant button follows the providers. */
   refreshStatus?(): Promise<unknown>;
   checkDraft(req: DraftCheckRequest): Promise<DraftCheckResult>;
+  setMetricsSecret(secret: string): Promise<unknown>;
+  deleteMetricsSecret(): Promise<unknown>;
+  checkMetrics(req: MetricsCheckRequest): Promise<MetricsCheckResult>;
 }
 
-export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel, models: listModels, checkDraft, refreshStatus: () => getMe({ background: true }) };
+export const realApi: AiAdminApi = { get: getAdminAi, put: putAiConfig, reset: deleteAiConfig, setKey: putSharedKey, deleteKey: deleteSharedKey, check: checkModel, models: listModels, checkDraft, setMetricsSecret: putMetricsSecret, deleteMetricsSecret, checkMetrics, refreshStatus: () => getMe({ background: true }) };
 
 /** The provider as typed (without its key) and the model to check on it. */
 export interface DraftCheckInput {
@@ -32,6 +35,9 @@ export interface DraftCheckInput {
   model: { id: string; effort: string; maxTokens: string };
   field?: KeyField | null;
 }
+
+/** The result of the last test of the Prometheus. */
+export type MetricsCheckState = { state: "running" } | { state: "ok"; ms: number; version: string } | { state: "err"; error: string };
 
 /** The result of the last check of a model, by "<provider>/<model>". */
 export type CheckState = { state: "running" } | { state: "ok"; ms: number } | { state: "err"; error: string };
@@ -72,6 +78,15 @@ export interface AiAdminStore {
   listModels(req: Omit<ModelsRequest, "apiKey">, field?: KeyField | null): Promise<ListedModel[]>;
   /** Read-only: the assistant is off (feature-ai) or the settings cannot be stored. */
   readOnly: Accessor<boolean>;
+  /** The Prometheus: message of the last secret call, whether one runs, the last test. */
+  metricsNote: Accessor<string>;
+  metricsBusy: Accessor<boolean>;
+  metricsCheck: Accessor<MetricsCheckState | null>;
+  /** Stores the secret typed in `field` (read once, then cleared). */
+  setMetricsSecret(field: KeyField): Promise<boolean>;
+  deleteMetricsSecret(): Promise<boolean>;
+  /** Tests the Prometheus as typed; a secret typed in `field` goes in this one request only. */
+  checkMetrics(field?: KeyField | null): Promise<void>;
 }
 
 export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
@@ -84,6 +99,9 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
   const [keyNote, setKeyNote] = createSignal<Record<string, string>>({});
   const [keyBusy, setKeyBusy] = createSignal<string | null>(null);
   const [checks, setChecks] = createSignal<Record<string, CheckState>>({});
+  const [metricsNote, setMetricsNote] = createSignal("");
+  const [metricsBusy, setMetricsBusy] = createSignal(false);
+  const [metricsCheck, setMetricsCheck] = createSignal<MetricsCheckState | null>(null);
 
   const saved = createMemo(() => fromDoc(view()?.config));
   const dirty = createMemo(() => !sameForm(form(), saved()));
@@ -230,6 +248,79 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
         return false;
       } finally {
         setKeyBusy(null);
+      }
+    },
+    metricsNote,
+    metricsBusy,
+    metricsCheck,
+    async setMetricsSecret(field) {
+      if (metricsBusy() || readOnly()) return false;
+      const saved = view()?.config.metrics?.prometheus;
+      if (!saved || saved.authType === "none") {
+        setMetricsNote("save the configuration first: the Prometheus is not saved with authentication yet");
+        return false;
+      }
+      setMetricsBusy(true);
+      setMetricsNote("");
+      try {
+        const r = await sendKey(field, (secret) => api.setMetricsSecret(secret));
+        if (r.problem) {
+          setMetricsNote(r.problem);
+          return false;
+        }
+        setMetricsNote("secret saved");
+        try {
+          takeAside(await api.get({ background: true }));
+        } catch {
+          // saved; the state shows at the next reload
+        }
+        return true;
+      } catch (e) {
+        setMetricsNote(aiErrorText(e));
+        return false;
+      } finally {
+        setMetricsBusy(false);
+      }
+    },
+    async deleteMetricsSecret() {
+      if (metricsBusy() || readOnly()) return false;
+      setMetricsBusy(true);
+      setMetricsNote("");
+      try {
+        await api.deleteMetricsSecret();
+        setMetricsNote("secret deleted");
+        try {
+          takeAside(await api.get({ background: true }));
+        } catch {
+          // shows at the next reload
+        }
+        return true;
+      } catch (e) {
+        setMetricsNote(aiErrorText(e));
+        return false;
+      } finally {
+        setMetricsBusy(false);
+      }
+    },
+    async checkMetrics(field) {
+      const m = form().metrics;
+      if (!m || metricsCheck()?.state === "running") return;
+      const k = field && field.value.trim() !== "" ? takeKey(field) : null;
+      if (k && "problem" in k) return void setMetricsCheck({ state: "err", error: `the secret: ${k.problem}` });
+      setMetricsCheck({ state: "running" });
+      try {
+        const a = await api.checkMetrics({
+          url: m.url.trim(),
+          authType: m.authType,
+          username: m.authType === "basic" ? m.username.trim() : "",
+          caPEM: m.caPEM.trim(),
+          insecureSkipTLSVerify: m.insecureSkipTLSVerify,
+          timeout: m.timeout.trim() === "" ? "10s" : m.timeout.trim(),
+          ...(k ? { secret: k.key } : {}),
+        });
+        setMetricsCheck(a.ok ? { state: "ok", ms: a.ms, version: a.version ?? "" } : { state: "err", error: a.error });
+      } catch (e) {
+        setMetricsCheck({ state: "err", error: aiErrorText(e) });
       }
     },
     listModels(req, field) {

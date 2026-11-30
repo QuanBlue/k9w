@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { acceptNotice, ask, fake, gotoList, idle, ui } from "./ai-lib.mjs";
+import { acceptNotice, ask, fake, gotoList, idle, prom, ui } from "./ai-lib.mjs";
 import { api, BASE, command, enroll, expectClean, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -41,7 +41,10 @@ const ed1 = { u: { name: "e2e-ai-ed1" }, groups: ["k9w:editor", "k9w:viewer"] };
 const ed2 = { u: { name: "e2e-ai-ed2" }, groups: ["k9w:editor", "k9w:viewer"] };
 const lim = { u: { name: "e2e-ai-lim" }, groups: ["k9w:editor", "k9w:viewer"] };
 const view = { u: { name: "e2e-ai-view" }, groups: ["k9w:viewer"] };
-const all = [adm, ed1, ed2, lim, view];
+// An editor in no group that the cluster gives rights to (the fixtures bind only k9w:viewer and k9w:admin): the
+// assistant may be used, but nothing in the cluster may be read.
+const norbac = { u: { name: "e2e-ai-norbac" }, groups: ["k9w:editor"] };
+const all = [adm, ed1, ed2, lim, view, norbac];
 
 test.beforeAll(async ({ browser }) => {
   await fake.reset();
@@ -837,6 +840,67 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   expect([401, 403, 404]).toContain(e.status);
   expect((await api(ed2.page, "GET", "/api/ai/keys")).body.providers.map((p) => p.allowUserKeys)).toEqual([false]);
   await noLeak(adm, [...SECRETS, "sk-nope"]);
+});
+
+test("m: metrics: the admin console shows the Prometheus of the file and tests it; a refused address and a wrong token say why; an editor without rights gets no metrics, and no query reaches the Prometheus", async () => {
+  test.setTimeout(300_000);
+  const { page } = adm;
+  // The connection checks of an administrator share a limit of 20 a minute and the tests before used it up: let it come back.
+  await new Promise((r) => setTimeout(r, 62_000));
+  await prom.reset();
+  await aiPage(adm);
+  await expect(page.locator("#aia-prom-on")).toBeChecked();
+  const url = page.locator("#aia-prom-url");
+  await expect(url).toHaveValue(prom.url);
+  const state = page.locator("#aia-prom-test + .aia-check");
+  // Test connection: asks the Prometheus for its version with what is typed.
+  await page.locator("#aia-prom-test").click();
+  await expect(state).toHaveAttribute("data-state", "ok");
+  await expect(state).toContainText("Prometheus 2.54.1");
+  expect((await prom.requests()).map((r) => r.path)).toContain("/api/v1/status/buildinfo");
+  // A cloud metadata address is always refused (and the refusal says so; the form is not saved).
+  await url.fill("http://169.254.169.254");
+  await page.locator("#aia-prom-test").click();
+  await expect(state).toHaveAttribute("data-state", "err");
+  await expect(state).toContainText("network policy");
+  // The warnings of the form.
+  await page.locator("#aia-prom-insecure").check();
+  await expect(page.locator(".aia-prom-tls")).toBeVisible();
+  await page.locator("#aia-prom-insecure").uncheck();
+  await page.locator("#aia-prom-auth").selectOption("bearer");
+  await url.fill(prom.url);
+  await expect(page.locator("#aia-prom-secret")).toBeVisible();
+  // A URL that is not http(s) disables the test and names the problem.
+  await url.fill("ftp://prom");
+  await expect(page.locator("#aia-prom-test")).toBeDisabled();
+  await url.fill(prom.url);
+  await page.locator("#aia-prom-auth").selectOption("none");
+  await expect(page.locator("#aia-prom-test")).toBeEnabled();
+  await xshot(page, "ai-admin-metrics");
+  // Leave the form as it was found: unchanged, and the keyboard out of the field (the next test types commands).
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  // An account that may use the assistant but may read nothing in the cluster: the refusal, not the data.
+  await prom.reset();
+  await fake.reset();
+  await login(norbac);
+  const np = norbac.page;
+  await np.keyboard.press("a");
+  await expect(np.locator(".ai-dock")).toBeVisible();
+  await acceptNotice(np);
+  await ask(np, "how busy are the pods? [scenario:metrics]");
+  await idle(np);
+  const N = ui(np);
+  await expect(N.tools).toHaveCount(1);
+  await expect(N.tools.first().locator(".ai-tool-row")).toContainText(`metrics pod_cpu in ${NS} 1h`);
+  await expect(N.tools.first().locator(".ai-tool-row")).toContainText("forbidden");
+  await expect(N.tools.first().locator(".ai-tool-row .ai-tool-text")).toBeVisible();
+  expect((await prom.requests()).filter((r) => r.path.endsWith("/query_range"))).toEqual([]);
+  expect(serverLog()).not.toMatch(/ai_metrics_raw/);
+  // The routes of the metrics source are for the admin only.
+  const body = { url: prom.url, authType: "none", username: "", caPEM: "", insecureSkipTLSVerify: false, timeout: "10s" };
+  expect((await api(np, "POST", "/api/admin/ai/metrics/check", body)).status).toBe(403);
+  expect((await api(np, "PUT", "/api/admin/ai/metrics/secret", { secret: "x" })).status).toBe(403);
+  expect((await api(np, "DELETE", "/api/admin/ai/metrics/secret")).status).toBe(403);
 });
 
 test("tab cycles the panes: admin sidebar, content, assistant, and round again (Shift-Tab reverses)", async () => {

@@ -418,3 +418,102 @@ func TestAIAdminModels(t *testing.T) {
 		t.Fatal("a key leaked into the log or the audit")
 	}
 }
+
+func TestAIAdminMetrics(t *testing.T) {
+	const secret = "prom-token-0123456789-secret"
+	var sawAuth []string
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth = append(sawAuth, r.Header.Get("authorization"))
+		if r.Header.Get("authorization") != "Bearer "+secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"status":"success","data":{"version":"3.0.0"}}`)
+	}))
+	defer prom.Close()
+
+	e, dir, logs := newAILocalEnv(t)
+	e.addUser("root", "k9w:admin")
+	e.addUser("bob", "k9w:editor")
+	root := e.client()
+	root.enroll("root")
+	bob := e.client()
+	bob.enroll("bob")
+
+	doc := `{"providers":[{"id":"local","type":"openai","baseURL":"http://ollama:11434/v1","allowInsecure":true,"models":[{"id":"qwen"}]}],
+"metrics":{"prometheus":{"url":"` + prom.URL + `","authType":"bearer","username":"","caPEM":"","insecureSkipTLSVerify":false,"timeout":"5s","allowRawPromQL":false}}}`
+	var bodies []string
+	keep := func(r resp) resp { bodies = append(bodies, string(r.body)); return r }
+
+	expect(t, bob.do("PUT", "/api/admin/ai/metrics/secret", `{"secret":"x"}`), 403, "admin_required")
+	expect(t, bob.post("/api/admin/ai/metrics/check", `{"url":"`+prom.URL+`","authType":"none"}`), 403, "admin_required")
+	// A secret needs a Prometheus with authentication first.
+	expect(t, keep(root.do("PUT", "/api/admin/ai/metrics/secret", `{"secret":"`+secret+`"}`)), 400, "invalid_config")
+	expect(t, keep(root.do("PUT", "/api/admin/ai/config", strings.Replace(doc, `"url":"`+prom.URL+`"`, `"url":"ftp://x"`, 1))), 400, "invalid_config")
+	if r := keep(root.do("PUT", "/api/admin/ai/config", doc)); r.status != 200 {
+		t.Fatalf("put %d %s", r.status, r.body)
+	}
+	expect(t, keep(root.do("PUT", "/api/admin/ai/metrics/secret", `{"secret":" "}`)), 400, "invalid_key")
+	if r := keep(root.do("PUT", "/api/admin/ai/metrics/secret", `{"secret":"`+secret+`"}`)); r.status != 204 {
+		t.Fatalf("set %d %s", r.status, r.body)
+	}
+	r := keep(root.do("GET", "/api/admin/ai", ""))
+	if !strings.Contains(string(r.body), `"metricsSecret":"web"`) || !strings.Contains(string(r.body), `"authType":"bearer"`) || strings.Contains(string(r.body), secret) {
+		t.Fatalf("view %s", r.body)
+	}
+
+	// The test button, with the stored secret (same server and type) and with a typed one.
+	check := `{"url":"` + prom.URL + `","authType":"bearer","username":"","caPEM":"","insecureSkipTLSVerify":false,"timeout":"5s"`
+	r = keep(root.post("/api/admin/ai/metrics/check", check+`}`))
+	if r.status != 200 || r.json()["ok"] != true || r.json()["version"] != "3.0.0" {
+		t.Fatalf("check %d %s", r.status, r.body)
+	}
+	r = keep(root.post("/api/admin/ai/metrics/check", check+`,"secret":"wrong-secret-0123456789"}`))
+	if r.status != 200 || r.json()["ok"] != false || !strings.Contains(string(r.body), "refused the credentials") || strings.Contains(string(r.body), "wrong-secret") {
+		t.Fatalf("wrong secret %d %s", r.status, r.body)
+	}
+	// The stored secret is not sent to another server: a check of another URL needs a secret typed.
+	n := len(sawAuth)
+	r = keep(root.post("/api/admin/ai/metrics/check", `{"url":"`+prom.URL+`/other","authType":"bearer"}`))
+	if r.json()["ok"] != false || !strings.Contains(string(r.body), "no secret") || len(sawAuth) != n {
+		t.Fatalf("the stored secret went to another URL: %s", r.body)
+	}
+	r = keep(root.post("/api/admin/ai/metrics/check", `{"url":"ftp://x","authType":"none"}`))
+	expect(t, r, 400, "bad_request")
+	r = keep(root.post("/api/admin/ai/metrics/check", `{"url":"http://169.254.169.254","authType":"none"}`))
+	if r.status != 200 || r.json()["ok"] != false || !strings.Contains(string(r.body), "network policy") {
+		t.Fatalf("metadata address %d %s", r.status, r.body)
+	}
+	expect(t, root.post("/api/admin/ai/metrics/check", check+`}`, "X-CSRF-Token", ""), 403, "csrf_failed")
+
+	// The sealed store, and a change of server drops the secret.
+	raw, _ := os.ReadFile(filepath.Join(dir, "ai.json"))
+	if strings.Contains(string(raw), secret) || !strings.Contains(string(raw), `"prom.secret"`) {
+		t.Fatalf("ai.json %s", raw)
+	}
+	other := strings.Replace(doc, prom.URL, "http://127.0.0.1:1", 1)
+	if r := keep(root.do("PUT", "/api/admin/ai/config", other)); r.status != 200 || !strings.Contains(string(r.body), `"metricsSecret":"none"`) {
+		t.Fatalf("put %d %s", r.status, r.body)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "ai.json")); strings.Contains(string(raw), `"prom.secret"`) {
+		t.Fatalf("the secret followed the URL: %s", raw)
+	}
+	if r := keep(root.do("DELETE", "/api/admin/ai/metrics/secret", "")); r.status != 204 {
+		t.Fatalf("delete %d %s", r.status, r.body)
+	}
+
+	lines := e.audit.String()
+	for _, want := range []string{
+		`"action":"ai_key_set","resource":"ai","namespace":"","name":"prometheus","outcome":"success","detail":"scope=metrics"`,
+		`"action":"ai_key_delete","resource":"ai","namespace":"","name":"prometheus","outcome":"success","detail":"scope=metrics reason=endpoint_changed"`,
+		`"action":"ai_probe"`,
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("audit lacks %s\n%s", want, lines)
+		}
+	}
+	all := strings.Join(bodies, "\n") + lines + logs.String()
+	if strings.Contains(all, secret) || strings.Contains(all, "wrong-secret") {
+		t.Fatal("a secret leaked into an answer, the audit log or the log")
+	}
+}

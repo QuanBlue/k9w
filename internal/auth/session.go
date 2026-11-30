@@ -303,3 +303,21 @@ func (t *sessionTable) entryLocked(sid string, now time.Time) *sessionEntry {
 	t.m[sid] = e
 	return e
 }
+
+// active counts the sessions that were used within idle and have not ended.
+func (t *sessionTable) active(now time.Time, idle time.Duration) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := 0
+	for _, e := range t.m {
+		if !e.revoked && !e.rotated && now.Before(e.expires) && !e.seen.IsZero() && now.Sub(e.seen) < idle {
+			n++
+		}
+	}
+	return n
+}
+
+// ActiveSessions is the number of sessions in use now: not logged out or
+// expired, and active within the idle timeout. It counts what this process saw
+// since it started (a session of before a restart counts at its first request).
+func (s *Service) ActiveSessions() int { return s.table.active(s.now(), s.idle) }

@@ -223,13 +223,13 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 ### Admin console (`:admin`)
 
-The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`, `7 Statistics`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
-In a cluster only **Users**, **AI** and **Clusters** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
+In a cluster only **Users**, **AI**, **Clusters** and **Statistics** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4` `5` `6` | Jump to a section |
+| `1` `2` `3` `4` `5` `6` `7` | Jump to a section |
 | `Tab` `Shift-Tab` | Move the focus between the sidebar and the content |
 | `j` `k` `↓` `↑` `g` `G` | In the sidebar: previous or next section, first, last |
 | `Enter` | In the sidebar: open the section (the focus goes to the content) |
@@ -297,6 +297,17 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 | `Esc` | Back to the list (in a field: back to the rows); again, leave the section (asks first with [unsaved changes](#unsaved-changes)) |
 
 Limits: `0` is unlimited. A turn on a shared key uses the user's row, else the most permissive of the user's group rows, else the global limits; a turn on a personal key uses the own-key limits. The usage table is held in memory and starts again at zero when the server restarts.
+
+### Statistics (`:admin stats`, `:stats`, section 7)
+
+Charts of what the assistant, the logins and the audited actions did, for the last 24 hours, 7 or 30 days (UTC; the buttons at the top, or the keys). KPI tiles: questions, tokens in and out, estimated cost, turn time p95, error rate (failed turns), logins, active sessions now. Panels: tokens and questions over time, top users and models, estimated cost (set a USD price per 1M input and output tokens on each model in the AI section; it is an estimate), turn time p50 and p95, the outcomes of the turns, tool calls, proposals (confirmed, rejected, expired, failed), logins, active sessions, audited actions and refused requests. Hover a bar (or focus a chart and use Left and Right) for the exact numbers. Only counts and durations are kept, never text. Without a data directory (a pod without `persistence.enabled`) the numbers are in memory and the page says they are lost at a restart. Details: [api.md](api.md#b8a-statistics).
+
+| Key | Action |
+|---|---|
+| `d` `w` `m` | Last 24 hours, 7 days, 30 days |
+| `r` | Read the numbers again (they also refresh every 30 s) |
+| `j` `k` `Ctrl-f` `Ctrl-b` `g` `G` | Scroll |
+| `Esc` | Back |
 
 ### Audit log (`:audit`, section 2)
 

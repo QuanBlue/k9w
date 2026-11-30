@@ -210,6 +210,21 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name:    "data-dir is for a cluster, not local mode",
+			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--data-dir=/var/lib/k9w", "--external-url", "http://127.0.0.1:8080"},
+			wantErr: "--data-dir is for a cluster",
+		},
+		{
+			name: "data-dir in a cluster, from the environment",
+			args: []string{"--external-url", "https://k9w.example.com", "--listen", "0.0.0.0:8080"},
+			env:  map[string]string{"KUBERNETES_SERVICE_HOST": "10.0.0.1", "KUBERNETES_SERVICE_PORT": "443", "K9W_DATA_DIR": "/var/lib/k9w"},
+			check: func(t *testing.T, c *Config) {
+				if c.Mode != ModeInCluster || c.DataDir != "/var/lib/k9w" {
+					t.Fatalf("got %+v", c)
+				}
+			},
+		},
+		{
 			name:    "require-2fa=false refuses to start",
 			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--require-2fa=false"},
 			wantErr: "TOTP is mandatory",

@@ -18,6 +18,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 // Options for NewService.
@@ -35,8 +36,11 @@ type Options struct {
 	// so the card can say why.
 	SecretReveal bool
 	Audit        audit.Auditor
-	Logger       *slog.Logger
-	Now          func() time.Time
+	// Stats counts turns, tool calls and proposal decisions for the Statistics
+	// page; nil counts nothing.
+	Stats  *stats.Collector
+	Logger *slog.Logger
+	Now    func() time.Time
 	// HTTPClient is used for model calls; nil builds a client that goes through
 	// the address policy Net.
 	HTTPClient *http.Client
@@ -196,6 +200,19 @@ func (s *Service) build(pc *ProviderConfig, key string) (Provider, error) {
 		return nil, errors.New("ai: no provider")
 	}
 	return p, nil
+}
+
+// ModelPrice returns the price of a model ("provider/model") in USD per million
+// input and output tokens as the admin entered it; ok is false when none was.
+func (s *Service) ModelPrice(ref string) (in, out float64, ok bool) {
+	for _, p := range s.state().cfg.Providers {
+		for _, m := range p.Models {
+			if p.ID+"/"+m.ID == ref {
+				return m.PriceIn, m.PriceOut, m.PriceIn > 0 || m.PriceOut > 0
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 // Close stops running turns and drops every conversation.
@@ -390,6 +407,9 @@ func (s *Service) Turn(ctx context.Context, id kube.Identity, ip netip.Addr, msg
 }
 
 func (t *turn) reject(code, note string) {
+	if code == "rate_limited" {
+		t.s.opt.Stats.Refuse("rate_limited")
+	}
 	t.em.done(Event{Ev: EvDone, End: EndError, Code: code, Note: note})
 }
 
@@ -427,6 +447,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	}
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
+	t.ask, t.t0 = ct.Kind == TurnAsk, now
 
 	rej, preEnd, audits := func() (*rejection, *endInfo, []audit.Event) {
 		s.mu.Lock()
@@ -584,6 +605,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 
 	if decided != nil {
 		c.items[decided.itemIdx].Outcome = decision
+		s.opt.Stats.Proposal(decision)
 		audits = append(audits, withIP(proposalAudit(c, decided, decision, now), t.ip))
 	}
 	if c.size+messageSize(msg) > maxConvBytes {

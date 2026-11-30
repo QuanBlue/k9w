@@ -36,7 +36,7 @@ Because the backend never decides what a user may do, there is no authorization 
 | Login | None | Password and TOTP | Password and TOTP |
 | Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
 | User store | None | JSON file and a keys file, mode `0600` (plus `ai.json` and `clusters.json`) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (plus `k9w-ai` and `k9w-clusters`) |
-| Admin console | None | All six sections | Users, AI and Clusters. Audit log, Server settings and group management need local mode |
+| Admin console | None | All seven sections | Users, AI, Clusters and Statistics. Audit log (unless the chart's `persistence.enabled`), Server settings and group management need local mode |
 | Binding | `127.0.0.1` only | `--listen`, default `127.0.0.1:8080` | `--listen` |
 | Intended use | Building and trying the UI | Development and testing of login and impersonation | A shared deployment (see the limits in [security.md](security.md#not-implemented-or-not-verified-yet)) |
 
@@ -221,7 +221,7 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 | Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
 | Settings changed in the admin console (local mode) | File `settings.json` | Yes |
 | Remote clusters, credentials encrypted | File `clusters.json` or Secret `k9w-clusters`; encrypted with the TOTP key | Yes |
-| Audit log | Standard output; in local mode also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
+| Audit log | Standard output; in local mode (or with the chart's `persistence.enabled`) also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
 | Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |

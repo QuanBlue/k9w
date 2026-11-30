@@ -18,7 +18,7 @@ describe("admin routes", () => {
     expect(formatRoute(adminRoute("security"))).toBe("/ns/_/admin/security");
   });
   it("maps a route to a section, a redirect or an error", () => {
-    for (const s of ["users", "audit", "security", "server", "ai"] as const) expect(adminSpec(adminRoute(s))).toEqual({ kind: "admin", section: s });
+    for (const s of ["users", "audit", "security", "server", "ai", "stats"] as const) expect(adminSpec(adminRoute(s))).toEqual({ kind: "admin", section: s });
     expect(adminSpec({ ns: "_", resource: "admin" })).toEqual({ kind: "redirect", route: adminRoute("users") });
     expect(adminSpec({ ns: "_", resource: "users" })).toEqual({ kind: "redirect", route: adminRoute("users") });
     expect(adminSpec({ ns: "_", resource: "admin", name: "nope" })).toMatchObject({ kind: "error", message: expect.stringContaining("unknown admin section") });
@@ -34,8 +34,10 @@ describe("admin routes", () => {
     expect(stepSection("users", 1)).toBe("audit");
     expect(stepSection("server", 1)).toBe("ai");
     expect(stepSection("ai", 1)).toBe("clusters");
-    expect(stepSection("clusters", 1)).toBe("clusters");
     expect(parseSection("Clusters")).toBe("clusters");
+    expect(parseSection("statistics")).toBe("stats");
+    expect(stepSection("clusters", 1)).toBe("stats");
+    expect(stepSection("stats", 1)).toBe("stats");
   });
   it("has a crumb for the section", () => {
     const loc = { route: adminRoute("audit"), stack: [] };
@@ -53,6 +55,9 @@ describe("admin commands", () => {
     ["accounts", "users"],
     ["audit", "audit"],
     ["settings", "security"],
+    ["stats", "stats"],
+    ["statistics", "stats"],
+    ["admin stats", "stats"],
   ])("%j opens %s", (input, section) => {
     expect(parseCommand(input, reg)).toEqual({ kind: "admin", section });
   });
@@ -62,7 +67,7 @@ describe("admin commands", () => {
   });
   it("completes the commands and the sections", () => {
     expect(completions("aud", reg, [])).toContain("audit");
-    expect(completions("admin s", reg, [])).toEqual(["admin security", "admin server"]);
+    expect(completions("admin s", reg, [])).toEqual(["admin security", "admin server", "admin stats"]);
   });
 });
 
@@ -74,6 +79,7 @@ describe("admin keys", () => {
     audit: ["global", "nav", "table", "audit", "admin"],
     settings: ["global", "nav", "settings", "admin"],
     ai: ["global", "nav", "aiadmin", "admin"],
+    stats: ["global", "nav", "stats", "admin"],
   };
   const ev = (key: string) => ({ key, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV" } as unknown as EventTarget });
   it.each(Object.entries(views))("binds each key at most once in %s", (_n, ctxs) => {
@@ -82,10 +88,13 @@ describe("admin keys", () => {
   });
   it("1-6 jump, Tab switches focus, the section keys work", () => {
     for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
-    expect(actionFor(ev("7"), views.audit)).toBeNull();
+    expect(actionFor(ev("7"), views.audit)).toBe("adminSection");
+    expect(actionFor(ev("8"), views.audit)).toBeNull();
     expect(actionFor(ev("Tab"), views.side)).toBe("adminFocus");
     expect(actionFor(ev("j"), views.side)).toBe("down");
     expect(actionFor(ev("Enter"), views.side)).toBe("select");
+    expect(actionFor(ev("w"), views.stats)).toBe("statsWeek");
+    expect(actionFor(ev("d"), views.stats)).toBe("statsDay");
     expect(actionFor(ev("u"), views.audit)).toBe("auditUser");
     expect(actionFor(ev("m"), views.audit)).toBe("auditMore");
     expect(actionFor(ev("a"), views.users)).toBe("userAdd");

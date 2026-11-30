@@ -19,7 +19,10 @@ import (
 
 // newClusterEnv is an app in in-cluster mode: no users file and no supervisor,
 // accounts in an (in-memory) store, as in a pod.
-func newClusterEnv(t *testing.T, extra ...string) *env {
+func newClusterEnv(t *testing.T, extra ...string) *env { return newClusterEnvDir(t, "", extra...) }
+
+// newClusterEnvDir is newClusterEnv with a data dir (--data-dir, a volume).
+func newClusterEnvDir(t *testing.T, dataDir string, extra ...string) *env {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
@@ -29,7 +32,7 @@ func newClusterEnv(t *testing.T, extra ...string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Mode, cfg.UsersFile = config.ModeInCluster, ""
+	cfg.Mode, cfg.UsersFile, cfg.DataDir = config.ModeInCluster, "", dataDir
 	fk := newFakeKube(t)
 	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: fk.srv.URL}, "test", cfg.Groups, 0)
 	if err != nil {

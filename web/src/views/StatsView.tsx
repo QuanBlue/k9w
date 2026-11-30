@@ -1,0 +1,296 @@
+// Admin > Statistics: what the assistant, the logins and the audited actions did over the last
+// 24 hours, 7 or 30 days, as tiles and charts. The numbers come from GET /api/admin/stats (counts
+// and durations only, kept by the server in hourly buckets). Keys: d 24h, w 7d, m 30d, r read again.
+
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { errorText } from "../api";
+import { Banner, Frame } from "../components/Frame";
+import type { Binding } from "../keys";
+import { fmtCost, fmtCount, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
+import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView } from "../stats/api";
+import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
+import { useEnv } from "./env";
+import "../stats/stats.css";
+
+const REFRESH_MS = 30_000;
+
+/** The colours of the outcomes of a turn, in the order of the bar. */
+const OUTCOMES: { key: string; label: string; color: string }[] = [
+  { key: "done", label: "done", color: "var(--on)" },
+  { key: "stopped", label: "stopped", color: "var(--dim)" },
+  { key: "limit", label: "cut off at the limit", color: "var(--pending)" },
+  { key: "blocked", label: "blocked by the guard", color: "var(--kill)" },
+  { key: "failed", label: "failed", color: "var(--error)" },
+];
+
+const PROPOSALS: { key: string; label: string; color: string }[] = [
+  { key: "done", label: "confirmed", color: "var(--on)" },
+  { key: "rejected", label: "rejected", color: "var(--dim)" },
+  { key: "expired", label: "expired", color: "var(--pending)" },
+  { key: "failed", label: "failed", color: "var(--error)" },
+];
+
+const REFUSED: Record<string, string> = { forbidden: "forbidden", protected: "protected namespace", rate_limited: "rate limited", feature_disabled: "feature off" };
+
+function Tile(props: { label: string; value: string; sub?: string; tone?: "ok" | "warn" | "err"; note?: string; id?: string }): JSX.Element {
+  return (
+    <div class="st-tile" classList={{ [`st-${props.tone}`]: !!props.tone }} id={props.id}>
+      <div class="st-tile-label">{props.label}</div>
+      <div class="st-tile-value">{props.value}</div>
+      <Show when={props.sub}>
+        <div class="st-tile-sub">{props.sub}</div>
+      </Show>
+      <Show when={props.note}>
+        <div class="st-tile-note">{props.note}</div>
+      </Show>
+    </div>
+  );
+}
+
+function Panel(props: { title: string; sub?: string; wide?: boolean; children: JSX.Element }): JSX.Element {
+  return (
+    <section class="st-panel" classList={{ "st-wide": props.wide }} aria-label={props.title}>
+      <h3 class="st-panel-title">
+        {props.title}
+        <Show when={props.sub}>
+          <span class="st-panel-sub"> {props.sub}</span>
+        </Show>
+      </h3>
+      {props.children}
+    </section>
+  );
+}
+
+export function StatsSection(): JSX.Element {
+  const env = useEnv();
+  const [range, setRange] = createSignal<Range>(DEFAULT_RANGE);
+  const [view, setView] = createSignal<StatsView | null>(null);
+  const [err, setErr] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  let root!: HTMLDivElement;
+  let seq = 0;
+
+  async function load(r: Range, background = false) {
+    const mine = ++seq;
+    if (!background) setBusy(true);
+    try {
+      const v = await getStats(r, { background });
+      if (mine !== seq) return;
+      setView(v);
+      setErr("");
+    } catch (e) {
+      if (mine === seq) setErr(errorText(e));
+    } finally {
+      if (mine === seq) setBusy(false);
+    }
+  }
+
+  function pick(r: Range) {
+    if (r === range() && view()) return;
+    setRange(r);
+    setView(null);
+    void load(r);
+  }
+
+  onMount(() => {
+    void load(range());
+    const t = setInterval(() => void load(range(), true), REFRESH_MS);
+    onCleanup(() => clearInterval(t));
+  });
+
+  function act(b: Binding) {
+    switch (b.action) {
+      case "statsDay":
+        return pick("24h");
+      case "statsWeek":
+        return pick("7d");
+      case "statsMonth":
+        return pick("30d");
+      case "statsRefresh":
+        return void load(range());
+      case "escape":
+        return env.back();
+      case "down":
+        return void root?.scrollBy({ top: 48 });
+      case "up":
+        return void root?.scrollBy({ top: -48 });
+      case "pageDown":
+        return void root?.scrollBy({ top: root.clientHeight * 0.9 });
+      case "pageUp":
+        return void root?.scrollBy({ top: -root.clientHeight * 0.9 });
+      case "top":
+        return void root?.scrollTo({ top: 0 });
+      case "bottom":
+        return void root?.scrollTo({ top: root.scrollHeight });
+    }
+  }
+
+  createEffect(() => env.setView({ ctxs: ["global", "nav", "stats"], labels: {}, helpTitle: "Statistics", act }));
+
+  const v = () => view();
+  const times = () => v()?.points.map((p) => p.t) ?? [];
+  const step = () => v()?.step ?? "day";
+  const series = (f: (p: StatsView["points"][number]) => number) => v()?.points.map(f) ?? [];
+  const o = (k: string) => v()?.totals.outcomes[k] ?? 0;
+  const t = () => v()!.totals;
+  const costNote = () => {
+    const x = v();
+    if (!x) return "";
+    if (!x.priced) return "no price set";
+    return x.unpricedTokens > 0 ? `${fmtCount(x.unpricedTokens)} tokens without a price left out` : "estimate";
+  };
+
+  return (
+    <Frame title={{ name: "Statistics", scope: range() }} class="st-frame">
+      <div class="st-bar" role="group" aria-label="Range">
+        <For each={RANGES}>
+          {(r) => (
+            <button type="button" class="tool st-range" classList={{ active: range() === r }} aria-pressed={range() === r} onClick={() => pick(r)} title={`Last ${r === "24h" ? "24 hours" : r === "7d" ? "7 days" : "30 days"}`}>
+              {r}
+            </button>
+          )}
+        </For>
+        <button type="button" class="tool st-refresh" onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
+          refresh
+        </button>
+        <span class="st-keys">
+          d 24h · w 7d · m 30d · r refresh · times are UTC
+        </span>
+      </div>
+      <div
+        id="stats-root"
+        ref={(el) => {
+          root = el;
+          // The section takes the focus when it opens, unless a dialog or the sidebar has it.
+          queueMicrotask(() => !document.querySelector("[data-modal]") && !document.activeElement?.closest(".admin-side") && el.focus({ preventScroll: true }));
+        }}
+        class="st" tabindex="0" role="region" aria-label="Statistics" aria-busy={busy()}>
+        <Show when={err()}>
+          <Banner level="err">{err()}</Banner>
+        </Show>
+        <Show when={!v() && !err()}>
+          <Banner level="info">Loading the statistics…</Banner>
+        </Show>
+        <Show when={v()}>
+          <p class="st-note" role="note" id="stats-note">
+            <span aria-hidden="true">ⓘ </span>
+            {v()!.persisted
+              ? `Counts and durations only, kept for 90 days in stats.json (since ${fmtWhen(v()!.since, "hour")} on this server).`
+              : "Counts and durations only. There is no data directory here, so these numbers are kept in memory and are lost when k9w restarts."}
+          </p>
+          <Show when={isEmpty(v()!)}>
+            <p class="st-empty" id="stats-empty">
+              no data yet: the numbers appear as people use k9w.
+            </p>
+          </Show>
+
+          <div class="st-tiles" id="stats-tiles" role="group" aria-label="Key numbers">
+            <Tile id="st-questions" label="Questions" value={fmtCount(t().questions)} sub={`${fmtCount(t().turns)} turns`} />
+            <Tile id="st-tokens" label="Tokens in / out" value={`${fmtCount(t().tokensIn)} / ${fmtCount(t().tokensOut)}`} />
+            <Tile id="st-cost" label="Est. cost" value={v()!.priced ? fmtCost(t().cost) : "-"} sub="estimate, USD" note={costNote()} />
+            <Tile id="st-p95" label="Turn time p95" value={fmtMs(t().p95)} sub={`p50 ${fmtMs(t().p50)}`} />
+            <Tile id="st-errors" label="Error rate" value={fmtPct(t().errorRate)} sub="failed turns" tone={t().errorRate >= 0.1 ? "err" : t().errorRate > 0 ? "warn" : undefined} />
+            <Tile id="st-logins" label="Logins" value={`${fmtCount(t().loginsOk)} ok`} sub={`${fmtCount(t().loginsFailed)} failed`} tone={t().loginsFailed > t().loginsOk && t().loginsFailed > 0 ? "warn" : undefined} />
+            <Tile id="st-sessions" label="Active sessions" value={String(t().activeSessions)} sub="now" />
+          </div>
+
+          <Show when={!v()!.ai}>
+            <p class="st-note">The assistant is off on this server: the AI numbers stay empty.</p>
+          </Show>
+
+          <h2 class="st-h">AI usage</h2>
+          <div class="st-grid">
+            <Panel title="Tokens" sub="input and output">
+              <BarChart
+                label="Tokens"
+                times={times()}
+                step={step()}
+                fmt={fmtCount}
+                series={[
+                  { key: "in", label: "input", color: "var(--title)", values: series((p) => p.tokensIn) },
+                  { key: "out", label: "output", color: "var(--menu-num)", values: series((p) => p.tokensOut) },
+                ]}
+              />
+            </Panel>
+            <Panel title="Questions">
+              <BarChart label="Questions" times={times()} step={step()} fmt={fmtCount} series={[{ key: "q", label: "questions", color: "var(--on)", values: series((p) => p.questions) }]} />
+            </Panel>
+            <Panel title="Top users" sub="by tokens">
+              <BarList
+                label="Top users"
+                color="var(--title)"
+                rows={v()!.top.users.map((u) => ({ name: u.name, value: u.tokensIn + u.tokensOut, text: fmtCount(u.tokensIn + u.tokensOut), sub: `${u.questions} q${v()!.priced ? ` · ${fmtCost(u.cost)}` : ""}` }))}
+              />
+            </Panel>
+            <Panel title="Models" sub="by tokens">
+              <BarList
+                label="Models"
+                color="var(--menu-num)"
+                rows={v()!.top.models.map((u) => ({ name: u.name, value: u.tokensIn + u.tokensOut, text: fmtCount(u.tokensIn + u.tokensOut), sub: `${u.questions} q${v()!.priced ? ` · ${fmtCost(u.cost)}` : ""}` }))}
+              />
+            </Panel>
+            <Panel title="Estimated cost" sub="estimate from the prices set per model (AI section)" wide>
+              <Show when={v()!.priced} fallback={<p class="sc-empty">no price set: enter USD per 1M input and output tokens for a model in Admin, AI, models.</p>}>
+                <BarChart label="Estimated cost" times={times()} step={step()} fmt={fmtCost} series={[{ key: "cost", label: "estimated cost (USD)", color: "var(--pending)", values: series((p) => p.cost) }]} />
+              </Show>
+            </Panel>
+          </div>
+
+          <h2 class="st-h">AI quality and speed</h2>
+          <div class="st-grid">
+            <Panel title="Turn time" sub="p50 and p95">
+              <LineChart
+                label="Turn time"
+                times={times()}
+                step={step()}
+                fmt={fmtMs}
+                lines={[
+                  { key: "p50", label: "p50", color: "var(--title)", values: v()!.points.map((p) => (p.turns > 0 ? p.p50 : null)) },
+                  { key: "p95", label: "p95", color: "var(--menu-num)", values: v()!.points.map((p) => (p.turns > 0 ? p.p95 : null)) },
+                ]}
+              />
+            </Panel>
+            <Panel title="Outcomes of the turns">
+              <ShareBar label="Outcomes" parts={OUTCOMES.map((x) => ({ ...x, value: o(x.key) }))} />
+            </Panel>
+            <Panel title="Tool calls" sub="by tool">
+              <BarList label="Tool calls" color="var(--std)" rows={v()!.top.tools.map((x) => ({ name: x.name, value: x.count, text: String(x.count) }))} />
+            </Panel>
+            <Panel title="Proposals" sub="decisions on what the assistant proposed">
+              <ShareBar
+                label="Proposals"
+                empty="no proposal decided yet"
+                parts={PROPOSALS.map((x) => ({ ...x, value: v()!.top.proposals.find((c) => c.name === x.key)?.count ?? 0 }))}
+              />
+            </Panel>
+          </div>
+
+          <h2 class="st-h">System activity</h2>
+          <div class="st-grid">
+            <Panel title="Logins">
+              <BarChart
+                label="Logins"
+                times={times()}
+                step={step()}
+                fmt={fmtCount}
+                series={[
+                  { key: "ok", label: "ok", color: "var(--on)", values: series((p) => p.loginsOk) },
+                  { key: "failed", label: "failed", color: "var(--error)", values: series((p) => p.loginsFailed) },
+                ]}
+              />
+            </Panel>
+            <Panel title="Active sessions" sub="most seen in each step">
+              <BarChart label="Active sessions" times={times()} step={step()} fmt={fmtCount} series={[{ key: "s", label: "sessions", color: "var(--title-hl)", values: series((p) => p.sessions) }]} />
+            </Panel>
+            <Panel title="Audited actions" sub="by kind">
+              <BarList label="Audited actions" color="var(--pending)" rows={v()!.top.actions.map((x) => ({ name: x.name, value: x.count, text: String(x.count) }))} />
+            </Panel>
+            <Panel title="Refused requests">
+              <BarList label="Refused requests" color="var(--error)" rows={v()!.top.refused.map((x) => ({ name: REFUSED[x.name] ?? x.name, value: x.count, text: String(x.count) }))} empty="nothing was refused" />
+            </Panel>
+          </div>
+        </Show>
+      </div>
+    </Frame>
+  );
+}

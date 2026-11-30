@@ -105,15 +105,21 @@ second process in the pod. See [Memory](#memory).
 
 ## Admin console in a cluster
 
-Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI** and
-**Clusters** sections work: manage accounts, set up the assistant, and add remote clusters
-(stored in the Secret `k9w-clusters`, with the credentials encrypted).
+Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**,
+**Clusters** and **Statistics** sections work: manage accounts, set up the assistant, add
+remote clusters (stored in the Secret `k9w-clusters`, with the credentials encrypted) and read
+the usage charts.
 
-- **Audit log.** There is no audit file in a pod, so the section shows the latest 5000
-  events the pod kept **in memory**, since the pod started (the section says so). The same
-  filters and paging work as in local mode. A restart of the pod clears the list. The full
-  log is the pod's standard output: `kubectl -n k9w logs deploy/k9w`, or wherever you ship it.
-  With several replicas each pod shows its own events.
+- **Audit log.** Without a volume there is no audit file in a pod, so the section shows the
+  latest 5000 events the pod kept **in memory**, since the pod started (the section says so).
+  The same filters and paging work as in local mode. A restart of the pod clears the list. The
+  full log is the pod's standard output: `kubectl -n k9w logs deploy/k9w`, or wherever you ship
+  it. With [persistence](#persistence) on, the section reads `audit.jsonl` from the volume, as
+  in local mode.
+- **Statistics.** Counts and durations of assistant turns, tool calls, logins, audited actions
+  and refused requests, as charts (see [keybindings.md](keybindings.md#statistics-admin-stats-stats-section-7)).
+  Without a volume they live in memory and are lost when the pod restarts (the page says so);
+  with [persistence](#persistence) they are kept in `stats.json` on the volume for 90 days.
 - **Security** and **Server.** They show the values the pod runs with (value, default, and
   where it comes from: flag, environment or default), **read-only**. They come from the chart
   values, so change them with `helm upgrade <release> <chart> --reuse-values --set ...` (for
@@ -497,6 +503,39 @@ someone who can read both Secrets can decrypt them. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
 namespace limited to the k9w ServiceAccount and cluster administrators.
+
+## Persistence
+
+Off by default: the pod writes nothing to disk (the root filesystem is read-only). Turn it on
+to keep the audit log and the statistics of the admin console across restarts:
+
+```bash
+helm upgrade --install k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set persistence.enabled=true --set persistence.size=1Gi
+```
+
+| Value | Default | |
+|---|---|---|
+| `persistence.enabled` | `false` | Mount a volume at `/var/lib/k9w` and tell k9w (`--data-dir`, `K9W_DATA_DIR`) |
+| `persistence.size` | `1Gi` | Size of the PersistentVolumeClaim the chart creates |
+| `persistence.storageClass` | `""` | Empty is the cluster's default StorageClass |
+| `persistence.accessModes` | `[ReadWriteOnce]` | |
+| `persistence.existingClaim` | `""` | Use this claim instead of creating one |
+
+With it on, k9w writes two files there: `audit.jsonl` (the audit log, also on standard output,
+rotated to `audit.jsonl.1` above 10 MiB, so at most about 20 MiB) and `stats.json` (the
+statistics, written every minute and at shutdown, at most about 6 MiB, usually under 100 KiB;
+90 days: hourly for the last 48 hours, daily before). The Audit log section reads the file
+instead of the 5000 events in memory. The statistics hold counts and durations, user names, model
+and tool names and action kinds: no message, prompt, object name or secret.
+
+The chart sets `fsGroup` to the pod's group (65532) so the non-root user can write, and keeps
+`readOnlyRootFilesystem`. A PVC the chart creates carries `helm.sh/resource-policy: keep` and
+stays after `helm uninstall` (delete it yourself to remove the data). A ReadWriteOnce volume
+can be mounted by one pod: the chart already runs exactly one pod with strategy `Recreate`
+(see [One replica](#one-replica)), and has no `replicas` value, so there is nothing to
+raise (`--set replicaCount=2` is refused by the schema). Outside Helm, pass `--data-dir` to a
+writable directory.
 
 ## One replica
 

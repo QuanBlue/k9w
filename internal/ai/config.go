@@ -76,7 +76,14 @@ type ModelConfig struct {
 	Effort string `json:"effort"`
 	// MaxTokens is 0 (the adapter default) or 256..128000.
 	MaxTokens int `json:"maxTokens"`
+	// PriceIn and PriceOut are what the admin pays per million input and output
+	// tokens, in USD, for the cost estimate of the Statistics page. 0 means unset.
+	PriceIn  float64 `json:"priceIn,omitempty"`
+	PriceOut float64 `json:"priceOut,omitempty"`
 }
+
+// maxPrice bounds a price (USD per million tokens).
+const maxPrice = 100000
 
 // Limits are the usage limits. For RequestsPerMinute and TokensPerDay, 0 means
 // no limit. ToolCallsPerTurn 0 means DefaultToolCallsPerTurn; allowed 1..100.
@@ -380,6 +387,14 @@ func (p *ProviderConfig) check() error {
 		}
 		if m.MaxTokens != 0 && (m.MaxTokens < 256 || m.MaxTokens > 128000) {
 			return fmt.Errorf("%s: maxTokens: must be 0 or between 256 and 128000", mname)
+		}
+		for _, pr := range []struct {
+			name string
+			v    float64
+		}{{"priceIn", m.PriceIn}, {"priceOut", m.PriceOut}} {
+			if !(pr.v >= 0 && pr.v <= maxPrice) { // also false for NaN
+				return fmt.Errorf("%s: %s: must be between 0 and %d (USD per million tokens)", mname, pr.name, maxPrice)
+			}
 		}
 		if m.Label == "" {
 			m.Label = m.ID

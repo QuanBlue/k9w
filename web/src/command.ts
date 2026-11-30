@@ -34,7 +34,7 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -96,6 +96,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "audit") return { kind: "admin", section: "audit" };
   if (cmd === "settings") return { kind: "admin", section: "security" };
   if (cmd === "aiadmin") return { kind: "admin", section: "ai" };
+  if (cmd === "stats" || cmd === "statistics") return { kind: "admin", section: "stats" };
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };

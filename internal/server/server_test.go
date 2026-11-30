@@ -140,6 +140,10 @@ func TestEndpoints(t *testing.T) {
 		{"wrong host api", "GET", "/api/namespaces", "evil.example.com:8080", 421, "invalid_host", ""},
 		{"wrong host static", "GET", "/", "evil.example.com", 421, "invalid_host", ""},
 		{"wrong host ws", "GET", "/ws", "evil.example.com", 421, "invalid_host", ""},
+		{"localhost alias redirects", "GET", "/ns/default/pods?x=1", "localhost:8080", 302, "", ""},
+		{"ipv6 loopback alias redirects", "GET", "/", "[::1]:8080", 302, "", ""},
+		{"localhost other port", "GET", "/", "localhost:8081", 421, "invalid_host", ""},
+		{"localhost alias post", "POST", "/api/me", "localhost:8080", 421, "invalid_host", ""},
 		{"not built", "GET", "/ns/default/pods", host, 200, "", "frontend is not built"},
 		{"ws without origin", "GET", "/ws", host, 403, "forbidden_origin", ""},
 	}
@@ -160,6 +164,11 @@ func TestEndpoints(t *testing.T) {
 			// The Secret fixture's value must never reach a response, base64 or decoded.
 			if b := w.Body.String(); strings.Contains(b, "aHVudGVyMg") || strings.Contains(b, "hunter2") {
 				t.Fatalf("body leaks the Secret value: %s", b)
+			}
+			if w.Code == 302 {
+				if got, want := w.Header().Get("Location"), "http://127.0.0.1:8080"+tt.path; got != want {
+					t.Fatalf("Location %q, want %q", got, want)
+				}
 			}
 			checkSecurityHeaders(t, w.Result().Header)
 		})

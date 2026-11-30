@@ -33,11 +33,48 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !s.hosts[strings.ToLower(r.Host)] {
+			// http://localhost:8080 for an external URL of http://127.0.0.1:8080 (or the
+			// reverse): send a page load to the one address the cookies belong to. A
+			// rebinding page cannot send these Host values, so this stays safe.
+			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.loopbackAlias(r.Host) {
+				http.Redirect(w, r, s.cfg.ExternalURL.Scheme+"://"+s.cfg.ExternalURL.Host+r.URL.RequestURI(), http.StatusFound)
+				return
+			}
 			writeError(w, http.StatusMisdirectedRequest, "invalid_host", "unknown host")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// loopbackAlias reports a Host that names the same loopback listener as the
+// external URL under another loopback name: localhost, 127.0.0.1 or [::1], same port.
+func (s *Server) loopbackAlias(host string) bool {
+	u := s.cfg.ExternalURL
+	if u == nil || !isLoopbackName(u.Hostname()) {
+		return false
+	}
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		h, port = host, ""
+	}
+	want := u.Port()
+	if want == "" {
+		want = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return port == want && isLoopbackName(h)
+}
+
+func isLoopbackName(h string) bool {
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	if h == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	return err == nil && a.IsLoopback()
 }
 
 func (s *Server) limitBody(next http.Handler) http.Handler {

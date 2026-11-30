@@ -306,6 +306,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(srv.CloseCluster)
+	reg.OnAccessChange(srv.RecheckCluster)
 	reg.OnStateChange(func(id string, up bool) {
 		act, out := audit.ClusterDown, audit.Failure
 		if up {

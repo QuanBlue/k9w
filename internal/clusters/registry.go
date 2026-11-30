@@ -137,6 +137,7 @@ type Registry struct {
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
 	onGone     func(id string) // guarded by wmu
+	onAccess   func(id string) // guarded by wmu
 
 	mu      sync.RWMutex
 	entries map[string]*entry
@@ -563,6 +564,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if changed {
 		// The old credentials are gone: what is open with them ends.
 		r.gone(id)
+	} else if !sameGroups(old.stored.AllowedGroups, st.AllowedGroups) {
+		// Users that lost access must not keep what they have open.
+		r.accessChanged(id)
 	}
 	return r.adminInfo(e), nil
 }
@@ -587,6 +591,36 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 	stopEntry(old)
 	r.gone(id)
 	return nil
+}
+
+// sameGroups reports whether a and b hold the same groups, in any order.
+func sameGroups(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, g := range a {
+		if !slices.Contains(b, g) {
+			return false
+		}
+	}
+	return true
+}
+
+// OnAccessChange sets the function called, with the cluster id, after the
+// groups allowed to use a cluster changed: what users that lost access have
+// open on it (watches, log streams, shells) must end now, not at the next
+// periodic session check. It runs without the registry's locks held.
+func (r *Registry) OnAccessChange(fn func(id string)) {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.onAccess = fn
+}
+
+func (r *Registry) accessChanged(id string) {
+	if r.onAccess != nil {
+		fn := r.onAccess
+		go fn(id)
+	}
 }
 
 // gone tells the OnGone function, in a goroutine of its own so that no lock

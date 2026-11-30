@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +23,7 @@ const (
 	maxLogBatchLines = 1000
 	maxTermChunk     = 32 << 10
 	stdinQueue       = 64
+	stdinQueueBytes  = 1 << 20 // input a shell has been sent and has not read yet
 	stdinWait        = 5 * time.Second
 	truncMarker      = " ...[line truncated]"
 )
@@ -36,6 +38,8 @@ type ioStream struct {
 
 	// exec only
 	stdin     chan []byte
+	stdinSize atomic.Int64  // bytes queued or being read
+	stdinFree chan struct{} // signalled when the shell has read some input
 	sizes     chan kube.TerminalSize
 	lastInput atomic.Int64 // unix nanoseconds
 	idle      atomic.Bool
@@ -46,6 +50,7 @@ func (c *conn) newStream(id string, exec bool) *ioStream {
 	st := &ioStream{id: id, exec: exec, ctx: ctx, cancel: cancel}
 	if exec {
 		st.stdin = make(chan []byte, stdinQueue)
+		st.stdinFree = make(chan struct{}, 1)
 		st.sizes = make(chan kube.TerminalSize, 1)
 		st.lastInput.Store(time.Now().UnixNano())
 	}
@@ -152,6 +157,9 @@ func (c *conn) logs(m ClientMsg) {
 		return
 	}
 	if c.protected(m, "logs") {
+		return
+	}
+	if !c.sessionFresh() {
 		return
 	}
 	if (m.TailLines != nil && *m.TailLines < 0) || m.SinceSeconds < 0 {
@@ -335,7 +343,7 @@ func (b *lineBatch) read(ctx context.Context, r io.Reader) error {
 // exec starts an interactive session. Gating happens before anything else.
 func (c *conn) exec(m ClientMsg) {
 	ev := AuditEvent{Action: "exec.start", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/exec",
-		Namespace: m.NS, Name: m.Pod, Container: m.Container, Cluster: c.id.Cluster}
+		Namespace: m.NS, Name: m.Pod, Container: m.Container, Cluster: c.id.Cluster, Command: auditCommand(m.Command)}
 	if c.h == nil || !c.h.ExecEnabled {
 		ev.Outcome = "denied: feature_disabled"
 		c.audit(ev)
@@ -346,6 +354,15 @@ func (c *conn) exec(m ClientMsg) {
 		ev.Outcome = "denied: stepup_required"
 		c.audit(ev)
 		c.enqueue(errReasonFrame(m.ID, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to open a shell"))
+		return
+	}
+	// The upgrade authenticated the socket once. The step-up check above
+	// revalidated the session; this applies the socket's own re-check (the
+	// identity, the cluster) now too, always fresh, since the periodic one is up
+	// to a minute away. A shell is not started on a session that fails it.
+	if !c.sessionValid() {
+		ev.Outcome = "denied: session_invalid"
+		c.audit(ev)
 		return
 	}
 	if !validStreamID(m.ID) {
@@ -400,7 +417,7 @@ func (c *conn) runExec(st *ioStream, src Streamer, m ClientMsg, ev AuditEvent) {
 
 	code, err := src.Exec(st.ctx, m.NS, m.Pod, kube.ExecOptions{
 		Container: m.Container, Command: m.Command,
-		Stdin:  &stdinReader{ch: st.stdin, done: st.ctx.Done()},
+		Stdin:  &stdinReader{st: st},
 		Stdout: &termWriter{c: c, st: st},
 		Resize: st.nextSize,
 	})
@@ -455,6 +472,25 @@ func execErrFrame(id string, err error) []byte {
 		msg = "..." + msg[cut:]
 	}
 	return errFrame(id, http.StatusBadGateway, "exec failed: "+msg)
+}
+
+// auditCommand is the program a shell runs (argv[0], no arguments, which can
+// hold secrets), or "other" when it has characters the audit log does not take.
+func auditCommand(cmd []string) string {
+	if len(cmd) == 0 {
+		return ""
+	}
+	p := cmd[0]
+	if len(p) > 64 {
+		return "other"
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-_./:", c) >= 0) {
+			return "other"
+		}
+	}
+	return p
 }
 
 func (c *conn) audit(ev AuditEvent) {
@@ -538,41 +574,76 @@ func (c *conn) stdin(data []byte) {
 		return
 	}
 	st.lastInput.Store(time.Now().UnixNano())
-	select {
-	case st.stdin <- payload:
+	if st.offerStdin(payload) {
 		return
-	default:
 	}
 	// The process is not reading its input. Wait a little, then give up on
 	// the session rather than block the socket or buffer without bound.
 	t := time.NewTimer(stdinWait)
 	defer t.Stop()
+	for {
+		select {
+		case <-st.stdinFree:
+			if st.offerStdin(payload) {
+				return
+			}
+		case <-st.ctx.Done():
+			return
+		case <-t.C:
+			c.sendStreamFinal(st, errFrame(id, http.StatusServiceUnavailable, "terminal input is not being read"))
+			c.endStream(st)
+			return
+		}
+	}
+}
+
+// offerStdin queues payload without waiting, unless the queue is full or
+// already holds stdinQueueBytes of input the shell has not read.
+func (st *ioStream) offerStdin(payload []byte) bool {
+	n := int64(len(payload))
+	if st.stdinSize.Add(n) > stdinQueueBytes && n < stdinQueueBytes {
+		st.stdinSize.Add(-n)
+		return false
+	}
 	select {
 	case st.stdin <- payload:
-	case <-st.ctx.Done():
-	case <-t.C:
-		c.sendStreamFinal(st, errFrame(id, http.StatusServiceUnavailable, "terminal input is not being read"))
-		c.endStream(st)
+		return true
+	default:
+		st.stdinSize.Add(-n)
+		return false
+	}
+}
+
+// stdinConsumed tells the writer that n bytes of input were read.
+func (st *ioStream) stdinConsumed(n int) {
+	st.stdinSize.Add(-int64(n))
+	select {
+	case st.stdinFree <- struct{}{}:
+	default:
 	}
 }
 
 type stdinReader struct {
-	ch   <-chan []byte
-	done <-chan struct{}
-	buf  []byte
+	st  *ioStream
+	buf []byte
+	// held is the size of the chunk buf was cut from, released once it is read.
+	held int
 }
 
 func (r *stdinReader) Read(p []byte) (int, error) {
 	if len(r.buf) == 0 {
 		select {
-		case b := <-r.ch:
-			r.buf = b
-		case <-r.done:
+		case b := <-r.st.stdin:
+			r.buf, r.held = b, len(b)
+		case <-r.st.ctx.Done():
 			return 0, io.EOF
 		}
 	}
 	n := copy(p, r.buf)
 	r.buf = r.buf[n:]
+	if len(r.buf) == 0 {
+		r.st.stdinConsumed(r.held)
+	}
 	return n, nil
 }
 

@@ -20,15 +20,25 @@ type WSAuditor struct {
 var _ ws.Auditor = WSAuditor{}
 
 // Audit implements ws.Auditor. The container and exit code have no field in
-// the audit format and are dropped; terminal data never reaches this point.
+// the audit format; the container and the program go into Detail, the exit
+// code is dropped. Terminal data never reaches this point.
 func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	if b.Auditor == nil {
 		return
 	}
 	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name}
+	// The target container and the program are part of what was run where.
+	var detail []string
 	if e.Cluster != "" {
-		ev.Detail = "cluster=" + e.Cluster
+		detail = append(detail, "cluster="+e.Cluster)
 	}
+	if e.Container != "" {
+		detail = append(detail, "container="+e.Container)
+	}
+	if e.Command != "" {
+		detail = append(detail, "cmd="+e.Command)
+	}
+	ev.Detail = strings.Join(detail, " ")
 	if b.Now != nil {
 		ev.Time = b.Now()
 	}

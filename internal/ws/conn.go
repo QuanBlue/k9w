@@ -33,15 +33,19 @@ const (
 	streamHighBytes = 1 << 20
 	streamHighLen   = sendQueueLen / 2
 
-	defaultRecheck  = 60 * time.Second
+	defaultRecheck = 60 * time.Second
+	// A new subscription or log stream re-checks the session unless it passed a
+	// check this recently; a shell always does.
+	recheckFresh    = 5 * time.Second
 	defaultExecIdle = 15 * time.Minute
 	defaultMaxExec  = 2
 
 	// Open sockets, per user and for the whole process.
 	defaultMaxConnsPerUser = 16
 	defaultMaxConns        = 256
-	// Sub operations of one connection: a burst, then a steady rate. Each new
-	// subscription can cost the API server a full list.
+	// Sub and logs operations of one identity, shared by all its connections: a
+	// burst, then a steady rate. Each new subscription can cost the API server a
+	// full list.
 	subBurst  = 50
 	subPerSec = 10
 )
@@ -91,6 +95,7 @@ type Handler struct {
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
+	limits  map[string]*bucket // sub/logs rate limit by identity key
 	conns   map[*conn]struct{} // the open sockets, for CloseCluster
 	lastID  uint64
 	closing bool
@@ -100,6 +105,61 @@ type Handler struct {
 type liveConn struct {
 	identity string
 	cancel   context.CancelFunc
+}
+
+// bucket is a token bucket: subBurst tokens, refilled at subPerSec.
+type bucket struct {
+	mu     sync.Mutex
+	tokens float64
+	at     time.Time
+}
+
+// full reports whether the bucket has refilled completely by now.
+func (b *bucket) full(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.at.IsZero() || b.tokens+now.Sub(b.at).Seconds()*subPerSec >= subBurst
+}
+
+// allow takes one token.
+func (b *bucket) allow(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.at.IsZero() {
+		b.tokens = subBurst
+	} else {
+		b.tokens = min(subBurst, b.tokens+now.Sub(b.at).Seconds()*subPerSec)
+	}
+	b.at = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// bucketFor returns the shared bucket of an identity. Buckets that have
+// refilled are forgotten, so a user cannot reset one by reconnecting while it
+// is still empty, and the map does not grow with every user ever seen.
+func (h *Handler) bucketFor(key string, now time.Time) *bucket {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.limits == nil {
+		h.limits = map[string]*bucket{}
+	}
+	if len(h.limits) > 256 {
+		for k, b := range h.limits {
+			if k != key && b.full(now) {
+				delete(h.limits, k)
+			}
+		}
+	}
+	b := h.limits[key]
+	if b == nil {
+		b = &bucket{}
+		h.limits[key] = b
+	}
+	return b
 }
 
 // admit registers a connection of identity. It returns the function that ends
@@ -335,24 +395,18 @@ type conn struct {
 
 	wg sync.WaitGroup // stream goroutines
 
-	// Sub rate limit; used by the read loop only.
-	subTokens float64
-	subAt     time.Time
+	// local is the sub rate limit of a connection that has no handler.
+	local bucket
+	okAt  atomic.Int64 // unix nanoseconds of the last passed session check
 }
 
-// allowSub takes one token from the connection's sub bucket.
+// allowSub takes one token from the identity's sub bucket, which all the
+// connections of the identity share.
 func (c *conn) allowSub(now time.Time) bool {
-	if c.subAt.IsZero() {
-		c.subTokens = subBurst
-	} else {
-		c.subTokens = min(subBurst, c.subTokens+now.Sub(c.subAt).Seconds()*subPerSec)
+	if c.h == nil {
+		return c.local.allow(now)
 	}
-	c.subAt = now
-	if c.subTokens < 1 {
-		return false
-	}
-	c.subTokens--
-	return true
+	return c.h.bucketFor(c.id.Key(), now).allow(now)
 }
 
 func (c *conn) run(ctx context.Context) {
@@ -451,14 +505,59 @@ func (c *conn) rechecker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := c.h.Recheck(c.req); err != nil {
-				c.log.Info("closing websocket: session no longer valid", "user", c.id.Username)
-				// Close first so the client sees why; it waits for the client's reply.
-				_ = c.ws.Close(websocket.StatusPolicyViolation, "session ended")
-				c.cancel()
+			if !c.sessionValid() {
 				return
 			}
 		}
+	}
+}
+
+// sessionValid runs the session re-check now. When it fails the socket is
+// closed (which ends every stream on it) and false is returned. It is also
+// the gate of every new log stream and shell, so a session that was revoked,
+// or whose groups changed, cannot start one in the window between two periodic
+// re-checks. Without a Recheck hook the session is taken as valid.
+func (c *conn) sessionValid() bool {
+	if c.h == nil || c.h.Recheck == nil {
+		return true
+	}
+	if err := c.h.Recheck(c.req); err == nil {
+		c.okAt.Store(time.Now().UnixNano())
+		return true
+	}
+	c.log.Info("closing websocket: session no longer valid", "user", c.id.Username)
+	// Close first so the client sees why; it waits for the client's reply.
+	_ = c.ws.Close(websocket.StatusPolicyViolation, "session ended")
+	c.cancel()
+	return false
+}
+
+// sessionFresh is sessionValid, unless the session passed a check less than
+// recheckFresh ago: a view that opens many subscriptions does not cost a
+// session lookup each.
+func (c *conn) sessionFresh() bool {
+	if time.Since(time.Unix(0, c.okAt.Load())) < recheckFresh {
+		return true
+	}
+	return c.sessionValid()
+}
+
+// RecheckCluster re-checks the sessions of every open socket on cluster ("" is
+// the primary one) now instead of at their next periodic check, and closes the
+// ones that are no longer valid: it is for a change of the groups that may use
+// a cluster (allowedGroups), where the users that lost access must not keep
+// their open watches, log streams and shells.
+func (h *Handler) RecheckCluster(cluster string) {
+	h.mu.Lock()
+	var cs []*conn
+	for c := range h.conns {
+		if c.id.Cluster == cluster {
+			cs = append(cs, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range cs {
+		go c.sessionValid() // closing waits for the client's reply
 	}
 }
 
@@ -593,6 +692,9 @@ func (c *conn) sub(m ClientMsg) {
 	if c.protected(m, "sub") {
 		return
 	}
+	if !c.sessionFresh() {
+		return
+	}
 
 	if !c.allowSub(time.Now()) {
 		c.release(m.ID)
@@ -639,6 +741,7 @@ func (c *conn) register(s *Sub) bool {
 			delete(c.subs, s.ID)
 		}
 	}
+	s.Wait = func() bool { return c.waitSpace(c.ctx) }
 
 	c.mu.Lock()
 	if st := c.streams[s.ID]; st != nil {

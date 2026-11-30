@@ -231,17 +231,18 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   await expect(page.locator(".aia-reset")).toBeVisible();
   expect(await provIds(adm)).toEqual(["fake", "web1"]);
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");
-  // The layout: labelled fields, a problem on its own line under its field; the toolbar buttons are there.
-  await expect(page.getByRole("toolbar", { name: "AI actions" })).toContainText("<a> Add provider");
+  // The layout: labelled fields, a problem on its own line under its field; the toolbar is gone, a dim hint points at ?.
+  await expect(page.getByRole("toolbar", { name: "AI actions" })).toHaveCount(0);
+  await expect(page.locator(".aia-keyhint")).toHaveText("? keys");
   const p1 = page.locator(".aia-prov").nth(1);
   await p1.locator(".aia-id").fill("Bad Id");
   await expect(p1.locator(".aia-f-id .aia-prob")).toBeVisible();
   await page.screenshot({ path: `${process.env.E2E_SHOTS ?? "/tmp"}/i-k9w-admin-ai.png` });
   await p1.locator(".aia-id").fill("web1");
   await expect(page.locator(".aia-save-state")).toHaveText("no changes");
-  // A toolbar button does not take the focus from the list: its keys keep working.
+  // A click on a button in the page does not take the focus from the list: its keys keep working.
   await page.locator("#aiadmin-list").focus();
-  await page.getByRole("toolbar", { name: "AI actions" }).getByRole("button", { name: /Reload/ }).click();
+  await page.locator(".aia-prov").nth(0).locator(".aia-check-btn").first().click();
   await expect(page.locator("#aiadmin-list")).toBeFocused();
   const v1 = await apiView(adm);
   expect(v1.source).toBe("web");
@@ -609,15 +610,12 @@ test("g2: the add row: an unsaved provider loads its models; check & add adds a 
   // 6. The check button of a model of an unsaved provider asks live (no "save first").
   await el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check-btn').click();
   await expect(el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check')).toHaveText(/^ok, \d+ ms$/);
-  // 7. The toolbar's <m> Add model, and the m key, go to the add row's id field.
+  // 7. The m key goes to the add row's id field.
   await mid.fill("");
   await page.locator("#aiadmin-list").focus();
   await el.locator(".aia-prow").click();
   await page.locator("#aiadmin-list").focus();
   await page.keyboard.press("m");
-  await expect(mid).toBeFocused();
-  await page.locator("#aiadmin-list").focus();
-  await page.getByRole("toolbar", { name: "AI actions" }).getByRole("button", { name: /Add model/ }).click();
   await expect(mid).toBeFocused();
   // The picture: unsaved provider, the dropdown open in the add row, one model added.
   await mid.fill("");

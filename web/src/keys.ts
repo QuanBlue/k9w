@@ -107,6 +107,8 @@ export type Action =
   | "aiaUserRow"
   | "aiaSave"
   | "aiaDiscard"
+  | "aiaLoad"
+  | "aiaAddAll"
   | "aiaReset";
 
 /**
@@ -295,6 +297,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["u"], action: "aiaUserRow", help: "Add a user limit", ctx: "aiadmin", group: "resource" },
   { keys: ["s"], action: "aiaSave", help: "Save", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["d"], action: "aiaDiscard", help: "Discard the edits", ctx: "aiadmin", group: "resource", hint: true },
+  { keys: ["L"], action: "aiaLoad", help: "Load the provider's model list", ctx: "aiadmin", group: "resource" },
+  { keys: ["A"], action: "aiaAddAll", help: "Add every listed model", ctx: "aiadmin", group: "resource" },
   { keys: ["r"], action: "aiaReset", help: "Reset to the file (drop the web configuration)", ctx: "aiadmin", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "aiadmin", group: "general", hint: true },
   // describe / YAML

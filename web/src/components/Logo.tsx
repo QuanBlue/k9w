@@ -1,16 +1,16 @@
-// The K9w wordmark in the figlet "Graffiti" font, like the k9s logo: the "9" is
-// k9s's own, between a Graffiti K and a lowercase Graffiti w. Drawn as text in the
-// theme's logo colour.
+// The K9w wordmark: "K9w" in the figlet "Graffiti" font with its default
+// (smushed) layout, exactly as figlet draws it, like the k9s logo. Drawn as text
+// in the theme's logo colour.
 
 import type { JSX } from "solid-js";
 
 export const LOGO: readonly string[] = [
-  " ____  __.  ________           ",
-  "|    |/ _| /   __   \\ __  _  __",
-  "|      <   \\____    / \\ \\/ \\/ /",
-  "|    |  \\     /    /   \\     / ",
-  "|____|__ \\   /____/     \\/\\_/  ",
-  "        \\/                     ",
+  " ____  __.________          ",
+  "|    |/ _/   __   \\__  _  __",
+  "|      < \\____    /\\ \\/ \\/ /",
+  "|    |  \\   /    /  \\     / ",
+  "|____|__ \\ /____/    \\/\\_/  ",
+  "        \\/                  ",
 ];
 
 export function Logo(props: { class?: string }): JSX.Element {

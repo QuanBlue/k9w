@@ -7,8 +7,7 @@
 import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
-import { AdminBar, type BarItem } from "../../components/AdminBar";
-import type { Action, Binding } from "../../keys";
+import type { Binding } from "../../keys";
 import { useEnv } from "../../views/env";
 import {
   addListedModels,
@@ -253,6 +252,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "aiaUserRow":
         if (!editable()) return;
         return void document.getElementById("aia-add-user")?.focus();
+      case "aiaLoad": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a provider first", "warn");
+        return loadModels(p);
+      }
+      case "aiaAddAll": {
+        const p = provOf(c);
+        if (p < 0) return env.flash("move to a provider first", "warn");
+        return lists.get(p)?.addAll();
+      }
       case "aiaSave":
         return void doSave();
       case "aiaDiscard":
@@ -269,35 +278,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   }
 
   createEffect(() => env.setView({ ctxs: ["global", "nav", "aiadmin"], labels: {}, helpTitle: "AI", act }));
-
-  /** The toolbar: every key of the section as a button that runs the same act. */
-  const barItems = (): BarItem[] => {
-    const c = current();
-    const p = provOf(c);
-    const run = (action: Action) => () => act({ action } as Binding);
-    const hasWebKey = p >= 0 && v()?.keys[st.form().providers[p]?.id.trim() ?? ""] === "web";
-    return [
-      { key: "a", label: "Add provider", disabled: ro(), onClick: run("aiaAdd") },
-      { key: "m", label: "Add model", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider or one of its models first" : "Go to the add row of the provider: the model is checked, then added (m)", onClick: run("aiaModel") },
-      { key: "Enter", label: "Edit row", disabled: !c, title: "Put the cursor in the row's first field", onClick: run("aiaEdit") },
-      { key: "w", label: "Set key", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Set or replace the shared key (w)", onClick: run("aiaKey") },
-      { key: "W", label: "Delete key", disabled: ro() || !hasWebKey, danger: true, title: hasWebKey ? "Delete the shared key (W)" : "No key is stored on the web for this provider", onClick: run("aiaKeyDelete") },
-      { key: "L", label: "Load models", disabled: ro() || p < 0, title: p < 0 ? "Move to a provider first" : "Ask the provider for its model list (L)", onClick: () => loadModels(p) },
-      { key: "c", label: "Check", disabled: p < 0, title: p < 0 ? "Move to a model first" : "Check the model (c)", onClick: run("aiaCheck") },
-      { key: "l", label: "Group limit", disabled: ro(), title: "Go to the field that adds a group limit (l)", onClick: run("aiaGroupRow") },
-      { key: "u", label: "User limit", disabled: ro(), title: "Go to the field that adds a user limit (u)", onClick: run("aiaUserRow") },
-      {
-        key: "^d",
-        label: "Delete row",
-        danger: true,
-        disabled: ro() || !c || !(c.kind === "provider" || c.kind === "model" || c.kind === "row"),
-        title: "Delete the provider, model or limit row under the cursor (ctrl-d)",
-        onClick: run("aiaDelete"),
-      },
-      { key: "r", label: "Reset to file", danger: true, disabled: ro() || !status()?.canReset, title: "Drop the web configuration (r)", onClick: run("aiaReset") },
-      { label: "Reload", title: st.dirty() ? "Unsaved edits: save or discard them first" : "Read the configuration again", disabled: st.busy() || st.dirty(), onClick: () => void st.reload() },
-    ];
-  };
 
   /** Keys typed in a control of the section stay there; Esc and Enter bring the focus back to the list. */
   function onFieldKey(e: KeyboardEvent) {
@@ -473,7 +453,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         <Banner level="info">Loading the AI settings…</Banner>
       </Show>
       <Show when={v() && status()}>
-        <AdminBar label="AI actions" items={barItems()} />
+        <p class="aia-keyhint aia-dim">? keys</p>
         <div
           id="aiadmin-list"
           ref={(el) => {

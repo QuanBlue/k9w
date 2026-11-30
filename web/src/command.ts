@@ -125,9 +125,11 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   const sp = body.indexOf(" ");
   if (sp < 0) {
     const p = body.toLowerCase();
-    const plurals = reg.list.map((r) => r.urlName).sort();
-    const others = reg.names().sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
-    const all = [...new Set([...plurals, "ns", ...BUILTINS, ...(opts.ai ? ["ai", "aikeys"] : []), ...others])];
+    // Full names (resource plurals and commands) before short aliases, and among each the
+    // shortest that fits first: "clu" -> cluster, not clusterrolebindings.
+    const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
+    const full = [...reg.list.map((r) => r.urlName), "ns", ...BUILTINS, ...(opts.ai ? ["ai", "aikeys"] : [])].sort(short);
+    const all = [...new Set([...full, ...reg.names().sort(short)])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
   }
   // Second word: namespaces for ":ns" and for namespaced resources.

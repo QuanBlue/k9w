@@ -41,14 +41,16 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   // Room in the frame and the width of one character: columns share the leftover width (k9s).
   const [room, setRoom] = createSignal({ avail: 0, ch: 0 }, { equals: (a, b) => a.avail === b.avail && a.ch === b.ch });
   // Row buttons sit over the right end of their row: a last track as wide as the widest set of
-  // buttons seen so far keeps them off the cells (measured on the selected row, where they show).
+  // buttons seen so far keeps them off the cells. Every rendered row lays its buttons out (hidden
+  // unless selected or hovered), so a hovered row with more buttons than the selected one fits too.
   const [actsW, setActsW] = createSignal(0);
   createEffect(() => {
     m.selectedKey();
     win();
     if (!props.rowActions) return;
     queueMicrotask(() => {
-      const w = Math.ceil(el.querySelector<HTMLElement>(".tr.sel .adm-row-acts")?.offsetWidth ?? 0);
+      let w = 0;
+      for (const a of el.querySelectorAll<HTMLElement>(".tr .adm-row-acts")) w = Math.max(w, Math.ceil(a.offsetWidth));
       if (w > actsW()) {
         setActsW(w);
         measure();
@@ -63,7 +65,8 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       avail,
       ch,
     );
-    return t && actsW() > 0 ? `${t} ${actsW()}px` : t;
+    // Two characters of space between the last cell and the buttons.
+    return t && actsW() > 0 ? `${t} ${actsW() + Math.ceil(2 * ch)}px` : t;
   });
   const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 

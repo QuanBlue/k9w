@@ -676,7 +676,9 @@ export function App(props: AppProps): JSX.Element {
           </ErrorBoundary>
         </Show>
         </div>
+        {/* One row: crumbs, the key buttons, the status (messages, connection), logout. */}
         <footer class="footer">
+          <div class="footer-row">
           <nav class="crumbs" aria-label="Breadcrumbs">
             <For each={crumbsFor(router.loc())}>
               {(c, i) => (
@@ -693,7 +695,6 @@ export function App(props: AppProps): JSX.Element {
               )}
             </For>
           </nav>
-          <div class="footer-row">
             <Toolbar
               canFilter={!!view()?.filter}
               onPress={press}
@@ -703,19 +704,6 @@ export function App(props: AppProps): JSX.Element {
               onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
-            <Show when={props.me.mode === "local"}>
-              <button
-                type="button"
-                class="tool tool-logout"
-                tabindex="-1"
-                title={`Sign out ${props.me.username} (:logout)`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => doLogout(false)}
-              >
-                Logout {props.me.username}
-              </button>
-            </Show>
-          </div>
           <div class="status-line">
             {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
             <Show when={flash()} keyed fallback={<span class="flash" />}>
@@ -734,6 +722,19 @@ export function App(props: AppProps): JSX.Element {
             <span class={`conn conn-${ws.state()}`} role="status" aria-live="polite">
               {connText()}
             </span>
+          </div>
+            <Show when={props.me.mode === "local"}>
+              <button
+                type="button"
+                class="tool tool-logout"
+                tabindex="-1"
+                title={`Sign out ${props.me.username} (:logout)`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => doLogout(false)}
+              >
+                Logout {props.me.username}
+              </button>
+            </Show>
           </div>
         </footer>
         <Show when={pwOpen()}>

@@ -266,7 +266,7 @@ The form has the id (add only), the display name, the allowed groups (a multi-se
 
 ### AI admin section (`:aiadmin`, section 5)
 
-A toolbar has a button for each key (`<a> Add provider`, `<m> Add model`, `<w> Set key`, `<c> Check`, `<s>` and `<d>` at the bottom, `Reset to file` and so on); the rows have their own add, check and remove buttons.
+There is no toolbar: press `?` to see the keys. The rows have their own add, check and remove buttons.
 
 The assistant's providers, models, shared API keys, allowed groups, limits and usage. The first line says whether the assistant is on (when it is off, the page is read-only and says how to turn it on), where the configuration comes from (`web`, `file` or `none`) and whether it can be saved. Edits are local until saved; one save sends the whole configuration. Keys are sent at once and never shown again. `j` `k` move over the rows (providers, models, groups, limits); the keys below act on the row under the cursor.
 

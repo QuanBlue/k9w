@@ -1345,16 +1345,16 @@ button.link:hover {
 }
 
 /* ---- Footer ---- */
+/* One row under the frame: crumbs | key buttons | status (centred, takes the rest) | logout. */
 .footer {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px 2px 0;
+  padding: 4px 2px 2px;
 }
 .footer-row {
   display: flex;
-  gap: 2ch;
+  gap: 1.5ch;
   align-items: center;
   min-width: 0;
 }
@@ -1389,7 +1389,6 @@ button.link:hover {
 }
 .tool-logout {
   flex: none;
-  margin-left: auto;
   color: var(--kill);
   border-color: color-mix(in srgb, var(--kill) 45%, transparent);
   white-space: nowrap;
@@ -1403,21 +1402,19 @@ button.link:hover {
 .th [role="columnheader"]:hover {
   text-decoration: underline;
 }
-/* Its own row: when the crumbs overflow, the oldest are cut off and the last stays in view. */
+/* When the crumbs overflow their share of the row, the oldest are cut off and the last stays in view. */
 .crumbs {
   display: flex;
   justify-content: flex-end;
   overflow: hidden;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 40%;
   min-width: 0;
   gap: 1ch;
   height: var(--row-h);
   align-items: center;
   overflow: hidden;
   user-select: none;
-}
-.crumb:last-child {
-  margin-right: auto;
 }
 .crumb {
   flex: none;
@@ -1437,6 +1434,8 @@ button.link:hover {
   cursor: default;
 }
 .status-line {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   gap: 12px;
   min-height: var(--row-h);
@@ -2223,14 +2222,13 @@ button.link:hover {
   overflow: auto;
   outline: none;
 }
-/* settings redesign: readable width, one grid per row (mark | name + notes | control | 3 action slots) */
+/* settings: the whole width of the frame, one grid per row (mark | name + notes | control | 3 action slots) */
 .set-wrap {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 124ch;
 }
 .set-toolbar {
   flex: none;
@@ -2272,7 +2270,8 @@ button.link:hover {
 }
 .set-row {
   display: grid;
-  grid-template-columns: 2ch minmax(0, 1fr) 40ch 13ch;
+  /* The control grows with the frame too (at least 40ch), so a wide screen is not a gap. */
+  grid-template-columns: 2ch minmax(0, 1.6fr) minmax(40ch, 1fr) 13ch;
   column-gap: 2ch;
   align-items: center;
   padding: 10px 1ch 10px 0;
@@ -2672,8 +2671,11 @@ button.link:hover {
 .tbody .tr {
   position: relative;
 }
+/* Laid out on every row (hidden, not display:none) so the table can measure the widest set and
+   keep a track for it; shown on the selected or hovered row. */
 .adm-row-acts {
-  display: none;
+  display: flex;
+  visibility: hidden;
   position: absolute;
   right: var(--vis-right, 0px);
   top: 0;
@@ -2686,7 +2688,7 @@ button.link:hover {
 }
 .tr.sel .adm-row-acts,
 .tr:hover .adm-row-acts {
-  display: flex;
+  visibility: visible;
 }
 .adm-row-acts:empty {
   display: none !important;

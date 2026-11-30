@@ -161,7 +161,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px 2ch;
+  gap: 10px 3ch;
   margin: 8px 0 4px 4ch;
   padding: 8px 1ch 8px 3ch;
   border-left: 2px dashed var(--sep);
@@ -431,4 +431,20 @@
   border-left: 3px solid var(--error);
   color: var(--error);
   max-width: 90ch;
+}
+
+/* the problem of a provider's model list: level with the fields, inside the card */
+.aia-prov > .aia-prob {
+  display: block;
+  padding: 2px 1ch 0 3ch;
+}
+/* a calm disabled look in the admin forms: dimmer, no line through the text */
+.aia .set-input:disabled {
+  text-decoration: none;
+  opacity: 0.55;
+}
+.aia-keyhint {
+  margin: 0;
+  padding: 2px 0 0;
+  text-align: right;
 }

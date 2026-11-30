@@ -181,6 +181,16 @@ describe(":theme", () => {
   });
 });
 
+describe(":pulses", () => {
+  it("opens the dashboard by its three names and takes no argument", () => {
+    for (const w of ["pulses", "pulse", "pu", "PU"]) expect(parseCommand(w, reg)).toEqual({ kind: "pulses" });
+    expect(parseCommand("pulses all", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
+  });
+  it("completes", () => {
+    expect(completions("pul", reg, [])).toEqual(expect.arrayContaining(["pulse", "pulses"]));
+  });
+});
+
 describe(":ctx", () => {
   it("opens the picker without an argument, and switches with one", () => {
     for (const w of ["ctx", "context", "contexts", "cluster"]) expect(parseCommand(w, reg)).toEqual({ kind: "ctx" });

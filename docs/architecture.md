@@ -170,7 +170,7 @@ One socket per tab, bound to one cluster, with JSON text frames and binary frame
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
 - The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
-- A ping goes out every 30 seconds. At most 8 subscriptions (logs count) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
+- A ping goes out every 30 seconds. At most 12 subscriptions (logs count; the Pulses dashboard uses nine with the header's stats) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
 
 ## Repository layout

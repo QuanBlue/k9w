@@ -650,6 +650,119 @@ body {
   color: var(--dim);
 }
 
+/* ---- Pulses dashboard (:pulses): a grid of tiles with counts and bar histories ---- */
+.pulses-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  grid-auto-rows: minmax(calc(var(--row-h) * 4), 1fr);
+  overflow: auto;
+}
+.pulses-grid:focus-visible {
+  outline: none; /* the selected tile shows the focus */
+}
+.pt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sep);
+  cursor: pointer;
+  user-select: none;
+}
+.pt:hover {
+  border-color: var(--dim);
+}
+.pt-head {
+  flex: none;
+  display: flex;
+  gap: 1ch;
+  padding: 0 1ch;
+  line-height: var(--row-h);
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--text);
+}
+.pt-num {
+  color: var(--menu-num);
+}
+.pt-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-ok {
+  color: var(--on);
+}
+.pt-bad {
+  color: var(--error);
+  font-weight: bold;
+}
+.pt-zero {
+  color: var(--dim);
+  font-weight: normal;
+}
+/* The selected tile: its border and title bar take the cursor colours, as a selected row does. */
+.pt-sel,
+.pt-sel:hover {
+  border-color: var(--cursor-bg);
+}
+.pt-sel .pt-head {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.pt-sel .pt-num,
+.pt-sel .pt-ok,
+.pt-sel .pt-bad,
+.pt-sel .pt-zero {
+  color: inherit;
+}
+.pt-sel .pt-bad:not(.pt-zero) {
+  text-decoration: underline;
+}
+.pt-chart {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 6px 1ch 4px;
+}
+.pt-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 9px;
+  min-height: 2px;
+  display: flex;
+  flex-direction: column-reverse; /* the healthy part at the bottom, the unhealthy one on top */
+}
+.pt-bar i {
+  display: block;
+}
+.pt-bar-zero {
+  background: var(--sep);
+}
+.b-ok {
+  background: var(--on);
+}
+.b-warn {
+  background: var(--pending);
+}
+.b-bad,
+.b-hot {
+  background: var(--error);
+  min-height: 2px;
+}
+.pt-note {
+  margin: auto;
+  color: var(--dim);
+  text-align: center;
+}
+.pt-note-err {
+  color: var(--error);
+}
+
 /* ---- Table ---- */
 .grid {
   flex: 1;

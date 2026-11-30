@@ -83,6 +83,8 @@ export type Action =
   | "treeToggle"
   | "collapse"
   | "expand"
+  | "pulseJump"
+  | "pulseNext"
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
@@ -131,6 +133,7 @@ export type Action =
  *   hvalues: the values view (toggle all values)
  * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
+ * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, Enter opens
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -163,6 +166,7 @@ export type KeyCtx =
   | "hvalues"
   | "users"
   | "clusters"
+  | "pulses"
   | "assist"
   | "ai"
   | "admin"
@@ -262,6 +266,13 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
+  // Pulses dashboard (:pulses); the arrows and j k come from the nav context
+  { keys: digits(0, 9), action: "pulseJump", help: "Open tile 0-9 (Deployments ... Mem)", ctx: "pulses", group: "navigation" },
+  { keys: ["Tab"], action: "pulseNext", help: "Next tile (Shift-Tab: previous)", ctx: "pulses", group: "navigation", hint: true },
+  { keys: ["h", "ArrowLeft"], action: "left", help: "Tile to the left", ctx: "pulses", group: "navigation" },
+  { keys: ["l", "ArrowRight"], action: "right", help: "Tile to the right", ctx: "pulses", group: "navigation" },
+  { keys: ["Enter"], action: "select", help: "Open the tile's resource", ctx: "pulses", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "pulses", group: "general", hint: true },
   // admin console, Clusters section (Enter opens the cluster: the "select" action)
   { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },

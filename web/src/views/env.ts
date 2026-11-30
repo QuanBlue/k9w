@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "solid-js";
 import type { Me } from "../api";
-import type { Hint } from "../components/Header";
+import type { Hint, Usage } from "../components/Header";
 import type { Action, Binding, KeyCtx } from "../keys";
 import type { Registry } from "../resources";
 import type { Router } from "../router";
@@ -48,6 +48,8 @@ export interface Env {
   /** Cursor memory: the row to reselect when returning to a list. */
   rememberCursor(path: string, ns: string, name: string): void;
   recallCursor(path: string): { ns: string; name: string } | undefined;
+  /** Cluster CPU/MEM samples, oldest first (the header's history); the Pulses tiles draw it. */
+  usageHistory(): readonly Usage[];
 }
 
 export const EnvCtx = createContext<Env>();

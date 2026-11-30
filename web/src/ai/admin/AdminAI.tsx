@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
+import { SaveBar } from "../../components/SaveBar";
 import type { Binding } from "../../keys";
 import { useEnv } from "../../views/env";
 import {
@@ -1060,38 +1061,18 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           </Show>
         </div>
       </Show>
-      <div class="set-bar aia-bar">
-        <button
-          type="button"
-          class="btn aia-save"
-          tabindex="-1"
-          disabled={!st.dirty() || st.busy() || ro()}
-          title="Save the configuration (s)"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void doSave()}
-        >
-          &lt;Save&gt;
-        </button>
-        <button
-          type="button"
-          class="btn btn-dim aia-discard"
-          tabindex="-1"
-          disabled={!st.dirty()}
-          title="Discard the edits (d)"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => act({ action: "aiaDiscard" } as Binding)}
-        >
-          &lt;Discard&gt;
-        </button>
-        <span
-          class="set-count aia-save-state"
-          role="status"
-          data-state={st.busy() ? "saving" : st.error() ? "error" : st.dirty() ? "dirty" : saved() ? "saved" : "clean"}
-          title={st.changes().join("\n")}
-        >
-          {st.busy() ? "saving…" : st.dirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
-        </span>
-      </div>
+      <SaveBar
+        status={st.busy() ? "saving…" : st.dirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
+        statusClass="aia-save-state"
+        state={st.busy() ? "saving" : st.error() ? "error" : st.dirty() ? "dirty" : saved() ? "saved" : "clean"}
+        statusTitle={st.changes().join("\n")}
+        canSave={st.dirty() && !st.busy() && !ro()}
+        canDiscard={st.dirty()}
+        saveClass="aia-save"
+        discardClass="aia-discard"
+        onSave={() => void doSave()}
+        onDiscard={() => act({ action: "aiaDiscard" } as Binding)}
+      />
       <Show when={leave()} keyed>
         {(l) => (
           <LeaveDialog

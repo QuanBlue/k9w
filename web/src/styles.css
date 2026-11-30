@@ -2230,25 +2230,12 @@ button.link:hover {
   flex-direction: column;
   width: 100%;
 }
-.set-toolbar {
+.set-keyhint {
   flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 1.5ch;
-  padding: 6px 0 8px;
-  border-bottom: 1px solid var(--sep);
-}
-.set-toolbar .btn {
-  margin-top: 0;
-}
-.set-tb-sep {
-  width: 1px;
-  align-self: stretch;
-  background: var(--sep);
-}
-.set-toolbar .set-count {
-  margin-left: auto;
+  margin: 0;
+  padding: 2px 0 0;
+  text-align: right;
+  color: var(--dim);
 }
 .set-note {
   flex: none;
@@ -2524,6 +2511,21 @@ button.link:hover {
   gap: 2ch;
   border-top: 1px solid var(--sep);
   padding-top: 4px;
+}
+.savebar {
+  margin-top: 8px;
+  padding: 6px 0 0;
+  min-height: 2.4em;
+}
+.savebar-btns {
+  margin-left: auto;
+  display: flex;
+  gap: 1.5ch;
+  flex: none;
+}
+.savebar .set-file {
+  margin-left: 0;
+  min-width: 0;
 }
 .set-bar .btn {
   margin-top: 0;

@@ -6,6 +6,7 @@
 // unsaved edits, by any route, asks first (the router's leave guard).
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { SaveBar } from "../components/SaveBar";
 import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "../api";
 import {
   cidrListProblem,
@@ -220,27 +221,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       </Show>
       <div class="set-wrap">
       <Show when={!st.readOnly()}>
-      <div class="set-toolbar" role="toolbar" aria-label="Settings actions">
-        <button type="button" class="btn" tabindex="-1" disabled={count() === 0 || st.busy()} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingSave" } as Binding)}>
-          &lt;s&gt; Save
-        </button>
-        <button type="button" class="btn btn-dim" tabindex="-1" disabled={count() === 0} title="Discard all the edits (d)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingDiscard" } as Binding)}>
-          &lt;d&gt; Discard
-        </button>
-        <span class="set-tb-sep" aria-hidden="true" />
-        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current()} title="Edit or toggle the selected row (Enter)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingEdit" } as Binding)}>
-          &lt;Enter&gt; Edit
-        </button>
-        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current() || !dirty(current()!)} title="Undo the edit of the selected row (u)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingUndo" } as Binding)}>
-          &lt;u&gt; Undo
-        </button>
-        <button type="button" class="btn btn-dim" tabindex="-1" disabled={!current() || (current()!.source !== "web" && edited(current()!) !== null)} title="Remove the web value of the selected row (r)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingReset" } as Binding)}>
-          &lt;r&gt; Remove web value
-        </button>
-        <span class="set-count" role="status">
-          {count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
-        </span>
-      </div>
+        <p class="set-keyhint">? keys</p>
       </Show>
       <Show when={props.section === "server" && !st.readOnly()}>
         <p class="set-note">
@@ -486,13 +467,21 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
           {st.error()}
         </div>
       </Show>
-      <div class="set-bar">
-        <Show when={st.state()?.file}>
-          <span class="set-file" title="Where the web values are stored">
-            {st.state()!.file}
-          </span>
-        </Show>
-      </div>
+      <SaveBar
+        status={count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
+        meta={
+          <Show when={st.state()?.file}>
+            <span class="set-file" title="Where the web values are stored">
+              {st.state()!.file}
+            </span>
+          </Show>
+        }
+        hideButtons={st.readOnly()}
+        canSave={count() > 0 && !st.busy()}
+        canDiscard={count() > 0}
+        onSave={() => act({ action: "settingSave" } as Binding)}
+        onDiscard={() => act({ action: "settingDiscard" } as Binding)}
+      />
       </div>
       <Show when={leave()} keyed>
         {(l) => (

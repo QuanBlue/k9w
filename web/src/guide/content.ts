@@ -315,7 +315,7 @@ const en: Section[] = [
         id: "server",
         title: "Security and Server",
         blocks: [
-          { p: "The `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `u` undoes the edit of a row, `s` saves, `d` discards. Leaving with unsaved edits asks first. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
+          { p: "The `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `u` undoes the edit of a row, `s` saves, `d` discards. Only Save and Discard have buttons, in the bar at the bottom right (as on the AI page); `?` lists the other keys. Leaving with unsaved edits asks first. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
         ],
       },
       {
@@ -647,7 +647,7 @@ const vi: Section[] = [
         id: "server",
         title: "Security và Server",
         blocks: [
-          { p: "Các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `u` hoàn tác sửa đổi của một dòng, `s` lưu, `d` bỏ các sửa đổi. Rời đi khi còn sửa đổi chưa lưu sẽ được hỏi trước. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
+          { p: "Các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `u` hoàn tác sửa đổi của một dòng, `s` lưu, `d` bỏ các sửa đổi. Chỉ Save và Discard có nút, ở thanh dưới cùng bên phải (như trang AI); `?` liệt kê các phím còn lại. Rời đi khi còn sửa đổi chưa lưu sẽ được hỏi trước. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
         ],
       },
       {

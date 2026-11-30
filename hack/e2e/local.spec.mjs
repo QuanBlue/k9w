@@ -771,15 +771,15 @@ test("admin console: a network setting (trusted-proxies) needs the confirmation,
   }
 });
 
-test("admin console: the settings toolbar buttons do what the keys do, and the sections are captured", async () => {
+test("admin console: the Save and Discard buttons do what the keys do, and the sections are captured", async () => {
   test.setTimeout(120_000);
   await command(page, "settings");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
-  const bar = page.getByRole("toolbar", { name: "Settings actions" });
+  const bar = page.getByRole("toolbar", { name: "Save actions" });
   await expect(bar.getByRole("button", { name: /Discard/ })).toBeDisabled();
   // require-2fa is gone: TOTP is always required, so the Security page has no such row.
   await expect(settingRow("require-2fa")).toHaveCount(0);
-  // A click on a row selects it; the toolbar Undo drops that row's edit.
+  // A click on a row selects it; the key u drops that row's edit.
   const row = settingRow("session-idle-timeout");
   await row.locator(".set-help").click();
   await expect(row).toHaveClass(/set-sel/);
@@ -787,14 +787,14 @@ test("admin console: the settings toolbar buttons do what the keys do, and the s
   await expect(row).toHaveClass(/set-dirty/);
   await expect(page.locator(".set-count")).toContainText("1 change");
   await row.locator(".set-help").click();
-  await bar.getByRole("button", { name: /Undo/ }).click();
+  await page.keyboard.press("u");
   await expect(page.locator(".set-count")).toHaveText("no changes");
   // The absolute timeout is capped at 12 h: the form says so before the server does.
   await setDuration("session-absolute-timeout", { h: 13 });
   await expect(settingRow("session-absolute-timeout").locator(".set-problem")).toContainText("at most 12 h");
   await page.keyboard.press("d");
   await expect(page.locator(".set-count")).toHaveText("no changes");
-  // Edit a duration, then Discard from the toolbar.
+  // Edit a duration, then Discard from the bar.
   await setDuration("session-idle-timeout", { h: 5, m: 41 });
   await expect(page.locator(".set-count")).toContainText("1 change");
   await expect(bar.getByRole("button", { name: /Save/ })).toBeEnabled();

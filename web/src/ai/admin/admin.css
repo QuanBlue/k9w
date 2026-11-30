@@ -305,10 +305,6 @@
 .aia-error .tool {
   margin-left: 1ch;
 }
-.aia-bar {
-  padding-top: 8px;
-  gap: 2ch;
-}
 
 /* the model list of a provider: the button, its state, add all */
 .aia-modelbar {

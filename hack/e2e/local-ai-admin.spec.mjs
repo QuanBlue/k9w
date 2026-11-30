@@ -233,6 +233,7 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");
   // The layout: labelled fields, a problem on its own line under its field; the toolbar is gone, a dim hint points at ?.
   await expect(page.getByRole("toolbar", { name: "AI actions" })).toHaveCount(0);
+  await expect(page.getByRole("toolbar", { name: "Save actions" }).getByRole("button")).toHaveText(["<s> Save", "<d> Discard"]);
   await expect(page.locator(".aia-keyhint")).toHaveText("? keys");
   const p1 = page.locator(".aia-prov").nth(1);
   await p1.locator(".aia-id").fill("Bad Id");

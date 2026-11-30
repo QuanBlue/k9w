@@ -68,7 +68,7 @@ Requirements:
 - On watch failure (410 Gone, network), re-list and send a fresh `cols` + `rows`
   snapshot; the client replaces the table.
 - Server ping every 30 s; close idle exec sessions after the configured timeout.
-- Limit concurrent subscriptions (default 8) and exec sessions (default 2) per connection.
+- Limit concurrent subscriptions (default 12) and exec sessions (default 2) per connection.
 - Limit open connections: 16 per user and 256 per process. An upgrade over a limit is
   `429 too_many_connections` (the client retries with backoff); during shutdown it is
   `503 shutting_down`.

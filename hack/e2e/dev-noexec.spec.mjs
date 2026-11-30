@@ -1,6 +1,6 @@
 // Dev mode without --feature-exec: the shell key explains itself and sends nothing.
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, expectClean, loaded, names, NS, PREFIX, selectRow, title, trackCsp, watch } from "./lib.mjs";
+import { api, BASE, command, expectClean, loaded, names, NS, PREFIX, selectRow, SHOTS, title, trackCsp, watch } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -116,6 +116,69 @@ test(":about opens, shows the repo link, Esc closes", async () => {
   await expect(about.locator('a[href="https://github.com/QuanBlue/k9w"]').first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".overlay")).toHaveCount(0);
+});
+
+test(":pulses: a tile per kind with counts, keys and mouse select, Enter opens the list, Esc comes back", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "pulses");
+  await expect(title(page)).toContainText(`Pulses(${NS})`);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  await expect(page.locator(".crumb-active")).toHaveText("<pulses>");
+  const tiles = page.locator(".pt");
+  await expect(tiles).toHaveCount(10);
+  await expect(page.locator("#main-grid")).toBeFocused();
+
+  // Counts follow the fixtures: pods and a deployment exist in the namespace.
+  const pods = page.locator('.pt[data-tile="pods"]');
+  await expect(pods.locator(".pt-title")).toContainText("Pods - ");
+  await expect.poll(async () => Number(await pods.locator(".pt-ok").innerText()), { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(pods.locator(".pt-bad")).toHaveText(/^\d+$/);
+  const dep = page.locator('.pt[data-tile="deployments"]');
+  await expect.poll(async () => Number(await dep.locator(".pt-ok").innerText().catch(() => "0")) + Number(await dep.locator(".pt-bad").innerText().catch(() => "0")), { timeout: 20_000 }).toBeGreaterThan(0);
+  // History: the first answer is a sample, drawn as a bar.
+  await expect(pods.locator(".pt-bar").first()).toBeVisible();
+  // CPU and memory: a percentage, or n/a without metrics.
+  await expect(page.locator('.pt[data-tile="cpu"] .pt-counts')).toHaveText(/^(n\/a|\d+%)$/);
+  // Every kind answered: none is in error (eight subscriptions plus the header's fit the connection limit).
+  await expect(page.locator(".pt-note-err")).toHaveCount(0);
+  await expect(page.locator('.pt[data-tile="persistentvolumes"] .pt-ok')).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/pulses.png` });
+
+  // Tab and Shift-Tab move the selection; a click selects too.
+  await expect(tiles.nth(0)).toHaveClass(/pt-sel/);
+  await page.keyboard.press("Tab");
+  await expect(tiles.nth(1)).toHaveClass(/pt-sel/);
+  await page.keyboard.press("Shift+Tab");
+  await expect(tiles.nth(0)).toHaveClass(/pt-sel/);
+  await pods.click();
+  await expect(pods).toHaveClass(/pt-sel/);
+
+  // Enter opens the selected tile's list; Esc returns to the dashboard.
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await loaded(page);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  await expect(page.locator('.pt[data-tile="pods"]')).toHaveClass(/pt-sel/); // the selection is remembered
+
+  // A digit opens its tile at once, a double click too.
+  await page.keyboard.press("0");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments$`));
+  await page.keyboard.press("Escape");
+  await page.locator('.pt[data-tile="events"]').dblclick();
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/events$`));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("8");
+  await expect(page).toHaveURL(/\/ns\/_\/nodes$/);
+
+  // The subscriptions end with the view.
+  await command(page, "pulses");
+  await expect(tiles).toHaveCount(10);
+  w.sent.length = 0;
+  await command(page, "pods");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  expect(w.sent.filter((s) => s.includes('"op":"unsub"')).length).toBeGreaterThanOrEqual(8);
 });
 
 test("no console errors and no CSP violations", async () => {

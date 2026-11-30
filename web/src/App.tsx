@@ -34,6 +34,8 @@ import { EditView } from "./views/EditView";
 import { HelmHistory } from "./views/HelmHistory";
 import { assistantOn } from "./ai/visibility";
 import { AdminView } from "./views/AdminView";
+import { PulsesView } from "./views/PulsesView";
+import { PULSES_RES } from "./pulses";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
@@ -74,6 +76,7 @@ type ViewSpec =
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
+  | { kind: "pulses" }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -223,6 +226,15 @@ export function App(props: AppProps): JSX.Element {
     }
     if (adm?.kind === "error") return adm;
     if (adm) return adm;
+    // The Pulses dashboard is not a Kubernetes resource either: /ns/<namespace>/pulses.
+    if (r.resource === PULSES_RES) {
+      if (r.name !== undefined) return { kind: "error", message: "Pulses has no object views; open it with :pulses" };
+      if (r.ns === CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: untrack(lastNs) }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "pulses" };
+    }
     const hit = rg.byUrlName(r.resource) ?? (() => {
       const x = rg.resolve(r.resource);
       return x && "ok" in x ? x.ok : undefined;
@@ -299,6 +311,7 @@ export function App(props: AppProps): JSX.Element {
     setFullScreen,
     rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
     recallCursor: (path) => cursors.get(path),
+    usageHistory,
   };
 
   /** Esc at the top of the stack (a view opened with :, 0-9 or a link) has nowhere to go. */
@@ -367,7 +380,7 @@ export function App(props: AppProps): JSX.Element {
     const r = route();
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
-    const target = cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    const target = r.resource === PULSES_RES ? PULSES_RES : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
     router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
   }
 
@@ -406,6 +419,9 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "help":
         setHelpOpen(true);
+        return;
+      case "pulses":
+        router.navigate({ ns: lastNs(), resource: PULSES_RES });
         return;
       case "about":
         setAboutOpen(true);
@@ -626,6 +642,9 @@ export function App(props: AppProps): JSX.Element {
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "admin" && (spec() as { section: AdminSection })}>{(s) => <AdminView section={s().section} />}</Match>
+              <Match when={spec().kind === "pulses"}>
+                <PulsesView route={untrack(route)} />
+              </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
               </Match>

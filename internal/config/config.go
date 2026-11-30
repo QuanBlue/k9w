@@ -324,7 +324,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		SessionMax:       absolute,
 		ExecIdleTimeout:  execIdle,
 		Features:         f,
-		MaxSubscriptions: 8,
+		MaxSubscriptions: 12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:  2,
 		IgnoreSettings:   *ignoreSettings,
 		Sources:          map[string]string{},

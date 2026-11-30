@@ -354,7 +354,7 @@ func TestLoad(t *testing.T) {
 				if c.Origin() != "http://127.0.0.1:8080" {
 					t.Fatalf("origin %q", c.Origin())
 				}
-				if c.Features != DefaultFeatures() || c.MaxSubscriptions != 8 {
+				if c.Features != DefaultFeatures() || c.MaxSubscriptions != 12 {
 					t.Fatalf("features %+v max %d", c.Features, c.MaxSubscriptions)
 				}
 			},

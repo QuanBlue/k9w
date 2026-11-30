@@ -190,6 +190,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:<resource> <ns>` | Open it in namespace `<ns>`. `all`, `_all`, `-a` or `--all-namespaces` mean all namespaces. Refused for cluster-scoped resources |
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
+| `:pulses` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
@@ -398,6 +399,31 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 ### Decode
 
 `x` on a Secret shows its data decoded, one key per line, in a read-only view with the same scroll and search keys as describe. Binary values show as `<binary, N bytes>`. A link straight to `/decode` asks for `Enter` before it fetches anything; leaving the view drops the values from the page.
+
+## Pulses (`:pulses`)
+
+`:pulses` (also `:pulse` and `:pu`) is a dashboard of the cluster's state, after the k9s view of the same name. The route is `/ns/<namespace>/pulses`; the namespaced kinds are counted in that namespace (or in all of them), and the title shows which. One tile per kind, numbered 0-9: Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes, CPU and Memory. A tile's title reads `Kind - ok/bad` (the bad count in the error colour when it is above 0) and its chart has one bar per sample, taken when the view opens and then every 15 seconds, the newest 40 kept in memory for the session and per cluster and namespace; ok is green with the bad part stacked on top in red. The counts come from the same live table subscriptions as the lists (one per kind, dropped when you leave the view); a kind you may not read says `no access`.
+
+| Kind | Bad when |
+|---|---|
+| Deployments, StatefulSets, DaemonSets, ReplicaSets | fewer ready than wanted (`READY` x/y, or `READY` below `DESIRED`) |
+| Pods | the row is coloured red or yellow in the list: an error status, Pending, or not all containers ready |
+| Jobs | the job has failed |
+| PersistentVolumes | the phase is not `Bound` or `Available` |
+| Events | the type is `Warning` (Normal is ok) |
+| CPU, Memory | not counted: the tile shows the header's cluster usage in percent and its history (green under 70 %, yellow under 90 %, red above); `n/a` without metrics-server |
+
+| Key | Action |
+|---|---|
+| `0`-`9` | Open the list of that tile (CPU and Memory open the nodes) |
+| `Enter` | Open the selected tile's list |
+| `Tab` `Shift-Tab` | Next / previous tile |
+| `h` `j` `k` `l`, arrows | Move between tiles |
+| `g` `G` | First / last tile |
+| click, double click | Select a tile, open it |
+| `Esc` | Back (from an opened list, back to the dashboard) |
+
+The grid has 2, 3 or 4 columns by the width of the frame and fills it without scrolling.
 
 ## Helm releases
 

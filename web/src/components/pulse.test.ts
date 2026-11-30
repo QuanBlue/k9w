@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dots, levelOf, loadHistory, push, saveHistory, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, push, saveHistory, shown, summary, yRange } from "./pulse";
 
 describe("pulse chart", () => {
   it("scales the y axis to the data, at least 10 points", () => {
@@ -21,6 +21,13 @@ describe("pulse chart", () => {
     expect(dots([], 2, 4).cols).toEqual([{ n: 0, v: null }, { n: 0, v: null }]);
   });
 
+  it("says what the visible columns cover: their time, lowest and highest sample", () => {
+    // 72 columns of 15 s are 18 minutes; the older 50% sample has scrolled off.
+    expect(shown([50, ...Array<number>(72).fill(8)], 72)).toEqual({ minutes: 18, min: 8, max: 8 });
+    expect(shown([12, null, 18], 72)).toEqual({ minutes: 1, min: 12, max: 18 });
+    expect(shown([null], 72)).toBeNull();
+    expect(shown([], 72)).toBeNull();
+  });
 });
 
 describe("pulse summary and history", () => {

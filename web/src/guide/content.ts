@@ -32,7 +32,7 @@ const en: Section[] = [
     id: "start",
     title: "Getting started",
     blocks: [
-      { p: "k9w is k9s for the web: the k9s keyboard workflow in a browser tab, a keyboard-first view of one Kubernetes cluster. Everything works without a mouse, and the keys are the k9s keys wherever a browser allows it." },
+      { p: "k9w is k9s for the web: the k9s keyboard workflow in a browser tab, a keyboard-first view of your Kubernetes clusters. Everything works without a mouse, and the keys are the k9s keys wherever a browser allows it." },
       { p: "The screen, from top to bottom:" },
       {
         list: [
@@ -60,7 +60,7 @@ const en: Section[] = [
         id: "account",
         title: "Signing in",
         blocks: [
-          { p: "In local mode you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
+          { p: "When the server has accounts (local mode or in a cluster), you sign in with a user name, a password and a six-digit code from an authenticator app. The first sign-in sets up the app with a QR code and gives you recovery codes: keep them, each works once if you lose the phone." },
           { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
           {
             keys: [
@@ -113,9 +113,9 @@ const en: Section[] = [
               [":theme", "Theme picker"],
               [":help", "Help overlay"],
               [":guide", "This guide"],
-              [":logout", "Sign out (local mode)"],
-              [":passwd", "Change your password (local mode)"],
-              [":admin", "Admin console: users, audit log, security and server settings (members of k9w:admin)"],
+              [":logout", "Sign out (when you signed in)"],
+              [":passwd", "Change your password (when you signed in)"],
+              [":admin", "Admin console: users, audit log, settings, AI, clusters (members of k9w:admin)"],
               [":users", "Admin console, Users section"],
               [":audit", "Admin console, Audit log section"],
               [":settings", "Admin console, Security section"],
@@ -219,7 +219,7 @@ const en: Section[] = [
               ["exit / ctrl-d", "End the shell from inside; the view closes"],
             ],
           },
-          { p: "A shell opened from a link or a reload asks first. A shell with no input for 15 minutes is closed by the server." },
+          { p: "A shell opened from a link or a reload asks first. The server closes a shell with no input for 15 minutes (the default, `--exec-idle-timeout`)." },
         ],
       },
     ],
@@ -239,7 +239,8 @@ const en: Section[] = [
           ["x", "Decode a Secret (needs `--feature-secret-reveal`)"],
         ],
       },
-      { p: "In local mode each change needs a two-factor code entered in the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for one, then the action runs." },
+      { p: "When you signed in, each change needs a two-factor code entered in the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for one, then the action runs." },
+      { p: "Unsaved changes are not lost by accident. Leaving the editor, or the admin console's Security, Server or AI section, with edits you have not saved asks first, whichever way you leave (`Esc`, a command, a breadcrumb, the browser's Back button, switching cluster, signing out). `<Save>` (`<Apply>` in the editor) saves and goes on, `<Discard>` drops the edits and goes, `<Cancel>` or `Esc` stays. If saving fails you stay. Closing or reloading the tab shows the browser's own prompt." },
       { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete and kill stay disabled until the typed name matches." },
     ],
     children: [
@@ -271,6 +272,7 @@ const en: Section[] = [
               ["enter", "Send (`shift-enter` is a new line)"],
               ["1-4", "Answer a question with an option (input empty)"],
               ["y n", "Confirm or reject a proposal (input not focused)"],
+              ["f", "Force apply after a field conflict (input not focused)"],
               ["ctrl-c", "Stop the answer"],
               ["m", "Choose the model"],
               ["z", "Panel or full screen"],
@@ -289,6 +291,7 @@ const en: Section[] = [
     title: "Admin console",
     blocks: [
       { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists six sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings` and `:aiadmin` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
+      { p: "When k9w runs inside a cluster, only Users, AI and Clusters work. The Audit log, Security and Server sections and the group tools need local mode: in a cluster the audit lines are in the pod's log, settings are Helm chart values, and groups are set in `auth.groups` and Kubernetes RBAC." },
     ],
     children: [
       {
@@ -297,7 +300,7 @@ const en: Section[] = [
         blocks: [
           { p: "`a` adds a user and shows a one-time password once, `e` edits the groups, `s` disables or enables, `p` makes a new password, `t` resets two-factor (a lost phone), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a fresh authenticator code, and an admin cannot change their own account there." },
           { p: "Every key here also has a button: a toolbar above the table (`<a> New user`, `<n> New group`, `<m> Add member`, `<v>` tree or flat, `</> Filter`, Refresh) and small buttons on the selected or hovered row (for a user: groups, passwd, 2fa, signout, enable or disable, remove from the group, delete; for a group: add member, fold, delete). Click selects a row, double click does what `Enter` does; the confirm dialogs stay, and you have no buttons on your own account.", },
-          { p: "Users is a tree: each group is a row with its member count and what it grants (role · cluster, or role · ns a,b); its users are listed under it, and a user in several groups shows under each. `h` `l` fold and unfold, `v` switches to the flat list, and `a` preselects the group under the cursor." },
+          { p: "In local mode, Users is a tree: each group is a row with its member count and what it grants (role · cluster, or role · ns a,b); its users are listed under it, and a user in several groups shows under each. `h` `l` fold and unfold, `v` switches to the flat list, and `a` preselects the group under the cursor." },
           { p: "`n` adds a group: a name like team-a:dev, a role (view, edit, admin, cluster-admin) and a scope (the whole cluster or some namespaces); k9w creates the Kubernetes RBAC binding for it. `m` adds users to the group under the cursor, `-` removes the user under the cursor from it, `D` deletes an empty custom group (type its name). The built-in groups k9w:viewer, k9w:editor and k9w:admin cannot be deleted, and a user always keeps at least one group." },
         ],
       },
@@ -312,14 +315,14 @@ const en: Section[] = [
         id: "server",
         title: "Security and Server",
         blocks: [
-          { p: "The `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `s` saves, `d` discards. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
+          { p: "The `serve` flags an admin can change from the web. Each row shows the value, where it comes from (default, env, flag or web) and its help text; `j` `k` pick a row, `Enter` or `Space` edits (a switch toggles), `r` removes the web value, `u` undoes the edit of a row, `s` saves, `d` discards. Leaving with unsaved edits asks first. Saving shows a summary, asks for an authenticator code and restarts k9w. Network settings (listen, external-url, trusted-proxies, kubeconfig, context) must be confirmed within 60 seconds with the Confirm button or `Shift-c`, or k9w rolls back to the previous values by itself; after changing external-url you sign in again at the new address and confirm there." },
         ],
       },
       {
         id: "ai",
         title: "AI",
         blocks: [
-          { p: "AI (`:aiadmin`, `5`): the assistant's providers and models, shared API keys, who may use it and the limits, with the usage since the start. If it says the assistant is off, turn on `feature-ai` in the Server section; until then the page is read-only. `j` `k` move over the rows (provider, model, groups, limits), `Enter` edits the row and `Esc` comes back, `a` adds a provider, `m` a model, `Ctrl-d` deletes the provider, model or limit row (deleting a provider deletes its shared and personal keys when you save), `c` checks a model with a tiny request, `l` and `u` add a group or user limit row, `s` saves, `d` discards, `r` drops the web configuration and goes back to the file. The edits are local until you save: one save sends the whole configuration, asks for an authenticator code and applies at once, with no restart. A shared key is typed with `w`, goes to the server at once and is never shown again; `W` deletes it. A saved configuration replaces the `--ai-config` file completely. 0 or an empty limit is unlimited." },
+          { p: "AI (`:aiadmin`, `5`): the assistant's providers and models, shared API keys, who may use it and the limits, with the usage since the start. If it says the assistant is off, turn on `feature-ai` in the Server section (in a cluster, set the Helm value `ai.enabled`); until then the page is read-only. `j` `k` move over the rows (provider, model, groups, limits), `Enter` edits the row and `Esc` comes back, `a` adds a provider, `m` a model, `Ctrl-d` deletes the provider, model or limit row (deleting a provider deletes its shared and personal keys when you save), `L` loads the provider's model list and `A` adds every listed model that is not there yet, `c` checks a model with a tiny request, `l` and `u` add a group or user limit row, `s` saves, `d` discards, `r` drops the web configuration and goes back to the file. The edits are local until you save: one save sends the whole configuration, asks for an authenticator code and applies at once, with no restart. A shared key is typed with `w`, goes to the server at once and is never shown again; `W` deletes it. A saved configuration replaces the `--ai-config` file completely. 0 or an empty limit is unlimited. Leaving with unsaved edits asks first." },
         ],
       },
       {
@@ -361,7 +364,7 @@ const vi: Section[] = [
     id: "start",
     title: "Bắt đầu",
     blocks: [
-      { p: "k9w là k9s cho web: quy trình bàn phím của k9s trong một tab trình duyệt, xem và thao tác một cụm Kubernetes hoàn toàn bằng bàn phím. Mọi việc đều làm được không cần chuột, và phím tắt giống k9s ở mọi chỗ trình duyệt cho phép." },
+      { p: "k9w là k9s cho web: quy trình bàn phím của k9s trong một tab trình duyệt, xem và thao tác các cụm Kubernetes của bạn hoàn toàn bằng bàn phím. Mọi việc đều làm được không cần chuột, và phím tắt giống k9s ở mọi chỗ trình duyệt cho phép." },
       { p: "Màn hình, từ trên xuống:" },
       {
         list: [
@@ -389,7 +392,7 @@ const vi: Section[] = [
         id: "account",
         title: "Đăng nhập",
         blocks: [
-          { p: "Ở chế độ local, bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
+          { p: "Khi máy chủ dùng tài khoản (chế độ local hoặc chạy trong cụm), bạn đăng nhập bằng tên người dùng, mật khẩu và mã 6 số từ ứng dụng xác thực. Lần đăng nhập đầu tiên sẽ thiết lập ứng dụng bằng mã QR và cấp mã khôi phục: hãy cất giữ, mỗi mã dùng được một lần nếu mất điện thoại." },
           { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
           {
             keys: [
@@ -442,9 +445,9 @@ const vi: Section[] = [
               [":theme", "Chọn giao diện"],
               [":help", "Bảng trợ giúp"],
               [":guide", "Hướng dẫn này"],
-              [":logout", "Đăng xuất (chế độ local)"],
-              [":passwd", "Đổi mật khẩu (chế độ local)"],
-              [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt bảo mật và máy chủ (thành viên k9w:admin)"],
+              [":logout", "Đăng xuất (khi bạn đã đăng nhập)"],
+              [":passwd", "Đổi mật khẩu (khi bạn đã đăng nhập)"],
+              [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt, AI, cluster (thành viên k9w:admin)"],
               [":users", "Bảng quản trị, mục Users"],
               [":audit", "Bảng quản trị, mục Audit log"],
               [":settings", "Bảng quản trị, mục Security"],
@@ -548,7 +551,7 @@ const vi: Section[] = [
               ["exit / ctrl-d", "Thoát shell từ bên trong; màn hình tự đóng"],
             ],
           },
-          { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Shell không có thao tác trong 15 phút sẽ bị server đóng." },
+          { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Server đóng shell không có thao tác nhập trong 15 phút (mặc định, `--exec-idle-timeout`)." },
         ],
       },
     ],
@@ -568,7 +571,8 @@ const vi: Section[] = [
           ["x", "Giải mã Secret (cần `--feature-secret-reveal`)"],
         ],
       },
-      { p: "Ở chế độ local, mỗi thay đổi cần một mã hai lớp đã nhập trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ hỏi mã, rồi thao tác được thực hiện." },
+      { p: "Khi bạn đã đăng nhập, mỗi thay đổi cần một mã hai lớp đã nhập trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ hỏi mã, rồi thao tác được thực hiện." },
+      { p: "Thay đổi chưa lưu không bị mất do lỡ tay. Khi bạn rời trình sửa, hoặc mục Security, Server hay AI của bảng quản trị, mà còn sửa đổi chưa lưu, k9w sẽ hỏi trước, dù bạn rời bằng cách nào (`Esc`, một lệnh, breadcrumb, nút Back của trình duyệt, đổi cluster, đăng xuất). `<Save>` (trong trình sửa là `<Apply>`) lưu rồi đi tiếp, `<Discard>` bỏ các sửa đổi rồi đi, `<Cancel>` hoặc `Esc` ở lại. Nếu lưu không thành công, bạn vẫn ở lại. Đóng hoặc tải lại tab sẽ hiện hộp hỏi của chính trình duyệt." },
       { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
     ],
     children: [
@@ -600,6 +604,7 @@ const vi: Section[] = [
               ["enter", "Gửi (`shift-enter` xuống dòng)"],
               ["1-4", "Trả lời câu hỏi bằng một lựa chọn (ô nhập trống)"],
               ["y n", "Xác nhận hoặc từ chối đề xuất (khi ô nhập không có focus)"],
+              ["f", "Buộc áp dụng (force apply) sau khi xung đột field (khi ô nhập không có focus)"],
               ["ctrl-c", "Dừng câu trả lời"],
               ["m", "Chọn model"],
               ["z", "Panel hoặc toàn màn hình"],
@@ -618,6 +623,7 @@ const vi: Section[] = [
     title: "Bảng quản trị",
     blocks: [
       { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có sáu mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings` và `:aiadmin` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
+      { p: "Khi k9w chạy bên trong cụm, chỉ các mục Users, AI và Clusters hoạt động. Mục Audit log, Security, Server và các công cụ quản lý nhóm cần chế độ local: trong cụm, các dòng kiểm toán nằm trong log của pod, cài đặt là giá trị của Helm chart, còn nhóm được khai báo ở `auth.groups` và RBAC của Kubernetes." },
     ],
     children: [
       {
@@ -626,7 +632,7 @@ const vi: Section[] = [
         blocks: [
           { p: "`a` thêm người dùng và hiện mật khẩu dùng một lần (chỉ hiện một lần), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo mật khẩu mới, `t` đặt lại xác thực hai lớp (khi mất điện thoại), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi hỏi lại mã xác thực, và admin không tự sửa tài khoản của chính mình ở đây." },
           { p: "Mỗi phím ở đây cũng có nút bấm: thanh công cụ phía trên bảng (`<a> New user`, `<n> New group`, `<m> Add member`, `<v>` cây hoặc danh sách phẳng, `</> Filter`, Refresh) và các nút nhỏ trên dòng đang chọn hoặc đang trỏ chuột (với người dùng: groups, passwd, 2fa, signout, enable hoặc disable, gỡ khỏi nhóm, xoá; với nhóm: thêm thành viên, thu gọn, xoá). Nhấp chọn dòng, nhấp đúp làm như `Enter`; hộp thoại xác nhận vẫn giữ nguyên, và dòng tài khoản của chính bạn không có nút.", },
-          { p: "Mục Users là một cây: mỗi nhóm là một dòng, kèm số thành viên và quyền nhóm đó có (vai trò · cluster, hoặc vai trò · ns a,b); người dùng nằm bên dưới nhóm, ai thuộc nhiều nhóm thì hiện ở từng nhóm. `h` `l` thu gọn và mở rộng, `v` chuyển sang danh sách phẳng, `a` chọn sẵn nhóm đang trỏ tới." },
+          { p: "Ở chế độ local, mục Users là một cây: mỗi nhóm là một dòng, kèm số thành viên và quyền nhóm đó có (vai trò · cluster, hoặc vai trò · ns a,b); người dùng nằm bên dưới nhóm, ai thuộc nhiều nhóm thì hiện ở từng nhóm. `h` `l` thu gọn và mở rộng, `v` chuyển sang danh sách phẳng, `a` chọn sẵn nhóm đang trỏ tới." },
           { p: "`n` thêm nhóm: tên như team-a:dev, vai trò (view, edit, admin, cluster-admin) và phạm vi (toàn cluster hoặc một số namespace); k9w tạo sẵn RBAC binding trong Kubernetes cho nhóm. `m` thêm người dùng vào nhóm đang chọn, `-` gỡ người dùng đang chọn khỏi nhóm, `D` xoá nhóm tự tạo còn trống (gõ tên nhóm để xác nhận). Ba nhóm có sẵn k9w:viewer, k9w:editor và k9w:admin không xoá được, và mỗi người dùng luôn còn ít nhất một nhóm." },
         ],
       },
@@ -641,14 +647,14 @@ const vi: Section[] = [
         id: "server",
         title: "Security và Server",
         blocks: [
-          { p: "Các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `s` lưu, `d` bỏ các sửa đổi. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
+          { p: "Các cờ `serve` mà admin đổi được ngay trên web. Mỗi dòng cho thấy giá trị, nguồn của nó (default, env, flag hoặc web) và dòng trợ giúp; `j` `k` chọn dòng, `Enter` hoặc `Space` sửa (công tắc thì bật tắt), `r` bỏ giá trị đặt từ web, `u` hoàn tác sửa đổi của một dòng, `s` lưu, `d` bỏ các sửa đổi. Rời đi khi còn sửa đổi chưa lưu sẽ được hỏi trước. Khi lưu, k9w hiện bản tóm tắt, hỏi mã xác thực rồi khởi động lại. Cài đặt mạng (listen, external-url, trusted-proxies, kubeconfig, context) phải được xác nhận trong 60 giây bằng nút Confirm hoặc `Shift-c`, nếu không k9w tự quay về giá trị trước; sau khi đổi external-url, bạn đăng nhập lại ở địa chỉ mới và xác nhận ở đó." },
         ],
       },
       {
         id: "ai",
         title: "AI",
         blocks: [
-          { p: "AI (`:aiadmin`, `5`): nhà cung cấp và model của trợ lý, khoá API dùng chung, ai được dùng và các giới hạn, kèm mức dùng từ lúc khởi động. Nếu trang báo trợ lý đang tắt, hãy bật `feature-ai` ở mục Server; trước đó trang chỉ để xem. `j` `k` di chuyển giữa các dòng (nhà cung cấp, model, nhóm, giới hạn), `Enter` sửa dòng và `Esc` quay lại, `a` thêm nhà cung cấp, `m` thêm model, `Ctrl-d` xoá nhà cung cấp, model hoặc dòng giới hạn (xoá nhà cung cấp sẽ xoá khoá dùng chung và khoá cá nhân của nó khi bạn lưu), `c` kiểm tra model bằng một yêu cầu rất nhỏ, `l` và `u` thêm dòng giới hạn theo nhóm hoặc người dùng, `s` lưu, `d` bỏ các sửa đổi, `r` bỏ cấu hình trên web và quay về tệp. Các sửa đổi chỉ nằm trên trang cho đến khi bạn lưu: một lần lưu gửi toàn bộ cấu hình, hỏi mã xác thực và có hiệu lực ngay, không khởi động lại. Khoá dùng chung được gõ bằng `w`, gửi lên máy chủ ngay và không bao giờ hiện lại; `W` xoá nó. Cấu hình đã lưu thay hoàn toàn tệp `--ai-config`. Giới hạn 0 hoặc để trống nghĩa là không giới hạn." },
+          { p: "AI (`:aiadmin`, `5`): nhà cung cấp và model của trợ lý, khoá API dùng chung, ai được dùng và các giới hạn, kèm mức dùng từ lúc khởi động. Nếu trang báo trợ lý đang tắt, hãy bật `feature-ai` ở mục Server (trong cụm, đặt giá trị Helm `ai.enabled`); trước đó trang chỉ để xem. `j` `k` di chuyển giữa các dòng (nhà cung cấp, model, nhóm, giới hạn), `Enter` sửa dòng và `Esc` quay lại, `a` thêm nhà cung cấp, `m` thêm model, `Ctrl-d` xoá nhà cung cấp, model hoặc dòng giới hạn (xoá nhà cung cấp sẽ xoá khoá dùng chung và khoá cá nhân của nó khi bạn lưu), `L` tải danh sách model của nhà cung cấp và `A` thêm mọi model trong danh sách mà chưa có, `c` kiểm tra model bằng một yêu cầu rất nhỏ, `l` và `u` thêm dòng giới hạn theo nhóm hoặc người dùng, `s` lưu, `d` bỏ các sửa đổi, `r` bỏ cấu hình trên web và quay về tệp. Các sửa đổi chỉ nằm trên trang cho đến khi bạn lưu: một lần lưu gửi toàn bộ cấu hình, hỏi mã xác thực và có hiệu lực ngay, không khởi động lại. Khoá dùng chung được gõ bằng `w`, gửi lên máy chủ ngay và không bao giờ hiện lại; `W` xoá nó. Cấu hình đã lưu thay hoàn toàn tệp `--ai-config`. Giới hạn 0 hoặc để trống nghĩa là không giới hạn. Rời đi khi còn sửa đổi chưa lưu sẽ được hỏi trước." },
         ],
       },
       {

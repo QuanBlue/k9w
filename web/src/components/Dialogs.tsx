@@ -123,6 +123,30 @@ export function ConfirmDialog(props: ConfirmProps): JSX.Element {
   );
 }
 
+/** Asked when someone leaves with unsaved edits: Save (then leave), Discard (and leave) or Cancel (stay). */
+export function LeaveDialog(props: { title: string; message: JSX.Element; saveLabel?: string; onSave: () => void; onDiscard: () => void; onCancel: () => void }): JSX.Element {
+  let save!: HTMLButtonElement;
+  onMount(() => save.focus());
+  return (
+    <Modal title={props.title} onCancel={props.onCancel}>
+      <div class="confirm-msg">
+        <p>{props.message}</p>
+      </div>
+      <div class="row">
+        <button ref={save} type="button" class="btn" onClick={() => props.onSave()}>
+          &lt;{props.saveLabel ?? "Save"}&gt;
+        </button>
+        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
+          &lt;Discard&gt;
+        </button>
+        <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          &lt;Cancel&gt;
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 const MAX_REPLICAS = 2 ** 31 - 1;
 
 export function ScaleDialog(props: { title: string; current: number | null | undefined; onApply: (n: number) => void; onCancel: () => void }): JSX.Element {

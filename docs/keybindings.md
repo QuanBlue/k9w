@@ -24,6 +24,21 @@ A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts 
 
 Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
 
+## Unsaved changes
+
+The YAML editor, the Security and Server sections of the admin console and its AI section hold your edits until you save them. Leaving one of them with unsaved edits, by any route (`Esc`, a command, another section, a breadcrumb, the browser's back and forward, switching cluster, signing out), opens an "Unsaved changes" dialog:
+
+| Button | Effect |
+|---|---|
+| `<Save>`, in the editor `<Apply>` | Save the edits, then go where you were heading. It has the focus |
+| `<Discard>` | Drop the edits and go |
+| `<Cancel>` or `Esc` | Stay |
+
+- **Editor.** `<Apply>` can open the conflict dialog (`<Force apply>`). If the apply fails, you stay.
+- **Security and Server.** `<Save>` opens the usual summary, asks for a code if needed and restarts k9w; you move on when k9w is back. If you cancel, the save is refused, or k9w moves to another address, you do not. The two sections share their edits, so moving between them asks too.
+- **AI.** If the save fails, you stay and the form shows why.
+- Closing or reloading the tab shows the browser's own prompt.
+
 ## Lists
 
 Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-down lists such as "pods of a deployment", and to the containers list of a pod. Rows marked "not in containers" are absent from the containers list.
@@ -78,6 +93,8 @@ A service without a selector, or a workload with an empty selector, shows a mess
 | `/` | Search; matches highlight as you type |
 | `n` | Next match |
 | `N` | Previous match |
+| `w` | Toggle line wrap |
+| `h` `l` `←` `→` | Scroll sideways |
 | `Esc` | Clear the search if one is active, otherwise go back |
 | `:` `?` | Command bar and help |
 | `e` | Edit this object (when writes are on) |
@@ -107,6 +124,7 @@ Opened with `l` (follow) or `p` (previous container instance, not followed). If 
 | `f` | Toggle full screen: hide the header and the breadcrumbs |
 | `t` | Toggle timestamps |
 | `w` | Toggle line wrap (off by default; long lines scroll sideways) |
+| `h` `l` `←` `→` | Scroll sideways |
 | `/` | Filter lines (substring; `!` inverts) |
 | `Esc` | Leave full screen, else clear the filter if set, otherwise go back |
 | `a` | Assistant panel, when the server has it on |
@@ -180,9 +198,9 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
-| `:logout` | Sign out of this session (local mode) |
-| `:logout-all` | Sign out of every session of this account (local mode) |
-| `:passwd` `:password` | Change your password (local mode); every session of the account ends |
+| `:logout` | Sign out of this session (with login: local or in-cluster mode) |
+| `:logout-all` | Sign out of every session of this account (with login) |
+| `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
@@ -192,11 +210,13 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
-In dev mode there is no login, so `:logout` only says there is nothing to sign out of. In local mode a `[logout]` link in the header does the same as `:logout`.
+In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.
 
 ### Admin console (`:admin`)
 
 The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+
+In a cluster only **Users**, **AI** and **Clusters** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
 
 | Key | Action |
 |---|---|
@@ -220,6 +240,12 @@ Every key also has a button, so the mouse reaches the same actions. A toolbar ab
 | `t` | Reset two-factor: the authenticator and recovery codes go, the user sets up a new one at the next sign-in |
 | `x` | End the user's sessions |
 | `Ctrl-d` | Delete (type the name to confirm) |
+| `v` | Groups tree / flat list |
+| `h` `l` `←` `→` | Fold / unfold a group |
+| `n` | New group |
+| `m` | Add members to the group |
+| `-` | Remove the user from the group |
+| `D` | Delete the group |
 
 Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
 
@@ -251,11 +277,13 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 | `m` | Go to the add row: a model is checked, then added |
 | `Ctrl-d` | Delete the provider, model or limit row |
 | `w` `W` | Set or replace the shared key of the provider; delete it (`W`). Typed in a password field |
+| `L` | Ask the provider for its model list |
+| `A` | Add every listed model that is not configured yet |
 | `c` | Check the model: one small request, shows ok and the time, or the error |
 | `l` `u` | Add a limit row for a group (`l`) or for a user (`u`) |
 | `s` `d` | Save (a TOTP verification from the last 5 minutes); discard the edits |
 | `r` | Reset to the file: drops the web configuration |
-| `Esc` | Back to the list (in a field: back to the rows); again, leave the section |
+| `Esc` | Back to the list (in a field: back to the rows); again, leave the section (asks first with [unsaved changes](#unsaved-changes)) |
 
 Limits: `0` is unlimited. A turn on a shared key uses the user's row, else the most permissive of the user's group rows, else the global limits; a turn on a personal key uses the own-key limits. The usage table is held in memory and starts again at zero when the server restarts.
 
@@ -283,9 +311,10 @@ One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`)
 | `j` `k` `↓` `↑` `g` `G` | Pick a row |
 | `Enter` `Space` | Edit the value (a switch toggles); `Enter` or `Esc` in the field returns to the list |
 | `r` | Remove the web value (back to flag, environment or default); again undoes |
+| `u` | Undo this row's edit |
 | `s` | Save: a summary of old and new values, an authenticator code if needed, then k9w restarts |
 | `d` | Discard all edits |
-| `Esc` | Back (asks once when edits are unsaved) |
+| `Esc` | Back (asks first with [unsaved changes](#unsaved-changes)) |
 
 Network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
 
@@ -339,7 +368,7 @@ The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<
 
 ## Write actions
 
-These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale and restart; `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. In local mode each write needs a TOTP code entered in the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
+These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale and restart; `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. With login on, each write needs a TOTP code entered in the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
 
 | Key | Where | Action |
 |---|---|---|
@@ -361,7 +390,7 @@ Dialogs take the keyboard while open: `Enter` confirms (when allowed), `Esc` or 
 | Key | Action |
 |---|---|
 | `Ctrl-s` (`Cmd-s` on macOS) | Apply (server-side apply, field manager `k9w`) |
-| `Esc` | Back; asks to discard when the text changed |
+| `Esc` | Back; with changes that were not applied it asks first (see [Unsaved changes](#unsaved-changes)) |
 | Everything else | CodeMirror's default editing keys: undo `Ctrl-z`, redo `Ctrl-y` / `Ctrl-Shift-z`, `Tab` indents |
 
 The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[modified]` after a change. If another field manager owns a field you changed, the conflict dialog lists the fields and offers `<Force apply>`; it is never forced without that confirmation. YAML that still holds masked values (`********`) is refused: open a Secret with `e`, which reveals the real values first (and asks for `Enter` when you arrive by a link).
@@ -387,7 +416,7 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 | `N` | History | Sort by revision (the table is newest first) |
 | `v` | Values | Toggle between the values you supplied and all values (chart defaults merged with yours) |
 
-The values and rollback rules are those of [Write actions](#write-actions): the feature flag, a TOTP code within 15 minutes in local mode, and RBAC; a refusal shows its message in the status line. The history is read again every five seconds.
+The values and rollback rules are those of [Write actions](#write-actions): the feature flag, a TOTP code within 15 minutes when login is on, and RBAC; a refusal shows its message in the status line. The history is read again every five seconds.
 
 Deviations from k9s, besides the general ones below:
 
@@ -414,6 +443,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `Ctrl-c` | Stop the running answer (with text selected in the input it copies instead) |
 | `1`-`4` | Answer a question with that option, when the input is empty. Typing and `Enter` gives a free answer |
 | `y` `n` | Confirm or reject the pending proposal (input not focused). Text typed in the input and sent with `Enter` rejects with that text as the reason |
+| `f` | Force apply, after a proposal hit a field conflict (input not focused) |
 | `Ctrl-l` | New conversation (the old one is deleted on the server) |
 | `m` `Ctrl-o` | Model list: `j` `k` or `1`-`9`, `Enter` selects, `Esc` closes. The choice is kept in the browser (`k9w.ai.model`) |
 | `z` `Ctrl-e` | Panel / full screen |
@@ -443,7 +473,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
-| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships thirteen themes, follows the OS until you choose, and previews before you keep one |
+| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, follows the OS until you choose, and previews before you keep one |
 
 ## Notes
 

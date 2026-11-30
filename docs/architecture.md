@@ -14,29 +14,31 @@ k9w (single Go binary, 1 replica)
    |  local/cluster: impersonates user=k9w:<name>, groups=[k9w:<role>...]
    v
 kube-apiserver  -- Kubernetes RBAC decides everything
+                   (the primary cluster, and any remote cluster an admin added)
 
 k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to the Kubernetes API server and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration, over HTTPS. It keeps no cache of the cluster. Accounts live in a file (local mode) or in two Secrets (in-cluster mode); the assistant's own settings (what the admin console saves, and encrypted API keys) in a third store, `ai.json` or the Secret `k9w-ai`.
+k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to Kubernetes API servers (the primary one and the remote clusters an admin added) and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration. It keeps no cache of the cluster. Accounts and keys live in two files (local mode) or two Secrets (in-cluster mode). The assistant's web settings and encrypted API keys are in `ai.json` or the Secret `k9w-ai`, and the remote clusters in `clusters.json` or the Secret `k9w-clusters`.
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
 Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, login with local accounts and TOTP, impersonation, and an audit log. **Planned:** edit, delete, scale, restart, Secret reveal, port forward, the Helm chart.
+**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn, image signing.
 
 ## Run modes
 
 | | Dev | Local | In-cluster |
 |---|---|---|---|
 | Flags | `--dev-kubeconfig[=PATH]` | `--kubeconfig=PATH --users-file=PATH --external-url URL` | none; chosen when `KUBERNETES_SERVICE_HOST` is set; `--external-url` required |
-| Status | Built | Built | Code exists; not run in a real pod; no Helm chart |
+| Status | Built | Built | Built; installed with the Helm chart and tested on kind behind Envoy Gateway; not run on a production or managed cluster |
 | Login | None | Password and TOTP | Password and TOTP |
 | Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
-| User store | None | JSON file and a keys file, mode `0600` (and `ai.json` for the assistant) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (and `k9w-ai` for the assistant) |
+| User store | None | JSON file and a keys file, mode `0600` (plus `ai.json` and `clusters.json`) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (plus `k9w-ai` and `k9w-clusters`) |
+| Admin console | None | All six sections | Users, AI and Clusters. Audit log, Server settings and group management need local mode |
 | Binding | `127.0.0.1` only | `--listen`, default `127.0.0.1:8080` | `--listen` |
-| Intended use | Building and trying the UI | Development and testing of login and impersonation | The real deployment |
+| Intended use | Building and trying the UI | Development and testing of login and impersonation | A shared deployment (see the limits in [security.md](security.md#not-implemented-or-not-verified-yet)) |
 
 The mode follows from the flags: `--dev-kubeconfig` and `--kubeconfig` exclude each other, and with neither, k9w must be inside a pod or it refuses to start. There is no configuration that serves cluster data without either dev mode or a login. Details of local mode are in [local-mode.md](local-mode.md).
 
@@ -44,7 +46,16 @@ The `internal/app` package assembles the pieces for the chosen mode: the Kuberne
 
 ## Why it stays light
 
-Each rule below exists to keep memory flat as the cluster grows. Measured so far, on small runs: idle RSS about 14 to 15 MB, binary 16.7 MB, initial JavaScript 35.8 KB gzipped. About 82 to 86 MB is reached at the peak of a login, because argon2id uses 64 MiB. A benchmark with thousands of objects has not been published yet.
+Each rule below exists to keep memory flat as the cluster grows. Measured on the current build (2026-11-29):
+
+| Measure | Value |
+|---|---|
+| Memory, dev mode on a 1-node kind cluster with 39 pods | about 28 MB idle, about 33 MB with one viewer |
+| Static binary with the UI | 33 MB (33,124,512 bytes) |
+| Image download, compressed | about 12 MB amd64, 11 MB arm64 |
+| Initial JavaScript, gzipped | 95.6 KB (budget 150 KB) |
+
+A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Memory with thousands of objects has not been measured on the current build.
 
 ### Lists use the Table API
 
@@ -80,11 +91,9 @@ Watches are keyed by the impersonated identity. A watch opened for user A never 
 - PODS on the nodes table comes from one cluster-wide pod list per poll, as Table cells only (`includeObject=None`, terminated pods filtered out by field selector), counted by the Node column. Without cluster-wide `list pods` it is `n/a` and retried every 60 s.
 - `stats` is one poll per identity, shared by all its subscribers (ten tabs, one poll), with the same linger as watches.
 
-Measured with kwok, 5,000 pods, one viewer of all namespaces: about 28 MB RSS before and after this change (13.5 MB idle).
-
 ### Full objects on demand only
 
-**Built for describe and YAML.** These fetch the complete object when asked, remove `managedFields`, mask Secret values, answer, and keep nothing. The containers view is built in the browser from the pod object and has no endpoint. **Planned:** edit.
+**Built.** Describe, YAML and the editor fetch the complete object when asked; describe and YAML remove `managedFields`, mask Secret values, answer, and keep nothing. Edit sends the YAML back as a server-side apply. The containers view is built in the browser from the pod object and has no endpoint.
 
 ### Logs and shells stream with backpressure
 
@@ -92,7 +101,7 @@ Measured with kwok, 5,000 pods, one viewer of all namespaces: about 28 MB RSS be
 
 ### Runtime
 
-`GOMEMLIMIT` is honored when set. Otherwise k9w sets a soft limit of 90% of the cgroup memory limit, if one is found. After each password hash the 64 MiB work area is freed and returned to the OS at once, and only one hash runs at a time, so a 128 MiB container is not exceeded.
+`GOMEMLIMIT` is honored when set. Otherwise k9w sets a soft limit of 90% of the cgroup memory limit, if one is found. After each password hash the 64 MiB work area is freed and returned to the OS at once, and only one hash runs at a time in the server. The chart sets a 192 MiB limit, which leaves room for a `k9w user` command hashing in the same container (see [deploy.md](deploy.md#memory)).
 
 ## Logs and exec streaming
 
@@ -149,15 +158,15 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 
 - The DOM holds only the visible rows. Tables, describe, YAML and logs are virtualized lists.
 - A row update patches that row. An event never re-renders the whole table.
-- The URL mirrors the view: `/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
+- The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
-- xterm.js is loaded only when a shell opens. Describe and YAML use a small hand-written highlighter, and logs use a hand-written list; no editor library is loaded. CodeMirror is not used today.
-- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI by `make size`. It measures 35.8 KB.
+- xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
+- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 95.6 KB.
 - The login screens, QR code (generated in the browser), recovery code screen and step-up dialog are part of the same bundle.
 
 ## WebSocket behavior
 
-One socket per tab, JSON text frames and binary frames for terminal data. Each client message carries an `id` and the server echoes it on every frame of that stream. The exact frames are in [api.md](api.md).
+One socket per tab, bound to one cluster, with JSON text frames and binary frames for terminal data. Each client message carries an `id` and the server echoes it on every frame of that stream. The exact frames are in [api.md](api.md).
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
 - The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
@@ -167,32 +176,41 @@ One socket per tab, JSON text frames and binary frames for terminal data. Each c
 ## Repository layout
 
 ```
-cmd/k9w/                 main, serve, user subcommand, ai check, version
+cmd/k9w/                 main, serve and its restart supervisor, user, settings, ai check, version
 internal/
   ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
                          conversations in memory, proposals, secret filter
   app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
   auth/                  login, sessions, TOTP, recovery codes, step-up, rate limits, user CLI
-  audit/                 audit log writer with a closed vocabulary
+  audit/                 audit log writer with a closed vocabulary, and the rotated audit file
+  clusters/              remote clusters: validation, sealed store, connection test, health
   config/                flags, environment, validation
+  integrity/             HMAC over stored records
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
-                         objects, describe, logs and exec streams, the read-only client
+                         objects, writes, describe, logs and exec streams, metrics, Helm releases,
+                         the read-only client
+  protect/               protected namespaces
   server/                HTTP router, middleware, security headers, static files, /api/ai
-  store/                 user and key stores: JSON files (local) and Secrets (in-cluster)
+  settings/              the settings saved in the admin console (local mode)
+  store/                 user, key and other stores: JSON files (local) and Secrets (in-cluster)
   ws/                    WebSocket hub, protocol, watch reference counting, log, exec and assistant streams
 web/                     SolidJS app (src/, index.html, vite.config.ts); embedded into the binary
 hack/
-  e2e/                   Playwright tests against kind, in dev, dev without exec, local mode, and the
-                         assistant modes (with a scripted model server)
+  e2e/                   Playwright tests against kind, in dev and local modes, writes and the
+                         assistant included (with a scripted model server)
+  kind-install-e2e.sh    install with Helm and Kustomize on kind behind Envoy Gateway
+  helm-lint.sh           chart and overlay checks
   metrics-server.sh      install metrics-server on kind, or scale it down and up
-docs/                    api.md, architecture.md, keybindings.md, local-mode.md, security.md, decisions/
-deploy/                  planned: Helm chart, generated Kustomize base, overlays (empty today)
+site/                    landing page (GitHub Pages)
+docs/                    api.md, architecture.md, deploy.md, keybindings.md, local-mode.md, security.md,
+                         demo/, decisions/, plans/
+deploy/                  Helm chart, generated Kustomize base, overlays
 Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE
 ```
 
 `hack/e2e` drives the real binary in Chromium. It needs a kind cluster and is not part of CI yet. See `hack/e2e/README.md`.
 
-The Helm chart under `deploy/helm/k9w` will be the single source of truth. The Kustomize base will be generated from it and never edited by hand. **Planned.**
+The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize base is generated from it by `make kustomize` and never edited by hand; CI fails when the two disagree.
 
 ## Where state lives
 
@@ -201,6 +219,9 @@ The Helm chart under `deploy/helm/k9w` will be the single source of truth. The K
 | Accounts | File or Secret `k9w-users` | Yes |
 | TOTP key, session key, CSRF key | File or Secret `k9w-keys` | Yes |
 | Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
+| Settings changed in the admin console (local mode) | File `settings.json` | Yes |
+| Remote clusters, credentials encrypted | File `clusters.json` or Secret `k9w-clusters`; encrypted with the TOTP key | Yes |
+| Audit log | Standard output; in local mode also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
 | Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |

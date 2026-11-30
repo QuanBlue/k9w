@@ -5,13 +5,11 @@
 // While the assistant is off (--feature-ai) the page is read-only.
 
 import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { adminSpec } from "../../admin";
-import { ConfirmDialog } from "../../components/Dialogs";
+import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
 import { AdminBar, type BarItem } from "../../components/AdminBar";
 import type { Action, Binding } from "../../keys";
 import { useEnv } from "../../views/env";
-import { LeaveDialog } from "../../views/SettingsView";
 import {
   addListedModels,
   addModelProblem,
@@ -101,12 +99,11 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   });
   createEffect(on(st.form, () => setSaved(false)));
 
-  // Leaving the console with unsaved edits, by any route (Esc, a command, a breadcrumb, the
-  // browser's back), asks first, like the Security and Server sections. Moving to another
-  // section of the console does not: the store keeps the edits.
+  // Leaving with unsaved edits, by any route (another section, Esc, a command, a breadcrumb,
+  // the browser's back, signing out), asks first, like the Security and Server sections.
   onMount(() => {
-    const off = env.router.setGuard((to, go) => {
-      if (!st.dirty() || adminSpec(to)?.kind === "admin") return true;
+    const off = env.router.setGuard((_to, go) => {
+      if (!st.dirty()) return true;
       setAsk(null);
       setLeave({ go });
       return false;
@@ -1114,17 +1111,20 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         {(l) => (
           <LeaveDialog
             title={`Unsaved changes in AI: ${nChanges()} ${nChanges() === 1 ? "change" : "changes"}`}
-            keys={st.changes()}
+            message={`Leaving drops what you changed here: ${st.changes().join(", ")}.`}
             onSave={() => {
               setLeave(null);
-              void st.save().then((ok) => ok && l.go());
+              void st.save().then((ok) => {
+                if (ok) l.go();
+                else env.flash("not saved, so you stay here: the form shows why", "err");
+              });
             }}
             onDiscard={() => {
               setLeave(null);
               st.discard();
               l.go();
             }}
-            onCancel={() => (setLeave(null), focusList())}
+            onCancel={() => setLeave(null)}
           />
         )}
       </Show>

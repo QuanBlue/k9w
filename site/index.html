@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>k9w: the Kubernetes UI that feels like k9s</title>
-<meta name="description" content="k9w is k9s for the web: a keyboard-first Kubernetes UI. Browse any resource, tail logs, open shells and edit YAML from a browser tab. One small binary, secure by default.">
+<meta name="description" content="k9w is k9s for the web: a keyboard-first Kubernetes UI for logs, YAML, Helm releases and several clusters, with an optional read-only AI assistant.">
 <meta name="theme-color" content="#08090a">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://k9w.thanhquan.dev/">
@@ -14,12 +14,12 @@
 
 <meta property="og:type" content="website">
 <meta property="og:title" content="k9w: k9s for the browser">
-<meta property="og:description" content="A keyboard-first Kubernetes web UI. Single binary, small footprint, secure by default.">
+<meta property="og:description" content="A keyboard-first Kubernetes web UI with Helm releases, multi-cluster and an optional AI assistant. Single binary, secure by default.">
 <meta property="og:url" content="https://k9w.thanhquan.dev/">
 <meta property="og:image" content="https://k9w.thanhquan.dev/assets/social-preview.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="k9w: k9s for the browser">
-<meta name="twitter:description" content="A keyboard-first Kubernetes web UI. Single binary, small footprint, secure by default.">
+<meta name="twitter:description" content="A keyboard-first Kubernetes web UI with Helm releases, multi-cluster and an optional AI assistant. Single binary, secure by default.">
 <meta name="twitter:image" content="https://k9w.thanhquan.dev/assets/social-preview.png">
 
 <link rel="stylesheet" href="styles.css">
@@ -39,6 +39,8 @@
     <nav class="links" aria-label="Main">
       <a href="#tour">Tour</a>
       <a href="#features">Features</a>
+      <a href="#ai">AI</a>
+      <a href="#admin">Admin</a>
       <a href="#security">Security</a>
       <a href="#install">Install</a>
       <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
@@ -54,9 +56,9 @@
 
 <section class="hero" id="top">
   <div class="wrap center">
-    <a class="pill" href="#install"><b>New</b> Run it in your cluster with Helm <span aria-hidden="true">→</span></a>
+    <a class="pill" href="#ai"><b>New</b> An AI assistant that only reads <span aria-hidden="true">→</span></a>
     <h1><span class="w" style="--i:0">The</span> <span class="w" style="--i:1">k9s</span> <span class="w" style="--i:2">workflow,</span> <span class="w" style="--i:3">in</span> <span class="w" style="--i:4">your</span> <span class="w last" style="--i:5">browser<i class="caret" aria-hidden="true"></i></span></h1>
-    <p class="lede">Browse any resource, tail logs, open a shell and edit YAML without leaving the keyboard. One small binary that lives inside your cluster, read-only until you say otherwise.</p>
+    <p class="lede">Browse any resource, tail logs, open a shell, edit YAML and manage Helm releases without leaving the keyboard. One small binary that lives inside your cluster, read-only until you say otherwise.</p>
     <div class="cta">
       <a class="btn solid" href="#install">Get k9w</a>
       <a class="btn ghost" href="https://github.com/QuanBlue/k9w"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
@@ -70,15 +72,19 @@
       <button role="tab" aria-selected="false" aria-controls="s-logs">Tail logs</button>
       <button role="tab" aria-selected="false" aria-controls="s-shell">Open a shell</button>
       <button role="tab" aria-selected="false" aria-controls="s-editor">Edit YAML</button>
+      <button role="tab" aria-selected="false" aria-controls="s-helm">Helm releases</button>
+      <button role="tab" aria-selected="false" aria-controls="s-ai">Ask the assistant</button>
       <button role="tab" aria-selected="false" aria-controls="s-light">Pick a theme</button>
     </div>
     <div class="window">
       <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>k9w.example.com</span></div>
       <div class="panels">
-        <div role="tabpanel" id="s-pods"><img src="img/pods.webp" width="1920" height="1140" alt="Pod list with status, restarts, CPU and memory columns; a crash-looping pod is highlighted"></div>
+        <div role="tabpanel" id="s-pods"><img src="img/pods.webp" width="1920" height="1140" alt="Pod list with status, restarts, CPU and memory columns and cluster usage meters; a crash-looping pod stands out in red"></div>
         <div role="tabpanel" id="s-logs"><img src="img/logs.webp" width="1920" height="1140" alt="Live log view with autoscroll, timestamps and wrap toggles"></div>
         <div role="tabpanel" id="s-shell"><img src="img/shell.webp" width="1920" height="1140" alt="Interactive shell inside a container"></div>
         <div role="tabpanel" id="s-editor"><img src="img/editor.webp" width="1920" height="1140" alt="YAML editor for a deployment"></div>
+        <div role="tabpanel" id="s-helm"><img src="img/helm.webp" width="1920" height="1140" alt="History of a Helm release with five revisions, their status, chart version and description"></div>
+        <div role="tabpanel" id="s-ai"><img src="img/ai.webp" width="1920" height="1140" alt="The assistant explaining why a pod is crash looping: the data it read, the cause, and a proposal card with a YAML diff and Confirm and Reject buttons"></div>
         <div role="tabpanel" id="s-light"><img src="img/theme-light.webp" width="1920" height="1140" alt="Pod list in the k9w Light theme"></div>
       </div>
     </div>
@@ -89,12 +95,12 @@
   <div class="wrap">
     <p class="eyebrow">Small enough to forget about</p>
     <dl>
-      <div><dt>idle memory</dt><dd>~14&nbsp;MB</dd></div>
-      <div><dt>memory with 5,000 pods on screen</dt><dd>~28&nbsp;MB</dd></div>
-      <div><dt>initial JavaScript, gzipped</dt><dd>48&nbsp;KB</dd></div>
-      <div><dt>static binary, UI included</dt><dd>17.5&nbsp;MB</dd></div>
+      <div><dt>memory when idle</dt><dd>~28&nbsp;MB</dd></div>
+      <div><dt>image download, compressed</dt><dd>~12&nbsp;MB</dd></div>
+      <div><dt>initial JavaScript, gzipped</dt><dd>95.6&nbsp;KB</dd></div>
+      <div><dt>static binary, UI included</dt><dd>33&nbsp;MB</dd></div>
     </dl>
-    <p class="note">Measured on small test clusters; the 5,000-pod figure uses simulated kwok pods. A login briefly peaks near 85 MB for password hashing.</p>
+    <p class="note">Memory was measured in dev mode on a one-node kind cluster: about 33 MB with one viewer and 39 pods. A password login raises it for a moment (argon2id uses 64 MiB). The image is about 12 MB to download on amd64 and 11 MB on arm64.</p>
   </div>
 </section>
 
@@ -108,6 +114,7 @@
         <button role="tab" aria-selected="false" aria-controls="l-scale">Scale</button>
         <button role="tab" aria-selected="false" aria-controls="l-delete">Delete safely</button>
         <button role="tab" aria-selected="false" aria-controls="l-help">Learn the keys</button>
+        <button role="tab" aria-selected="false" aria-controls="l-guide">Read the guide</button>
       </div>
       <div class="panels">
         <div role="tabpanel" id="l-jump" class="split">
@@ -128,7 +135,11 @@
         </div>
         <div role="tabpanel" id="l-help" class="split">
           <div><h3>Help that matches the view</h3><p>Press <kbd>?</kbd> anywhere. The overlay is generated from the same key table the app runs on, so it always matches what you are looking at.</p><p class="keys"><kbd>?</kbd><kbd>Esc</kbd></p></div>
-          <figure><img src="img/help.webp" width="1920" height="1140" loading="lazy" alt="Help overlay listing resource, general and navigation keys"></figure>
+          <figure><img src="img/help.webp" width="1920" height="1140" loading="lazy" alt="Help overlay listing resource, general and navigation keys, and the commands"></figure>
+        </div>
+        <div role="tabpanel" id="l-guide" class="split">
+          <div><h3>A guide inside the app</h3><p>Type <code>:guide</code> for a short, task-oriented manual in English or Vietnamese. <kbd>Shift-L</kbd> switches the language, and the number keys jump between sections.</p><p class="keys"><kbd>:</kbd><code>guide</code><kbd>Shift-L</kbd></p></div>
+          <figure><img src="img/guide.webp" width="1920" height="1140" loading="lazy" alt="User guide with a table of contents, the Getting started section and a switch between English and Vietnamese"></figure>
         </div>
       </div>
     </div>
@@ -148,15 +159,74 @@
 <section class="block line" id="features">
   <div class="wrap">
     <h2>Keyboard&#8209;first, end to end</h2>
-    <p class="sub">The keys you already know from k9s, in a page you can link to.</p>
+    <p class="sub">The keys you already know from k9s, in a page you can link to. The mouse works too: key hints, toolbar buttons and column headers are clickable.</p>
     <div class="grid">
-      <article><img src="img/card-table.webp" width="960" height="600" loading="lazy" alt=""><h3>Live usage columns</h3><p>CPU and memory against requests and limits, updated over a watch. Needs metrics-server.</p></article>
+      <article><img src="img/card-table.webp" width="960" height="600" loading="lazy" alt=""><h3>Live usage columns</h3><p>CPU and memory against requests and limits, with cluster meters and small charts in the header. Needs metrics-server.</p></article>
       <article><img src="img/card-command.webp" width="960" height="600" loading="lazy" alt=""><h3>Aliases and completion</h3><p><code>:po</code>, <code>:deploy</code>, <code>:ns kube-system</code>. Number keys jump between recent namespaces.</p></article>
       <article><img src="img/card-drill.webp" width="960" height="600" loading="lazy" alt=""><h3>Drill down and back</h3><p><kbd>Enter</kbd> goes from deployment to pods to containers to logs. <kbd>Esc</kbd> returns to the row you left.</p></article>
-      <article><img src="img/card-yaml.webp" width="960" height="600" loading="lazy" alt=""><h3>Server-side apply</h3><p>Edit YAML in the browser. Field conflicts are listed and never forced without your confirmation.</p></article>
-      <article><img src="img/card-themes.webp" width="960" height="600" loading="lazy" alt=""><h3>Thirteen themes</h3><p>k9s, Dracula, Nord, Gruvbox and more, previewed before you keep one. Follows your OS until you choose.</p></article>
+      <article><img src="img/card-yaml.webp" width="960" height="600" loading="lazy" alt=""><h3>Server-side apply</h3><p>Edit YAML in the browser. Field conflicts are never forced without your confirmation, and leaving with unsaved changes asks first.</p></article>
+      <article><img src="img/card-helm.webp" width="960" height="600" loading="lazy" alt=""><h3>Helm releases</h3><p><code>:helm</code> shows releases, history, notes, manifests and values, and can roll back or uninstall. Values and writes stay behind their flags.</p></article>
+      <article><img src="img/card-clusters.webp" width="960" height="600" loading="lazy" alt=""><h3>Several clusters</h3><p><code>:ctx</code> switches between the clusters an admin added. Each browser tab keeps its own, in the address.</p></article>
+      <article><img src="img/card-ai.webp" width="960" height="600" loading="lazy" alt=""><h3>Ask what is wrong</h3><p>An optional assistant reads with your permissions and proposes fixes that you confirm. <a href="#ai">How it works</a>.</p></article>
+      <article><img src="img/card-themes.webp" width="960" height="600" loading="lazy" alt=""><h3>43 themes</h3><p>k9s, Dracula, Nord, Gruvbox and more, previewed before you keep one. Follows your OS until you choose.</p></article>
       <article><img src="img/card-dracula.webp" width="960" height="600" loading="lazy" alt=""><h3>URLs for everything</h3><p>Each view has an address, so you can send a teammate straight to the namespace or object.</p></article>
     </div>
+  </div>
+</section>
+
+<section class="block line" id="ai">
+  <div class="wrap">
+    <div class="head2">
+      <h2>An AI assistant<br>that cannot write</h2>
+      <p>Off by default. Turn it on, press <kbd>a</kbd> and ask what is wrong: it reads objects, events, logs, usage and Helm releases with your own permissions. <code>:ai</code> opens it full screen.</p>
+    </div>
+    <figure class="shot"><img src="img/ai.webp" width="1920" height="1140" loading="lazy" alt="The assistant explaining why a pod is crash looping: the data it read, the cause, and a proposal card with a YAML diff and Confirm and Reject buttons"></figure>
+    <div class="points">
+      <article><h3>Read-only by construction</h3><p>Its cluster client refuses every request that is not a <code>GET</code>, and it has no way to open a shell.</p></article>
+      <article><h3>You confirm every change</h3><p>A fix arrives as a proposal card with facts from the cluster. Nothing changes until you confirm, which needs writes enabled and, outside dev mode, a recent TOTP code.</p></article>
+      <article><h3>Bring your own provider</h3><p>Anthropic, OpenAI or an OpenAI-compatible server such as Ollama or vLLM. Admins set providers, keys, groups and limits; users may add their own key where allowed.</p></article>
+    </div>
+    <p class="callout"><strong>Your cluster data is sent to that provider.</strong> What the assistant reads for you, within your permissions, goes to the model you picked. Secret values are masked and, by default, text that looks like a credential is redacted, but that filter is best effort. For data that must not leave, host the model yourself.</p>
+    <p class="note">Enable it with <code>--feature-ai</code>. See the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#ai-assistant">Helm settings</a>, including network egress, and the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#ai-assistant">threat model</a>. Tested only against scripted model servers; no test calls a real provider.</p>
+  </div>
+</section>
+
+<section class="block line" id="admin">
+  <div class="wrap">
+    <h2 class="center">Run it from the same tab</h2>
+    <p class="lede center">Members of <code>k9w:admin</code> open <code>:admin</code> to manage users, clusters, the assistant and, in local mode, server settings and the audit log.</p>
+    <div data-tabs class="loop">
+      <div class="tabs wide" role="tablist" aria-label="Accounts and administration">
+        <button role="tab" aria-selected="true" aria-controls="a-users">Users</button>
+        <button role="tab" aria-selected="false" aria-controls="a-clusters">Clusters</button>
+        <button role="tab" aria-selected="false" aria-controls="a-settings">Settings</button>
+        <button role="tab" aria-selected="false" aria-controls="a-audit">Audit log</button>
+        <button role="tab" aria-selected="false" aria-controls="a-login">Sign-in</button>
+      </div>
+      <div class="panels">
+        <div role="tabpanel" id="a-users" class="split">
+          <div><h3>Users and groups</h3><p>Add accounts with a one-time password, change groups, disable, reset two-factor or sign someone out. In local mode you can also create groups together with their Kubernetes role binding.</p><p class="keys"><kbd>:</kbd><code>users</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/admin-users.webp" width="1920" height="1140" loading="lazy" alt="Users section of the admin console: accounts grouped under the admin, editor and viewer groups, with two-factor state and status"></figure>
+        </div>
+        <div role="tabpanel" id="a-clusters" class="split">
+          <div><h3>More than one cluster</h3><p>Add remote clusters with a kubeconfig, a token or a client certificate, test them and limit them to groups. Credentials are stored encrypted, users are impersonated on every cluster, and <code>exec</code> kubeconfig plugins are refused.</p><p class="keys"><kbd>:</kbd><code>ctx</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/clusters.webp" width="1920" height="1140" loading="lazy" alt="Clusters section of the admin console listing the primary cluster and a staging cluster with status, version and allowed groups"></figure>
+        </div>
+        <div role="tabpanel" id="a-settings" class="split">
+          <div><h3>Settings on the web</h3><p>In local mode, change features, session timeouts and network settings, and k9w restarts itself. Network and kubeconfig changes roll back unless confirmed within 60 seconds. Locked out? Start with <code>--ignore-settings</code>.</p><p class="keys"><kbd>:</kbd><code>settings</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/admin-settings.webp" width="1920" height="1140" loading="lazy" alt="Server section of the admin console: switches for read-only, shell, Secret reveal and the assistant, each showing where its value comes from"></figure>
+        </div>
+        <div role="tabpanel" id="a-audit" class="split">
+          <div><h3>Who did what</h3><p>Sign-ins, writes, shells and admin changes, newest first, with search and filters. Audit lines always go to standard output; this view reads the file that local mode also keeps.</p><p class="keys"><kbd>:</kbd><code>audit</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/audit.webp" width="1920" height="1140" loading="lazy" alt="Audit log in the admin console with user, action and outcome filters and a list of sign-ins and writes, one of them denied"></figure>
+        </div>
+        <div role="tabpanel" id="a-login" class="split">
+          <div><h3>Two-factor by default</h3><p>Local accounts sign in with a password and a TOTP code, with one-time recovery codes. Sessions end after idle and absolute timeouts, and <code>:passwd</code> changes your password.</p><p class="keys"><kbd>:</kbd><code>passwd</code><kbd>Enter</kbd></p></div>
+          <figure><img src="img/login.webp" width="1920" height="1140" loading="lazy" alt="k9w sign-in screen with login and password fields and a note that two-factor authentication is required"></figure>
+        </div>
+      </div>
+    </div>
+    <p class="note center">In a Helm or Kustomize install, the Users, AI and Clusters sections work. The audit log view, settings on the web and custom groups need local mode; in a cluster, read audit lines from the pod log and change settings through your manifests.</p>
   </div>
 </section>
 
@@ -164,24 +234,26 @@
   <div class="wrap">
     <div class="head2">
       <h2>Secure by default,<br>not retrofitted</h2>
-      <p>k9w can read Secrets and open shells, so risky capabilities are off until an operator turns them on. Kubernetes RBAC stays the only authorization layer: each user's requests are impersonated.</p>
+      <p>k9w can read Secrets and open shells, so risky capabilities are off until an operator turns them on. Each user's requests are impersonated, so Kubernetes RBAC decides what they may do; k9w can only narrow that.</p>
     </div>
     <div class="table-scroll">
       <table>
         <thead><tr><th scope="col">Capability</th><th scope="col">Out of the box</th><th scope="col">How to change it</th></tr></thead>
         <tbody>
           <tr><th scope="row">Browse, describe, logs</th><td><span class="on">On</span></td><td>Limited by each user's RBAC</td></tr>
-          <tr><th scope="row">Edit, delete, scale, restart</th><td><span class="off">Off</span></td><td><code>--read-only=false</code></td></tr>
+          <tr><th scope="row">Edit, delete, scale, restart, Helm rollback</th><td><span class="off">Off</span></td><td><code>--read-only=false</code></td></tr>
           <tr><th scope="row">Shell into containers</th><td><span class="off">Off</span></td><td><code>--feature-exec</code></td></tr>
           <tr><th scope="row">Secret values</th><td><span class="off">Masked</span></td><td><code>--feature-secret-reveal</code></td></tr>
+          <tr><th scope="row">AI assistant</th><td><span class="off">Off</span></td><td><code>--feature-ai</code></td></tr>
           <tr><th scope="row">Two-factor login (TOTP)</th><td><span class="on">Required</span></td><td><code>--require-2fa</code> (dev mode has no login)</td></tr>
           <tr><th scope="row">Fresh TOTP code for writes and shells</th><td><span class="on">Required</span></td><td>Always, outside dev mode</td></tr>
-          <tr><th scope="row">Audit log</th><td><span class="on">On</span></td><td>Written to standard output</td></tr>
+          <tr><th scope="row">k9w's own namespace, in cluster</th><td><span class="on">Admins only</span></td><td><code>--protected-namespaces</code></td></tr>
+          <tr><th scope="row">Audit log</th><td><span class="on">On</span></td><td>Standard output; local mode also keeps a file</td></tr>
           <tr><th scope="row">CDN assets and telemetry</th><td><span class="off">None</span></td><td>Not available</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">Not yet independently reviewed. Read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model and known limits</a> before exposing it.</p>
+    <p class="note">Also built in: integrity checks on stored accounts, a chart that gives editors no Secrets, and a strict Content-Security-Policy. No independent security review or penetration test yet. Read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model and known limits</a> before exposing it.</p>
   </div>
 </section>
 
@@ -189,7 +261,7 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. There is no tagged release yet, so cluster installs use the <code>edge</code> image built from the main branch.</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. There is no tagged release yet, so cluster installs use the <code>edge</code> image (amd64 and arm64) built from the default branch.</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
@@ -210,31 +282,50 @@ make build
       <div role="tabpanel" id="i-helm">
 <pre><code>git clone https://github.com/QuanBlue/k9w
 cd k9w
+<span class="c"># replace k9w.example.com with your host</span>
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set externalURL=https://k9w.example.com \
   --set image.tag=edge
 
 <span class="c"># create the first user</span>
+kubectl -n k9w rollout status deploy/k9w
 kubectl -n k9w exec -it deploy/k9w -- \
   k9w user add alice --group k9w:admin</code></pre>
-        <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. See the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
+        <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
       <div role="tabpanel" id="i-kustomize">
+<div class="step">
 <pre><code>git clone https://github.com/QuanBlue/k9w
 cd k9w
-
-<span class="c"># edit the lines marked CHANGE, and set the image tag to edge</span>
-kubectl apply -k deploy/kustomize/overlays/gateway-api</code></pre>
-        <p>Overlays are included for read-only, Gateway API and ingress-nginx setups.</p>
+<span class="c"># use the edge image: the default tag is not published yet</span>
+cat &gt;&gt; deploy/kustomize/overlays/gateway-api/kustomization.yaml \
+  &lt;&lt;'EOF'
+images:
+  - name: ghcr.io/quanblue/k9w
+    newTag: edge
+EOF</code></pre>
+</div>
+<div class="step">
+<pre><code><span class="c"># first edit the lines marked CHANGE, then apply</span>
+kubectl apply -k deploy/kustomize/overlays/gateway-api
+kubectl -n k9w rollout status deploy/k9w
+kubectl -n k9w exec -it deploy/k9w -- \
+  k9w user add alice --group k9w:admin</code></pre>
+</div>
+        <p>Needs Kubernetes 1.29+ and a Gateway API implementation with an HTTPS listener. Overlays are also included for read-only and ingress-nginx (retired upstream) setups.</p>
       </div>
       <div role="tabpanel" id="i-local">
-<pre><code>make build
+<pre><code><span class="c"># Go 1.27.4+, Node 22+, a kubeconfig that may impersonate users</span>
+git clone https://github.com/QuanBlue/k9w
+cd k9w
+make build
 mkdir -p ~/.config/k9w
 ./bin/k9w user add alice --group k9w:admin \
   --users-file ~/.config/k9w/users.json
 ./bin/k9w serve --kubeconfig ~/.kube/config \
   --users-file ~/.config/k9w/users.json \
-  --external-url http://localhost:8080</code></pre>
+  --external-url http://localhost:8080
+<span class="c"># open http://localhost:8080</span></code></pre>
         <p>Real login with TOTP and impersonation, for development and testing. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">local mode</a>.</p>
       </div>
     </div>
@@ -246,10 +337,12 @@ mkdir -p ~/.config/k9w
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. In-cluster installs are tested on kind behind Envoy Gateway; it has not been run on a production cluster or independently reviewed, and there is no tagged release.</p></details>
-    <details><summary>How are permissions handled?</summary><p>Kubernetes RBAC. Each request is sent to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with their groups. k9w adds no authorization layer of its own.</p></details>
-    <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts and keys live in two Kubernetes Secrets. Local mode uses a file.</p></details>
-    <details><summary>Can one instance manage several clusters?</summary><p>No. One k9w process serves one cluster.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. There is no tagged release, only the <code>edge</code> image. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>How are permissions handled?</summary><p>Kubernetes RBAC. Each request is sent to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with their groups. On top of that k9w only restricts, for example with protected namespaces and with the groups allowed to use a remote cluster or the assistant.</p></details>
+    <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
+    <details><summary>Can one instance manage several clusters?</summary><p>Yes. An admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those their groups may use. Users are impersonated on every cluster, so that cluster's RBAC applies.</p></details>
+    <details><summary>Does the AI assistant send my data anywhere?</summary><p>Only if an operator turns it on. Then the cluster data it reads for you, within your permissions, is sent to the model provider an admin configured. Secret values are masked; the filter for other credentials is best effort. With the assistant off, nothing goes to a model provider.</p></details>
+    <details><summary>What is not there yet?</summary><p>Port forwarding, OIDC, WebAuthn and image signing are not implemented. k9w runs as a single replica. A cluster install has no audit log view, web settings or custom groups. Write actions are tested in Chromium only.</p></details>
     <details><summary>Which keys differ from k9s?</summary><p>A few, where browsers reserve shortcuts: <kbd>w</kbd> toggles wide columns and <kbd>Ctrl-Shift-X</kbd> closes a shell. The <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">key reference</a> lists them all.</p></details>
   </div>
 </section>
@@ -273,8 +366,8 @@ mkdir -p ~/.config/k9w
       <a class="brand" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
       <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
     </div>
-    <div><h4>Product</h4><a href="#tour">Tour</a><a href="#features">Features</a><a href="#security">Security</a><a href="#install">Install</a></div>
-    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h4>Product</h4><a href="#tour">Tour</a><a href="#features">Features</a><a href="#ai">AI assistant</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
     <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
   </div>
   <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>

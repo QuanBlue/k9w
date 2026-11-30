@@ -1,0 +1,8 @@
+# A tiny local chart for the screenshot demo releases (no network pulls, no pods), modelled
+# on hack/e2e/charts/hello.
+apiVersion: v2
+name: shop-config
+description: Settings of the demo shop
+type: application
+version: 0.3.0
+appVersion: "1.4"

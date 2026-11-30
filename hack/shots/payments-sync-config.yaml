@@ -1,0 +1,8 @@
+# Applied server-side as the field manager "k9w", so that the assistant's proposed
+# apply of this object (hack/shots/model.mjs) has no field conflict.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: payments-sync-config, namespace: shop}
+data:
+  BATCH_SIZE: "200"
+  LEDGER_URL: http://ledger-api:8080

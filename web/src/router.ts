@@ -190,6 +190,8 @@ export interface Router {
   sync(pathname: string, search: string, state: unknown): void;
   /** Installs the guard (one at a time); the returned function removes it, unless another took its place. */
   setGuard(g: LeaveGuard): () => void;
+  /** Runs go once the guard allows it: for leaving the view without a move, as signing out does. */
+  leave(go: () => void): void;
 }
 
 /**
@@ -240,6 +242,9 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       return () => {
         if (guard === g) guard = null;
       };
+    },
+    leave(go) {
+      if (!guard || guard(loc().route, go)) go();
     },
     navigate(to, opts = {}) {
       const cur = loc();

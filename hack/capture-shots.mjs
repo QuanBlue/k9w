@@ -1,164 +1,702 @@
 #!/usr/bin/env node
-// Regenerates the raster screenshots: docs/demo/assets/*.{png,gif} and site/img/*.webp.
+// Takes the screenshots in site/img/*.webp and docs/demo/assets/demo.gif from the real app.
 //
-//   node hack/capture-shots.mjs [docs|site|all]       (default: all)
+//   node hack/capture-shots.mjs [warm|site|gif|all]       (default: all)
 //
-// Needs, running and reachable:
-//   K9W_MOCK_URL  (docs)  web/mock/server.mjs serving web/dist with the mock origin set to this URL, e.g.
-//                         K9W_MOCK_STATIC=web/dist K9W_MOCK_PODS=10000 K9W_MOCK_PORT=8096 K9W_MOCK_ORIGIN=http://127.0.0.1:8096 node web/mock/server.mjs
-//   K9W_URL       (site)  a real `k9w serve --dev-kubeconfig --read-only=false --feature-exec` on a kind cluster whose
-//                         "shop" namespace holds the demo workloads (api x3, checkout x2, mailer, payments-sync
-//                         crash-looping, search x2, web x3, worker x2; busybox, requests 10m/20Mi, limits 100m/128Mi).
-// Tools: Playwright (npm ci in hack/e2e), ImageMagick `convert` with WebP and GIF support.
-// Chromium may need extra shared libs; point LD_LIBRARY_PATH at them if it fails to start.
-// K9W_REWRITE="from=to" (default "w9s-dev=k9w-dev") rewrites that text in API and WebSocket text frames so a
-// cluster node still carrying an old name shows the new brand.
+// Do not run it on its own: hack/capture-shots.sh creates the demo objects, starts the servers
+// (dev mode, dev mode with the assistant and a scripted model server, local mode) and sets the
+// environment below. "warm" records the header's CPU and memory history from the live cluster
+// for SHOTS_WARM_MINUTES (17) into $SHOTS_WORK/pulse.json; the pictures start from that history,
+// so their graphs are full and show real samples.
+//
+// Env: SHOTS_WORK, K9W_URL, K9W_AI_URL, K9W_LOCAL_URL
+//      SHOTS_PLAYWRIGHT  directory with node_modules/playwright (default hack/e2e)
+//      SHOTS_REWRITE     "from=to,..." replaced in API and WebSocket text (the demo cluster's node
+//                        names, and a role a test run left bound to a k9w group), default
+//                        "w9s-dev=k9w-dev,w9s-helm=k9w-staging,k9w-e2e-=demo-"
+//      ONLY              comma-separated image names, to retake just those
+//
+// Every picture is checked first: no leftover toast or loading banner, and no old name, test
+// fixture name or home directory anywhere in the page.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { chromium } = createRequire(join(root, "hack/e2e/package.json"))("playwright");
+const pwDir = process.env.SHOTS_PLAYWRIGHT ?? join(root, "hack/e2e");
+const { chromium } = createRequire(join(pwDir, "package.json"))("playwright");
+
 const what = process.argv[2] ?? "all";
-const MOCK = process.env.K9W_MOCK_URL ?? "http://127.0.0.1:8096";
-const REAL = process.env.K9W_URL ?? "http://127.0.0.1:8095";
-const [rwFrom, rwTo] = (process.env.K9W_REWRITE ?? "w9s-dev=k9w-dev").split("=");
-// ONLY=card-themes regenerates just that site image (other site images are skipped whenever ONLY is set).
+const env = (k) => {
+  if (!process.env[k]) throw new Error(`${k} is not set; run hack/capture-shots.sh`);
+  return process.env[k];
+};
+const WORK = env("SHOTS_WORK");
+const DEV = env("K9W_URL");
+const AI = env("K9W_AI_URL");
+const LOCAL = env("K9W_LOCAL_URL");
+const REWRITE = (process.env.SHOTS_REWRITE ?? "w9s-dev=k9w-dev,w9s-helm=k9w-staging,k9w-e2e-=demo-").split(",").filter(Boolean).map((p) => p.split("="));
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : null;
-const only = (n) => !ONLY || ONLY.includes(n);
+const wanted = (n) => !ONLY || ONLY.includes(n);
+const FORBIDDEN = /w9s|k9w-e2e|\be2e-|\/home\/|\/tmp\/k9w|\/Users\//i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch();
+const tmp = mkdtempSync(join(tmpdir(), "k9w-shots-"));
 
-async function open(base, path, { dpr = 1.5, vw = 1280, vh = 760, scheme = "dark", rewrite = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, colorScheme: scheme });
-  await ctx.addInitScript(() => localStorage.setItem("k9w.guide.seen", "1"));
+// ------------------------------------------------------------------ pages
+
+// The Server section names its settings file by absolute path: show the place an install would use.
+REWRITE.push([join(WORK, "local"), "/var/lib/k9w"]);
+const rewrite = (s) => REWRITE.reduce((t, [from, to]) => t.replaceAll(from, to), s);
+const PULSE = join(WORK, "pulse.json");
+
+// The full views are 1440x855 CSS pixels at 4/3: 1920x1140, and wide enough for the header's graphs.
+async function open(base, path, { dpr = 4 / 3, vw = 1440, vh = 855 } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, colorScheme: "dark", locale: "en-GB" });
+  const history = existsSync(PULSE) ? JSON.parse(readFileSync(PULSE, "utf8")) : null;
+  await ctx.addInitScript((h) => {
+    localStorage.setItem("k9w.guide.seen", "1");
+    if (h && !sessionStorage.getItem("k9w.pulse")) sessionStorage.setItem("k9w.pulse", JSON.stringify({ at: Date.now(), h }));
+  }, history);
   const page = await ctx.newPage();
-  if (rewrite && rwFrom) {
-    await page.routeWebSocket(/\/ws/, (ws) => {
-      const server = ws.connectToServer();
-      ws.onMessage((m) => server.send(m));
-      server.onMessage((m) => ws.send(typeof m === "string" ? m.replaceAll(rwFrom, rwTo) : m));
-    });
-    await page.route("**/api/**", async (route) => {
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => ws.send(typeof m === "string" ? rewrite(m) : m));
+  });
+  await page.route("**/api/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    try {
       const res = await route.fetch();
       const type = res.headers()["content-type"] ?? "";
-      if (!/json|text/.test(type)) return route.fulfill({ response: res });
-      await route.fulfill({ response: res, body: (await res.text()).replaceAll(rwFrom, rwTo) });
-    });
-  }
+      if (!/json|text/.test(type)) return await route.fulfill({ response: res });
+      await route.fulfill({ response: res, body: rewrite(await res.text()) });
+    } catch {
+      // the page was closed while the request ran
+    }
+  });
   await page.goto(base + path);
   return page;
 }
-const key = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await sleep(120); } };
-const typed = async (p, s) => { await p.keyboard.type(s, { delay: 30 }); await sleep(150); };
+const close = (p) => p.context().close();
 
-// ------------------------------------------------------------------ site/img
-const tmp = mkdtempSync(join(tmpdir(), "k9w-shots-"));
-function webp(png, out, quality = 80, resize = null) {
-  execFileSync("convert", [png, ...(resize ? ["-resize", resize] : []), "-quality", String(quality), "-define", "webp:method=6", join(root, "site/img", out)]);
+// ------------------------------------------------------------------ keys and tables
+
+const key = async (p, ...ks) => {
+  for (const k of ks) {
+    await p.keyboard.press(k);
+    await sleep(120);
+  }
+};
+const typed = async (p, s) => {
+  await p.keyboard.type(s, { delay: 30 });
+  await sleep(150);
+};
+const command = async (p, s) => {
+  await p.keyboard.press(":");
+  await p.locator(".prompt input").waitFor();
+  await typed(p, s);
+  await p.keyboard.press("Enter");
+};
+const rows = (p) => p.locator("#main-grid .tbody [role=row]");
+const rowOf = (p, prefix) => rows(p).filter({ has: p.locator("[role=gridcell]:first-child", { hasText: new RegExp(`^\\s*${prefix}`) }) }).first();
+/** Puts the cursor on the first row whose name starts with prefix, and the mouse out of the way. */
+async function select(p, prefix) {
+  await rowOf(p, prefix).click();
+  await p.mouse.move(2, 2);
+  await sleep(250);
 }
-async function site() {
+async function list(base, resource, o) {
+  const p = await open(base, `/ns/shop/${resource}`, o);
+  await p.getByText(resource === "helm" ? "storefront-config" : "payments-sync").first().waitFor();
+  // The header reads the cluster's health once at load; a first load can be ahead of the check.
+  for (let i = 0; i < 5 && !(await p.locator(".cl-status.cl-ok").count()); i++) {
+    await sleep(3000);
+    await p.reload();
+    await p.getByText(resource === "helm" ? "storefront-config" : "payments-sync").first().waitFor();
+    await sleep(1000);
+  }
+  await sleep(2500);
+  if (resource !== "helm") await crashing(p, resource);
+  return p;
+}
+/** Waits for the moment the demo's crash loop shows as one (it runs for two seconds before each exit). */
+const crashing = (p, resource) =>
+  rowOf(p, "payments-sync")
+    .filter({ hasText: resource === "pods" ? /CrashLoopBackOff/ : /0\/1/ })
+    .waitFor({ timeout: 360_000 });
+
+// ------------------------------------------------------------------ pictures
+
+async function check(p, name) {
+  await p.locator(".flash").waitFor({ state: "hidden", timeout: 15_000 }).catch(() => {});
+  const text = await p.evaluate(() =>
+    [document.body.innerText, ...[...document.querySelectorAll("input, textarea")].map((i) => i.value), ...[...document.querySelectorAll("[title]")].map((e) => e.title)].join("\n"),
+  );
+  const bad = FORBIDDEN.exec(text);
+  if (bad) throw new Error(`${name}: the page shows "${text.slice(Math.max(0, bad.index - 60), bad.index + 60)}"`);
+  const flash = await p.locator(".flash:visible").allInnerTexts();
+  if (flash.join("").trim()) throw new Error(`${name}: a message is showing: ${flash.join(" ")}`);
+  if (await p.locator(".banner.info:visible").count()) throw new Error(`${name}: still loading`);
+}
+
+function webp(png, out, quality, resize) {
   mkdirSync(join(root, "site/img"), { recursive: true });
-  const real = (path, o = {}) => open(REAL, path, { rewrite: true, ...o });
-  const podsReady = async (p) => { await p.getByText("payments-sync").first().waitFor(); await sleep(2500); };
-  const full = async (name, p, outName = name) => {
-    const f = join(tmp, `${outName}.png`);
-    await p.screenshot({ path: f });
-    webp(f, `${outName}.webp`);
-    await p.context().close();
-  };
-  const crop = async (out, p, x, y, w, h) => {
-    const f = join(tmp, `${out}.png`);
-    await p.screenshot({ path: f, clip: { x, y, width: w, height: h } });
-    webp(f, `${out}.webp`);
-    await p.context().close();
-  };
+  execFileSync("convert", [png, ...(resize ? ["-resize", resize] : []), "-quality", String(quality), "-define", "webp:method=6", join(root, "site/img", `${out}.webp`)]);
+  console.log(`  ${out}.webp`);
+}
 
-  let p;
-  if (!ONLY) {
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, "j", "j"); await full("pods", p);
+/** Saves the page (or the clip, in CSS pixels, resized to resize) as site/img/<name>.webp. */
+async function picture(p, name, { clip, resize, quality = 80, keep = false } = {}) {
+  await check(p, name);
+  const f = join(tmp, `${name}.png`);
+  await p.screenshot({ path: f, ...(clip ? { clip } : {}) });
+  webp(f, name, quality, resize);
+  if (!keep) await close(p);
+}
+const card = (p, name, x, y, w, o = {}) => picture(p, name, { clip: { x, y, width: w, height: w / 1.6 }, resize: "960x600!", ...o });
 
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, "l"); await sleep(4000); await full("logs", p);
+/** A card around one element: padded, widened to 16:10, kept inside the window. */
+async function cardAround(p, name, selector, pad = 16, o = {}) {
+  const b = await p.locator(selector).first().boundingBox();
+  let w = b.width + pad * 2;
+  let h = b.height + pad * 2;
+  if (w / h < 1.6) w = h * 1.6;
+  else h = w / 1.6;
+  const v = p.viewportSize();
+  const x = Math.min(Math.max(0, b.x + b.width / 2 - w / 2), Math.max(0, v.width - w));
+  const y = Math.min(Math.max(0, b.y + b.height / 2 - h / 2), Math.max(0, v.height - h));
+  await picture(p, name, { clip: { x, y, width: w, height: h }, resize: "960x600!", ...o });
+}
+/** The top of the table frame, in CSS pixels. */
+const tableTop = async (p) => (await p.locator("#main-grid").boundingBox()).y;
 
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, ...Array(9).fill("j"), "s"); await sleep(3500);
-  await p.keyboard.type("cat /etc/os-release 2>/dev/null; uname -sm\n", { delay: 25 }); await sleep(600);
-  await p.keyboard.type("ls /\n", { delay: 25 }); await sleep(600);
-  await p.keyboard.type("ps\n", { delay: 25 }); await sleep(1200); await full("shell", p);
+// ------------------------------------------------------------------ ordinary views (dev mode)
 
-  p = await real("/ns/shop/deployments"); await p.getByText("payments-sync").first().waitFor(); await sleep(1500);
-  await key(p, ...Array(5).fill("j"), "e"); await sleep(3000); await full("editor", p);
-
-  p = await real("/ns/shop/pods", { scheme: "dark" }); await podsReady(p); await typed(p, ":theme k9w-light"); await key(p, "Enter"); await sleep(800); await key(p, "j"); await sleep(500); await full("theme-light", p);
-
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, "j", "j"); await typed(p, ":dep"); await sleep(300); await full("command", p);
-
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, ...Array(6).fill("j"), "d"); await sleep(2500); await full("describe", p);
-
-  p = await real("/ns/shop/deployments"); await p.getByText("payments-sync").first().waitFor(); await sleep(1500); await key(p, "j", "s"); await sleep(1200); await full("scale", p);
-
-  p = await real("/ns/shop/pods"); await podsReady(p); await typed(p, "/mailer"); await key(p, "Enter"); await sleep(800); await key(p, "Control+d"); await sleep(1000); await full("delete", p);
-
-  p = await real("/ns/shop/pods"); await podsReady(p); await key(p, "j", "j", "?"); await sleep(800); await full("help", p);
-
-  // Cards: crops (CSS px) at the zoom the originals used.
-  p = await real("/ns/shop/pods", { dpr: 2 }); await podsReady(p); await key(p, "j", "j"); await crop("card-table", p, 520, 152, 480, 300);
-  p = await real("/ns/shop/pods", { dpr: 1.75 }); await podsReady(p); await key(p, "j", "j"); await typed(p, ":dep"); await crop("card-command", p, 0, 126, 960 / 1.75, 600 / 1.75);
-  p = await real("/ns/shop/deployments", { dpr: 1.9 }); await p.getByText("payments-sync").first().waitFor(); await sleep(1500); await key(p, "j"); await crop("card-drill", p, 0, 144, 960 / 1.9, 600 / 1.9);
-  p = await real("/ns/shop/pods", { dpr: 2 }); await podsReady(p); await key(p, "y"); await sleep(2000); await crop("card-yaml", p, 0, 160, 480, 300);
-  }
-  if (only("card-themes")) {
-    // Whole picker dialog (tall viewport so the list is not scrolled), padded to 1.6:1, resized to 960x600.
-    p = await real("/ns/shop/pods", { vh: 1000 }); await podsReady(p); await typed(p, ":theme"); await key(p, "Enter"); await sleep(800);
+const views = {
+  async pods() {
+    const p = await list(DEV, "pods");
+    await key(p, "j", "j");
+    await picture(p, "pods");
+  },
+  async logs() {
+    const p = await list(DEV, "pods");
+    await select(p, "api-");
+    await key(p, "l");
+    await p.getByText("request handled").first().waitFor();
+    await sleep(3000);
+    await picture(p, "logs");
+  },
+  async shell() {
+    const p = await list(DEV, "pods");
+    await select(p, "web-");
+    await key(p, "s");
+    await p.waitForFunction(() => /[#$]\s*$/m.test(document.querySelector(".xterm-rows")?.innerText ?? ""), null, { timeout: 20_000 });
+    for (const c of ["uname -sm", "ls /", "ls /app", "ps", "wget -qO- localhost:8080/healthz"]) {
+      await p.keyboard.type(`${c}\n`, { delay: 25 });
+      await sleep(800);
+    }
+    await sleep(800);
+    await picture(p, "shell");
+  },
+  async editor() {
+    const p = await list(DEV, "deployments");
+    await select(p, "web");
+    await key(p, "e");
+    await p.locator(".editor-host .cm-content").getByText("kind: Deployment").waitFor();
+    await sleep(1500);
+    await picture(p, "editor");
+  },
+  async "theme-light"() {
+    const p = await list(DEV, "pods");
+    await command(p, "theme k9w-light");
+    await sleep(800);
+    await key(p, "j");
+    await sleep(500);
+    await picture(p, "theme-light");
+  },
+  async command() {
+    const p = await list(DEV, "pods");
+    await key(p, "j", "j", ":");
+    await typed(p, "dep");
+    await sleep(300);
+    await picture(p, "command");
+  },
+  async describe() {
+    const p = await list(DEV, "pods");
+    await select(p, "payments-sync");
+    await key(p, "d");
+    await p.locator(".text-view").getByText("payments-sync").first().waitFor();
+    await sleep(2000);
+    await picture(p, "describe");
+  },
+  async scale() {
+    const p = await list(DEV, "deployments");
+    await select(p, "checkout");
+    await key(p, "s");
+    await p.getByRole("dialog").waitFor();
+    await sleep(1000);
+    await picture(p, "scale");
+  },
+  async delete() {
+    const p = await list(DEV, "pods");
+    await key(p, "/");
+    await typed(p, "mailer");
+    await key(p, "Enter");
+    await sleep(800);
+    await key(p, "Control+d");
+    await p.getByRole("dialog").waitFor();
+    await sleep(800);
+    await picture(p, "delete");
+  },
+  async help() {
+    const p = await list(DEV, "pods");
+    await key(p, "j", "j", "?");
+    await sleep(1000);
+    await picture(p, "help");
+  },
+  async guide() {
+    const p = await list(DEV, "pods");
+    await command(p, "guide");
+    await p.getByRole("dialog").waitFor();
+    await sleep(1500);
+    await picture(p, "guide");
+  },
+  async helm() {
+    const p = await list(DEV, "helm");
+    await select(p, "storefront-config");
+    await key(p, "r");
+    await p.getByText("Rollback to 2").waitFor();
+    await sleep(1500);
+    await picture(p, "helm");
+  },
+  async "card-helm"() {
+    // A narrow window, and the confirmation of a rollback to an older revision.
+    const p = await list(DEV, "helm", { vw: 800, vh: 640, dpr: 2 });
+    await select(p, "storefront-config");
+    await key(p, "r");
+    await p.getByText("Rollback to 2").waitFor();
+    await sleep(800);
+    await select(p, "3");
+    await key(p, "r");
+    await p.getByRole("dialog").waitFor();
+    await sleep(800);
+    await cardAround(p, "card-helm", ".overlay .dialog", 24);
+  },
+  async "card-table"() {
+    const p = await list(DEV, "pods", { dpr: 2 });
+    await key(p, "j", "j");
+    const head = (t) => p.locator("#main-grid [role=columnheader]").filter({ hasText: new RegExp(`^\\s*${t}\\W*$`) }).boundingBox();
+    const from = (await head("STATUS")).x - 12;
+    const to = await head("%MEM/R");
+    await card(p, "card-table", from, (await tableTop(p)) - 8, to.x + to.width + 12 - from);
+  },
+  async "card-command"() {
+    const p = await list(DEV, "pods", { dpr: 1.75 });
+    await key(p, "j", "j", ":");
+    await typed(p, "dep");
+    const b = await p.locator(".prompt").first().boundingBox();
+    await card(p, "card-command", 0, b.y - 10, 960 / 1.75);
+  },
+  async "card-drill"() {
+    const p = await list(DEV, "deployments", { dpr: 1.9 });
+    await key(p, "j");
+    await card(p, "card-drill", 0, (await tableTop(p)) - 12, 960 / 1.9);
+  },
+  async "card-yaml"() {
+    const p = await list(DEV, "pods", { dpr: 2 });
+    await key(p, "y");
+    await p.locator(".text-view").getByText("apiVersion").first().waitFor();
+    await sleep(1500);
+    const b = await p.locator(".text-view").boundingBox();
+    await card(p, "card-yaml", 0, b.y - 8, 480);
+  },
+  async "card-themes"() {
+    // The top of the picker (43 themes do not fit a card), with the cursor on the first themes.
+    const p = await list(DEV, "pods", { dpr: 2 });
+    await command(p, "theme");
+    await p.locator(".theme-picker").waitFor();
+    await sleep(500);
+    await key(p, "Home", "j");
+    await sleep(800);
     const b = await p.locator(".theme-picker").boundingBox();
-    let w = b.width + 32, h = b.height + 32;
-    if (w / h < 1.6) w = h * 1.6; else h = w / 1.6;
-    const x = Math.max(0, b.x + b.width / 2 - w / 2), y = Math.max(0, b.y + b.height / 2 - h / 2);
-    const f = join(tmp, "card-themes.png");
-    await p.screenshot({ path: f, clip: { x, y, width: w, height: h } });
-    webp(f, "card-themes.webp", 80, "960x600!");
-    await p.context().close();
+    const w = b.width + 48;
+    await card(p, "card-themes", b.x - 24, Math.max(0, b.y - 12), w);
+  },
+  async "card-dracula"() {
+    const p = await list(DEV, "pods");
+    await command(p, "theme dracula");
+    await sleep(800);
+    await key(p, "j");
+    await sleep(500);
+    await card(p, "card-dracula", 0, 0, 640);
+  },
+};
+
+// ------------------------------------------------------------------ the assistant (scripted model)
+
+async function investigate(o) {
+  const p = await list(AI, "pods", o);
+  await select(p, "payments-sync");
+  await command(p, "ai");
+  const input = p.locator(".ai-input");
+  await p.locator(".ai-notice").or(input).first().waitFor();
+  if (await p.locator(".ai-notice").isVisible()) await key(p, "Enter");
+  await input.fill("Why is payments-sync crash looping?");
+  await p.keyboard.press("Enter");
+  await p.locator(".ai-card").waitFor({ timeout: 60_000 });
+  await sleep(2500);
+  await p.mouse.move(2, 2);
+  return p;
+}
+const assistant = {
+  async ai() {
+    // A little more room than the other views (same 1920 px picture), for the whole turn.
+    await picture(await investigate({ vw: 1760, vh: 1045, dpr: 12 / 11 }), "ai");
+  },
+  async "card-ai"() {
+    const p = await investigate({ vw: 1100, vh: 900, dpr: 2 });
+    await cardAround(p, "card-ai", ".ai-card", 12);
+  },
+};
+
+// ------------------------------------------------------------------ local mode: accounts and admin
+
+const passwords = () => Object.fromEntries(readFileSync(join(WORK, "passwords"), "utf8").trim().split("\n").map((l) => l.split(" ")));
+const TOTP = join(WORK, "totp.json");
+const secrets = () => (existsSync(TOTP) ? JSON.parse(readFileSync(TOTP, "utf8")) : {});
+
+function b32decode(s) {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let val = 0;
+  const out = [];
+  for (const ch of s.replace(/[\s=]/g, "").toUpperCase()) {
+    val = (val << 5) | A.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((val >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
   }
-  if (!ONLY) {
-  p = await real("/ns/shop/pods"); await podsReady(p); await typed(p, ":theme dracula"); await key(p, "Enter"); await sleep(800); await key(p, "j"); await sleep(500); await crop("card-dracula", p, 0, 0, 640, 400);
+  return Buffer.from(out);
+}
+const STEPS = join(WORK, "totp-steps.json");
+/** A code the server has not seen yet (RFC 6238; it refuses a used step, and allows one step of drift). */
+async function nextTotp(secret) {
+  for (;;) {
+    const used = existsSync(STEPS) ? JSON.parse(readFileSync(STEPS, "utf8")) : {};
+    const now = Math.floor(Date.now() / 30_000);
+    const step = Math.max(now, (used[secret] ?? -1) + 1);
+    if (step <= now + 1) {
+      writeFileSync(STEPS, JSON.stringify({ ...used, [secret]: step }), { mode: 0o600 });
+      const msg = Buffer.alloc(8);
+      msg.writeBigUInt64BE(BigInt(step));
+      const h = createHmac("sha1", b32decode(secret)).update(msg).digest();
+      const at = h[h.length - 1] & 15;
+      return String((h.readUInt32BE(at) & 0x7fffffff) % 1e6).padStart(6, "0");
+    }
+    await sleep(1000);
   }
 }
 
-// ------------------------------------------------------------------ docs/demo/assets
-async function docs() {
-  const out = join(root, "docs/demo/assets");
-  mkdirSync(out, { recursive: true });
-  const rows = async (p) => { await p.locator("text=/api-/").first().waitFor(); await sleep(1200); };
-  const shot = async (name, p) => { await p.screenshot({ path: join(out, name) }); await p.context().close(); };
-  const m = (o = {}) => open(MOCK, "/", { dpr: 2, vw: 1280, vh: 800, ...o });
+/** Signs name in (enrolling two-factor the first time) and waits for the table. */
+async function signIn(name, o) {
+  const p = await open(LOCAL, "/ns/shop/pods", o);
+  await p.locator("#login-user").waitFor();
+  await p.fill("#login-user", name);
+  await p.fill("#login-pass", passwords()[name]);
+  await p.press("#login-pass", "Enter");
+  const known = secrets()[name];
+  if (known) {
+    await p.fill("#totp-code", await nextTotp(known));
+    await p.press("#totp-code", "Enter").catch(() => {});
+  } else {
+    await p.locator("#enroll-code").waitFor();
+    await p.waitForFunction(() => (document.querySelector(".secret")?.textContent ?? "").length > 10);
+    const secret = (await p.locator(".secret").innerText()).replace(/\s/g, "");
+    await p.fill("#enroll-code", await nextTotp(secret));
+    await p.press("#enroll-code", "Enter").catch(() => {});
+    await p.locator(".codes").waitFor();
+    writeFileSync(TOTP, JSON.stringify({ ...secrets(), [name]: secret }), { mode: 0o600 });
+    await p.check(".check input");
+    await p.getByRole("button", { name: "<Continue>" }).click();
+  }
+  await p.getByText("payments-sync").first().waitFor({ timeout: 30_000 });
+  await sleep(1500);
+  return p;
+}
 
-  let p = await m(); await rows(p); await shot("screenshot-pods.png", p);
-  p = await m(); await rows(p); await typed(p, "/crash"); await sleep(600); await shot("screenshot-filter.png", p);
-  p = await m(); await rows(p); await typed(p, ":ns"); await sleep(400); await shot("screenshot-command.png", p);
-  p = await m(); await rows(p); await key(p, "?"); await sleep(600); await shot("screenshot-help.png", p);
+/** Answers the "Verify it's you" dialog when the server asks for a code. */
+async function stepUp(p, name) {
+  const code = p.locator("#stepup-code");
+  if (await code.waitFor({ timeout: 3000 }).then(() => true, () => false)) {
+    await code.fill(await nextTotp(secrets()[name]));
+    await code.press("Enter").catch(() => {});
+    await code.waitFor({ state: "hidden" });
+  }
+}
 
-  // GIF: frames grabbed continuously while a scripted session runs.
-  p = await m({ dpr: 1 }); await rows(p);
-  const dir = join(tmp, "gif"); mkdirSync(dir);
-  let n = 0, rec = true;
-  const loop = (async () => { while (rec) { await p.screenshot({ path: join(dir, `f${String(n++).padStart(4, "0")}.png`) }); await sleep(40); } })();
-  await sleep(1000);
-  for (let i = 0; i < 8; i++) await key(p, "j");
-  await key(p, "G"); await sleep(700); await key(p, "g"); await sleep(500);
-  await typed(p, "/crash"); await sleep(1200); await key(p, "Escape"); await sleep(600);
-  await typed(p, ":ns"); await key(p, "Enter"); await sleep(1000); await key(p, "j", "j"); await sleep(500); await key(p, "Enter"); await sleep(1200);
-  await key(p, "?"); await sleep(1800); await key(p, "Escape"); await sleep(800);
-  rec = false; await loop; await p.context().close();
-  execFileSync("convert", ["-delay", "13", "-loop", "0", join(dir, "f*.png"), "-resize", "840x525", "-fuzz", "3%", "-layers", "OptimizeTransparency", "+dither", "-colors", "128", join(out, "demo.gif")]);
+/** A little real activity of the demo accounts, so the audit log and the user list are not empty. */
+async function activity() {
+  const done = join(WORK, "activity.done");
+  if (existsSync(done)) return;
+  console.log("  (demo activity)");
+  const logout = async (p) => {
+    await command(p, "logout");
+    await p.locator("#login-user").waitFor();
+    await close(p);
+  };
+
+  // A viewer: reads logs, then tries to delete a pod and is refused by Kubernetes RBAC.
+  let p = await signIn("demo-viewer");
+  await select(p, "api-");
+  await key(p, "l");
+  await p.getByText("request handled").first().waitFor();
+  await key(p, "Escape");
+  await sleep(800);
+  await select(p, "mailer-");
+  const pod = (await rowOf(p, "mailer-").locator("[role=gridcell]").first().innerText()).trim();
+  await key(p, "Control+d");
+  await p.locator("#confirm-name").fill(pod);
+  await p.locator("#confirm-name").press("Enter");
+  await stepUp(p, "demo-viewer");
+  await sleep(1500);
+  await key(p, "Escape");
+  await logout(p);
+
+  // A mistyped password.
+  p = await open(LOCAL, "/");
+  await p.locator("#login-user").waitFor();
+  await p.fill("#login-user", "demo-editor");
+  await p.fill("#login-pass", "not-the-password");
+  await p.press("#login-pass", "Enter");
+  await sleep(2500);
+  await close(p);
+
+  // An editor: restarts a deployment and scales another.
+  p = await signIn("demo-editor");
+  await command(p, "deployments shop");
+  await rowOf(p, "mailer").waitFor();
+  await sleep(800);
+  await select(p, "mailer");
+  await key(p, "r");
+  await p.getByRole("dialog").getByRole("button", { name: /Restart/ }).click();
+  await stepUp(p, "demo-editor");
+  await sleep(1500);
+  await select(p, "search");
+  await key(p, "s");
+  await p.getByRole("dialog").locator("input").first().fill("2");
+  await p.getByRole("dialog").locator("input").first().press("Enter");
+  await stepUp(p, "demo-editor");
+  await sleep(1500);
+  await logout(p);
+
+  p = await signIn("demo-oncall");
+  await select(p, "payments-sync");
+  await key(p, "p");
+  await sleep(2500);
+  await close(p); // stays signed in
+  writeFileSync(done, "");
+}
+
+let adminPage = null;
+async function admin() {
+  if (!adminPage) adminPage = await signIn("admin");
+  return adminPage;
+}
+async function section(p, name, ready) {
+  await command(p, `admin ${name}`);
+  await p.waitForURL(new RegExp(`/admin/${name}$`));
+  await ready();
+  await sleep(1500);
+  await p.mouse.move(2, 2);
+}
+
+/** Adds the second kind cluster as "staging" through the form, once. */
+async function addStaging(p) {
+  await section(p, "clusters", () => rows(p).first().waitFor());
+  if (await rowOf(p, "staging").count()) return;
+  await p.getByRole("toolbar", { name: "Clusters actions" }).getByRole("button", { name: /Add cluster/ }).click();
+  const d = p.getByRole("dialog");
+  await p.fill("#cl-id", "staging");
+  await p.fill("#cl-name", "Staging");
+  await p.fill("#cl-kc", readFileSync(join(WORK, "staging.kubeconfig"), "utf8"));
+  await p.locator("#cl-groups").click();
+  for (const g of ["k9w:admin", "k9w:editor"]) await p.locator(".set-opt", { hasText: g }).click();
+  await p.keyboard.press("Escape");
+  await d.getByRole("button", { name: "<Add>" }).click();
+  await stepUp(p, "admin");
+  await rowOf(p, "staging").waitFor({ timeout: 30_000 });
+  await d.waitFor({ state: "hidden" });
+}
+
+const local = {
+  async login() {
+    const p = await open(LOCAL, "/");
+    await p.locator("#login-user").waitFor();
+    await p.fill("#login-user", "admin");
+    await p.fill("#login-pass", "not-a-real-password");
+    await sleep(800);
+    await picture(p, "login");
+  },
+  async clusters() {
+    const p = await admin();
+    await addStaging(p);
+    await p.getByRole("toolbar", { name: "Clusters actions" }).getByRole("button", { name: /Refresh/ }).click();
+    await rowOf(p, "staging").getByText("ok", { exact: true }).waitFor({ timeout: 40_000 });
+    await select(p, "default"); // the row buttons of a remote cluster would cover its columns
+    await sleep(1000);
+    await picture(p, "clusters", { keep: true });
+  },
+  async "card-clusters"() {
+    const p = await admin();
+    await addStaging(p);
+    await command(p, "pods shop");
+    await p.getByText("payments-sync").first().waitFor();
+    await command(p, "ctx");
+    const picker = p.getByRole("dialog", { name: "Clusters" });
+    await picker.locator("#cluster-opt-staging").getByText("ok").first().waitFor({ timeout: 40_000 });
+    await sleep(1000);
+    await cardAround(p, "card-clusters", ".cluster-picker", 24, { keep: true });
+    await key(p, "Escape");
+  },
+  async "admin-users"() {
+    const p = await admin();
+    await section(p, "users", () => p.getByText("demo-viewer").first().waitFor());
+    // Your own account has no row buttons, so nothing covers a column.
+    await rows(p).filter({ hasText: "admin(*)" }).click();
+    await p.mouse.move(2, 2);
+    await sleep(500);
+    await picture(p, "admin-users", { keep: true });
+  },
+  async "admin-settings"() {
+    const p = await admin();
+    await section(p, "server", () => p.getByText("external-url").first().waitFor());
+    await picture(p, "admin-settings", { keep: true });
+  },
+  async audit() {
+    const p = await admin();
+    await section(p, "audit", () => rows(p).first().waitFor());
+    await picture(p, "audit", { keep: true });
+  },
+};
+
+// ------------------------------------------------------------------ the demo GIF
+
+async function gif() {
+  const dir = join(tmp, "gif");
+  mkdirSync(dir);
+  const frames = [];
+  // The server with the assistant, so that one session can show everything.
+  const p = await list(AI, "pods", { dpr: 1 });
+  await sleep(6000); // new rows are highlighted for a moment
+  /** One frame, shown for cs hundredths of a second. */
+  const frame = async (cs) => {
+    await check(p, `demo.gif frame ${frames.length}`);
+    const f = join(dir, `f${String(frames.length).padStart(3, "0")}.png`);
+    await p.screenshot({ path: f });
+    frames.push(["-delay", String(cs), f]);
+  };
+  const press = async (k, cs, wait = 250) => {
+    await p.keyboard.press(k);
+    await sleep(wait);
+    await frame(cs);
+  };
+  const type = async (s, cs = 12) => {
+    for (const ch of s) await press(ch, cs, 120);
+  };
+
+  // The pod list.
+  await frame(150);
+  for (let i = 0; i < 3; i++) await press("j", 18);
+  // Filter.
+  await press("/", 40);
+  await type("pay");
+  await press("Enter", 140, 500);
+  await press("Escape", 50, 500);
+  // Command bar, then drill down: deployment, pods, containers, logs.
+  await press(":", 40);
+  await type("dep");
+  await press("Tab", 70);
+  await press("Enter", 110, 1500);
+  await rowOf(p, "api").waitFor();
+  await select(p, "api");
+  await frame(80);
+  await press("Enter", 120, 1500);
+  await press("Enter", 90, 1500);
+  await press("Enter", 60, 2000);
+  for (let i = 0; i < 5; i++) {
+    await sleep(1000);
+    await frame(55);
+  }
+  // Helm releases and the history of one.
+  await press(":", 30);
+  await type("helm");
+  await press("Enter", 110, 1500);
+  await select(p, "storefront-config");
+  await frame(60);
+  await press("r", 220, 2000);
+  // The assistant: a question about the crash loop, its reads, and the proposal to confirm.
+  await command(p, "pods shop");
+  await rowOf(p, "payments-sync").waitFor();
+  await crashing(p, "pods");
+  await select(p, "payments-sync");
+  await frame(100);
+  await press(":", 30);
+  await type("ai");
+  await press("Enter", 60, 1000);
+  if (await p.locator(".ai-notice").isVisible()) await press("Enter", 60, 800);
+  const question = "Why is payments-sync crash looping?";
+  for (let i = 0; i < question.length; i += 5) {
+    await p.keyboard.type(question.slice(i, i + 5));
+    await sleep(80);
+    await frame(14);
+  }
+  await frame(60);
+  await p.keyboard.press("Enter");
+  await p.locator(".ai-card").waitFor({ timeout: 60_000 });
+  await sleep(2000);
+  await frame(600);
+  await close(p);
+
+  const out = join(root, "docs/demo/assets/demo.gif");
+  execFileSync("convert", [...frames.flat(), "-loop", "0", "-resize", "1080x", "+dither", "-colors", "128", "-layers", "OptimizeTransparency", out]);
+  console.log(`  demo.gif (${frames.length} frames)`);
+}
+
+// ------------------------------------------------------------------ the header's history
+
+async function warm() {
+  const minutes = Number(process.env.SHOTS_WARM_MINUTES ?? 17);
+  rmSync(PULSE, { force: true });
+  const p = await open(DEV, "/ns/shop/pods");
+  for (let i = 0; i < minutes * 4; i++) {
+    await sleep(15_000);
+    const raw = await p.evaluate(() => sessionStorage.getItem("k9w.pulse"));
+    if (raw) writeFileSync(PULSE, JSON.stringify(JSON.parse(raw).h));
+  }
+  await close(p);
 }
 
 try {
-  if (what === "docs" || what === "all") await docs();
-  if (what === "site" || what === "all") await site();
+  if (what === "warm") await warm();
+  if (what === "site" || what === "all") {
+    for (const group of [views, assistant]) {
+      for (const [name, take] of Object.entries(group)) if (wanted(name)) await take();
+    }
+    if (Object.keys(local).some(wanted)) {
+      if (["clusters", "card-clusters", "admin-users", "admin-settings", "audit"].some(wanted)) await activity();
+      for (const [name, take] of Object.entries(local)) if (wanted(name)) await take();
+    }
+  }
+  if (what === "gif" || (what === "all" && !ONLY)) await gif();
 } finally {
   await browser.close();
   rmSync(tmp, { recursive: true, force: true });

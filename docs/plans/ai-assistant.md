@@ -27,13 +27,13 @@ Ngày: 2026-11-29 · Trạng thái: **đã làm xong tất cả các pha 0–7**
 2. **AI nhìn thấy đúng bằng user.** Mọi lần đọc dùng `kube.Factory.For(id)` của chính user (impersonation). RBAC vẫn là lớp quyết định; AI không bao giờ thấy nhiều hơn user.
 3. **Thực thi đi qua cổng cũ.** Khi user đồng ý, **trình duyệt** gọi đúng các endpoint ghi hiện có (`PUT/DELETE /api/object/...`, `POST /api/scale|restart/...`, `POST /api/helm/.../rollback`). Chúng đã qua CSRF, feature flag `--read-only`, step-up, RBAC, audit (`internal/server/write.go: gate`). Server không bao giờ ghi "thay mặt AI".
 4. **Dữ liệu cluster là dữ liệu không tin cậy.** Log, annotation, tên object có thể chứa lời dụ model (prompt injection). Hậu quả xấu nhất phải bị chặn bằng thiết kế: AI không ghi được, không gọi mạng được, và thẻ xác nhận do **server** dựng từ trạng thái thật, không phải từ lời mô tả của AI.
-5. **Giữ w9s nhẹ.** Không tăng RSS khi không ai dùng AI; mọi thứ đều có giới hạn (số hội thoại, kích thước, token).
+5. **Giữ k9w nhẹ.** Không tăng RSS khi không ai dùng AI; mọi thứ đều có giới hạn (số hội thoại, kích thước, token).
 6. **Tắt mặc định, nói rõ dữ liệu đi đâu.** `--feature-ai` mặc định tắt; khi bật, UI luôn hiện provider nào đang nhận dữ liệu.
 
 ## 2. Kiến trúc
 
 ```
-Browser (SolidJS)                         w9s                                 Bên ngoài
+Browser (SolidJS)                         k9w                                 Bên ngoài
  panel / view :ai  ──WS op "ai"──▶  internal/ai.Agent (vòng lặp)  ──HTTPS──▶ Anthropic / OpenAI-compatible
    ▲   │                                 │  tool đọc (chỉ GET, danh tính user)
    │   │                                 ▼
@@ -58,7 +58,7 @@ Browser (SolidJS)                         w9s                                 B�
 | `config.go` | Đọc cấu hình provider/model/nhóm/giới hạn |
 | `prompt.go` | System prompt (cố định, để cache được) |
 
-**SDK hay HTTP thuần?** Mặc định của mình là dùng SDK Go chính thức của Anthropic (`github.com/anthropics/anthropic-sdk-go/v2`), vì nó lo sẵn streaming, retry, kiểu lỗi. Nhưng w9s có ngân sách cứng (image < 25 MiB, RSS < 40 MB) và từng bỏ Helm SDK vì lý do đó (ADR 0007). Nên Pha 1 **đo trước**: build có và không có SDK, so binary và RSS idle. Nếu SDK giữ được ngân sách thì dùng; nếu không thì viết adapter HTTP + SSE thuần (vài trăm dòng). Kết quả đo ghi vào ADR 0008. Phía OpenAI-compatible viết HTTP thuần trong mọi trường hợp, vì mục tiêu là "bất kỳ endpoint tương thích nào" chứ không phải riêng OpenAI.
+**SDK hay HTTP thuần?** Mặc định của mình là dùng SDK Go chính thức của Anthropic (`github.com/anthropics/anthropic-sdk-go/v2`), vì nó lo sẵn streaming, retry, kiểu lỗi. Nhưng k9w có ngân sách cứng (image < 25 MiB, RSS < 40 MB) và từng bỏ Helm SDK vì lý do đó (ADR 0007). Nên Pha 1 **đo trước**: build có và không có SDK, so binary và RSS idle. Nếu SDK giữ được ngân sách thì dùng; nếu không thì viết adapter HTTP + SSE thuần (vài trăm dòng). Kết quả đo ghi vào ADR 0008. Phía OpenAI-compatible viết HTTP thuần trong mọi trường hợp, vì mục tiêu là "bất kỳ endpoint tương thích nào" chứ không phải riêng OpenAI.
 
 **Lưu ý riêng cho Claude** (theo tài liệu API hiện tại, cần giữ đúng khi code):
 - Model mặc định gợi ý trong cấu hình mẫu: `claude-opus-5-5`; rẻ hơn: `claude-sonnet-5-5`, `claude-haiku-5-5`. Admin tự chọn danh sách.
@@ -220,7 +220,7 @@ Hành động audit mới (từ vựng đóng trong `internal/audit`): `ai_turn`
 | Rò dữ liệu cluster tới provider | Tắt mặc định; admin chọn provider; lọc bí mật; hiện rõ provider; hỗ trợ self-host | Lọc là best effort; log có thể chứa dữ liệu nghiệp vụ |
 | Rò dữ liệu qua nội dung AI sinh ra (ảnh/link tới host lạ) | Không render ảnh, không auto-link; CSP hiện tại đã chặn tải ngoài | Không còn đường đã biết |
 | AI vượt quyền user | Chỉ đọc bằng danh tính impersonate của user | Như RBAC hiện có |
-| Lộ API key | Key chỉ ở server, đọc từ file/env (sau này mã hoá trong store); không xuống browser, không vào log | Ai đọc được Secret của w9s thì đọc được key |
+| Lộ API key | Key chỉ ở server, đọc từ file/env (sau này mã hoá trong store); không xuống browser, không vào log | Ai đọc được Secret của k9w thì đọc được key |
 | SSRF qua base URL | Chỉ admin đặt base URL; user chỉ nhập key | Admin cấu hình sai |
 | Lạm dụng chi phí / DoS | 1 lượt chạy/user, trần tool call, trần bộ nhớ hội thoại (luôn bật); hạn mức request/phút và token/ngày do admin đặt | **Mặc định không có hạn mức chi phí**: một user được phép dùng AI có thể tiêu nhiều tiền trên key chung cho tới khi admin đặt hạn mức. Nên đặt trần chi tiêu ở phía provider |
 | Thực thi giả danh "đã được AI đề xuất" | Đề xuất lưu ở server, id ngẫu nhiên, 1 lần, hết hạn; request phải khớp đề xuất; không khớp thì từ chối | Không còn đường đã biết |
@@ -236,7 +236,7 @@ Mỗi pha merge được riêng, có test, và `make test lint size` phải xanh
 | **1. Provider** | `provider.go`, `anthropic.go`, `openai.go`, `config.go`, `--feature-ai`, `--ai-config`, `k9w ai check` | Test với server giả cho cả hai dạng stream (text, tool call song song, lỗi 429/5xx, refusal, cắt giữa chừng); `k9w ai check` chạy thật với một key |
 | **2. Tool đọc + guard** | `reader.go`, `tools.go`, `redact.go` | Test: mọi request của agent là GET (transport đếm method); Secret luôn bị che; 403 trả về như dữ liệu; bộ test mẫu bí mật; giới hạn kích thước |
 | **3. Agent + WS + kho hội thoại** | `agent.go`, `conv.go`, `prompt.go`, op `ai*` trong `internal/ws`, `/api/ai/*`, audit `ai_turn`, rate limit, kiểm nhóm | Test vòng lặp với provider giả theo kịch bản (hỏi → tool → `ask_user` → trả lời → kết luận); hết session thì hội thoại biến mất; giới hạn được áp |
-| **4. UI chẩn đoán** | Panel + view `:ai`, phím, chọn model, thẻ câu hỏi, dòng "dữ liệu gửi tới", lazy chunk | e2e (provider giả chạy cạnh w9s): hỏi "pod này lỗi gì" trên pod CrashLoop trong fixtures, thấy tool chạy, trả lời câu hỏi bằng phím số, nhận kết luận. **Tới đây đã dùng được ở chế độ chỉ gợi ý** |
+| **4. UI chẩn đoán** | Panel + view `:ai`, phím, chọn model, thẻ câu hỏi, dòng "dữ liệu gửi tới", lazy chunk | e2e (provider giả chạy cạnh k9w): hỏi "pod này lỗi gì" trên pod CrashLoop trong fixtures, thấy tool chạy, trả lời câu hỏi bằng phím số, nhận kết luận. **Tới đây đã dùng được ở chế độ chỉ gợi ý** |
 | **5. Đề xuất và thực thi** | `proposal.go`, `propose_action`, thẻ đề xuất + diff, header `X-K9w-AI-Proposal`, đối chiếu trong `gate`, `ai_result`, audit `ai_proposal` + `via=ai` | e2e: AI đề xuất scale → xác nhận → step-up → thành công → AI kiểm lại; từ chối; read-only chỉ hiện hướng dẫn; viewer bị RBAC chặn; request lệch đề xuất bị từ chối; apply conflict |
 | **6. Trang quản trị + key riêng** *(xong)* | Store `k9w-ai`, khoá `ai-key`, mục AI trong trang quản trị (provider, model, nhóm được dùng, **hạn mức**, số liệu token theo user), key của user, phân quyền theo role mới | Admin thêm provider/model và đặt hạn mức trên UI, có hiệu lực không cần restart; user thêm key riêng và chọn model; key không đọc lại được |
 | **7. Tài liệu + Helm** | `docs/security.md`, `architecture.md`, `api.md`, `keybindings.md`, README; values của chart (Secret cấu hình AI, egress/NetworkPolicy tới provider, proxy) | `hack/helm-lint.sh` và kind install e2e xanh với AI bật |
@@ -309,7 +309,7 @@ Những chỗ code đã làm khác với các mục trên (đối chiếu với 
 | 2.8 | `GET /api/ai/config` | Trả thêm `toolCallsPerTurn`. `/api/me` có `features.ai`, chỉ `true` khi tính năng bật **và** user thuộc nhóm được phép. Từ pha 6 mỗi model có thêm `key` (`own`, `shared`, `none`) và `unavailable`, cấp trên có `userKeys` |
 | 2.1 | Retry ở "lỗi 429/5xx" (pha 1) | Lỗi provider có thể thử lại (408, 429, 5xx) được thử lại hai lần, sau 1 giây và 3 giây, nếu chưa hiển thị gì cho người dùng |
 | 2.10 | Phím `a`, `Enter`, `Esc`, `Ctrl-c`, `1-4`, `y/n`, `m`, `Ctrl-l` | Có đủ. Thêm `f` (force apply sau conflict), `z` / `Ctrl-e` (panel hay toàn màn hình), `x` (bỏ chip ngữ cảnh), `i`, `Tab`, `Ctrl-o` (như `m`). Xem `docs/keybindings.md` |
-| 5 | Bộ kịch bản `hack/ai-eval/` | **Chưa có.** Chỉ có e2e dùng model giả (`hack/e2e/fake-llm.mjs`: `dev-ai`, `dev-ai-readonly`, `local-ai`), kiểm w9s chứ không kiểm chất lượng chẩn đoán |
+| 5 | Bộ kịch bản `hack/ai-eval/` | **Chưa có.** Chỉ có e2e dùng model giả (`hack/e2e/fake-llm.mjs`: `dev-ai`, `dev-ai-readonly`, `local-ai`), kiểm k9w chứ không kiểm chất lượng chẩn đoán |
 | 4, pha 7 | Chart: Secret cấu hình AI, egress | Đã làm: block `ai` trong values (`enabled`, `config`, `existingSecret`, `env`), ConfigMap, Secret mount ở `/etc/k9w/ai/keys/`, checksum annotation, `networkPolicy.ai` (opt-in). Chưa chạy `hack/kind-install-e2e.sh` với AI bật |
 | 2.8, pha 6 | Giá trị lưu trên web ghi đè flag/env, phần không bí mật nằm trong lớp settings của trang quản trị; key lưu trong blob `k9w-ai` | **Một store riêng cho cả hai**: file `ai.json` cạnh file users (local) hoặc Secret `k9w-ai` (in-cluster), dựng trên `store.Backend`. Mục `config` (JSON `AIConfigDoc`, không bí mật), `key.<provider>` (key chung), `ukey.<user>.<provider>` (key riêng). Mã hoá AES-256-GCM bằng `ai-key` mới trong `k9w-keys`, nonce 12 byte đứng đầu, AAD `provider\0<id>` hoặc `user\0<user>\0<provider>`. Id provider trên web khớp `^[a-z0-9][a-z0-9-]{0,31}$` để tên mục không mơ hồ. Chỉ `feature-ai` đi qua lớp settings (sửa được ở mục Server) |
 | 2.8, pha 6 | Web ghi đè flag/env; file `--ai-config` chỉ để khởi tạo | **Web thay hẳn file, không gộp.** `DELETE /api/admin/ai/config` (phím `r`) quay về file hoặc cấu hình rỗng. Key của provider trong file vẫn được dùng cho provider trên web có cùng id. `--ai-config` thành tuỳ chọn ở local và in-cluster; ở dev mode vẫn bắt buộc và không có trang quản trị lẫn key riêng. Mọi thay đổi có hiệu lực ngay: `ai.Service` đổi cả trạng thái một lần, lượt đang chạy dùng bản lúc nó bắt đầu |

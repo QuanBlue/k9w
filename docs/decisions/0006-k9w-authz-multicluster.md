@@ -3,6 +3,8 @@
 Status: accepted (revised 2026-11-29)
 Date: 2026-11-28
 
+> Note (2026-11-29): this proposal was not built as written. k9w has no authorization layer of its own, no `direct` access mode and no per-cluster roles: on every cluster Kubernetes RBAC decides, through impersonation. What was built (the admin console, remote clusters with allowed groups, protected namespaces) is described in [api.md](../api.md#appendix-g-several-clusters) and [security.md](../security.md#remote-clusters).
+
 ## Context
 
 k9w impersonates `k9w:<user>` with groups such as `k9w:viewer|editor|admin`, and Kubernetes RBAC decides every request. The new requirements:

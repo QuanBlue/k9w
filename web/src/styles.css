@@ -384,17 +384,40 @@ body {
 }
 .pulse-stack {
   flex: 1 1 auto;
-  max-width: 56ch;
+  max-width: 40ch;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  row-gap: var(--row-h);
 }
 .pulse-metric {
   margin: 0;
-  height: calc(var(--row-h) * 2);
+  height: calc(var(--row-h) * 3); /* a title row and two rows of dots */
   display: flex;
+  flex-direction: column;
+}
+/* What is measured and its value now, then what the graph covers. */
+.pulse-head {
+  flex: none;
+  height: var(--row-h);
+  line-height: var(--row-h);
+  display: flex;
+  justify-content: space-between;
   gap: 2ch;
+  white-space: nowrap;
+}
+.pulse-title {
+  flex: none;
+  color: var(--info-label);
+}
+.pulse-value {
+  color: var(--pl);
+  font-weight: bold;
+}
+.pulse-range {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
 }
 .pl-ok {
   --pl: var(--on);
@@ -468,16 +491,6 @@ body {
 .pd-off {
   fill: var(--dim);
   fill-opacity: 0.35;
-}
-/* y axis, as text on the right, like a terminal plot. */
-.pulse-axis {
-  flex: none;
-  width: 4ch;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: right;
-  color: var(--dim);
 }
 .pulse-wait {
   position: absolute;

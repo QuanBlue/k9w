@@ -189,3 +189,12 @@ func TestCanonical(t *testing.T) {
 		}
 	}
 }
+
+// TestBasePathLoopbackAlias: a loopback alias is redirected to the external URL with its base path.
+func TestBasePathLoopbackAlias(t *testing.T) {
+	s := newBaseServer(t, "http://127.0.0.1:8080/a/k9w")
+	w := do(s, "GET", "/a/k9w/ns/default/pods?x=1", "localhost:8080")
+	if w.Code != 302 || w.Header().Get("Location") != "http://127.0.0.1:8080/a/k9w/ns/default/pods?x=1" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+}

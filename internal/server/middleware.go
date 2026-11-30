@@ -37,7 +37,8 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 			// reverse): send a page load to the one address the cookies belong to. A
 			// rebinding page cannot send these Host values, so this stays safe.
 			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.loopbackAlias(r.Host) {
-				http.Redirect(w, r, s.cfg.ExternalURL.Scheme+"://"+s.cfg.ExternalURL.Host+r.URL.RequestURI(), http.StatusFound)
+				// Inside mountBase the path has lost the base path; put it back.
+				http.Redirect(w, r, s.cfg.ExternalURL.Scheme+"://"+s.cfg.ExternalURL.Host+s.cfg.BasePath+r.URL.RequestURI(), http.StatusFound)
 				return
 			}
 			writeError(w, http.StatusMisdirectedRequest, "invalid_host", "unknown host")

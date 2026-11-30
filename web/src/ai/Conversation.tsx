@@ -13,6 +13,7 @@ import type { Route } from "../router";
 import { shownTracker } from "./guard";
 import { aiKey, optionKey, type KeyState } from "./input";
 import { formatMs, formatSecs, toolFacts } from "./tool";
+import { spinnerFrame, statusDetail, summaryHover, textHover, toolBrief, toolHover, verbFor } from "./turn";
 import { cardRoute, toolLink } from "./links";
 import { keyNote, UNAVAILABLE, usable } from "./models";
 import { exportName, toMarkdown } from "./exportmd";
@@ -69,8 +70,6 @@ const shownCards = shownTracker();
 /** The sentence behind the read-only badge. */
 const READ_ONLY_NOTE = "server is read-only: proposals are advice only";
 
-/** Braille frames of the spinner of a read that is running. */
-const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const MAX_INPUT = 8000;
@@ -95,6 +94,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [typed, setTyped] = createSignal("");
   const [hint, setHint] = createSignal("");
   const [now, setNow] = createSignal(Date.now());
+  /** Once a second while a turn runs: the status line and the hovers of what is still going. */
+  const [tick, setTick] = createSignal(Date.now());
   const [dismissed, setDismissed] = createSignal("");
   /** Every tool line shows its details (t). */
   const [toolsOpen, setToolsOpen] = createSignal(false);
@@ -122,6 +123,13 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const shown = createMemo(() => {
     const { from, hidden } = shownItems(s().items);
     return { hidden, items: s().items.slice(from) };
+  });
+
+  /** The newest item that is not a summary line: a closing question before the summary is still the last text. */
+  const lastIndex = createMemo(() => {
+    const items = shown().items;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind !== "summary") return i;
+    return -1;
   });
 
   // ---- focus ----
@@ -158,6 +166,13 @@ export function Conversation(props: ConversationProps): JSX.Element {
   createEffect(() => {
     s();
     if (stick()) queueMicrotask(() => logEl && (logEl.scrollTop = logEl.scrollHeight));
+  });
+
+  createEffect(() => {
+    if (!s().running) return;
+    setTick(Date.now());
+    const t = setInterval(() => setTick(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
   });
 
   // ---- proposal clock and focus ----
@@ -669,52 +684,68 @@ export function Conversation(props: ConversationProps): JSX.Element {
     );
   }
 
-  /** "working…" while the model thinks: the words shimmer and the time since it appeared counts. */
-  function Working(): JSX.Element {
-    const [ms, setMs] = createSignal(0);
-    const t0 = performance.now();
-    const t = setInterval(() => setMs(performance.now() - t0), 100);
-    onCleanup(() => clearInterval(t));
+  /** The status line of a running turn: "✻ Pondering… (12s · ↓ ~76 tokens · thinking)". The glyph cycles and the verb shimmers. */
+  function LiveStatus(): JSX.Element {
+    const [frame, setFrame] = createSignal(0);
+    const still = reducedMotion();
+    if (!still) {
+      const t = setInterval(() => setFrame((f) => f + 1), 130);
+      onCleanup(() => clearInterval(t));
+    }
+    const turn = () => s().turn;
+    const detail = () => {
+      const t = turn();
+      return t ? statusDetail(t, s().items, s().waiting, tick()) : null;
+    };
     return (
-      <div class="ai-dim ai-working">
-        <span class="ai-dot">●</span> <span class="ai-working-text">working…</span>
-        <Show when={ms() >= 1000}>
-          <span class="ai-took">{"  " + formatSecs(ms())}</span>
+      <div class="ai-working ai-live" title={detail()?.text ?? "working"}>
+        <span class="ai-spin" aria-hidden="true">
+          {spinnerFrame(frame(), still)}
+        </span>{" "}
+        <span class="ai-working-text">{verbFor(turn()?.t0 ?? 0)}…</span>
+        <Show when={detail()}>
+          {(d) => (
+            <span class="ai-live-detail" classList={{ "ai-stalled": d().stalled }}>
+              {" (" + d().text + ")"}
+            </span>
+          )}
         </Show>
+        <div class="ai-sub">
+          <span aria-hidden="true">└</span> ctrl-c stops it
+        </div>
       </div>
     );
   }
 
-  function ToolLine(p: { t: ToolEvent }): JSX.Element {
+  function ToolLine(p: { t: ToolEvent; it: Item }): JSX.Element {
     const reg = props.reg();
     const link = createMemo(() => (reg ? toolLink(p.t.target, reg) : null));
     const verb = () => (p.t.name === "ask_user" || p.t.name === "propose_action" ? "" : p.t.state === "start" ? "reading " : p.t.state === "error" ? "could not read " : "read ");
     const [open, setOpen] = createSignal(toolsOpen());
-    const [frame, setFrame] = createSignal(0);
     const [elapsed, setElapsed] = createSignal(0);
     createEffect(on(toolsOpen, (v) => setOpen(v), { defer: true }));
-    // A read that runs shows a spinner (a pulsing dot when the person prefers less motion)
+    // A read that runs shows a blinking dot (steady when the person prefers less motion)
     // and counts its time; when it ends, the time the server measured replaces the count.
     createEffect(() => {
       if (p.t.state !== "start") return;
       const t0 = performance.now();
       const t = setInterval(() => {
-        if (!reducedMotion()) setFrame((f) => (f + 1) % SPIN.length);
         setElapsed(performance.now() - t0);
-      }, 80);
+      }, 100);
       onCleanup(() => clearInterval(t));
     });
     const took = () => (p.t.state === "start" ? (elapsed() >= 100 ? formatSecs(elapsed()) : "") : p.t.ms !== undefined ? formatMs(p.t.ms) : "");
-    const glyph = () => (p.t.state === "error" ? "✕" : p.t.state === "start" && !reducedMotion() ? SPIN[frame()] : "●");
+    const hover = () => toolHover(p.it, tick());
     const toggle = () => setOpen((o) => !o);
     return (
-      <div class={`ai-tool ai-tool-${p.t.state}`} classList={{ "ai-tool-open": open() }}>
+      <div class={`ai-tool ai-tool-${p.t.state}`} classList={{ "ai-tool-open": open() }} title={hover()}>
         <div
           class="ai-tool-row"
           role="button"
           tabindex="0"
           aria-expanded={open()}
-          title={open() ? "Hide the details" : "Show the details (t: all)"}
+          title={`${hover()}
+${open() ? "click to hide the details" : "click for the details (t: all)"}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             if (!(e.target as HTMLElement).closest(".ai-link")) toggle();
@@ -727,7 +758,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
           }}
         >
           <span class="ai-dot" aria-hidden="true">
-            {glyph()}
+            ●
           </span>{" "}
           <span class="ai-tool-text">
             {verb()}
@@ -750,6 +781,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
           <Show when={took()}>
             <span class="ai-took">{"  " + took()}</span>
           </Show>
+        </div>
+        <div class="ai-sub ai-tool-sub">
+          <span aria-hidden="true">└</span> {visible(toolBrief(p.t))}
         </div>
         <Show when={open()}>
           <dl class="ai-tool-detail">
@@ -778,15 +812,25 @@ export function Conversation(props: ConversationProps): JSX.Element {
         <Show when={it().kind === "user" || it().kind === "answer"}>
           <div class="ai-user" classList={{ "ai-answer": it().kind === "answer" }}>
             <span class="ai-prompt" aria-hidden="true">
-              ›
+              ❯
             </span>{" "}
             {visible(it().text ?? "")}
           </div>
         </Show>
         <Show when={it().kind === "text"}>
-          <Markdown text={it().text ?? ""} callout={closing()} />
+          <div class="ai-text" title={textHover(it(), p.last && s().running, tick())}>
+            <span class="ai-bullet" aria-hidden="true">
+              ●
+            </span>
+            <Markdown text={it().text ?? ""} callout={closing()} />
+          </div>
         </Show>
-        <Show when={it().kind === "tool" && it().tool}>{(t) => <ToolLine t={t()} />}</Show>
+        <Show when={it().kind === "tool" && it().tool}>{(t) => <ToolLine t={t()} it={it()} />}</Show>
+        <Show when={it().kind === "summary"}>
+          <div class="ai-sum" classList={{ "ai-sum-stop": it().tone === "stop", "ai-sum-fail": it().tone === "fail" }} title={summaryHover(it())}>
+            <span aria-hidden="true">✻</span> {it().text}
+          </div>
+        </Show>
         <Show when={it().kind === "question" && it().question}>
           {(q) => {
             const active = () => question()?.id === q().id;
@@ -989,7 +1033,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   <Show when={shown().hidden > 0}>
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
-                  <Index each={shown().items}>{(it, i) => <ItemView it={it()} last={i === shown().items.length - 1} />}</Index>
+                  <Index each={shown().items}>{(it, i) => <ItemView it={it()} last={i === lastIndex()} />}</Index>
                   <For each={locals()}>
                     {(l) => (
                       <Show
@@ -1019,9 +1063,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
                       </Show>
                     )}
                   </For>
-                  <Show when={s().running && s().items.at(-1)?.kind !== "tool"}>
-                    <Working />
-
+                  <Show when={s().running}>
+                    <LiveStatus />
                   </Show>
                 </div>
 
@@ -1065,7 +1108,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   </div>
                 </Show>
                   <span class="ai-prompt" aria-hidden="true">
-                    ›
+                    ❯
                   </span>
                   <textarea
                     ref={input}

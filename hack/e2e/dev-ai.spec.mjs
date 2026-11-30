@@ -891,6 +891,35 @@ test("a second conversation does not see the first one's pending card after a ne
   expect(replicas()).toBe(1);
 });
 
+test("a running turn shows a status line with its phase and time; a finished one a summary; hovering says how it went", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "[scenario:slow] talk");
+  // while it runs: "✻ Verb… (3s · phase)"
+  const live = page.locator(".ai-live");
+  await expect(live).toBeVisible();
+  await expect(live).toContainText(/\(\d+s · (↓ ~\d+ tokens · )?(thinking|writing)\)/);
+  await expect(page.locator(".ai-live .ai-spin")).toHaveText(/^[·✢✳✶✻✽]$/);
+  await expect(lastText()).toContainText("slow3");
+  await expect(live).toContainText(/↓ ~\d+ tokens · writing/);
+  // the text being written says so on hover
+  await expect(page.locator(".ai-text").last()).toHaveAttribute("title", /^writing · \d+s so far$/);
+  await page.keyboard.press("Control+c");
+  await expect(live).toHaveCount(0);
+  await expect(page.locator(".ai-sum").last()).toHaveText(/^✻ Stopped after \d+s$/);
+  await expect(page.locator(".ai-sum").last()).toHaveAttribute("title", /^stopped · \d+s total · \d\d:\d\d:\d\d$/);
+  // a finished turn: a read, its text, and the summary line; every entry has a hover
+  await ask(page, "what runs in crashy? [scenario:rich]");
+  await idle(page);
+  await expect(page.locator(".ai-sum").last()).toHaveText(/^✻ Worked for \d+s · done \d\d:\d\d$/);
+  await expect(page.locator(".ai-sum").last()).toHaveAttribute("title", /^done · \d+s total · .*\d\d:\d\d:\d\d$/);
+  await expect(U.tools.first()).toHaveAttribute("title", /^done · (under 1 ms|\d+ ms|[\d.]+s|\d+m \d\ds) · \d\d:\d\d:\d\d$/);
+  await expect(U.tools.first().locator(".ai-tool-row")).toHaveAttribute("title", /^done · /);
+  await expect(page.locator(".ai-text").last()).toHaveAttribute("title", /^answer · .*tokens$/);
+  // the transcript text leaves out the status and summary lines (logText hides them)
+  expect(await logText(page)).not.toMatch(/Worked for|Stopped after/);
+});
+
 test("the welcome screen, a read with its details, and a question are legible in dark and light themes", async () => {
   for (const theme of ["k9s", "dracula", "gruvbox-dark", "solarized-light"]) {
     await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
@@ -898,12 +927,14 @@ test("the welcome screen, a read with its details, and a question are legible in
     await page.reload();
     await openPanel();
     await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
-    // The input panel is lifted from the page background in every theme.
-    const bg = await page.evaluate(() => {
-      const css = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
-      return { page: css(".ai-root"), input: css(".ai-inputrow") };
+    // The input is a box framed by a rule above and below, lit up while it has the focus.
+    const frame = await page.evaluate(() => {
+      const st = getComputedStyle(document.querySelector(".ai-inputrow"));
+      return { top: st.borderTopWidth, bottom: st.borderBottomWidth, colour: st.borderTopColor, page: getComputedStyle(document.querySelector(".ai-root")).backgroundColor };
     });
-    expect(bg.input).not.toBe(bg.page);
+    expect(frame.top).toBe("1px");
+    expect(frame.bottom).toBe("1px");
+    expect(frame.colour).not.toBe(frame.page);
     await xshot(page, `ai-welcome-${theme}`);
     await U.input.fill("/m");
     await xshot(page, `ai-slash-${theme}`);
@@ -913,6 +944,18 @@ test("the welcome screen, a read with its details, and a question are legible in
     await idle(page);
     await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });
     await xshot(page, `ai-rich-${theme}`);
+    // Collapsed again: a sent message is a quiet row, the input is the framed box: easy to tell apart.
+    await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });
+    const look = await page.evaluate(() => {
+      const u = getComputedStyle(document.querySelector(".ai-user"));
+      const i = getComputedStyle(document.querySelector(".ai-inputrow"));
+      return { userBorder: u.borderLeftWidth, userBg: u.backgroundColor, inputBg: i.backgroundColor, inputRule: i.borderTopWidth };
+    });
+    expect(look.userBorder).toBe("0px");
+    expect(look.inputRule).toBe("1px");
+    expect(look.userBg).not.toBe(look.inputBg);
+    await expect(U.tools.first().locator(".ai-tool-sub")).toContainText("└");
+    await xshot(page, `ai-cui-${theme}`);
     await page.keyboard.press("Control+l");
     await ask(page, "why? [scenario:diagnose]");
     await expect(page.locator(".ai-question")).toBeVisible();

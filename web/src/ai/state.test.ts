@@ -185,3 +185,29 @@ describe("conversation reducer", () => {
     expect(reduce(r, { type: "reset" })).toMatchObject({ conv: "", ns: "", goal: "" });
   });
 });
+
+describe("timing a turn", () => {
+  const T = 1_700_000_000_000;
+  it("stamps items and closes the turn with a summary line when it has a clock", () => {
+    let s = reduce(emptyConv("m"), { type: "asked", text: "hi", at: T });
+    expect(s.turn).toEqual({ t0: T, last: T, chars: 0 });
+    s = reduce(s, { type: "event", ev: { ev: "tool", tool: tool("start") }, at: T + 1000 });
+    s = reduce(s, { type: "event", ev: { ev: "tool", tool: { ...tool("ok", "3 lines"), ms: 400 } }, at: T + 1500 });
+    s = reduce(s, { type: "event", ev: { ev: "text", text: "Hello" }, at: T + 2000 });
+    s = reduce(s, { type: "event", ev: { ev: "text", text: " there" }, at: T + 3000 });
+    expect(s.turn).toEqual({ t0: T, last: T + 3000, chars: 11 });
+    expect(s.items[1]).toMatchObject({ kind: "tool", at: T + 1000, end: T + 1500 });
+    expect(s.items[2]).toMatchObject({ kind: "text", text: "Hello there", at: T + 2000, end: T + 3000 });
+    s = reduce(s, { type: "event", ev: { ev: "done", end: "answer", usage: { in: 10, out: 5 } }, at: T + 4000 });
+    expect(s.turn).toBeNull();
+    expect(s.items.at(-1)).toMatchObject({ kind: "summary", tone: "ok", at: T, end: T + 4000, usage: { in: 10, out: 5 } });
+    expect(s.items.at(-1)!.text).toMatch(/^Worked for 4s · done \d\d:\d\d$/);
+  });
+  it("says stopped and failed, and skips the line for a refused input", () => {
+    const asked = () => reduce(emptyConv("m"), { type: "asked", text: "hi", at: T });
+    expect(reduce(asked(), { type: "stopped", at: T + 4000 }).items.at(-1)).toMatchObject({ kind: "summary", text: "Stopped after 4s", tone: "stop" });
+    expect(reduce(asked(), { type: "failed", note: "x", at: T + 3000 }).items.at(-1)).toMatchObject({ kind: "summary", text: "Failed after 3s", tone: "fail" });
+    const blocked = reduce(asked(), { type: "event", ev: { ev: "done", end: "answer", code: "blocked", note: "no" }, at: T + 100 });
+    expect(blocked.items.some((i) => i.kind === "summary")).toBe(false);
+  });
+});

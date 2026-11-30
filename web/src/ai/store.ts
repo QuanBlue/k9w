@@ -14,6 +14,7 @@ import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
 const CONV_KEY = "k9w.ai.conv";
+const TIMED = new Set<Act["type"]>(["asked", "answered", "decided", "event", "failed", "stopped"]);
 
 function store(kind: "local" | "session"): Storage | null {
   try {
@@ -64,7 +65,8 @@ function create(ws: WsClient): Store {
   let handle: StreamHandle | undefined;
   let alive = true;
 
-  const dispatch = (a: Act) => setState((s) => reduce(s, a));
+  // The reducer times a turn only when given a clock: the store is where the clock is.
+  const dispatch = (a: Act) => setState((s) => reduce(s, "at" in a || !TIMED.has(a.type) ? a : ({ ...a, at: Date.now() } as Act)));
   const model = () => info()?.models.find((m) => m.ref === state().model);
 
   function remember(conv: string) {

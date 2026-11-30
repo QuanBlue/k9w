@@ -93,7 +93,7 @@ export interface AiEvent {
 }
 
 /** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending. */
-export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice";
+export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice" | "summary";
 export type ItemOutcome = Outcome | "expired";
 
 export interface Item {
@@ -103,6 +103,12 @@ export interface Item {
   question?: Question;
   proposal?: Card;
   outcome?: ItemOutcome;
+  /** Client-side timing (never from the server): when it began and when it last changed, in ms since the epoch. */
+  at?: number;
+  end?: number;
+  /** A "summary" line: how the turn ended, and the tokens it used when the server said. */
+  tone?: "ok" | "stop" | "fail";
+  usage?: Usage;
 }
 
 export type Waiting = "" | "question" | "proposal";

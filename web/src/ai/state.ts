@@ -2,6 +2,7 @@
 // of transcript items out. No framework, no network, so a whole scripted turn can be
 // replayed in a test. A Snapshot (GET /api/ai/conversations/{id}) restores the same shape.
 
+import { summaryLine, type TurnClock } from "./turn";
 import type { AiEvent, Card, End, Item, ItemOutcome, Outcome, Question, Snapshot, ToolEvent, Usage, Waiting } from "./wire";
 
 export interface ConvState {
@@ -18,6 +19,8 @@ export interface ConvState {
   /** The namespace this conversation is scoped to ("": none) and its pinned goal ("": none). */
   ns: string;
   goal: string;
+  /** The turn in flight: when it started and when a frame last arrived (null when the caller gave no clock). */
+  turn: TurnClock | null;
 }
 
 export type Act =
@@ -27,16 +30,16 @@ export type Act =
   | { type: "scope"; ns?: string; goal?: string }
   | { type: "reset"; model?: string }
   /** The person asked something: a new turn starts. */
-  | { type: "asked"; text: string }
+  | { type: "asked"; text: string; at?: number }
   /** The person answered the pending question. */
-  | { type: "answered"; text: string }
+  | { type: "answered"; text: string; at?: number }
   /** The person decided on the pending proposal; the turn goes on. */
-  | { type: "decided"; outcome: Outcome; detail?: string }
-  | { type: "event"; ev: AiEvent }
+  | { type: "decided"; outcome: Outcome; detail?: string; at?: number }
+  | { type: "event"; ev: AiEvent; at?: number }
   /** The stream broke (socket lost, error frame): the turn is over. */
-  | { type: "failed"; note: string }
+  | { type: "failed"; note: string; at?: number }
   /** The person pressed stop. */
-  | { type: "stopped" };
+  | { type: "stopped"; at?: number };
 
 /** done.code of a turn the input guard refused, or that fell in the cooldown after repeated refusals. */
 export const BLOCKED = "blocked";
@@ -44,7 +47,7 @@ export const BLOCKED = "blocked";
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
-  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "" };
+  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "", turn: null };
 }
 
 /** What a note says when the server sent none. */
@@ -69,22 +72,35 @@ function settle(items: Item[]): Item[] {
   return items.map((it) => (it.kind === "tool" && it.tool?.state === "start" ? { ...it, tool: { ...it.tool, state: "error" as const, note: "interrupted" } } : it));
 }
 
-function withTool(items: Item[], t: ToolEvent): Item[] {
+function withTool(items: Item[], t: ToolEvent, at?: number): Item[] {
+  const stamp = (from?: number): Partial<Item> => (at === undefined ? {} : { at: from ?? at, ...(t.state === "start" ? {} : { end: at }) });
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!;
     if (it.kind === "tool" && it.tool?.call === t.call) {
       const next = items.slice();
-      next[i] = { kind: "tool", tool: t };
+      next[i] = { kind: "tool", tool: t, ...stamp(it.at) };
       return next;
     }
   }
-  return [...items, { kind: "tool", tool: t }];
+  return [...items, { kind: "tool", tool: t, ...stamp() }];
 }
 
-function withText(items: Item[], delta: string): Item[] {
+function withText(items: Item[], delta: string, at?: number): Item[] {
   const last = items[items.length - 1];
-  if (last && last.kind === "text") return [...items.slice(0, -1), { kind: "text", text: (last.text ?? "") + delta }];
-  return [...items, { kind: "text", text: delta }];
+  if (last && last.kind === "text") return [...items.slice(0, -1), { kind: "text", text: (last.text ?? "") + delta, ...(at === undefined ? {} : { at: last.at ?? at, end: at }) }];
+  return [...items, { kind: "text", text: delta, ...(at === undefined ? {} : { at, end: at }) }];
+}
+
+/** A new turn begins at `at`; without a clock there is nothing to time. */
+function begin(at?: number): TurnClock | null {
+  return at === undefined ? null : { t0: at, last: at, chars: 0 };
+}
+
+/** The dim summary line closing a turn (only when the turn was timed). */
+function summary(turn: TurnClock | null, end: Parameters<typeof summaryLine>[0], at: number | undefined, usage?: Usage): Item[] {
+  if (!turn || at === undefined) return [];
+  const { text, tone } = summaryLine(end, at - turn.t0, at);
+  return [{ kind: "summary", text, tone, at: turn.t0, end: at, ...(usage ? { usage } : {}) }];
 }
 
 /** Index of the proposal waiting for a decision, or -1. */
@@ -113,14 +129,16 @@ export function pendingQuestion(s: ConvState): Question | null {
   return null;
 }
 
-function onEvent(s: ConvState, ev: AiEvent): ConvState {
+function onEvent(s: ConvState, ev: AiEvent, at?: number): ConvState {
+  const turn = s.turn && at !== undefined ? { ...s.turn, last: at, chars: s.turn.chars + (ev.ev === "text" ? (ev.text ?? "").length : 0) } : s.turn;
+  s = turn === s.turn ? s : { ...s, turn };
   switch (ev.ev) {
     case "conv":
       return ev.conv ? { ...s, conv: ev.conv } : s;
     case "text":
-      return ev.text ? { ...s, items: withText(s.items, ev.text) } : s;
+      return ev.text ? { ...s, items: withText(s.items, ev.text, at) } : s;
     case "tool":
-      return ev.tool ? { ...s, items: withTool(s.items, ev.tool) } : s;
+      return ev.tool ? { ...s, items: withTool(s.items, ev.tool, at) } : s;
     case "question":
       return ev.question ? { ...s, items: [...s.items, { kind: "question", question: ev.question }], waiting: "question" } : s;
     case "proposal":
@@ -130,9 +148,10 @@ function onEvent(s: ConvState, ev: AiEvent): ConvState {
       let items = settle(s.items);
       const text = end === "answer" || end === "question" || end === "proposal" ? "" : ev.note || defaultNote(end);
       if (text) items = [...items, { kind: ev.code === BLOCKED ? "notice" : "note", text }];
+      if (ev.code !== BLOCKED) items = [...items, ...summary(s.turn, end, at, ev.usage)];
       const usage = ev.usage ? { in: s.usage.in + ev.usage.in, out: s.usage.out + ev.usage.out } : s.usage;
       const waiting: Waiting = end === "question" ? "question" : end === "proposal" ? "proposal" : "";
-      return { ...s, items, running: false, waiting, usage };
+      return { ...s, items, running: false, waiting, usage, turn: null };
     }
   }
   return s;
@@ -150,6 +169,7 @@ export function reduce(s: ConvState, a: Act): ConvState {
         usage: a.snap.usage ?? emptyUsage(),
         ns: a.snap.ns ?? "",
         goal: a.snap.goal ?? "",
+        turn: null,
       };
     case "model":
       return { ...s, model: a.model };
@@ -158,21 +178,21 @@ export function reduce(s: ConvState, a: Act): ConvState {
     case "reset":
       return emptyConv(a.model ?? s.model);
     case "asked":
-      return { ...s, items: [...s.items, { kind: "user", text: a.text }], running: true, waiting: "" };
+      return { ...s, items: [...s.items, { kind: "user", text: a.text, ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
     case "answered":
-      return { ...s, items: [...s.items, { kind: "answer", text: a.text }], running: true, waiting: "" };
+      return { ...s, items: [...s.items, { kind: "answer", text: a.text, ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
     case "decided": {
       const i = pendingProposalIndex(s);
       const items = s.items.slice();
       if (i >= 0) items[i] = { ...items[i]!, outcome: a.outcome as ItemOutcome };
-      return { ...s, items, running: true, waiting: "" };
+      return { ...s, items, running: true, waiting: "", turn: begin(a.at) };
     }
     case "event":
-      return onEvent(s, a.ev);
+      return onEvent(s, a.ev, a.at);
     case "failed":
-      return { ...s, items: [...settle(s.items), { kind: "note", text: a.note }], running: false };
+      return { ...s, items: [...settle(s.items), { kind: "note", text: a.note }, ...summary(s.turn, "failed", a.at)], running: false, turn: null };
     case "stopped":
-      return { ...s, items: [...settle(s.items), { kind: "note", text: defaultNote("stopped") }], running: false, waiting: "" };
+      return { ...s, items: [...settle(s.items), { kind: "note", text: defaultNote("stopped") }, ...summary(s.turn, "stopped", a.at)], running: false, waiting: "", turn: null };
   }
 }
 

@@ -205,3 +205,35 @@ func TestDescribeHidesWhatTheProtectedNamespaceHolds(t *testing.T) {
 		t.Fatal("HiddenNamespace")
 	}
 }
+
+func TestOpenShiftProjectsMirrorNamespaces(t *testing.T) {
+	p := New([]string{"k9w"})
+	projects := kube.GVR{Group: "project.openshift.io", Version: "v1", Resource: "projects"}
+	requests := kube.GVR{Group: "project.openshift.io", Version: "v1", Resource: "projectrequests"}
+	for _, g := range []kube.GVR{projects, requests} {
+		for _, write := range []bool{false, true} {
+			if p.Target(editor, g, "", "k9w", write) == "" {
+				t.Errorf("%s k9w write=%v: not refused", g, write)
+			}
+			if p.Target(editor, g, "", "other", write) != "" {
+				t.Errorf("%s other write=%v: refused", g, write)
+			}
+			if p.Target(admin, g, "", "k9w", write) != "" {
+				t.Errorf("%s k9w write=%v: admin refused", g, write)
+			}
+		}
+	}
+	// Another group's "projects" is not a namespace mirror.
+	other := kube.GVR{Group: "example.com", Version: "v1", Resource: "projects"}
+	if p.Target(editor, other, "", "k9w", false) != "" {
+		t.Error("a foreign projects resource was refused")
+	}
+	// Rows of a project watch are filtered like namespace rows.
+	hide := p.Hidden(editor, projects)
+	if hide == nil || !hide("", "k9w") || hide("", "other") {
+		t.Error("project rows of a protected namespace are not hidden")
+	}
+	if p.Hidden(admin, projects) != nil {
+		t.Error("admin has rows hidden")
+	}
+}

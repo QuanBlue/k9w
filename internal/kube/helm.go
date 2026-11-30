@@ -700,7 +700,10 @@ func deepCopy(v any) any {
 }
 
 var (
-	reManifestSep = regexp.MustCompile(`(?m)^---[ \t]*$`)
+	// reManifestSep is a YAML document boundary: "---" with or without a
+	// trailing comment or tag, or the "..." end marker. A document left joined
+	// to the next would be parsed as the first one only.
+	reManifestSep = regexp.MustCompile(`(?m)^(?:---(?:[ \t].*)?|\.\.\.[ \t]*)$`)
 	reSecretKind  = regexp.MustCompile(`(?mi)^\s*["']?kind["']?\s*:\s*["']?Secret(List)?["']?\s*$|"kind"\s*:\s*"Secret`)
 )
 
@@ -731,14 +734,20 @@ func maskDoc(doc string) (string, bool) {
 		return doc, false
 	}
 	hit := false
-	if IsSecret(GVR{}, obj) {
-		Sanitize(GVR{}, obj)
+	kind, _ := obj["kind"].(string)
+	if kind == "Secret" {
+		// Whatever apiVersion says (or omits): hiding too much is safe.
+		Sanitize(secretsGVR, obj)
 		hit = true
 	} else if items, ok := obj["items"].([]any); ok {
+		// The items of a SecretList may leave out their own kind.
+		list := kind == "SecretList"
 		for _, it := range items {
-			if m, ok := it.(map[string]any); ok && IsSecret(GVR{}, m) {
-				Sanitize(GVR{}, m)
-				hit = true
+			if m, ok := it.(map[string]any); ok {
+				if k, _ := m["kind"].(string); list || k == "Secret" {
+					Sanitize(secretsGVR, m)
+					hit = true
+				}
 			}
 		}
 	}
@@ -764,4 +773,53 @@ func leadingComments(doc string) string {
 		}
 	}
 	return b.String()
+}
+
+var reSensitiveKey = regexp.MustCompile(`(?i)pass|secret|token|credential|api[-_]?key|private[-_]?key|access[-_]?key|auth|key$`)
+
+// MaskedNotes returns the release notes with the values of the release's
+// sensitive-looking settings (a password, token or key, from the user values
+// and the chart defaults) replaced by the mask. Chart notes often print such
+// a value; the notes view is not behind the reveal gates, so it must not.
+func (r *HelmRelease) MaskedNotes() string {
+	notes := r.Notes
+	if notes == "" {
+		return notes
+	}
+	var vals []string
+	collectSensitive(coalesce(&r.chart, r.config), false, &vals)
+	// Longest first, so a value that holds another is replaced whole.
+	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range vals {
+		notes = strings.ReplaceAll(notes, v, MaskedValue)
+	}
+	return notes
+}
+
+// collectSensitive gathers the scalar values under sensitive-looking keys.
+func collectSensitive(v any, sensitive bool, out *[]string) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			collectSensitive(e, sensitive || reSensitiveKey.MatchString(k), out)
+		}
+	case []any:
+		for _, e := range x {
+			collectSensitive(e, sensitive, out)
+		}
+	case string:
+		if sensitive && len(x) >= 4 {
+			*out = append(*out, x)
+		}
+	case json.Number:
+		if sensitive && len(x) >= 4 {
+			*out = append(*out, x.String())
+		}
+	case float64:
+		if sensitive {
+			if t := strconv.FormatFloat(x, 'f', -1, 64); len(t) >= 4 {
+				*out = append(*out, t)
+			}
+		}
+	}
 }

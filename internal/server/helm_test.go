@@ -70,7 +70,7 @@ func helmReleaseWith(ns, name string, ver int, status, manifest string) map[stri
 			"metadata": map[string]any{"name": "web", "version": "1.0.0", "appVersion": "2.0"},
 			"values":   map[string]any{"replicas": 2, "password": "changeme"},
 		},
-		"info": map[string]any{"first_deployed": "2026-11-01T10:00:00Z", "last_deployed": "2026-11-02T10:00:00Z", "status": status, "description": "Install complete", "notes": "visit http://web.example"},
+		"info": map[string]any{"first_deployed": "2026-11-01T10:00:00Z", "last_deployed": "2026-11-02T10:00:00Z", "status": status, "description": "Install complete", "notes": "visit http://web.example\nlogin: admin / " + helmValuesMarker + " (default changeme)"},
 	})
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -261,7 +261,8 @@ func TestHelmReadEndpoints(t *testing.T) {
 	}
 
 	w = e.do("GET", base+"/notes?revision=2", "", false)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "visit http://web.example") || strings.Contains(w.Body.String(), helmValuesMarker) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "visit http://web.example") || strings.Contains(w.Body.String(), helmValuesMarker) ||
+		!strings.Contains(w.Body.String(), "login: admin / ********") {
 		t.Fatalf("notes %d %s", w.Code, w.Body)
 	}
 

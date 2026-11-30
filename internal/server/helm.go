@@ -185,7 +185,7 @@ func (s *Server) helmNotes(w http.ResponseWriter, r *http.Request, id kube.Ident
 		s.kubeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"text": rel.Notes, "revision": rel.Revision})
+	writeJSON(w, http.StatusOK, map[string]any{"text": rel.MaskedNotes(), "revision": rel.Revision})
 }
 
 // helmValues answers with the values in clear. Like a Secret reveal, the

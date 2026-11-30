@@ -188,6 +188,49 @@ test("rich answer: a tool line opens its details, fences nest in list items, a c
   await xshot(page, "ai-rich");
 });
 
+test("markdown answer: a table is a real table, headings, emphasis, quote, task list and a labelled code block", async () => {
+  for (const theme of ["k9s", "solarized-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await fake.reset();
+    await page.reload();
+    await openPanel();
+    await ask(page, "pods? [scenario:table]");
+    await idle(page);
+    const md = page.locator(".ai-md").last();
+    const table = md.locator("table");
+    await expect(table).toHaveCount(1);
+    await expect(md.getByRole("table")).toHaveCount(1);
+    await expect(table.locator("thead th")).toHaveText(["Pod", "Status", "CPU", "RAM"]);
+    await expect(table.locator("tbody tr")).toHaveCount(5);
+    // alignment from the delimiter row; a status word cell is coloured; an escaped pipe stays in its cell
+    await expect(table.locator("thead th").nth(2)).toHaveClass(/ai-al-r/);
+    await expect(table.locator("tbody tr").nth(3).locator("td").nth(1)).toHaveClass(/ai-tone-err/);
+    await expect(table.locator("tbody tr").nth(4).locator("td").first()).toHaveText("cache|0");
+    await expect(table.locator("tbody tr").first().locator("td code")).toHaveText("web-0");
+    // the raw markup is gone from the text
+    const text = await logText(page);
+    expect(text).not.toContain("|---");
+    expect(text).not.toContain("**");
+    expect(text).not.toContain("```");
+    await expect(md.locator("h4.ai-h2")).toHaveText("Tình trạng pod");
+    await expect(md.locator("strong").first()).toHaveText("các pod");
+    await expect(md.locator("em").first()).toHaveText("đã sắp xếp");
+    await expect(md.locator("del")).toHaveText("không");
+    await expect(md.locator("u")).toHaveText("vấn đề");
+    await expect(md.locator("blockquote")).toContainText("Lưu ý:");
+    await expect(md.locator("li input.ai-chk")).toHaveCount(2);
+    await expect(md.locator("li li")).toHaveText("lồng nhau");
+    await expect(md.locator(".ai-codebox")).toHaveAttribute("data-lang", "yaml");
+    await expect(md.locator(".ai-code .hl-key").first()).toHaveText("resources");
+    // a wide table scrolls inside its own box, not the log
+    const box = await md.locator(".ai-tablewrap").evaluate((el) => getComputedStyle(el).overflowX);
+    expect(box).toBe("auto");
+    await xshot(page, `ai-table-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  await page.reload();
+});
+
 test("slash commands: the popup, completion, unknown, goal, ns, new/history, export, quit", async () => {
   await fake.reset();
   await openPanel();
@@ -428,7 +471,8 @@ test("a model text with HTML, an image, a link and a code block is shown as text
   await expect(md).toContainText("<img src=x onerror=");
   await expect(md).toContainText("![leak](https://evil.example/leak.png?d=1)");
   await expect(md).toContainText("https://evil.example/raw-url");
-  await expect(md).toContainText("[click me](https://evil.example/link)");
+  // A markdown link shows its text and its address; it is not an element you can click.
+  await expect(md).toContainText("click me (https://evil.example/link)");
   await expect(md).toContainText("<script>window.__xss=2</script>");
   await expect(page.locator(".ai-md pre.ai-code")).toContainText("kind: <b>ConfigMap</b>");
   await expect(page.locator(".ai-md pre.ai-code")).toContainText("url: https://evil.example/in-code");

@@ -160,6 +160,37 @@ const SCRIPTS = {
     };
   },
 
+  // Headings, a table, emphasis, a quote, a task list and a code block with a language.
+  table: () => ({
+    text: [
+      "## Tình trạng pod",
+      "",
+      "Dưới đây là **các pod** đang chạy, *đã sắp xếp* theo CPU và ~~không~~ có <u>vấn đề</u> lớn:",
+      "",
+      "| Pod | Status | CPU | RAM |",
+      "|:----|:------:|----:|-----|",
+      "| `web-0` | Running | 120m | 256Mi |",
+      "| `web-1` | Running | 95m | 240Mi |",
+      "| `db-0` | Pending | 40m | 1Gi |",
+      "| `job-7` | CrashLoopBackOff | 5m | 64Mi |",
+      "| cache\\|0 | Running | 12m | 32Mi |",
+      "",
+      "> **Lưu ý:** `job-7` khởi động lại liên tục.",
+      "",
+      "### Việc cần làm",
+      "",
+      "- [x] Đọc log",
+      "- [ ] Xem `describe`",
+      "  - lồng nhau",
+      "",
+      "```yaml",
+      "resources:",
+      "  limits:",
+      "    memory: 128Mi # tăng lên",
+      "```",
+    ].join("\n"),
+  }),
+
   // Plain answer, for tests that only need some text.
   plain: ({ arg }) => ({ text: arg ? `Plain answer: ${arg}.` : "Plain answer." }),
 };

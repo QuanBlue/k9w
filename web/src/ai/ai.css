@@ -219,10 +219,16 @@
 }
 
 /* the model's text */
+.ai-md {
+  /* Body text a notch softer than the bright text, so bold and headings stand out. */
+  color: color-mix(in srgb, var(--text) 86%, var(--bg));
+  line-height: 1.5;
+}
 .ai-md p,
 .ai-md ul,
-.ai-md ol {
-  margin: 0 0 6px;
+.ai-md ol,
+.ai-md table {
+  margin: 0 0 8px;
 }
 .ai-md p {
   white-space: pre-wrap;
@@ -234,17 +240,108 @@
 .ai-md li {
   white-space: pre-wrap;
 }
+.ai-md li::marker {
+  color: var(--menu-num);
+  font-weight: 700;
+}
+.ai-md li > ul,
+.ai-md li > ol {
+  margin: 2px 0 2px;
+}
+.ai-md li.ai-task {
+  list-style: none;
+  margin-left: -2.2ch;
+}
+.ai-chk {
+  margin: 0 1ch 0 0;
+  vertical-align: middle;
+  accent-color: var(--on);
+}
 .ai-md strong {
   font-weight: 700;
+  color: var(--text);
+}
+.ai-md em {
+  font-style: italic;
+  color: var(--info-label);
+}
+.ai-md del {
+  color: var(--dim);
+  text-decoration-thickness: 1px;
+}
+.ai-md u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.ai-link {
+  color: var(--menu-key);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ai-url {
+  color: var(--dim);
+}
+.ai-h {
+  margin: 12px 0 4px;
+  font-size: inherit;
+  font-weight: 700;
+  color: var(--title);
+  line-height: 1.4;
+}
+.ai-md > .ai-h:first-child {
+  margin-top: 2px;
+}
+.ai-h1,
+.ai-h2 {
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--sep);
+}
+.ai-h1 {
+  color: var(--title-hl);
+  border-bottom-color: var(--border);
+}
+.ai-h4 {
+  color: var(--info-label);
+}
+.ai-hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+  opacity: 0.6;
+}
+.ai-quote {
+  margin: 0 0 8px;
+  padding: 2px 0 2px 1.5ch;
+  border-left: 3px solid var(--border);
+  color: var(--dim);
+  font-style: italic;
+}
+.ai-quote > :last-child {
+  margin-bottom: 0;
 }
 .ai-ic {
   color: var(--yaml-val);
-  background: var(--sep);
-  padding: 0 3px;
+  background: var(--panel-bg);
+  padding: 0 4px;
   font: inherit;
 }
+.ai-codebox {
+  position: relative;
+  margin: 0 0 8px;
+}
+.ai-codebox[data-lang]::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 1ch;
+  color: var(--dim);
+  background: var(--panel-bg);
+  font-size: 0.85em;
+  pointer-events: none;
+}
 .ai-code {
-  margin: 0 0 6px;
+  margin: 0;
   padding: 4px 8px;
   border-left: 2px solid var(--border);
   background: var(--panel-bg);
@@ -257,9 +354,90 @@
 .ai-code code {
   font: inherit;
 }
-.ai-md li > .ai-code,
+.hl-c {
+  color: var(--dim);
+  font-style: italic;
+}
+.hl-s {
+  color: var(--on);
+}
+.hl-n {
+  color: var(--pending);
+}
+.hl-k,
+.hl-cmd {
+  color: var(--menu-num);
+}
+.hl-key {
+  color: var(--yaml-key);
+}
+.hl-v {
+  color: var(--title);
+}
+.hl-flag {
+  color: var(--title);
+}
+.ai-md li > .ai-codebox,
 .ai-md li > p {
   margin: 4px 0 4px -1ch;
+}
+/* a table scrolls inside its own box, never the whole log */
+.ai-tablewrap {
+  margin: 4px 0 10px;
+  overflow-x: auto;
+  max-width: 100%;
+  border-bottom: 1px solid var(--sep);
+}
+.ai-md li > .ai-tablewrap {
+  margin-left: -1ch;
+}
+.ai-table {
+  border-collapse: collapse;
+  margin: 0 !important;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+.ai-table th,
+.ai-table td {
+  padding: 2px 2ch 2px 1ch;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--sep);
+  white-space: pre-wrap;
+  min-width: 4ch;
+}
+.ai-table th {
+  color: var(--title);
+  font-weight: 700;
+  border-bottom: 2px solid var(--border);
+  white-space: nowrap;
+}
+.ai-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+.ai-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ai-table .ai-al-r {
+  text-align: right;
+}
+.ai-table .ai-al-c {
+  text-align: center;
+}
+.ai-table td.ai-tone-ok {
+  color: var(--on);
+  font-weight: 700;
+}
+.ai-table td.ai-tone-warn {
+  color: var(--pending);
+  font-weight: 700;
+}
+.ai-table td.ai-tone-err {
+  color: var(--error);
+  font-weight: 700;
+}
+.ai-table-partial th {
+  opacity: 0.85;
 }
 /* the assistant ended its answer with a question: it is waiting for you */
 .ai-ask {

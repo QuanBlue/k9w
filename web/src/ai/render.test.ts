@@ -59,15 +59,9 @@ describe("answer renderer", () => {
         ],
       },
     ]);
-    // the tree only knows four block types and two inline types
+    // no element for tags, images or html; the model's text stays strings
     const json = JSON.stringify(b);
     expect(json).not.toMatch(/"t":"(a|img|html|link)"/);
-  });
-
-  it("markdown links, images, headings and emphasis are not interpreted", () => {
-    const src = "# Title\n_it_ [x](http://evil.test/a) ![i](http://evil.test/p.png)";
-    const b = parseBlocks(src);
-    expect(b).toEqual([{ t: "p", inl: [{ t: "text", s: src }] }]);
   });
 
   it("**bold** becomes a bold span of plain text; odd markers stay as typed", () => {

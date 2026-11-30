@@ -86,12 +86,8 @@ export async function idle(page) {
 }
 
 /** Accepts the one-time notice if it is showing. */
+/** Waits for the panel's input (there is no notice to accept any more). */
 export async function acceptNotice(page) {
-  const n = page.locator(".ai-notice");
-  // Wait until the panel shows one of the two: asking too early would miss a
-  // notice that has not rendered yet.
-  await expect(n.or(page.locator(".ai-input")).first()).toBeVisible();
-  if (await n.isVisible()) await page.keyboard.press("Enter");
   await expect(page.locator(".ai-input")).toBeVisible();
 }
 

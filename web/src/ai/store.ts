@@ -14,7 +14,6 @@ import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
 const CONV_KEY = "k9w.ai.conv";
-const NOTICE_KEY = "k9w.ai.notice";
 
 function store(kind: "local" | "session"): Storage | null {
   try {
@@ -30,8 +29,6 @@ export interface Store {
   info: Accessor<AiInfo | null | undefined>;
   loadError: Accessor<string>;
   model: Accessor<ModelInfo | undefined>;
-  /** The one-time notice about where cluster data goes was accepted in this browser session. */
-  noticeAccepted: Accessor<boolean>;
   /** A proposal's write request is in flight. */
   executing: Accessor<boolean>;
   /** Why a proposal failed, by card id (the server's items carry no detail). */
@@ -41,7 +38,6 @@ export interface Store {
   load(): Promise<void>;
   /** Reads the models again (their keys changed): a model that became unusable is replaced. */
   refresh(): Promise<void>;
-  acceptNotice(): void;
   setModel(ref: string): void;
   ask(text: string, context?: ViewContext): void;
   answer(text: string, choice?: number): void;
@@ -62,7 +58,6 @@ function create(ws: WsClient): Store {
   const [state, setState] = createSignal<ConvState>(emptyConv());
   const [info, setInfo] = createSignal<AiInfo | null | undefined>(undefined);
   const [loadError, setLoadError] = createSignal("");
-  const [noticeAccepted, setNoticeAccepted] = createSignal(store("session")?.getItem(NOTICE_KEY) === "1");
   const [executing, setExecuting] = createSignal(false);
   const [details, setDetails] = createSignal<Record<string, string>>({});
   const [conflicts, setConflicts] = createSignal<Record<string, string>>({});
@@ -150,7 +145,6 @@ function create(ws: WsClient): Store {
     info,
     loadError,
     model,
-    noticeAccepted,
     executing,
     details,
     conflicts,
@@ -170,14 +164,6 @@ function create(ws: WsClient): Store {
       } catch {
         // the list stays as it was
       }
-    },
-    acceptNotice() {
-      try {
-        store("session")?.setItem(NOTICE_KEY, "1");
-      } catch {
-        // asked again next time
-      }
-      setNoticeAccepted(true);
     },
     setModel(ref) {
       dispatch({ type: "model", model: ref });

@@ -264,7 +264,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["x"], action: "aiChip", help: "Drop the context chip", ctx: "ai", group: "general" },
   { keys: ["t"], action: "aiTools", help: "Expand or collapse the details of the reads", ctx: "ai", group: "general" },
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
-  { keys: ["Tab"], action: "aiView", help: "Next pane: the view, then back here (Shift-Tab: previous)", ctx: "ai", group: "general" },
+  { keys: ["Tab"], action: "aiView", help: "Next pane: the view, then back here (Shift-Tab: next model)", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },
   // "n" (new group), not "g": "g" is "top" in the nav context and a key may be bound once per view.
   { keys: ["n"], action: "groupAdd", help: "Add group", ctx: "users", group: "resource", hint: true },

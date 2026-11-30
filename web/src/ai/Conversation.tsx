@@ -102,6 +102,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [locals, setLocals] = createSignal<Local[]>([]);
   const [popDismissed, setPopDismissed] = createSignal(false);
   const [popAt, setPopAt] = createSignal(0);
+  let slashEl: HTMLDivElement | undefined;
   const [histOpen, setHistOpen] = createSignal(false);
   const [hist, setHist] = createSignal<ConversationSummary[]>([]);
   const [histAt, setHistAt] = createSignal(0);
@@ -111,7 +112,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [armed, setArmed] = createSignal(false);
 
   const info = () => st.info();
-  const ready = () => !!info() && st.noticeAccepted();
+  const ready = () => !!info();
   const chip = createMemo(() => {
     const c = props.context();
     return c && JSON.stringify(c) !== dismissed() ? c : null;
@@ -147,7 +148,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
     void st.load();
     focusInput();
   });
-  // The input exists once the notice is accepted.
+  // The input exists once the server said what the assistant can do.
   createEffect(on(ready, (r) => r && focusInput()));
 
   // ---- transcript scrolling ----
@@ -246,6 +247,17 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const sugg = createMemo<Suggestion[]>(() => (popDismissed() || !ready() ? [] : suggest(draft(), slashCtx())));
   const popup = () => sugg().length > 0;
   createEffect(on(draft, () => (setPopDismissed(false), setPopAt(0)), { defer: true }));
+  // The list scrolls with the arrow keys: the chosen command stays in view.
+  createEffect(
+    on([popAt, sugg], () => {
+      if (!popup()) return;
+      queueMicrotask(() => {
+        if (!slashEl) return;
+        if (Math.min(popAt(), sugg().length - 1) <= 0) return void (slashEl.scrollTop = 0);
+        slashEl.querySelector(".ai-slash-row.sel")?.scrollIntoView({ block: "nearest" });
+      });
+    }),
+  );
 
   /** A line under the transcript, from the UI itself. */
   function say(kind: Local["kind"], text: string) {
@@ -485,12 +497,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
     if (document.querySelector("[data-modal], [data-stepup], .overlay")) return;
     const consume = () => (e.preventDefault(), e.stopPropagation());
 
-    // The one-time notice about where the data goes.
-    if (info() && !st.noticeAccepted()) {
-      if (e.key === "Enter") (consume(), st.acceptNotice());
-      else if (e.key === "Escape") (consume(), props.onClose());
-      return;
-    }
     // The conversation list (/history).
     if (histOpen()) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -598,7 +604,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
       case "input":
         return focusInput();
       case "view":
-        return props.onFocusView(e.shiftKey ? -1 : 1);
+        // Tab: the next pane; Shift-Tab: the next usable model.
+        return e.shiftKey ? cycleModel() : props.onFocusView(1);
       case "scroll":
         return scroll(cmd.by);
     }
@@ -607,6 +614,20 @@ export function Conversation(props: ConversationProps): JSX.Element {
   /** The person may add their own API key from the model list. */
   function offerKeys() {
     return !!props.onKeys && !!info()?.userKeys;
+  }
+
+  /** Shift-Tab: the next model that can be used, round the list. */
+  function cycleModel() {
+    const ms = info()?.models ?? [];
+    if (ms.length < 2) return;
+    const at = ms.findIndex((m) => m.ref === s().model);
+    for (let k = 1; k <= ms.length; k++) {
+      const m = ms[(at + k) % ms.length]!;
+      if (usable(m)) {
+        if (m.ref !== s().model) st.setModel(m.ref);
+        return;
+      }
+    }
   }
 
   function choose(i: number) {
@@ -629,6 +650,15 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const model = () => st.model();
 
   /** The server is read-only: a small badge, the sentence is its tooltip. On the welcome screen it sits on the model line above the input. */
+  /** What the status line's "data goes to" means; shown as its tooltip (there is no notice to accept). */
+  function dataNote(m: { provider: string; redact: boolean }): string {
+    return (
+      `The assistant sends cluster data that you can read (YAML, events, logs, metrics) to ${m.provider} to answer your questions. ` +
+      `Secret values are never read, and a filter masks common secret patterns${m.redact ? "" : " (it is off for this provider)"}; it is best effort: logs and objects can still hold sensitive data. ` +
+      "It never changes anything by itself: every change is a proposal you confirm."
+    );
+  }
+
   function ReadOnlyBadge(): JSX.Element {
     return (
       <Show when={info()?.readOnly}>
@@ -837,7 +867,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
   };
 
   /** No message yet: the welcome screen (not while the model list is open). */
-  const fresh = () => s().items.length === 0 && !s().running && !picking() && !histOpen() && locals().length === 0;
+  // The model list and the history float over it: the welcome screen stays behind them.
+  const fresh = () => s().items.length === 0 && !s().running && locals().length === 0;
   const tip = TIPS[Math.floor(Math.random() * TIPS.length)];
 
   // ctrl-e, not z: the input has the focus most of the time, and there z is just a letter.
@@ -864,7 +895,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 <Show when={model()} fallback={<span>no model is configured on this server</span>}>
                   {(m) => (
                     <>
-                      <span>
+                      <span title={dataNote(m())}>
                         data goes to: <b>{m().provider}</b>
                       </span>
                       {" · "}
@@ -943,27 +974,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 </div>
               </Show>
 
-              <Show
-                when={st.noticeAccepted()}
-                fallback={
-                  <div class="ai-notice" role="alertdialog" aria-label="Where your data goes">
-                    <p>
-                      The assistant sends cluster data that you can read (YAML, events, logs, metrics) to <b>{model()?.provider ?? "the model provider"}</b> to answer your questions.
-                    </p>
-                    <p>
-                      Secret values are never read, and a filter masks common secret patterns{model() && !model()!.redact ? " (it is off for this provider)" : ""}. The filter is best effort: logs and
-                      objects can still hold sensitive data.
-                    </p>
-                    <p>It never changes anything by itself: every change is a proposal you confirm.</p>
-                    <button type="button" class="btn" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => st.acceptNotice()}>
-                      &lt;enter&gt; Accept
-                    </button>{" "}
-                    <button type="button" class="btn btn-dim" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onClose()}>
-                      &lt;esc&gt; Cancel
-                    </button>
-                  </div>
-                }
-              >
                 {/* A new conversation starts on a welcome screen: the logo, then the input in
                     the middle with the model under it. The first message moves the input down. */}
                 <div class="ai-body" classList={{ "ai-fresh": fresh(), "ai-popup": popup() }}>
@@ -1034,7 +1044,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 <div class="ai-inputrow">
                 {/* The command list floats over what is above the input: nothing moves or hides. */}
                 <Show when={popup()}>
-                  <div class="ai-slash" role="listbox" aria-label="Commands">
+                  <div ref={slashEl} class="ai-slash" role="listbox" aria-label="Commands">
                     <For each={sugg()}>
                       {(x, i) => (
                         <div
@@ -1076,7 +1086,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 </div>
                 <Show when={fresh() && model()}>
                   <div class="ai-welcome-keys ai-dim">
-                    <b>/</b> commands <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
+                    <b>/</b> commands <b>shift-tab</b> model <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
                   </div>
                 </Show>
                 <Show when={fresh()}>
@@ -1096,7 +1106,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   </Show>
                 </div>
                 </div>
-              </Show>
               </Show>
             </Show>
           </Show>

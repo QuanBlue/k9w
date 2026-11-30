@@ -138,7 +138,7 @@ test("the conversation ends with the session: after signing out and in, the old 
   expect((await api(page, "GET", `/api/ai/conversations/${old}`)).status).toBe(404);
   expect((await api(page, "GET", "/api/ai/conversations")).body.conversations).toEqual([]);
   await page.keyboard.press("a");
-  await expect(U.input).toBeFocused(); // the data notice was accepted for this browser session already
+  await expect(U.input).toBeFocused(); // the input takes the focus at once
   await expect(page.locator(".ai-user")).toHaveCount(0);
   // One conversation of one account is not readable with another account's session.
   await ask(page, "[scenario:plain] mine");

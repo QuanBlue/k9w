@@ -490,7 +490,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `:` `?` | Command bar and help, as everywhere |
 
 - Model list: each model shows which key it will use (`own key` or `shared key`); a model whose provider needs a key and has none is greyed out with the reason. `a` there opens "My API keys" (`:aikeys`) when a provider takes personal keys; Esc closes that dialog.
-- The line under the title always says where the data goes: `data goes to: <provider> · secret filter: on|off · <model>`. The first time in a browser session a notice explains that cluster data you can read (YAML, events, logs, metrics) is sent to that provider and that the filter is best effort; `Enter` accepts, `Esc` cancels (`k9w.ai.notice` in session storage).
+- The line under the title always says where the data goes: `data goes to: <provider> · secret filter: on|off · <model>`. Hovering `data goes to` explains that cluster data you can read (YAML, events, logs, metrics) is sent to that provider and that the filter is best effort. There is no notice to accept: the input is ready as soon as the panel opens.
 - The context chip shows what goes with the next question: namespace, resource, the row under the cursor, and the view. It is sent with questions only, never with answers or decisions.
 - Answers are drawn as paragraphs, `-` and `1.` lists, fenced code and `inline code`. Nothing else is interpreted: no HTML, no images, no links (a URL stays text).
 - Tool lines (`● read logs api-7d9/app  200 lines`) show what the assistant read, never the data. A pod, object or release name on them, and the title of a proposal card, is a button that opens that object.

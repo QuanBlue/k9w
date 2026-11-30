@@ -113,7 +113,8 @@
 .ai-fresh > .ai-welcome-meta,
 .ai-fresh > .ai-welcome-keys,
 .ai-fresh > .ai-foot {
-  width: min(84ch, 100%);
+  /* about two thirds of a wide pane, all of a narrow one */
+  width: min(100%, max(84ch, 66%));
 }
 .ai-fresh > .ai-inputrow {
   padding-top: 8px;
@@ -125,7 +126,7 @@
   align-items: center;
   gap: 12px;
   margin-bottom: 18px;
-  max-width: min(84ch, 100%);
+  max-width: min(100%, max(84ch, 66%));
   text-align: center;
 }
 .ai-welcome .ai-logo {
@@ -742,22 +743,20 @@
 }
 
 /* the one-time notice and the model list */
-.ai-notice {
-  padding: 4px 0;
-}
-.ai-notice p {
-  margin: 0 0 8px;
-  white-space: pre-wrap;
-}
+/* The model list and the history: a box floating in the middle, over what stays behind it. */
 .ai-models {
   position: absolute;
-  top: calc(var(--row-h) + 2px);
-  left: 0;
-  right: 0;
-  z-index: 3;
-  background: var(--bg);
-  border: 1px solid var(--body);
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(72ch, calc(100% - 4ch));
+  max-height: 60%;
+  overflow-y: auto;
+  z-index: 6;
+  background: var(--panel-bg);
+  border: 1px solid var(--border-focus);
   padding: 4px 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
 /* context chip, input, footnote */

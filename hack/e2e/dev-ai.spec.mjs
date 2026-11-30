@@ -85,21 +85,17 @@ async function expectCard(kind) {
   await expect(page.locator(".ai-root")).toBeFocused();
 }
 
-test("a opens the panel; the hint, the data notice and the context chip", async () => {
+test("a opens the panel at once (no notice); the hint, where the data goes and the context chip", async () => {
   await gotoList(page, "pods", "crashy");
   expect(await U.hints()).toContain("Assistant");
   expect(await U.dock.count()).toBe(0);
   await page.keyboard.press("a");
   await expect(U.dock).toBeVisible();
   await expect(page.locator(".ai-dock-panel")).toBeVisible();
-  // The first use of a browser session: where the data goes, nothing else is usable yet.
-  const notice = page.locator(".ai-notice");
-  await expect(notice).toContainText("sends cluster data");
-  await expect(notice).toContainText("fake");
-  await expect(U.input).toHaveCount(0);
-  await page.keyboard.press("Enter");
-  await expect(notice).toHaveCount(0);
+  // No notice to accept: the input is ready at once; the status line says where the data goes.
+  await expect(page.locator(".ai-notice")).toHaveCount(0);
   await expect(U.input).toBeFocused();
+  await expect(page.locator(".ai-status span[title]").first()).toHaveAttribute("title", /sends cluster data .* to fake/);
   await expect(page.locator(".ai-status")).toContainText("data goes to: fake");
   await expect(page.locator(".ai-status")).toContainText("secret filter: on");
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
@@ -127,10 +123,9 @@ test("a opens the panel; the hint, the data notice and the context chip", async 
   await page.keyboard.press("Control+c");
   await expect(U.dock).toHaveCount(0);
   await expect(page.locator("#main-grid")).toBeFocused();
-  // a again: the notice is not asked again in this browser session.
+  // a again: straight to the input.
   await page.keyboard.press("a");
   await expect(U.input).toBeFocused();
-  await expect(page.locator(".ai-notice")).toHaveCount(0);
 });
 
 test("keys typed in the input never reach the app", async () => {
@@ -276,6 +271,15 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
   expect(await pop.locator(".ai-slash-row").count()).toBeGreaterThanOrEqual(13);
   await expect(pop.locator(".ai-slash-row").first().locator(".ai-slash-name")).toHaveText("/help");
   await xshot(page, "ai-slash");
+  // The list scrolls with the selection: up from the first wraps to the last, which comes into view.
+  await page.keyboard.press("ArrowUp");
+  const lastRow = pop.locator(".ai-slash-row").last();
+  await expect(lastRow).toHaveClass(/sel/);
+  await expect(lastRow).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowDown");
+  await expect(pop.locator(".ai-slash-row").first()).toHaveClass(/sel/);
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);
   // Esc closes the list only; the panel stays.
   await page.keyboard.press("Escape");
   await expect(pop).toHaveCount(0);
@@ -443,6 +447,11 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await expect(list).toBeVisible();
   await expect(list.locator("[role=option]")).toHaveCount(2);
   await expect(list).toContainText("Fake Large");
+  // It floats over the welcome screen, which stays, and it is narrower than the pane.
+  await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
+  const [lw, bw] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().width), page.locator(".ai-body").evaluate((el) => el.getBoundingClientRect().width)]);
+  expect(lw).toBeLessThan(bw);
+  await xshot(page, "ai-models");
   await page.keyboard.press("2");
   await expect(list).toHaveCount(0);
   await expect(page.locator(".ai-status")).toContainText("Fake Large");
@@ -455,10 +464,15 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   expect(await page.evaluate(() => localStorage.getItem("k9w.ai.model"))).toBe("fake/fake-large");
   await reopenPanel();
   await expect(page.locator(".ai-status")).toContainText("Fake Large");
+  // Shift-Tab switches to the next model, round the list, even while typing; the input keeps the focus.
+  await expect(U.input).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator(".ai-status")).toContainText("Fake Small");
+  await expect(U.input).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator(".ai-status")).toContainText("Fake Large");
   // Back to the small one for the rest.
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("m");
-  await page.keyboard.press("1");
+  await page.keyboard.press("Shift+Tab");
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
 });
 

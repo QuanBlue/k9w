@@ -70,7 +70,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Slow or oversized requests | Header, read and write timeouts; 1 MiB body limit (4 KiB for auth); WebSocket frame limit; bounded send queue | No global connection limit |
 | Slow WebSocket client | The send queue is capped; a client that falls behind is disconnected. Log and shell streams pause instead | None known |
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
-| Audit tampering or loss | Every line goes to standard output. Local mode also appends it to `audit.jsonl` next to the users file, which the admin console shows (rotated above 10 MiB, one older file kept) | A failing sink is ignored by design, and the file is not tamper-proof; ship stdout to a store the k9w operator cannot edit |
+| Audit tampering or loss | Every line goes to standard output. Local mode also appends it to `audit.jsonl` next to the users file, which the admin console shows (rotated above 10 MiB, one older file kept). In a cluster the console shows the latest 5000 events from the pod's memory, written by the same sanitising logger as stdout | A failing sink is ignored by design, and the file is not tamper-proof; ship stdout to a store the k9w operator cannot edit |
 | Theft of user data from the store | Passwords hashed, TOTP secrets encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
 | Script from another application on a shared host (sub path) | None in k9w: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the k9w API with the user's session; see below |
 | Path confusion under a sub path (`..`, `//`, encoded `/` or `.`, prefix without a segment boundary) | Non-canonical paths under the base path and anything outside it are `404` before routing; the base path itself is validated at start | None known |
@@ -494,7 +494,7 @@ Not implemented:
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Image signing. The published `:edge` image is built with an SBOM and provenance attestation, but it is not signed, and there is no tagged release.
-- In-cluster mode: the admin console's Audit log, Security and Server sections, and creating or deleting groups (they exist in local mode only).
+- In-cluster mode, admin console: the Audit log keeps only the latest 5000 events in the pod's memory since it started (no file, no history across restarts; the full log is stdout, and each replica shows its own); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
 - Assistant: persistent history, persistent usage counters, exec for the assistant, and monitoring on its own.
 
 Not verified:

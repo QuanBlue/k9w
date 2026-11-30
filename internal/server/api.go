@@ -107,7 +107,11 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		AI               *aiState        `json:"ai,omitempty"`
 		ExpiresAt        string          `json:"expiresAt,omitempty"`
 		IdleExpiresAt    string          `json:"idleExpiresAt,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai, expiresAt, idleExpiresAt})
+		// InCluster: k9w runs in a cluster, where the settings and the group
+		// allowlist come from the Helm chart values and the audit log is kept
+		// in memory (the admin console explains it).
+		InCluster bool `json:"inCluster,omitempty"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster})
 }
 
 // sessionTimer is implemented by an Authenticator that has sessions with an

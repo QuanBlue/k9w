@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
-import { AUDIT_COLS, AUDIT_PAGE, auditRows, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
+import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
 import { AdminBar, type BarItem } from "../components/AdminBar";
 import { Modal } from "../components/Dialogs";
 import type { Binding } from "../keys";
@@ -33,6 +33,8 @@ export function AuditView(): JSX.Element {
   const [outcomes, setOutcomes] = createSignal<string[]>(DEFAULT_OUTCOMES);
   const [users, setUsers] = createSignal<string[]>([]);
   const [detail, setDetail] = createSignal<AuditEvent | null>(null);
+  /** In a cluster: what the list covers (the pod's memory since it started) and where the rest is. */
+  const [sourceNote, setSourceNote] = createSignal<string | null>(null);
   let alive = true;
   /** Counts filter changes: an answer for an older filter is dropped. */
   let epoch = 0;
@@ -65,6 +67,7 @@ export function AuditView(): JSX.Element {
     try {
       const r = await listAudit({ ...query(), limit: AUDIT_PAGE }, { background });
       if (!alive || my !== epoch) return;
+      setSourceNote(auditSourceNote(r));
       const next = reset ? { events: r.events, more: r.more } : mergeHead(events(), more(), r.events, r.more);
       setErr(null);
       setMore(next.more);
@@ -238,6 +241,12 @@ export function AuditView(): JSX.Element {
           <>
             <AdminBar label="Audit actions" items={barItems()} />
             {bar}
+            <Show when={sourceNote()}>
+              <p class="audit-source" role="note">
+                <span aria-hidden="true">ⓘ </span>
+                {sourceNote()}
+              </p>
+            </Show>
           </>
         }
         cellClass={(col, text) => (col === "OUTCOME" ? outcomeClass(text) : undefined)}

@@ -74,6 +74,19 @@ export function mergeHead(loaded: readonly AuditEvent[], loadedMore: boolean, fe
   return rest.length === 0 ? { events: [...fetched], more: fetchedMore } : { events: [...fetched, ...rest], more: loadedMore };
 }
 
+/**
+ * The note above the log when it is the pod's memory (a cluster keeps no audit file): what it
+ * covers, and where the whole log is. Null for the file of local mode.
+ */
+export function auditSourceNote(page: { source?: string; since?: string } | null | undefined): string | null {
+  if (page?.source !== "memory") return null;
+  const since = page.since ? shortTime(page.since) : "";
+  return `Events since this pod started${since ? ` (${since})` : ""}: the latest ${AUDIT_MEMORY_NOTE_LIMIT} are kept in memory and a restart clears them. The full log is the pod's stdout: kubectl -n <namespace> logs deploy/k9w`;
+}
+
+/** The size of the pod's memory log, as the note says it (the server's audit.RingSize). */
+const AUDIT_MEMORY_NOTE_LIMIT = 5000;
+
 /** The next value of a picker: "" (all), then each option, then all again; backwards with dir -1. */
 export function cycle(options: readonly string[], cur: string, dir: 1 | -1 = 1): string {
   const all = ["", ...options];

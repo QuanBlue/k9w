@@ -125,12 +125,7 @@ type Query struct {
 // predecessor path+".1", newest first, and whether more match beyond Limit.
 // Missing files read as empty; lines that do not parse are skipped.
 func Read(path string, q Query) ([]Entry, bool, error) {
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 200
-	}
-	limit = min(limit, 1000)
-	needle := strings.ToLower(q.Q)
+	limit, needle := q.bounds()
 
 	var out []Entry
 	more := false
@@ -155,6 +150,16 @@ func Read(path string, q Query) ([]Entry, bool, error) {
 		}
 	}
 	return out, more, nil
+}
+
+// bounds returns the page size (default 200, at most 1000) and the lower-case
+// search text of the query.
+func (q Query) bounds() (limit int, needle string) {
+	limit = q.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	return min(limit, 1000), strings.ToLower(q.Q)
 }
 
 func (q Query) match(e Entry, needle string) bool {

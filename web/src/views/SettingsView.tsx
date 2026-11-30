@@ -13,6 +13,7 @@ import {
   groupOptions,
   groupsOf,
   GROUP_TITLES,
+  MANAGED_SETTINGS_TEXT,
   needsConfirm,
   normalize,
   parseList,
@@ -147,6 +148,8 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
 
   function act(b: Binding) {
     const s = current();
+    // A cluster's settings are the chart's: moving and reading work, nothing edits.
+    if (st.readOnly() && b.action.startsWith("setting")) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
     switch (b.action) {
       case "down":
         return move(sel() + 1);
@@ -212,7 +215,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       <Show when={!st.state() && !st.loadError()}>
         <Banner level="info">Loading the settings…</Banner>
       </Show>
+      <Show when={st.readOnly()}>
+        <Banner level="info">{st.state()?.hint || MANAGED_SETTINGS_TEXT}</Banner>
+      </Show>
       <div class="set-wrap">
+      <Show when={!st.readOnly()}>
       <div class="set-toolbar" role="toolbar" aria-label="Settings actions">
         <button type="button" class="btn" tabindex="-1" disabled={count() === 0 || st.busy()} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "settingSave" } as Binding)}>
           &lt;s&gt; Save
@@ -234,7 +241,8 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
           {count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
         </span>
       </div>
-      <Show when={props.section === "server"}>
+      </Show>
+      <Show when={props.section === "server" && !st.readOnly()}>
         <p class="set-note">
           <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies, kubeconfig, context) restart k9w and roll back unless confirmed within 60 s.
         </p>
@@ -283,7 +291,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
                             {s.source}
                           </span>
-                          <Show when={s.confirm}>
+                          <Show when={s.confirm && !st.readOnly()}>
                             <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
                               restart
                             </span>
@@ -315,6 +323,16 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           </Show>
                         </div>
                       </div>
+                      <Show
+                        when={!st.readOnly()}
+                        fallback={
+                          <span class="set-edit">
+                            <span class="set-value">
+                              {showValue(s.kind, s.value)}
+                            </span>
+                          </span>
+                        }
+                      >
                       <span class="set-edit">
                         <Show
                           when={s.kind !== "bool"}
@@ -454,6 +472,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                               ×
                             </button>
                         </span>
+                      </Show>
                     </div>
                   );
                 }}

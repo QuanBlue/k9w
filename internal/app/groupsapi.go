@@ -66,6 +66,20 @@ func (g *groupsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/groups/{name}/members", g.svc.AdminOnly(true, g.members))
 }
 
+// mountManagedGroups answers the group routes in a cluster, where the allowlist
+// comes from the chart values (--groups) and cannot be changed from the
+// console: a clear 409 instead of a bare 404. Users still get their groups
+// through the accounts API.
+func mountManagedGroups(adm *http.ServeMux, svc *auth.Service) {
+	managed := func(http.ResponseWriter, *http.Request, auth.Session) error {
+		return groupsErr(http.StatusConflict, "groups_managed", "in a cluster the group allowlist comes from the Helm chart values (groups): change it with helm upgrade --set, and create the RBAC bindings with Helm or kubectl")
+	}
+	adm.Handle("GET /api/admin/groups", svc.AdminOnly(false, managed))
+	adm.Handle("POST /api/admin/groups", svc.AdminOnly(true, managed))
+	adm.Handle("DELETE /api/admin/groups/{name}", svc.AdminOnly(true, managed))
+	adm.Handle("POST /api/admin/groups/{name}/members", svc.AdminOnly(true, managed))
+}
+
 type bindingView struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`

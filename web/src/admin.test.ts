@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adminRoute, adminSpec, parseSection, stepSection } from "./admin";
-import { AUDIT_COLS, auditQueryString, auditRows, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
-import { changes, groupsOf, movedTo, needsConfirm, normalize, putValues, secondsUntil, settingsErrorText, showValue, valueProblem, withEdit, withoutEdit } from "./adminSettings";
+import { AUDIT_COLS, auditQueryString, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
+import { changes, groupsOf, isGroupAction, isReadOnly, MANAGED_GROUPS_TEXT, MANAGED_SETTINGS_TEXT, movedTo, needsConfirm, normalize, putValues, secondsUntil, settingsErrorText, showValue, valueProblem, withEdit, withoutEdit } from "./adminSettings";
 import { ApiError, type AuditEvent, type SettingInfo } from "./api";
 import { completions, parseCommand } from "./command";
 import { crumbsFor } from "./crumbs";
@@ -244,5 +244,33 @@ describe("settings edits", () => {
     expect(settingsErrorText(new ApiError(400, "invalid_setting", "--session-idle-timeout: bad"))).toContain("--session-idle-timeout");
     expect(settingsErrorText(new ApiError(400, "cluster_unreachable", "timeout"))).toContain("timeout");
     expect(settingsErrorText(new ApiError(400, "nothing_to_change", "x"))).toContain("nothing to change");
+  });
+
+  it("treats the settings of a cluster as read-only", () => {
+    expect(isReadOnly({ readOnly: true })).toBe(true);
+    expect(isReadOnly({ readOnly: false })).toBe(false);
+    expect(isReadOnly({})).toBe(false);
+    expect(isReadOnly(null)).toBe(false);
+    expect(settingsErrorText(new ApiError(409, "settings_managed", "x"))).toBe(MANAGED_SETTINGS_TEXT);
+    expect(settingsErrorText(new ApiError(409, "groups_managed", "x"))).toBe(MANAGED_GROUPS_TEXT);
+    expect(MANAGED_SETTINGS_TEXT).toContain("helm upgrade");
+    expect(MANAGED_GROUPS_TEXT).toContain("Helm");
+  });
+
+  it("knows the keys that manage groups", () => {
+    for (const a of ["groupAdd", "groupDelete", "groupMembers", "memberRemove", "treeToggle"]) expect(isGroupAction(a)).toBe(true);
+    for (const a of ["userAdd", "userGroups", "select", "down"]) expect(isGroupAction(a)).toBe(false);
+  });
+});
+
+describe("audit source note", () => {
+  it("explains the pod's memory log, and says nothing for the file", () => {
+    expect(auditSourceNote({ source: "file" })).toBeNull();
+    expect(auditSourceNote({})).toBeNull();
+    expect(auditSourceNote(null)).toBeNull();
+    const note = auditSourceNote({ source: "memory", since: "2026-01-02T03:04:05Z" });
+    expect(note).toContain("since this pod started");
+    expect(note).toContain("kubectl -n <namespace> logs deploy/k9w");
+    expect(auditSourceNote({ source: "memory" })).toContain("since this pod started:");
   });
 });

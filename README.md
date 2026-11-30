@@ -209,7 +209,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 ## Project status
 
 - **No tagged release.** `ghcr.io/quanblue/k9w:edge` (linux/amd64 and linux/arm64) is published from the default branch. The chart's default tag does not exist yet.
-- **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. The Audit log, Security and Server sections of the admin console, and creating groups, work in local mode only.
+- **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
 - **One replica only:** rate limits, lockouts and some session state live in memory.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.

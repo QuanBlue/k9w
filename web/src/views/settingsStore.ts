@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { confirmSettings, errorText, getSettings, putSettings, type SettingInfo, type SettingsState } from "../api";
-import { changes as diff, movedTo, putValues, secondsUntil, settingsErrorText, withEdit, withoutEdit, type Change, type Edits } from "../adminSettings";
+import { changes as diff, isReadOnly, MANAGED_SETTINGS_TEXT, movedTo, putValues, secondsUntil, settingsErrorText, withEdit, withoutEdit, type Change, type Edits } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import type { Env } from "./env";
 
@@ -27,6 +27,8 @@ export interface RestartInfo {
 
 export interface SettingsStore {
   state: Accessor<SettingsState | null>;
+  /** The server shows the settings but takes no change (a cluster: the Helm chart owns them). */
+  readOnly: Accessor<boolean>;
   loadError: Accessor<string | null>;
   edits: Accessor<Edits>;
   /** What the edits change, in the order of the settings. */
@@ -69,6 +71,7 @@ export function createSettingsStore(env: Env): SettingsStore {
   onCleanup(() => (alive = false));
 
   const changes = createMemo(() => diff(state()?.settings ?? [], edits()));
+  const readOnly = createMemo(() => isReadOnly(state()));
 
   /** Takes a state from the server; the countdown runs on the local clock from secondsLeft. */
   function take(s: SettingsState) {
@@ -190,10 +193,12 @@ export function createSettingsStore(env: Env): SettingsStore {
 
   return {
     state,
+    readOnly,
     loadError,
     edits,
     changes,
     edit: (s, v) => {
+      if (readOnly()) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
       setError(null);
       setEdits((e) => withEdit(e, s, v));
     },
@@ -206,6 +211,7 @@ export function createSettingsStore(env: Env): SettingsStore {
     busy,
     summary,
     requestSave(then) {
+      if (readOnly()) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
       const cs = changes();
       if (cs.length === 0) return env.flash("nothing to save: no setting was changed", "warn");
       setError(null);

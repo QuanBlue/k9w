@@ -70,6 +70,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Investigates a workload with your own permissions: objects, events, logs, usage and Helm history.
 - Cannot write. A fix is a proposal card with the real change, which you confirm or reject.
 - Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, ...).
+- Optional metrics history from a Prometheus (or Thanos, VictoriaMetrics, Mimir): CPU, memory, restarts, throttling, OOM kills, network, disk. The model fills fixed query templates and k9w checks your permissions first; it needs cAdvisor, kube-state-metrics and node-exporter. See [security.md](docs/security.md#metrics-from-a-prometheus).
 
 ## Screenshots
 

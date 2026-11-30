@@ -99,11 +99,17 @@ stop_server() {
   fi
 }
 fake=""
+fakeprom=""
 stop_fake() {
   if [ -n "$fake" ]; then
     kill "$fake" 2>/dev/null || true
     wait "$fake" 2>/dev/null || true
     fake=""
+  fi
+  if [ -n "$fakeprom" ]; then
+    kill "$fakeprom" 2>/dev/null || true
+    wait "$fakeprom" 2>/dev/null || true
+    fakeprom=""
   fi
 }
 cleanup() {
@@ -129,7 +135,7 @@ start_server() { # name, args...
 }
 
 # The scripted model provider on a free port, and an --ai-config with two models that
-# points at it (no API key). Sets E2E_FAKE_LLM (its base URL) and ai_config.
+# points at it (no API key), and a fake Prometheus (E2E_FAKE_PROM, fake-prom.mjs) as its metrics source. Sets E2E_FAKE_LLM (its base URL) and ai_config.
 ai_config=""
 start_fake() {
   rm -f "$work/fake.port"
@@ -141,6 +147,16 @@ start_fake() {
     sleep 0.1
   done
   export E2E_FAKE_LLM="http://127.0.0.1:$(cat "$work/fake.port")"
+  # The scripted Prometheus (metrics source of the assistant), on a free port.
+  rm -f "$work/fakeprom.port"
+  FAKE_PROM_PORT=0 FAKE_PROM_PORT_FILE="$work/fakeprom.port" node "$here/fake-prom.mjs" >"$work/fakeprom.log" 2>&1 &
+  fakeprom=$!
+  for _ in $(seq 100); do
+    [ -s "$work/fakeprom.port" ] && break
+    kill -0 "$fakeprom" 2>/dev/null || { echo "error: fake Prometheus did not start:" >&2; cat "$work/fakeprom.log" >&2; return 1; }
+    sleep 0.1
+  done
+  export E2E_FAKE_PROM="http://127.0.0.1:$(cat "$work/fakeprom.port")"
   ai_config="$work/ai.yaml"
   cat >"$ai_config" <<AICONF
 providers:
@@ -153,6 +169,10 @@ providers:
       - {id: fake-large, label: "Fake Large"}
 # The specs make many turns a minute; the default per-user limits would refuse them.
 limits: {requestsPerMinute: 0, tokensPerDay: 0}
+# The assistant reads metrics from the scripted Prometheus (loopback is allowed outside a cluster).
+metrics:
+  prometheus:
+    url: $E2E_FAKE_PROM
 AICONF
 }
 

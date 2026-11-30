@@ -35,6 +35,8 @@ type Config struct {
 	// model, "strict" also blocks obviously off-topic ones, "off" turns the
 	// guard off.
 	Guard string `json:"guard"`
+	// Metrics is the metrics source the assistant may query (prom_config.go).
+	Metrics MetricsConfig `json:"metrics"`
 }
 
 // ProviderConfig is one model provider: where it is, how to reach it and which
@@ -197,6 +199,14 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 	}
 	if err := c.validateGuard(); err != nil {
 		return nil, err
+	}
+	if p := c.Metrics.Prometheus; p != nil {
+		if err := p.check(); err != nil {
+			return nil, err
+		}
+		if err := p.resolve(getenv, readFile); err != nil {
+			return nil, err
+		}
 	}
 	if len(c.AllowedGroups) == 0 {
 		c.AllowedGroups = append([]string(nil), DefaultAllowedGroups...)

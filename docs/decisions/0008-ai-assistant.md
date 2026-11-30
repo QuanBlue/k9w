@@ -144,3 +144,12 @@ This closes the first two items of "Not done yet" above. The decisions:
 - **One write in the assistant package.** `internal/ai/store.go` writes the assistant's own settings through the store interface. The agent loop and the tools have no reference to it, and it is not a write to workloads; decision (b) stands.
 
 Still not done: persistent usage counters and history, a measured diagnostic quality (`hack/ai-eval/`).
+
+## Addendum: metrics from a Prometheus
+
+The assistant has an optional read tool, `query_metrics`, backed by a Prometheus-compatible server (`metrics.prometheus` in the configuration). Decisions:
+
+- **Templates, not PromQL.** PromQL bypasses Kubernetes RBAC, so the model chooses one of a fixed list of templates (pod CPU, memory, restarts, throttling, network, OOM kills, namespace totals, node CPU, memory and disk, PVC usage) and gives a namespace, a name prefix, a container and a range. k9w validates and escapes every label value and builds the query. Raw PromQL is a separate, default-off switch, for k9w:admin only, and audited.
+- **Authorization as the user.** Before a query, one `GET limit=1` of the pods (PVCs, nodes) in the namespace through the user's impersonated client, behind the protected-namespace guard. The API server decides; no `SubjectAccessReview` (a POST) is needed because the read-only client allows `GET` only.
+- **Home cluster only, one server.** The tool is not offered on a remote cluster. No tenant header.
+- **Results are summarised, capped and wrapped like any tool result**; the secret is write-only and sealed like a provider key, bound to its endpoint.

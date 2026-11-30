@@ -1,4 +1,8 @@
 {{- /* ai.config is optional: without it an admin configures the assistant on the web. */ -}}
+{{- $prom := .Values.ai.metrics.prometheus -}}
+{{- if and .Values.ai.enabled $prom.url (not .Values.ai.config) }}
+{{- fail "ai.metrics.prometheus.url needs ai.config: the Prometheus goes into the same file as the providers (an admin console configuration replaces both)" }}
+{{- end }}
 {{- if and .Values.ai.enabled .Values.ai.config }}
 {{- if not (kindIs "slice" .Values.ai.config.providers) }}
 {{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
@@ -18,5 +22,17 @@ metadata:
     {{- include "k9w.labels" . | nindent 4 }}
 data:
   config.yaml: |
-    {{- toYaml .Values.ai.config | nindent 4 }}
+    {{- $cfg := deepCopy .Values.ai.config }}
+    {{- if $prom.url }}
+    {{- $auth := dict "type" $prom.auth.type "username" $prom.auth.username }}
+    {{- if and $prom.auth.existingSecret (ne $prom.auth.type "none") }}
+    {{- $_ := set $auth "secretFile" "/etc/k9w/ai/prom-secret/secret" }}
+    {{- end }}
+    {{- $p := dict "url" $prom.url "auth" $auth "insecureSkipTLSVerify" $prom.insecureSkipTLSVerify "timeout" $prom.timeout "allowRawPromQL" $prom.allowRawPromQL }}
+    {{- if $prom.caConfigMap }}
+    {{- $_ := set $p "caFile" "/etc/k9w/ai/prom-ca/ca.crt" }}
+    {{- end }}
+    {{- $_ := set $cfg "metrics" (dict "prometheus" $p) }}
+    {{- end }}
+    {{- toYaml $cfg | nindent 4 }}
 {{- end }}

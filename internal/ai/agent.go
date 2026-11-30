@@ -179,7 +179,12 @@ func (t *turn) loop() endInfo {
 	if t.s.opt.SecretReveal {
 		t.tb.EnableHelmValues(t.auditHelmValues)
 	}
-	tools := ToolDefsWith(t.s.opt.SecretReveal)
+	ms := t.s.metricsFor(t.st, t.id)
+	if ms != nil {
+		ms.OnRaw = t.auditRawMetrics
+		t.tb.EnableMetrics(ms)
+	}
+	tools := ToolDefsFor(t.s.opt.SecretReveal, ms != nil, ms != nil && ms.Raw)
 
 	for {
 		if t.ctx.Err() != nil {

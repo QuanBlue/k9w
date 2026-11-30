@@ -67,6 +67,7 @@ const doc = (o: Partial<AIConfigDoc> = {}): AIConfigDoc => ({
   groupLimits: { "k9w:viewer": { requestsPerMinute: 5, tokensPerDay: 200000 } },
   userLimits: { alice: { requestsPerMinute: 0, tokensPerDay: 0 } },
   guard: "standard",
+  metrics: { prometheus: null },
   ...o,
 });
 
@@ -145,6 +146,7 @@ describe("form <-> document", () => {
       "aia-row-p0m1",
       "aia-row-groups",
       "aia-row-guard",
+      "aia-row-metrics",
       "aia-row-lim-global",
       "aia-row-lim-own",
       "aia-row-lg0",
@@ -404,6 +406,9 @@ describe("the store", () => {
       check: async (p, m): Promise<CheckResult> => (calls.push(`check ${p}/${m}`), { ok: true, ms: 412 }),
       models: async () => [],
       checkDraft: async () => ({ ok: true, latencyMs: 1 }),
+      setMetricsSecret: async () => undefined,
+      deleteMetricsSecret: async () => undefined,
+      checkMetrics: async () => ({ ok: true, ms: 1 }),
       ...over,
     };
     return { calls, api, st: createRoot(() => createAiAdminStore(api)) };

@@ -261,6 +261,47 @@ Notes:
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
 - **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 512 KiB, and at most 100 exist; the `192Mi` limit needs no change.
 
+### Metrics (Prometheus)
+
+The assistant can read metrics history (CPU, memory, restarts, throttling, OOM kills, network, disk, volume usage) from a Prometheus, or a server that speaks its API (Thanos, VictoriaMetrics, Mimir). Without it the assistant still works; it has no history, only what the API server gives (`usage`, events, logs). **What it needs there:** cAdvisor (the kubelet's `/metrics/cadvisor`), kube-state-metrics and node-exporter scraped by that Prometheus (kube-prometheus-stack and most agents do). If a series is missing, the answer is "no data" and the assistant says an exporter may be missing.
+
+**PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:admin` is a separate switch, off by default.
+
+```yaml
+ai:
+  enabled: true
+  existingSecret: k9w-ai-keys
+  config:
+    providers: [...]                 # the Prometheus goes into the same file: ai.config is required
+  metrics:
+    prometheus:
+      url: http://prometheus-server.monitoring.svc:9090
+      auth:
+        type: bearer                 # none, bearer or basic
+        existingSecret: prom-token   # key `token` of this Secret, mounted as a file
+      # caConfigMap: prom-ca         # a ConfigMap with ca.crt, for an https url with a private CA
+networkPolicy:
+  prometheus:
+    enabled: true
+    ports: [9090]
+    to:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+```
+
+| Value | Default | Meaning |
+|---|---|---|
+| `ai.metrics.prometheus.url` | `""` | http or https address. Empty: no metrics source. Needs `ai.config` |
+| `ai.metrics.prometheus.auth.type` | `none` | `none`, `bearer` or `basic` |
+| `ai.metrics.prometheus.auth.username` | `""` | User of basic authentication |
+| `ai.metrics.prometheus.auth.existingSecret`, `.secretKey` | `""`, `token` | Existing Secret (same namespace) whose key holds the token or password; mounted read-only at `/etc/k9w/ai/prom-secret/secret`. Empty: an admin stores it in the console (sealed, write-only) |
+| `ai.metrics.prometheus.caConfigMap` | `""` | Existing ConfigMap with the key `ca.crt`, mounted at `/etc/k9w/ai/prom-ca/` |
+| `ai.metrics.prometheus.insecureSkipTLSVerify` | `false` | Do not check the server certificate. Prefer the CA |
+| `ai.metrics.prometheus.timeout` | `10s` | One query, 1s to 60s |
+| `ai.metrics.prometheus.allowRawPromQL` | `false` | k9w:admin may send their own PromQL (audited as `ai_metrics_raw`; Kubernetes permissions do not apply) |
+| `networkPolicy.prometheus.enabled`, `.to`, `.ports` | `false`, `[]`, `[9090]` | Egress to the Prometheus. With `to` empty: any address on the ports (an error with `networkPolicy.strict`) |
+
+The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. The values are rendered into the ConfigMap `<fullname>-ai` together with `ai.config`; a configuration saved in the admin console replaces the file completely, but the console form carries the Prometheus along, so saving there keeps it. Test it in the admin console, section AI, block "Metrics (Prometheus)", button "Test connection" (it asks for the build info, or a trivial query).
+
 ## Volume statistics
 
 Off by default. `--set volumeStats.enabled=true` adds `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables, from the kubelets' `/stats/summary`. The chart creates:

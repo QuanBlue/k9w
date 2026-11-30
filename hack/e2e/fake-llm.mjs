@@ -160,6 +160,18 @@ const SCRIPTS = {
     };
   },
 
+  // [scenario:metrics] or [scenario:metrics:NAMESPACE]: reads the CPU of the pods of a namespace
+  // (default k9w-e2e) over the last hour, then reports what the tool answered.
+  metrics: ({ n, arg, results, last }) => {
+    if (n === 0) {
+      return {
+        text: "Let me look at the CPU history. ",
+        calls: [call("query_metrics", { template: "pod_cpu", namespace: arg || NS, pod: "", container: "", node: "", range: "1h" })],
+      };
+    }
+    return { text: `The metrics answer begins: ${words(results[0] ?? last, 16)}` };
+  },
+
   // Plain answer, for tests that only need some text.
   plain: ({ arg }) => ({ text: arg ? `Plain answer: ${arg}.` : "Plain answer." }),
 };

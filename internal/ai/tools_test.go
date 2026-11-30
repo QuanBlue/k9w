@@ -28,6 +28,14 @@ type fakeReader struct {
 	helmList  func(ctx context.Context, ns string) ([]kube.HelmInfo, string, error)
 	helmHist  func(ctx context.Context, ns, name string) ([]kube.HelmInfo, error)
 	helmGet   func(ctx context.Context, ns, name string, rev int) (*kube.HelmRelease, error)
+	canList   func(ctx context.Context, g kube.GVR, ns string) error
+}
+
+func (f *fakeReader) CanList(ctx context.Context, g kube.GVR, ns string) error {
+	if f.canList == nil {
+		return nil
+	}
+	return f.canList(ctx, g, ns)
 }
 
 var errNoFake = errors.New("fake: not set")

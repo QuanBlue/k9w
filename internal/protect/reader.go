@@ -59,6 +59,14 @@ func (g *guardedReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, 
 	return t, nil
 }
 
+// CanList refuses a protected namespace before the API server is asked.
+func (g *guardedReader) CanList(ctx context.Context, gvr kube.GVR, ns string) error {
+	if err := g.deny(ns); err != nil {
+		return err
+	}
+	return g.Reader.CanList(ctx, gvr, ns)
+}
+
 func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name string) (kube.Object, error) {
 	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
 		return nil, forbidden(msg)

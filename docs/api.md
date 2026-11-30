@@ -793,6 +793,9 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | DELETE | `/api/admin/ai/providers/{id}/key` | | `204` |
 | POST | `/api/admin/ai/providers/{id}/check` | `{"model":"<model id>"}` | `{"ok":true,"ms":412}` or `{"ok":false,"error":"<short message>"}` |
 | POST | `/api/admin/ai/models` (limited to 20 a minute per admin with check-draft and check; audited as `ai_probe`; the stored key is used, and a step-up is needed, only when no `apiKey` is sent and a `providerId` is) | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?}` | `{"models":[{"id","label"?}]}` |
+| PUT | `/api/admin/ai/metrics/secret` | `{"secret":"..."}` | `204` |
+| DELETE | `/api/admin/ai/metrics/secret` | | `204` |
+| POST | `/api/admin/ai/metrics/check` (limited and audited like `models`, as `ai_probe` `kind=metrics`; the stored secret is used, with a step-up, only when no `secret` is sent and the URL and `authType` are the saved ones) | `{"url","authType","username","caPEM","insecureSkipTLSVerify","timeout","secret"?}` | `{"ok":true,"ms":12,"version":"2.54.1"}` or `{"ok":false,"error":"<short message>"}` |
 | POST | `/api/admin/ai/check-draft` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}` | `{"ok":true,"latencyMs":412}` or `{"ok":false,"error":"<short message>"}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with
@@ -835,6 +838,7 @@ fields are refused, and so is a body above 64 KiB:
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
   turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
   `toolCallsPerTurn` (1 to 100, default 25) is global.
+- `metrics.prometheus` is the metrics source, or `null`: `{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`. The secret is never part of the document: `PUT /api/admin/ai/metrics/secret` stores it (admin, CSRF, step-up; at most 512 printable characters), `GET /api/admin/ai` shows where it comes from as `metricsSecret` (`web`, `file`, `stale`, `none`, or `""` when `authType` is `none`), and the secret is deleted when a save changes the URL or the `authType` (audited as `ai_key_delete`, name `prometheus`, `scope=metrics`). The URL is validated as for a provider's `baseURL` (http or https, no credentials, query or fragment) and goes through the same address policy; no redirect is followed. `timeout` is 1s to 60s. The tool `query_metrics` is offered to the model only when this is set, and only for the home cluster; raw PromQL (`allowRawPromQL`) is for members of k9w:admin and audited as `ai_metrics_raw`.
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
   shows the effective value.

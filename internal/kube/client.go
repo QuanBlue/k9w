@@ -264,6 +264,19 @@ func (c *Client) Ready(ctx context.Context) error {
 	return resp.Body.Close()
 }
 
+// CanList reports whether the identity may list gvr in ns ("" for a
+// cluster-scoped resource or all namespaces): nil when the API server answers
+// a one-item metadata list, its error (a *StatusError, 403 when refused) when
+// not. The authorization is the API server's own, not a guess.
+func (c *Client) CanList(ctx context.Context, gvr GVR, ns string) error {
+	resp, err := c.get(ctx, gvr.path(ns), url.Values{"limit": {"1"}}, acceptMetaList)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	return resp.Body.Close()
+}
+
 // Namespaces returns the names of all namespaces the identity can list.
 func (c *Client) Namespaces(ctx context.Context) ([]string, error) {
 	var names []string

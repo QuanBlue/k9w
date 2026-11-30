@@ -277,6 +277,22 @@ An admin opens the admin console, section AI (`:aiadmin`, or `:admin ai`, or key
 
 A provider with `allowUserKeys: true` lets each user add a key of their own (`:aikeys`, or `a` in the model list of the assistant): it is used before the shared key and counts against `ownKeyLimits`. Setting or deleting one needs a TOTP verification from the last 15 minutes, so an account without TOTP cannot. If an account is deleted with `k9w user delete` while the server runs, its keys are removed at the next start; delete accounts in the console to have them removed at once.
 
+### Metrics from a Prometheus
+
+With a Prometheus (or Thanos, VictoriaMetrics, Mimir) the assistant can read metrics history with the tool `query_metrics`: CPU, memory, restarts, throttling, OOM kills, network, disk. It needs cAdvisor, kube-state-metrics and node-exporter to be scraped there; without them the answer is "no data". Add it to the `--ai-config` file, or in the admin console (section AI, "Metrics (Prometheus)", with a "Test connection" button):
+
+```yaml
+metrics:
+  prometheus:
+    url: http://localhost:9090        # http or https; checked like a provider (loopback is allowed in local mode)
+    auth: {type: bearer, secretFile: /path/to/token}   # or secretEnv: PROM_TOKEN; basic needs username
+    # caFile: /path/to/ca.pem          # for an https url with a private CA
+    # timeout: 10s                     # 1s to 60s
+    # allowRawPromQL: false            # members of k9w:admin only, audited; Kubernetes permissions do not apply
+```
+
+PromQL does not know Kubernetes permissions: k9w builds each query from a fixed template and first checks that the person may list the pods (or nodes) it names. Node metrics show the load of every namespace. See [security.md](security.md#metrics-from-a-prometheus). A secret typed in the console is stored sealed with the other AI keys and is write-only.
+
 ## More clusters
 
 An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). An admin can restrict a cluster to some k9w groups.

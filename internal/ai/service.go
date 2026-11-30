@@ -42,6 +42,8 @@ type Options struct {
 	HTTPClient *http.Client
 	// Net is the address policy of the model providers (nil: DefaultNetPolicy).
 	Net *netguard.Policy
+	// PromHTTPClient replaces the client of the Prometheus (tests).
+	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.
 	NewProvider func(*ProviderConfig) (Provider, error)
 }

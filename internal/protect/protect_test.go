@@ -92,6 +92,24 @@ func (s *stubReader) HelmGet(_ context.Context, ns, _ string, _ int) (*kube.Helm
 	return nil, nil
 }
 
+func (s *stubReader) CanList(_ context.Context, _ kube.GVR, ns string) error {
+	s.calls = append(s.calls, "canlist "+ns)
+	return nil
+}
+
+func TestGuardReaderRefusesMetricsAccessToAProtectedNamespace(t *testing.T) {
+	p := New([]string{"k9w"})
+	st := &stubReader{}
+	r := p.GuardReader(editor, st)
+	err := r.CanList(context.Background(), pods, "k9w")
+	if se, ok := kube.AsStatus(err); !ok || se.Code != http.StatusForbidden || len(st.calls) != 0 {
+		t.Fatalf("%v %v", err, st.calls)
+	}
+	if err := r.CanList(context.Background(), pods, "default"); err != nil || len(st.calls) != 1 {
+		t.Fatalf("%v %v", err, st.calls)
+	}
+}
+
 func TestGuardReader(t *testing.T) {
 	p := New([]string{"k9w"})
 	st := &stubReader{}

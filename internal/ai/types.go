@@ -154,6 +154,11 @@ type Reader interface {
 	HelmReleases(ctx context.Context, ns string) ([]kube.HelmInfo, string, error)
 	HelmHistory(ctx context.Context, ns, name string) ([]kube.HelmInfo, error)
 	HelmGet(ctx context.Context, ns, name string, revision int) (*kube.HelmRelease, error)
+	// CanList asks the API server, as the person, whether they may list gvr in
+	// ns ("" for a cluster-scoped resource or all namespaces): nil when they
+	// may, the API error (a 403 *kube.StatusError) when not. It reads one
+	// object at most. The metrics tool uses it before it queries Prometheus.
+	CanList(ctx context.Context, gvr kube.GVR, ns string) error
 }
 
 var _ Reader = (*kube.Client)(nil)
@@ -174,6 +179,7 @@ const (
 	ToolHelmHistory  = "helm_history"
 	ToolHelmValues   = "helm_values"
 	ToolHelmManifest = "helm_manifest"
+	// ToolQueryMetrics is in metrics.go; listed here so the tool names are in one place.
 
 	ToolAskUser       = "ask_user"
 	ToolProposeAction = "propose_action"

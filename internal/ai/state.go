@@ -1,5 +1,7 @@
 package ai
 
+import "sync"
+
 // Which API key a model call uses (ModelInfo.Key).
 const (
 	KeyOwn    = "own"    // the person's own key for the provider
@@ -37,6 +39,15 @@ type state struct {
 	staleUser   map[string]map[string]bool
 	// userKeys is false when personal keys cannot exist (dev mode, no store).
 	userKeys bool
+
+	// promSecret is the bearer token or basic password of the Prometheus of
+	// cfg, web before file; stalePromSecret says a stored one was entered for
+	// another server and is not used.
+	promSecret      keyRef
+	stalePromSecret bool
+	// prom is the query client of the Prometheus of cfg, built on first use.
+	promMu sync.Mutex
+	prom   *promClient
 }
 
 type keyRef struct{ key, source string }
@@ -51,6 +62,9 @@ func fileState(cfg *Config) *state {
 		if p.key != "" {
 			st.shared[p.ID] = keyRef{p.key, SourceFile}
 		}
+	}
+	if p := cfg.Prom(); p != nil && p.secret != "" {
+		st.promSecret = keyRef{p.secret, SourceFile}
 	}
 	return st
 }
@@ -89,6 +103,20 @@ func buildState(file *Config, web stored, webCfg *Config, userKeys bool) *state 
 		}
 		if fp := fileBy[p.ID]; fp != nil && fp.key != "" && fileKeyFits(fp, &p) {
 			st.shared[p.ID] = keyRef{fp.key, SourceFile}
+		}
+	}
+	if pc := st.cfg.Prom(); pc != nil && pc.Auth.Type != PromAuthNone {
+		fp := file.Prom()
+		switch k := web.promSecret; {
+		case k != "" && bindOK(web.promBind, promFP(pc)):
+			st.promSecret = keyRef{k, SourceWeb}
+		default:
+			if k != "" {
+				st.stalePromSecret = true
+			}
+			if fp != nil && fp.secret != "" && promFP(fp) == promFP(pc) {
+				st.promSecret = keyRef{fp.secret, SourceFile}
+			}
 		}
 	}
 	for u, m := range web.user {

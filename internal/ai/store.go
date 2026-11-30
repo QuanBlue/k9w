@@ -21,6 +21,7 @@ import (
 //	config                      the ConfigDoc as JSON
 //	key.<provider>              a shared API key
 //	ukey.<username>.<provider>  a person's own API key
+//	prom.secret                 the bearer token or password of the Prometheus
 //
 // Keys are sealed with AES-256-GCM (store.Seal) under Keys.AI, with the entry
 // they belong to as additional data, so a key copied to another entry does not
@@ -37,6 +38,7 @@ const (
 	entryConfig     = "config"
 	entrySharedPfx  = "key."
 	entryUserPfx    = "ukey."
+	entryPromSecret = "prom.secret"
 	entryBindPfx    = "bind." // bind.<key entry name>: fingerprint of the endpoint the key was entered for
 	maxStoreRetries = 10
 )
@@ -57,6 +59,7 @@ func sharedEntry(provider string) string { return entrySharedPfx + provider }
 func userEntry(user, provider string) string {
 	return entryUserPfx + user + "." + provider
 }
+func promAAD() []byte                  { return []byte("prometheus\x00secret") }
 func sharedAAD(provider string) []byte { return []byte("provider\x00" + provider) }
 func userAAD(user, provider string) []byte {
 	return []byte("user\x00" + user + "\x00" + provider)
@@ -98,6 +101,9 @@ type stored struct {
 	// entered for (bindFP); a key with none predates them.
 	sharedBind map[string]string
 	userBind   map[string]map[string]string
+	// promSecret is the Prometheus secret and promBind the fingerprint of the
+	// server it was entered for (promFP).
+	promSecret, promBind string
 }
 
 // load reads and opens everything. An entry that does not open or parse is
@@ -117,7 +123,9 @@ func (s *Store) load(ctx context.Context) (stored, error) {
 		switch {
 		case strings.HasPrefix(name, entryBindPfx):
 			inner := strings.TrimPrefix(name, entryBindPfx)
-			if p, ok := strings.CutPrefix(inner, entrySharedPfx); ok {
+			if inner == entryPromSecret {
+				out.promBind = string(raw)
+			} else if p, ok := strings.CutPrefix(inner, entrySharedPfx); ok {
 				out.sharedBind[p] = string(raw)
 			} else if u, p, ok := parseUserEntry(inner); ok {
 				if out.userBind[u] == nil {
@@ -132,6 +140,13 @@ func (s *Store) load(ctx context.Context) (stored, error) {
 				continue
 			}
 			out.doc = &d
+		case name == entryPromSecret:
+			k, err := store.Open(s.key, promAAD(), raw)
+			if err != nil || !validKey(string(k)) {
+				s.log.Warn("ai store: the stored Prometheus secret does not decrypt; treating it as unset", "entry", name)
+				continue
+			}
+			out.promSecret = string(k)
 		case strings.HasPrefix(name, entrySharedPfx):
 			p := strings.TrimPrefix(name, entrySharedPfx)
 			k, err := store.Open(s.key, sharedAAD(p), raw)
@@ -193,6 +208,8 @@ type KeyClear struct {
 	Shared bool
 	// Users is how many personal keys were deleted.
 	Users int
+	// Metrics is true for the Prometheus secret (Provider is then empty).
+	Metrics bool
 }
 
 // sameEndpoint reports whether two providers send their requests to the same
@@ -277,13 +294,55 @@ func storedProviders(data map[string][]byte) (ps []ProviderDoc, known bool) {
 	return d.Providers, true
 }
 
+// storedPromFP is the fingerprint of the Prometheus of the document in data,
+// "" when there is none or it does not parse.
+func storedPromFP(data map[string][]byte) string {
+	raw, ok := data[entryConfig]
+	if !ok {
+		return ""
+	}
+	d, err := DecodeDoc(raw)
+	if err != nil {
+		return ""
+	}
+	return promDocFP(d.Metrics.Prometheus)
+}
+
+// rebindProm deletes the stored Prometheus secret when the server it was
+// entered for (old) is not the one next, or next needs none. It reports the
+// deletion.
+func rebindProm(data map[string][]byte, old, next string, nd *PrometheusDoc) []KeyClear {
+	if _, has := data[entryPromSecret]; !has {
+		return nil
+	}
+	if next != "" && next == old && nd != nil && nd.AuthType != PromAuthNone && nd.AuthType != "" {
+		return nil
+	}
+	delete(data, entryPromSecret)
+	delete(data, bindEntry(entryPromSecret))
+	return []KeyClear{{Metrics: true}}
+}
+
+// setPromSecret seals and stores the Prometheus secret, bound to fp.
+func (s *Store) setPromSecret(ctx context.Context, secret, fp string) error {
+	sealed, err := store.Seal(s.key, promAAD(), []byte(secret))
+	if err != nil {
+		return fmt.Errorf("ai store: sealing a secret: %w", err)
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		data[entryPromSecret] = sealed
+		data[bindEntry(entryPromSecret)] = []byte(fp)
+		return nil
+	})
+}
+
 // putDoc stores d. In the same write it deletes every key of a provider d
 // does not have and every key of a provider whose type, base URL or
 // allowInsecure is not what it was: a key is only kept for the server it was
 // entered for. What it was is the stored document, else fallback (the
 // providers of the file configuration, whose keys applied until now). The
 // result lists the keys deleted for a changed endpoint.
-func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc) ([]KeyClear, error) {
+func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc, fallbackProm *PrometheusDoc) ([]KeyClear, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return nil, err
@@ -291,14 +350,17 @@ func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc)
 	var clears []KeyClear
 	err = s.mutate(ctx, func(data map[string][]byte) error {
 		old, known := storedProviders(data)
+		oldProm := storedPromFP(data)
 		if _, has := data[entryConfig]; !has {
 			old, known = fallback, true
+			oldProm = promDocFP(fallbackProm)
 		}
 		if !known {
 			old = nil
 		}
 		data[entryConfig] = raw
 		clears = rebindKeys(data, old, d.Providers)
+		clears = append(clears, rebindProm(data, oldProm, promDocFP(d.Metrics.Prometheus), d.Metrics.Prometheus)...)
 		return nil
 	})
 	return clears, err
@@ -308,18 +370,21 @@ func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc)
 // configuration that applies again. The keys of every provider file does not
 // have are deleted, and so are those of a provider whose endpoint in file is
 // not the one the web configuration had.
-func (s *Store) deleteDoc(ctx context.Context, file []ProviderDoc) ([]KeyClear, error) {
+func (s *Store) deleteDoc(ctx context.Context, file []ProviderDoc, fileProm *PrometheusDoc) ([]KeyClear, error) {
 	var clears []KeyClear
 	err := s.mutate(ctx, func(data map[string][]byte) error {
 		old, known := storedProviders(data)
+		oldProm := storedPromFP(data)
 		if _, has := data[entryConfig]; !has {
 			old, known = file, true
+			oldProm = promDocFP(fileProm)
 		}
 		if !known {
 			old = nil
 		}
 		delete(data, entryConfig)
 		clears = rebindKeys(data, old, file)
+		clears = append(clears, rebindProm(data, oldProm, promDocFP(fileProm), fileProm)...)
 		return nil
 	})
 	return clears, err

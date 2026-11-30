@@ -16,6 +16,11 @@ describe("jumps from tool lines", () => {
     expect(toolLink("logs api-7d9", reg)).toBeNull();
   });
 
+  it("metrics lines name no single object, so they are not a link", () => {
+    expect(toolLink("metrics pod_cpu in default/web-0 1h", reg)).toBeNull();
+    expect(toolLink("metrics node_cpu on nodes/n1 6h", reg)).toBeNull();
+  });
+
   it("yaml and describe of an object", () => {
     expect(toolLink("yaml deployment default/web", reg)!.route).toEqual({ ns: "default", resource: "deployments", name: "web", view: "yaml" });
     expect(toolLink("describe node n1", reg)!.route).toEqual({ ns: "_", resource: "nodes", name: "n1", view: "describe" });

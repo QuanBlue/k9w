@@ -80,6 +80,39 @@ ai:
   #   - name: ANTHROPIC_API_KEY
   #     valueFrom: {secretKeyRef: {name: my-keys, key: anthropic}}
   env: []
+  # The metrics source of the assistant: a Prometheus, or a server that speaks its API
+  # (Thanos, VictoriaMetrics, Mimir). With it the assistant has the tool query_metrics
+  # (CPU, memory, restarts, throttling, OOM kills, network, disk history). Needs ai.config
+  # (the provider part): the Prometheus goes into the same file, and is removed from it again
+  # when a configuration saved on the web replaces the file.
+  # PromQL does not know Kubernetes permissions: k9w builds every query from fixed templates
+  # and checks first that the person may list the pods (or nodes). Node metrics show the load
+  # of every namespace on the node. Data exists only if cAdvisor (the kubelet), kube-state-metrics
+  # and node-exporter are scraped. See docs/security.md.
+  metrics:
+    prometheus:
+      # http or https, e.g. http://prometheus-server.monitoring:9090. Empty: no metrics source.
+      url: ""
+      auth:
+        # none, bearer or basic.
+        type: none
+        # The user of basic authentication.
+        username: ""
+        # Name of an existing Secret (same namespace) whose key `secretKey` holds the bearer
+        # token, or the password of basic authentication, mounted read-only as a file. Empty:
+        # an admin stores the secret in the admin console (it is sealed in the Secret k9w-ai).
+        existingSecret: ""
+        secretKey: token
+      # Name of an existing ConfigMap with the key ca.crt: extra root certificates for an
+      # https url (a private CA). Mounted read-only.
+      caConfigMap: ""
+      # Do not check the certificate of the server. Prefer caConfigMap.
+      insecureSkipTLSVerify: false
+      # Timeout of one query: 1s to 60s.
+      timeout: 10s
+      # Let members of k9w:admin send their own PromQL through the assistant (audited as
+      # ai_metrics_raw). Kubernetes permissions do not apply to it. Off by default.
+      allowRawPromQL: false
 
 # CIDRs (or IPs) of the reverse proxy whose X-Forwarded-For is trusted, e.g. the
 # ingress controller pod CIDR. Empty: the client address is the TCP peer.
@@ -218,6 +251,13 @@ networkPolicy:
     # provider's published ranges here if you have them.
     to: []
     ports: [443]
+  # Egress to the Prometheus (ai.enabled and ai.metrics.prometheus.url). Without `to`: any
+  # address on `ports`; give the NetworkPolicyPeer of the Prometheus pods (namespaceSelector
+  # and podSelector) or its CIDR.
+  prometheus:
+    enabled: false
+    to: []
+    ports: [9090]
   # Egress to the API servers of remote clusters (admin console, section Clusters). The
   # policy otherwise lets the pod reach the API server and DNS only, so without an entry
   # here a remote cluster cannot be reached. One rule per entry: the API servers' CIDRs and

@@ -68,6 +68,9 @@ describe("guard in the document", () => {
       check: async () => ({ ok: true, ms: 1 }),
       models: async () => [],
       checkDraft: async () => ({ ok: true, latencyMs: 1 }),
+      setMetricsSecret: async () => undefined,
+      deleteMetricsSecret: async () => undefined,
+      checkMetrics: async () => ({ ok: true, ms: 1 }),
     };
     const st = createRoot(() => createAiAdminStore(api));
     await st.reload();
@@ -282,6 +285,9 @@ describe("the request", () => {
       check: async () => ({ ok: true, ms: 1 }),
       models: async (r) => (seen.push(r), [{ id: "m" }]),
       checkDraft: async () => ({ ok: true, latencyMs: 1 }),
+      setMetricsSecret: async () => undefined,
+      deleteMetricsSecret: async () => undefined,
+      checkMetrics: async () => ({ ok: true, ms: 1 }),
     };
     const st = createRoot(() => createAiAdminStore(api));
     const req = { type: "openai-compatible", baseURL: "http://h/v1", allowInsecure: true };

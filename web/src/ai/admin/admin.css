@@ -444,3 +444,40 @@
   padding: 2px 0 0;
   text-align: right;
 }
+
+/* the Prometheus block: fields in a wrapping row, the CA certificate on a line of its own */
+.aia-prom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 3ch;
+  padding: 8px 1ch 4px 3ch;
+}
+.aia-prom .aia-f-url {
+  flex: 1 1 36ch;
+  min-width: 28ch;
+}
+.aia-prom .aia-f-url .set-input {
+  width: 100%;
+}
+.aia-prom .aia-f-ca {
+  flex-basis: 100%;
+}
+.aia-prom .aia-ca {
+  width: 100%;
+  max-width: 90ch;
+  font-family: inherit;
+  resize: vertical;
+}
+.aia-prom .aia-keyline,
+.aia-prom .aia-modelbar,
+.aia-prom .aia-guard-warn,
+.aia-prom .aia-note {
+  flex-basis: 100%;
+  margin-left: 0;
+  padding-left: 0;
+}
+.aia-prom .aia-flags {
+  flex-basis: 100%;
+  height: auto;
+}

@@ -40,6 +40,25 @@ stored in the Secret k9w-ai, which this chart created empty.
 NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
 (and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
 {{- end }}
+{{- if .Values.ai.metrics.prometheus.url }}
+Metrics: the assistant reads history from {{ .Values.ai.metrics.prometheus.url }} (tool query_metrics) with fixed query
+templates, after checking that the person may list the pods or nodes. Data exists only if
+cAdvisor, kube-state-metrics and node-exporter are scraped there. Node metrics show the load of
+every namespace. Test it in the admin console, section AI, "Test connection".
+{{- if and (ne .Values.ai.metrics.prometheus.auth.type "none") (not .Values.ai.metrics.prometheus.auth.existingSecret) }}
+Authentication is {{ .Values.ai.metrics.prometheus.auth.type }} but ai.metrics.prometheus.auth.existingSecret is empty: store the secret in the admin console.
+{{- end }}
+{{- if .Values.ai.metrics.prometheus.allowRawPromQL }}
+WARNING: allowRawPromQL is on: members of k9w:admin can read the metrics of every namespace with their own PromQL.
+{{- end }}
+{{- if .Values.ai.metrics.prometheus.insecureSkipTLSVerify }}
+WARNING: the certificate of the Prometheus is NOT checked (insecureSkipTLSVerify). Prefer caConfigMap.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.prometheus.enabled) }}
+NetworkPolicy: egress to the Prometheus is not allowed. Set networkPolicy.prometheus.enabled=true
+(and networkPolicy.prometheus.to / ports) or add your own rule in networkPolicy.extraEgress.
+{{- end }}
+{{- end }}
 {{- if and .Values.ai.config (not .Values.ai.existingSecret) }}
 ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), from
 the admin console, or use a provider without a key.

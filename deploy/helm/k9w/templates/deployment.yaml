@@ -6,6 +6,11 @@
 {{- $vs := .Values.volumeStats -}}
 {{- /* An optional CA bundle for the kubelet certificates (key ca.crt of an existing ConfigMap). */ -}}
 {{- $volCA := and $vs.enabled (not (empty $vs.caConfigMap)) -}}
+{{- /* The metrics source of the assistant: its secret and CA bundle are mounted as files (read by --ai-config). */ -}}
+{{- $prom := .Values.ai.metrics.prometheus -}}
+{{- $promOn := and $aiFile (not (empty $prom.url)) -}}
+{{- $promSecret := and $promOn (not (empty $prom.auth.existingSecret)) (ne $prom.auth.type "none") -}}
+{{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -168,6 +173,16 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           {{- if or $aiFile $aiKeys $volCA }}
           volumeMounts:
+            {{- if $promSecret }}
+            - name: ai-prom-secret
+              mountPath: /etc/k9w/ai/prom-secret
+              readOnly: true
+            {{- end }}
+            {{- if $promCA }}
+            - name: ai-prom-ca
+              mountPath: /etc/k9w/ai/prom-ca
+              readOnly: true
+            {{- end }}
             {{- if $volCA }}
             - name: volstats-ca
               mountPath: /etc/k9w/volstats
@@ -187,6 +202,22 @@ spec:
           {{- end }}
       {{- if or $aiFile $aiKeys $volCA }}
       volumes:
+        {{- if $promSecret }}
+        - name: ai-prom-secret
+          secret:
+            secretName: {{ $prom.auth.existingSecret }}
+            items:
+              - key: {{ $prom.auth.secretKey | default "token" }}
+                path: secret
+        {{- end }}
+        {{- if $promCA }}
+        - name: ai-prom-ca
+          configMap:
+            name: {{ $prom.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if $volCA }}
         - name: volstats-ca
           configMap:

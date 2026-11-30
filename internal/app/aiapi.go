@@ -51,6 +51,9 @@ func (s *aiAdminAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/ai/providers/{id}/check", s.svc.AdminOnly(true, s.check))
 	adm.Handle("POST /api/admin/ai/models", s.svc.AdminAction(s.models))
 	adm.Handle("POST /api/admin/ai/check-draft", s.svc.AdminAction(s.checkDraft))
+	adm.Handle("PUT /api/admin/ai/metrics/secret", s.svc.AdminOnly(true, s.setMetricsSecret))
+	adm.Handle("DELETE /api/admin/ai/metrics/secret", s.svc.AdminOnly(true, s.deleteMetricsSecret))
+	adm.Handle("POST /api/admin/ai/metrics/check", s.svc.AdminActionBody(ai.MaxDocBytes, s.checkMetrics))
 }
 
 // aiError maps the errors of internal/ai to the API's error codes. Messages
@@ -91,6 +94,10 @@ func (s *aiAdminAPI) record(r *http.Request, sess auth.Session, action audit.Act
 // changed: one ai_key_delete per provider and scope, never a key.
 func (s *aiAdminAPI) recordCleared(r *http.Request, sess auth.Session, clears []ai.KeyClear) {
 	for _, c := range clears {
+		if c.Metrics {
+			s.record(r, sess, audit.AIKeyDelete, "prometheus", "scope=metrics reason=endpoint_changed")
+			continue
+		}
 		if c.Shared {
 			s.record(r, sess, audit.AIKeyDelete, c.Provider, "scope=shared reason=endpoint_changed")
 		}
@@ -213,6 +220,76 @@ func (s *aiAdminAPI) deleteKey(w http.ResponseWriter, r *http.Request, sess auth
 	}
 	s.record(r, sess, audit.AIKeyDelete, r.PathValue("id"), "scope=shared")
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *aiAdminAPI) setMetricsSecret(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	var req struct {
+		Secret string `json:"secret"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return aiError(s.log, ai.ErrInvalidKey)
+	}
+	if err := s.admin.SetMetricsSecret(r.Context(), req.Secret); err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIKeySet, "prometheus", "scope=metrics")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *aiAdminAPI) deleteMetricsSecret(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := s.admin.DeleteMetricsSecret(r.Context()); err != nil {
+		return aiError(s.log, err)
+	}
+	s.record(r, sess, audit.AIKeyDelete, "prometheus", "scope=metrics")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// checkMetrics tests a Prometheus that may not be saved yet: build info, or a
+// trivial query. Same rules as the model probes: CSRF, rate limit, audit; the
+// step-up when the stored secret would be sent; a typed secret is never echoed.
+func (s *aiAdminAPI) checkMetrics(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	var req struct {
+		URL                   string `json:"url"`
+		AuthType              string `json:"authType"`
+		Username              string `json:"username"`
+		CAPEM                 string `json:"caPEM"`
+		InsecureSkipTLSVerify bool   `json:"insecureSkipTLSVerify"`
+		Timeout               string `json:"timeout"`
+		Secret                string `json:"secret"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"url","authType","username","caPEM","insecureSkipTLSVerify","timeout","secret"?}`)
+	}
+	q := ai.MetricsCheck{
+		URL: req.URL, AuthType: req.AuthType, Username: req.Username, CAPEM: req.CAPEM,
+		InsecureSkipTLSVerify: req.InsecureSkipTLSVerify, Timeout: req.Timeout, Secret: req.Secret,
+	}
+	host, port := ai.ProbeTarget("", req.URL)
+	done, err := s.probe(r, sess, "metrics", s.admin.MetricsUsesStored(q), host, port)
+	if err != nil {
+		return err
+	}
+	res, err := s.admin.CheckMetrics(r.Context(), q)
+	done(err != nil || !res.OK)
+	if err != nil {
+		var me *ai.ModelsError
+		if errors.As(err, &me) {
+			return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
+		}
+		return aiError(s.log, err)
+	}
+	if res.OK {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "ms": res.Took.Milliseconds(), "version": res.Version})
+	} else {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": false, "error": res.Error})
+	}
 	return nil
 }
 

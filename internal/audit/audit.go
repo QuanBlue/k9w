@@ -127,6 +127,11 @@ var (
 	// the assistant's own instructions.
 	AIBlocked     = Action{"ai_blocked"}
 	AILeakBlocked = Action{"ai_leak_blocked"}
+	// AIMetricsRaw is a raw PromQL query the assistant was asked to send to the
+	// Prometheus (Resource "ai/metrics", Detail "via=ai promql=<the query, cut>").
+	// Raw PromQL is not subject to Kubernetes RBAC, so every attempt is logged;
+	// Outcome is denied when the person is not in k9w:admin.
+	AIMetricsRaw = Action{"ai_metrics_raw"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -137,7 +142,7 @@ func Actions() []string {
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterTest, AIProbe, ClusterDown, ClusterUp,
-		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked}
+		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

@@ -42,10 +42,28 @@ export interface AIConfigDoc {
   userLimits: Record<string, RateLimits>;
   /** The input guard: "standard" (also when missing), "strict" or "off". */
   guard: string;
+  /** The metrics source; prometheus is null when none is connected. */
+  metrics?: { prometheus: PromDoc | null };
+}
+
+/** The Prometheus the assistant may query. The bearer token or password is never part of it (see putMetricsSecret). */
+export interface PromDoc {
+  url: string;
+  /** "none", "bearer" or "basic". */
+  authType: string;
+  username: string;
+  /** Extra root certificates (PEM) for an https URL. */
+  caPEM: string;
+  insecureSkipTLSVerify: boolean;
+  /** "10s": 1s to 60s. */
+  timeout: string;
+  allowRawPromQL: boolean;
 }
 
 /** "stale": a key is stored but was entered for another endpoint; it is not used until entered again. */
 export type KeySource = "web" | "file" | "none" | "stale";
+/** Where the secret of the Prometheus comes from; "" when there is none or it needs none. */
+export type MetricsSecretSource = KeySource | "";
 export type ConfigSource = "web" | "file" | "none";
 
 export interface UsageRow {
@@ -60,6 +78,7 @@ export interface AdminAIView {
   source: ConfigSource;
   config: AIConfigDoc;
   keys: Record<string, KeySource>;
+  metricsSecret?: MetricsSecretSource;
   userKeys: Record<string, number>;
   groups: string[];
   usage: UsageRow[];
@@ -72,6 +91,8 @@ export interface AdminAIView {
 }
 
 export type CheckResult = { ok: true; ms: number } | { ok: false; error: string };
+/** The answer of POST /api/admin/ai/metrics/check. */
+export type MetricsCheckResult = { ok: true; ms: number; version?: string } | { ok: false; error: string };
 /** The answer of POST /api/admin/ai/check-draft. */
 export type DraftCheckResult = { ok: true; latencyMs: number } | { ok: false; error: string };
 
@@ -140,7 +161,13 @@ export interface FForm {
   groupLimits: FRow[];
   userLimits: FRow[];
   guard: Guard;
+  /** null: no Prometheus connected. */
+  metrics: PromDoc | null;
 }
+
+export const PROM_AUTH = ["none", "bearer", "basic"] as const;
+export const PROM_AUTH_LABEL: Record<string, string> = { none: "none", bearer: "bearer token", basic: "basic (user and password)" };
+export const emptyProm = (): PromDoc => ({ url: "", authType: "none", username: "", caPEM: "", insecureSkipTLSVerify: false, timeout: "", allowRawPromQL: false });
 
 const num = (n: number | undefined | null): string => (n ? String(n) : "");
 
@@ -171,6 +198,7 @@ export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
     groupLimits: fRows(d.groupLimits),
     userLimits: fRows(d.userLimits),
     guard: guardOf(d.guard),
+    metrics: d.metrics?.prometheus ? { ...emptyProm(), ...d.metrics.prometheus, timeout: d.metrics.prometheus.timeout === "10s" ? "" : (d.metrics.prometheus.timeout ?? "") } : null,
   };
 }
 
@@ -210,6 +238,17 @@ export function toDoc(f: FForm): AIConfigDoc {
     groupLimits: rowsToMap(f.groupLimits),
     userLimits: rowsToMap(f.userLimits),
     guard: f.guard,
+    metrics: {
+      prometheus: f.metrics
+        ? {
+            ...f.metrics,
+            url: f.metrics.url.trim(),
+            username: f.metrics.authType === "basic" ? f.metrics.username.trim() : "",
+            timeout: f.metrics.timeout.trim() === "" ? "10s" : f.metrics.timeout.trim(),
+            caPEM: f.metrics.caPEM.trim(),
+          }
+        : null,
+    },
   };
 }
 
@@ -270,6 +309,45 @@ export const editModel = (f: FForm, i: number, j: number, patch: Partial<FModel>
 
 export const editGuard = (f: FForm, guard: Guard): FForm => ({ ...f, guard });
 
+/** Connects (a blank) or disconnects the Prometheus. */
+export const setMetricsOn = (f: FForm, on: boolean): FForm => ({ ...f, metrics: on ? (f.metrics ?? emptyProm()) : null });
+export const editMetrics = (f: FForm, patch: Partial<PromDoc>): FForm => (f.metrics ? { ...f, metrics: { ...f.metrics, ...patch } } : f);
+
+/** The URL rule of the server for the Prometheus: http or https, a host, no credentials, query or fragment. */
+export function promURLProblem(s: string): string {
+  const t = s.trim();
+  if (t === "") return "required: the address of the Prometheus, such as http://prometheus.monitoring:9090";
+  if (t.length > 512) return "at most 512 characters";
+  if (/[?#]/.test(t)) return "must not have a query or fragment";
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return "not a valid URL";
+  }
+  if (u.hostname === "") return "missing host";
+  if (u.username || u.password) return "must not contain credentials: use the authentication below";
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "scheme must be http or https";
+  return "";
+}
+
+/** The timeout of the server: a duration from 1s to 60s ("" is the default, 10s). */
+export function promTimeoutProblem(s: string): string {
+  const t = s.trim();
+  if (t === "") return "";
+  const parts = [...t.matchAll(/(\d+(?:\.\d+)?)(ms|s|m)/g)];
+  if (parts.length === 0 || parts.map((m) => m[0]).join("") !== t) return "a duration such as 10s, from 1s to 60s";
+  const secs = parts.reduce((n, m) => n + Number(m[1]) * (m[2] === "ms" ? 0.001 : m[2] === "s" ? 1 : 60), 0);
+  return secs < 1 || secs > 60 ? "from 1s to 60s" : "";
+}
+
+/** The saved Prometheus moves to another server (URL or authentication type): its stored secret is deleted on save. */
+export function promMoved(form: PromDoc | null, saved: PromDoc | null | undefined): boolean {
+  if (!form || !saved) return false;
+  const norm = (u: string) => u.trim().replace(/\/+$/, "").toLowerCase();
+  return norm(form.url) !== norm(saved.url) || form.authType !== saved.authType;
+}
+
 /**
  * Adds listed models to provider i: the ones it has already are skipped, a blank row is
  * replaced, and the 32-model limit is kept. `added` is how many came in.
@@ -322,6 +400,7 @@ export type Cursor =
   | { kind: "model"; p: number; m: number; id: string }
   | { kind: "groups"; id: string }
   | { kind: "guard"; id: string }
+  | { kind: "metrics"; id: string }
   | { kind: "limit"; which: "global" | "own"; id: string }
   | { kind: "row"; rows: RowsKind; i: number; id: string };
 
@@ -334,6 +413,7 @@ export function cursorRows(f: FForm): Cursor[] {
   });
   out.push({ kind: "groups", id: "aia-row-groups" });
   out.push({ kind: "guard", id: "aia-row-guard" });
+  out.push({ kind: "metrics", id: "aia-row-metrics" });
   out.push({ kind: "limit", which: "global", id: "aia-row-lim-global" });
   out.push({ kind: "limit", which: "own", id: "aia-row-lim-own" });
   f.groupLimits.forEach((_, i) => out.push({ kind: "row", rows: "groupLimits", i, id: `aia-row-lg${i}` }));
@@ -397,6 +477,17 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
       else if (t !== 0 && (t < MIN_MAX_TOKENS || t > MAX_MAX_TOKENS)) bad(`${mat}.maxTokens`, `empty, or between ${MIN_MAX_TOKENS} and ${MAX_MAX_TOKENS}`);
     });
   });
+  if (f.metrics) {
+    const m = f.metrics;
+    const url = promURLProblem(m.url);
+    if (url) bad("metrics.url", url);
+    if (!PROM_AUTH.includes(m.authType as (typeof PROM_AUTH)[number])) bad("metrics.authType", "none, bearer or basic");
+    if (m.authType === "basic" && (m.username.trim() === "" || m.username.includes(":") || m.username.length > 128)) bad("metrics.username", "required for basic authentication: at most 128 characters, no ':'");
+    const to = promTimeoutProblem(m.timeout);
+    if (to) bad("metrics.timeout", to);
+    if (m.caPEM.trim() !== "" && !/-----BEGIN CERTIFICATE-----[\s\S]*-----END CERTIFICATE-----/.test(m.caPEM)) bad("metrics.caPEM", "paste one or more PEM certificates (-----BEGIN CERTIFICATE-----)");
+    if (m.caPEM.length > 65536) bad("metrics.caPEM", "at most 64 KiB");
+  }
   if (groups.length > 0) for (const g of f.allowedGroups) if (!groups.includes(g)) bad("allowedGroups", `${g} is not in the group allowlist of this server`);
   const lim = (path: string, l: FLimits) => {
     if (parseCount(l.requestsPerMinute) === null) bad(`${path}.requestsPerMinute`, "a whole number, 0 or empty is unlimited");
@@ -444,6 +535,7 @@ export function changeSummary(before: FForm, after: FForm): string[] {
   if (canon(b.groupLimits) !== canon(a.groupLimits)) out.push("change the group limits");
   if (canon(b.userLimits) !== canon(a.userLimits)) out.push("change the user limits");
   if (b.guard !== a.guard) out.push(`set the guardrails to ${a.guard}`);
+  if (canon(b.metrics) !== canon(a.metrics)) out.push(a.metrics?.prometheus ? (b.metrics?.prometheus ? "change the metrics source" : "connect a Prometheus") : "disconnect the Prometheus");
   return out;
 }
 
@@ -519,6 +611,7 @@ export function normalizeView(v: Partial<AdminAIView>): AdminAIView {
     source: v.source ?? "none",
     config: v.config ?? ({} as AIConfigDoc),
     keys: v.keys ?? {},
+    metricsSecret: v.metricsSecret ?? "",
     userKeys: v.userKeys ?? {},
     groups: v.groups ?? [],
     usage: v.usage ?? [],

@@ -23,6 +23,8 @@ type ConfigDoc struct {
 	UserLimits    map[string]RateLimits `json:"userLimits"`
 	// Guard is "strict", "standard" or "off"; missing or empty means standard.
 	Guard string `json:"guard"`
+	// Metrics is the metrics source; its secret is stored apart (Store).
+	Metrics MetricsDoc `json:"metrics"`
 }
 
 // ProviderDoc is one provider of a ConfigDoc; the fields mean what they mean
@@ -124,6 +126,11 @@ func (d ConfigDoc) Config(allowlist []string) (*Config, error) {
 		UserLimits:    cloneLimits(d.UserLimits),
 		Guard:         d.Guard,
 	}
+	prom, perr := d.Metrics.Prometheus.config()
+	if perr != nil {
+		return nil, bad("%s", strings.TrimPrefix(perr.Error(), "ai config: "))
+	}
+	c.Metrics.Prometheus = prom
 	seen := map[string]bool{}
 	for i, pd := range d.Providers {
 		if !webProviderIDRe.MatchString(pd.ID) {
@@ -213,6 +220,7 @@ func (c *Config) Doc() ConfigDoc {
 		GroupLimits:   cloneLimits(c.GroupLimits),
 		UserLimits:    cloneLimits(c.UserLimits),
 		Guard:         c.GuardMode(),
+		Metrics:       MetricsDoc{Prometheus: c.Prom().Doc()},
 	}
 	if len(d.AllowedGroups) == 0 {
 		d.AllowedGroups = slices.Clone(DefaultAllowedGroups)

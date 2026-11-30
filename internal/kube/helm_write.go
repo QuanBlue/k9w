@@ -78,6 +78,47 @@ func opError(code int, reason, format string, a ...any) error {
 	return &StatusError{Code: code, Reason: reason, Message: fmt.Sprintf(format, a...)}
 }
 
+// ObjectGuard decides on one object a Helm operation is about to write or
+// delete. It returns the refusal message, or "" when the object is allowed.
+type ObjectGuard func(gvr GVR, ns, name string) string
+
+// GuardError is returned when the guard refuses an object of a manifest; no
+// write was made.
+type GuardError struct{ Message string }
+
+func (e *GuardError) Error() string { return e.Message }
+
+// checkManifests runs guard over every object of the manifests, before any
+// write: a release revision is data the user could have written, so what it
+// names is not trusted just because the release is allowed.
+func (c *Client) checkManifests(ctx context.Context, relNS string, guard ObjectGuard, manifests ...string) error {
+	if guard == nil {
+		return nil
+	}
+	for _, mf := range manifests {
+		objs, err := c.parseManifest(ctx, mf, relNS)
+		if err != nil {
+			return err
+		}
+		if err := checkObjects(objs, guard); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkObjects(objs []manifestObj, guard ObjectGuard) error {
+	if guard == nil {
+		return nil
+	}
+	for _, o := range objs {
+		if msg := guard(o.gvr, o.ns, o.name); msg != "" {
+			return &GuardError{Message: msg}
+		}
+	}
+	return nil
+}
+
 // parseManifest splits and resolves a release manifest. relNS is the default
 // namespace of namespaced resources.
 func (c *Client) parseManifest(ctx context.Context, manifest, relNS string) ([]manifestObj, error) {
@@ -375,7 +416,7 @@ func busy(status string) bool {
 
 // HelmRollback makes a new revision from revision target and applies it. It
 // returns the new revision number.
-func (c *Client) HelmRollback(ctx context.Context, ns, name string, target int) (int, error) {
+func (c *Client) HelmRollback(ctx context.Context, ns, name string, target int, guard ObjectGuard) (int, error) {
 	metas, _, err := c.listRevisionMeta(ctx, ns, name)
 	if err != nil {
 		return 0, err
@@ -396,6 +437,10 @@ func (c *Client) HelmRollback(ctx context.Context, ns, name string, target int) 
 	}
 	cur, err := c.loadRev(ctx, ns, name, last.version)
 	if err != nil {
+		return 0, err
+	}
+	// Nothing is written before every object of both manifests is allowed.
+	if err := c.checkManifests(ctx, ns, guard, cur.doc.Manifest, tgt.doc.Manifest); err != nil {
 		return 0, err
 	}
 	newVer := last.version + 1
@@ -510,7 +555,7 @@ func (c *Client) applyRelease(ctx context.Context, ns, oldManifest, newManifest 
 
 // HelmUninstall deletes the resources of the latest revision, then every
 // revision Secret.
-func (c *Client) HelmUninstall(ctx context.Context, ns, name string) error {
+func (c *Client) HelmUninstall(ctx context.Context, ns, name string, guard ObjectGuard) error {
 	metas, _, err := c.listRevisionMeta(ctx, ns, name)
 	if err != nil {
 		return err
@@ -528,6 +573,9 @@ func (c *Client) HelmUninstall(ctx context.Context, ns, name string) error {
 	}
 	docs, err := c.parseManifest(ctx, cur.doc.Manifest, ns)
 	if err != nil {
+		return err
+	}
+	if err := checkObjects(docs, guard); err != nil {
 		return err
 	}
 	if err := c.setStatus(ctx, ns, name, last.version, "uninstalling", "Deletion in progress (or silently failed)", true); err != nil {

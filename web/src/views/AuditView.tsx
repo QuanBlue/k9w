@@ -6,10 +6,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
 import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
-import { AdminBar, type BarItem } from "../components/AdminBar";
 import { Modal } from "../components/Dialogs";
 import type { Binding } from "../keys";
-import { pressKey } from "../pressKey";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
@@ -43,7 +41,6 @@ export function AuditView(): JSX.Element {
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const query = (): AuditQuery => ({ user: user(), action: action(), outcome: outcome(), q: q() });
-  const anyFilter = () => !!(user() || action() || outcome() || q());
 
   function show(evs: AuditEvent[]) {
     const sel = m.selectedRow();
@@ -214,21 +211,6 @@ export function AuditView(): JSX.Element {
     </div>
   );
 
-  /** The toolbar: the same actions as the keys, through act. */
-  const barItems = (): BarItem[] => [
-    { key: "/", label: "Search", title: "Search the log (/)", active: !!q(), onClick: () => pressKey("/") },
-    { key: "x", label: "Clear filters", disabled: !anyFilter(), onClick: () => act({ action: "auditClear" } as Binding, new KeyboardEvent("keydown")) },
-    {
-      key: "m",
-      label: "Load older",
-      disabled: !more(),
-      title: more() ? "Load older events (m)" : "No older events",
-      onClick: () => act({ action: "auditMore" } as Binding, new KeyboardEvent("keydown")),
-    },
-    { key: "Enter", label: "Details", disabled: !m.selectedRow(), title: "Open the selected event", onClick: () => act({ action: "select" } as Binding, new KeyboardEvent("keydown")) },
-    { label: "Refresh", title: "Read the log again", onClick: () => void loadFirst(true, false) },
-  ];
-
   return (
     <>
       <TableFrame
@@ -239,7 +221,7 @@ export function AuditView(): JSX.Element {
         error={err()}
         bar={
           <>
-            <AdminBar label="Audit actions" items={barItems()} />
+            <p class="set-keyhint">? keys</p>
             {bar}
             <Show when={sourceNote()}>
               <p class="audit-source" role="note">

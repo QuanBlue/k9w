@@ -993,11 +993,10 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await signOut();
 });
 
-test("admin: the Users and Audit buttons do what the keys do: New user, New group, row buttons with their confirms, Details", async () => {
+test("admin: the Users and Audit keys (no toolbar): New user, New group, Add member, row buttons with their confirms, Details", async () => {
   test.setTimeout(240_000);
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
-  const bar = () => page.getByRole("toolbar", { name: "Users actions" });
   const user = "e2e-click";
   const group = "e2e:click";
   const bindingName = "k9w-group-e2e-click";
@@ -1008,19 +1007,16 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await command(page, "users");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
   await loaded(page, 4);
-  await expect(bar()).toContainText("<a> New user");
+  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.getByRole("toolbar", { name: "Users actions" })).toHaveCount(0); // no toolbar: the keys and the row buttons
 
   // The own account has no row buttons (the server refuses every change on it).
   await row(page, `${admin.name}(*)`).first().click();
   await expect(row(page, `${admin.name}(*)`).first().locator(".adm-row-acts button")).toHaveCount(0);
 
-  // A button does not take the keyboard focus: the grid keeps it, and the keys still work.
-  await bar().getByRole("button", { name: /Refresh/ }).click();
-  await expect(page.locator("#main-grid")).toBeFocused();
-
-  // New user, from the toolbar: the group under the cursor is preselected, as with the key.
+  // New user, with the key: the group under the cursor is preselected.
   await grp("k9w:viewer").click();
-  await bar().getByRole("button", { name: /New user/ }).click();
+  await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
   await page.fill("#acct-name", user);
   await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
@@ -1048,8 +1044,8 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await dialog().last().getByRole("button", { name: "<Discard>" }).click();
   await expect(dialog()).toHaveCount(0);
 
-  // New group, from the toolbar, then the row buttons of the group.
-  await bar().getByRole("button", { name: /New group/ }).click();
+  // New group, with the key, then the row buttons of the group.
+  await page.keyboard.press("n");
   await expect(dialog()).toContainText("Add group");
   await page.fill("#grp-name", group);
   await dialog().getByRole("radio", { name: /^namespaces/ }).check();
@@ -1066,8 +1062,8 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await btn(grp(group), "unfold").click();
   await expect(grp(group)).toContainText("▾");
 
-  // Add member, from the toolbar and from the row: the same dialog; cancel.
-  await bar().getByRole("button", { name: /Add member/ }).click();
+  // Add member, with the key and from the row: the same dialog; cancel.
+  await page.keyboard.press("m");
   await expect(dialog()).toContainText(`Add members to ${group}`);
   await dialog().getByRole("button", { name: "<Cancel>" }).click();
   await btn(grp(group), "add member").click();
@@ -1097,21 +1093,21 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await expect(flash()).toContainText(`user ${user} deleted`);
   await expect(row(page, user)).toHaveCount(0);
 
-  // Audit: the toolbar opens the details of the selected event and clears a filter.
+  // Audit: Enter opens the details of the selected event, x clears a filter.
   await command(page, "audit");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
   await loaded(page);
-  const abar = page.getByRole("toolbar", { name: "Audit actions" });
-  await expect(abar.getByRole("button", { name: /Clear filters/ })).toBeDisabled();
+  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.getByRole("toolbar", { name: "Audit actions" })).toHaveCount(0);
   await rows(page).first().click();
   await shot(page, "admin-actions-audit");
-  await abar.getByRole("button", { name: /Details/ }).click();
+  await page.keyboard.press("Enter");
   await expect(dialog()).toContainText("Audit event");
   await shot(page, "admin-actions-audit-dialog");
   await dialog().getByRole("button", { name: "<Close>" }).click();
   await page.locator(".audit-pick select").nth(2).selectOption("success");
-  await expect(abar.getByRole("button", { name: /Clear filters/ })).toBeEnabled();
-  await abar.getByRole("button", { name: /Clear filters/ }).click();
+  await expect(page.locator(".audit-pick select").nth(2)).toHaveValue("success");
+  await page.keyboard.press("x");
   await expect(page.locator(".audit-pick select").nth(2)).toHaveValue("");
 
   await page.goto(`${BASE}/ns/${NS}/pods`);
@@ -1153,10 +1149,9 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await loaded(page, 1);
   expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
-  const bar = page.getByRole("toolbar", { name: "Clusters actions" });
-  for (const b of [/Add cluster/, /Edit/, /Test/, /RBAC YAML/, /Delete/, /Open/, /Refresh/]) await expect(bar.getByRole("button", { name: b })).toBeVisible();
-  await expect(bar.getByRole("button", { name: /Edit/ })).toBeDisabled(); // the primary cluster cannot be edited
-  await page.keyboard.press("e");
+  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.getByRole("toolbar", { name: "Clusters actions" })).toHaveCount(0);
+  await page.keyboard.press("e"); // the primary cluster cannot be edited
   await expect(flash()).toContainText("primary cluster");
 
   // RBAC YAML: the key opens a terminal-style dialog with the manifest; it can be copied.
@@ -1173,7 +1168,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toHaveCount(0);
 
   // Add: a server in the cloud metadata range is refused before anything is dialled.
-  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.keyboard.press("a");
   await page.fill("#cl-id", "ssrf");
   await dialog().getByText("token", { exact: true }).click();
   await page.fill("#cl-server", "https://169.254.169.254");
@@ -1200,13 +1195,13 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toHaveCount(0);
 
   // A form nothing was typed in closes at once.
-  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add cluster");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
 
   // Add: the cluster k9w itself uses, under another id, is refused (its namespaces would lose their protection).
-  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.keyboard.press("a");
   await page.fill("#cl-id", "alias");
   await page.fill("#cl-kc", primaryKubeconfig);
   await dialog().getByRole("button", { name: "<Add>" }).click();
@@ -1224,7 +1219,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   }
 
   // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
-  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add cluster");
   await page.fill("#cl-id", "Bad_Id");
   await dialog().getByRole("button", { name: "<Add>" }).click();
@@ -1259,7 +1254,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("w");
   await expect(row(page, id)).toContainText("https://127.0.0.1");
   await row(page, id).click();
-  await bar.getByRole("button", { name: /Refresh/ }).click();
+  await page.keyboard.press("r"); // read the clusters again
   await expect(row(page, id)).toContainText("ok", { timeout: 20_000 });
   // The monitor's snapshot: the kind cluster has one node, ready.
   await expect(row(page, id).getByRole("gridcell", { name: "1/1", exact: true })).toBeVisible({ timeout: 30_000 });
@@ -1267,9 +1262,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.screenshot({ path: "/tmp/clusters-admin.png" });
   await page.screenshot({ path: "/tmp/clusters-monitor.png" });
 
-  // Test again from the table (the key and the button), and an edit leaves the credentials empty.
-  await bar.getByRole("button", { name: /Test/ }).click();
-  await expect(flash()).toContainText(`${id}: ok`);
+  // Test again from the table (the key), and an edit leaves the credentials empty.
   await page.keyboard.press("t");
   await expect(flash()).toContainText(`${id}: ok`);
   await page.keyboard.press("e");

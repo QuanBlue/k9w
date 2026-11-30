@@ -22,13 +22,12 @@ import {
   type ClusterTest,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
-import { AdminBar, RowActions, type BarItem } from "../components/AdminBar";
+import { RowActions, type BarItem } from "../components/AdminBar";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { RbacDialog } from "../components/RbacDialog";
 import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm } from "../clusters";
 import type { Action, Binding } from "../keys";
-import { pressKey } from "../pressKey";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
@@ -182,6 +181,9 @@ export function ClustersView(): JSX.Element {
       case "clusterTest":
         if ((c = target("test"))) void runTest(c);
         return;
+      case "clusterRefresh":
+        load(false);
+        return;
       case "clusterRbac":
         setRbac(cur()?.primary === false ? cur()!.id : "");
         return;
@@ -260,24 +262,6 @@ export function ClustersView(): JSX.Element {
     ];
   }
 
-  const barItems = (): BarItem[] => {
-    const admin = isAdmin(env.me);
-    const c = cur();
-    const row = !!c && !c.primary;
-    const none = "Select a remote cluster first (the primary one cannot be changed)";
-    const ro = writable() ? undefined : problem() || "the clusters cannot be saved here";
-    return [
-      { key: "a", label: "Add cluster", disabled: !admin || !writable(), title: ro ?? "Add a remote cluster (a)", onClick: () => act({ action: "clusterAdd" } as Binding) },
-      { key: "e", label: "Edit", disabled: !admin || !writable() || !row, title: ro ?? (row ? `Edit ${c!.id} (e)` : none), onClick: () => act({ action: "clusterEdit" } as Binding) },
-      { key: "t", label: "Test", disabled: !admin || !row, title: row ? `Test the connection of ${c!.id} (t)` : none, onClick: () => act({ action: "clusterTest" } as Binding) },
-      { key: "y", label: "RBAC YAML", disabled: !admin, title: row ? `The RBAC manifest for ${c!.id} (y)` : "The RBAC manifest to apply on a cluster before adding it (y)", onClick: () => act({ action: "clusterRbac" } as Binding) },
-      { key: "^d", label: "Delete", danger: true, disabled: !admin || !writable() || !row, title: ro ?? (row ? `Delete ${c!.id} (ctrl-d)` : none), onClick: () => act({ action: "clusterDelete" } as Binding) },
-      { key: "Enter", label: "Open", disabled: !c, title: c ? `Switch to ${c.displayName} (Enter)` : "Select a cluster first", onClick: () => act({ action: "select" } as Binding) },
-      { key: "/", label: "Filter", onClick: () => pressKey("/") },
-      { label: "Refresh", title: "Read the clusters again", onClick: () => load(false) },
-    ];
-  };
-
   createEffect(() =>
     env.setView({
       ctxs: isAdmin(env.me) ? ["global", "nav", "table", "clusters"] : ["global", "nav", "table"],
@@ -305,7 +289,7 @@ export function ClustersView(): JSX.Element {
                 Read-only: {problem() || "the clusters cannot be saved here"}. Changes are disabled.
               </div>
             </Show>
-            <AdminBar label="Clusters actions" items={barItems()} />
+            <p class="set-keyhint">? keys</p>
             <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
               {(d) => (
                 <div class="cl-lasterr" role="status">

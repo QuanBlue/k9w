@@ -523,7 +523,7 @@ async function section(p, name, ready) {
 async function addStaging(p) {
   await section(p, "clusters", () => rows(p).first().waitFor());
   if (await rowOf(p, "staging").count()) return;
-  await p.getByRole("toolbar", { name: "Clusters actions" }).getByRole("button", { name: /Add cluster/ }).click();
+  await p.keyboard.press("a");
   const d = p.getByRole("dialog");
   await p.fill("#cl-id", "staging");
   await p.fill("#cl-name", "Staging");
@@ -549,7 +549,7 @@ const local = {
   async clusters() {
     const p = await admin();
     await addStaging(p);
-    await p.getByRole("toolbar", { name: "Clusters actions" }).getByRole("button", { name: /Refresh/ }).click();
+    await p.keyboard.press("r");
     await rowOf(p, "staging").getByText("ok", { exact: true }).waitFor({ timeout: 40_000 });
     await select(p, "default"); // the row buttons of a remote cluster would cover its columns
     await sleep(1000);

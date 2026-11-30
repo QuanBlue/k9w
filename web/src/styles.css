@@ -1458,7 +1458,7 @@ button.link:hover {
 }
 
 /* ---- Footer ---- */
-/* One row under the frame: crumbs | key buttons | status (centred, takes the rest) | logout. */
+/* One row under the frame: crumbs | status (centred, takes the rest) | key buttons, logout. */
 .footer {
   flex: none;
   display: flex;
@@ -1471,7 +1471,7 @@ button.link:hover {
   align-items: center;
   min-width: 0;
 }
-/* Buttons for the main keys, left of the crumbs. */
+/* Buttons for the main keys, at the right of the footer next to logout. */
 .toolbar {
   display: flex;
   flex: none;
@@ -2761,38 +2761,18 @@ button.link:hover {
   margin-top: 8px;
 }
 
-/* admin action toolbar (Users, Audit): <key> Label buttons, and the buttons of a table row */
-.adm-bar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 1ch;
-  padding: 2px 0 4px;
-  user-select: none;
-}
-.adm-btn {
-  color: var(--text);
-  white-space: nowrap;
-}
-.adm-btn kbd,
+/* the buttons of an admin table row */
 .adm-ra kbd {
   font: inherit;
   color: var(--menu-key);
 }
-.adm-btn.adm-on {
-  background: color-mix(in srgb, var(--menu-key) 25%, transparent);
-}
-.adm-btn:disabled kbd,
 .adm-ra:disabled kbd {
   color: var(--dim);
 }
-.adm-btn.adm-danger,
 .adm-ra.adm-danger {
   color: var(--kill);
   border-color: color-mix(in srgb, var(--kill) 45%, transparent);
 }
-.adm-btn.adm-danger:hover:not(:disabled),
 .adm-ra.adm-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--kill) 18%, transparent);
 }

@@ -238,7 +238,7 @@ In a cluster only **Users**, **AI** and **Clusters** work. The Audit log, Securi
 
 ### Users (`:users`, section 1)
 
-Every key also has a button, so the mouse reaches the same actions. A toolbar above the table has `<a> New user`, `<n> New group`, `<m> Add member`, `<v> Groups tree / Flat list`, `</> Filter` and `Refresh`. The selected or hovered row shows small buttons: for a user groups, passwd, 2fa, signout, enable/disable, remove (from the group in the tree) and delete; for a group add member, fold/unfold and delete. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
+There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the top right), and `/` filters the table. The selected or hovered row shows small buttons: for a user groups, passwd, 2fa, signout, enable/disable, remove (from the group in the tree) and delete; for a group add member, fold/unfold and delete. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
 
 | Key | Action |
 |---|---|
@@ -260,7 +260,7 @@ Every change needs a TOTP verification from the last 5 minutes; k9w asks for the
 
 ### Clusters (`:admin clusters`, section 6)
 
-The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, GROUPS (`all` when none are set) and UPDATED. LAST ERROR is (shortened; the selected row's full error and its age show on a line under the toolbar). The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `Refresh` reads now. A toolbar has a button for each key (`<a> Add cluster`, `<e> Edit`, `<t> Test`, `<y> RBAC YAML`, `<ctrl-d> Delete`, `<Enter> Open`, `</> Filter`, `Refresh`); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, GROUPS (`all` when none are set) and UPDATED. LAST ERROR is (shortened; the selected row's full error and its age show on a line under the table's top). The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. There is no toolbar (press `?` to see the keys); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
 
 | Key | Action |
 |---|---|
@@ -269,6 +269,8 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `t` | Test the connection of the cluster: version, whether the credentials can impersonate, warnings |
 | `y` | RBAC YAML: the manifest to apply on the cluster (the selected one's groups, or the generic one), in a dialog with `Copy` and `Download`. The Add dialog has the same `RBAC YAML` button |
 | `Ctrl-d` | Delete (type the id to confirm); users with the cluster open get `Unknown cluster` |
+| `r` | Read the clusters and their status again |
+| `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
 The form has the id (add only), the display name, the allowed groups (a multi-select; none: everyone), the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
@@ -298,7 +300,7 @@ Limits: `0` is unlimited. A turn on a shared key uses the user's row, else the m
 
 ### Audit log (`:audit`, section 2)
 
-A toolbar above the table has `</> Search`, `<x> Clear filters`, `<m> Load older`, `<Enter> Details` and `Refresh`; the pickers in the bar are clickable, and a double click on an event opens its details.
+There is no toolbar: press `?` to see the keys; the pickers in the bar are clickable, and a double click on an event opens its details.
 
 Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds the source IP); success is green, denied and failure red, anything else amber. Newest first, read from the server's `audit.jsonl`. The first page (200 events) is re-read every 5 seconds while the list is scrolled to the top.
 

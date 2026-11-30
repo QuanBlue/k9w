@@ -715,7 +715,8 @@ export function App(props: AppProps): JSX.Element {
           </ErrorBoundary>
         </Show>
         </div>
-        {/* One row: crumbs, the key buttons, the status (messages, connection), logout. */}
+        {/* One row: where you are (crumbs) on the left, the status (messages, connection) in the
+            middle, what you can do (key buttons, logout) on the right. */}
         <footer class="footer">
           <div class="footer-row">
           <nav class="crumbs" aria-label="Breadcrumbs">
@@ -734,15 +735,6 @@ export function App(props: AppProps): JSX.Element {
               )}
             </For>
           </nav>
-            <Toolbar
-              canFilter={!!view()?.filter}
-              onPress={press}
-              onTheme={() => setThemeOpen(true)}
-              onGuide={() => setGuideOpen(true)}
-              onAbout={() => setAboutOpen(true)}
-              onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
-              onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
-            />
           <div class="status-line">
             {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
             <Show when={flash()} keyed fallback={<span class="flash" />}>
@@ -762,6 +754,15 @@ export function App(props: AppProps): JSX.Element {
               {connText()}
             </span>
           </div>
+            <Toolbar
+              canFilter={!!view()?.filter}
+              onPress={press}
+              onTheme={() => setThemeOpen(true)}
+              onGuide={() => setGuideOpen(true)}
+              onAbout={() => setAboutOpen(true)}
+              onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
+              onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
+            />
             <Show when={props.me.mode === "local"}>
               <button
                 type="button"

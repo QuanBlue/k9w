@@ -1,9 +1,8 @@
-// The admin console's mouse controls, in the terminal look of the app: a toolbar of
-// <key> Label buttons at the top of a section, and small action buttons on a table row.
-// Every button runs the same code as its key. None of them takes the keyboard focus
+// The admin console's mouse controls, in the terminal look of the app: small action
+// buttons on a table row. Every button runs the same code as its key. None of them takes the keyboard focus
 // (tabindex -1, no focus on mouse down), so the section's key handling keeps working.
 
-import { For, Show, type JSX } from "solid-js";
+import { For, type JSX } from "solid-js";
 
 export interface BarItem {
   /** The key hint shown as <k>; left out for an action without a key. */
@@ -22,7 +21,7 @@ export interface BarItem {
 
 const noFocus = (e: MouseEvent) => e.preventDefault();
 
-function Btn(props: { it: BarItem; cls: string; keys?: boolean }): JSX.Element {
+function Btn(props: { it: BarItem; cls: string }): JSX.Element {
   const it = () => props.it;
   return (
     <button
@@ -40,21 +39,8 @@ function Btn(props: { it: BarItem; cls: string; keys?: boolean }): JSX.Element {
       }}
       onDblClick={(e) => e.stopPropagation()}
     >
-      <Show when={props.keys && it().key}>
-        <kbd>&lt;{it().key}&gt;</kbd>{" "}
-      </Show>
       {it().label}
     </button>
-  );
-}
-
-/** A compact toolbar at the top of a section's frame. */
-export function AdminBar(props: { label: string; items: BarItem[]; children?: JSX.Element }): JSX.Element {
-  return (
-    <div class="adm-bar" role="toolbar" aria-label={props.label}>
-      <For each={props.items.filter((i) => !i.hidden)}>{(it) => <Btn it={it} cls="tool adm-btn" keys />}</For>
-      {props.children}
-    </div>
   );
 }
 

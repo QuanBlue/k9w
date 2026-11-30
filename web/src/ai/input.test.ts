@@ -18,16 +18,19 @@ describe("assistant keys", () => {
     expect(key(ev("Enter"), idle)).toEqual({ cmd: "input" });
   });
 
-  it("Esc leaves the input first, then closes", () => {
+  it("Esc leaves the input and never closes the assistant", () => {
     expect(key(ev("Escape"), typing)).toEqual({ cmd: "leave" });
-    expect(key(ev("Escape"), idle)).toEqual({ cmd: "close" });
+    expect(key(ev("Escape"), idle)).toEqual({ cmd: "leave" });
   });
 
-  it("Ctrl-c stops a running turn, and otherwise stays a copy", () => {
+  it("Ctrl-c copies a selection, else stops, else empties the input, else closes", () => {
     expect(key(ctrl("c"), { ...typing, running: true })).toEqual({ cmd: "stop" });
     expect(key(ctrl("c"), { ...idle, running: true })).toEqual({ cmd: "stop" });
-    expect(key(ctrl("c"), typing)).toBeNull();
     expect(key(ctrl("c"), { ...typing, running: true, selection: true })).toBeNull();
+    expect(key(ctrl("c"), { ...idle, selection: true })).toBeNull();
+    expect(key(ctrl("c"), { ...typing, empty: false })).toEqual({ cmd: "clear" });
+    expect(key(ctrl("c"), typing)).toEqual({ cmd: "close" });
+    expect(key(ctrl("c"), idle)).toEqual({ cmd: "close" });
   });
 
   it("digits 1-4 answer a question when the input is empty", () => {

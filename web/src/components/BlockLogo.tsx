@@ -1,50 +1,29 @@
-// The assistant's wordmark: "K9w" in chunky block pixels, four text rows high. The letters
-// are small pixel grids (two pixels per stroke); two pixel rows become one text row with
-// the half blocks ▀ ▄ █, so every row has the same width by construction. "K9" is drawn
-// quiet and "w" bright. The page header keeps the figlet Logo; this one is for the welcome
-// screen only.
+// The assistant's wordmark: "K9W" in the figlet "ANSI Shadow" style, solid blocks with a
+// box-drawing shadow, six text rows high. "K9" is drawn in the accent colour and "W"
+// bright. The page header keeps the figlet Logo; this one is for the welcome screen only.
 
 import type { JSX } from "solid-js";
 
-const GRIDS: Record<string, readonly string[]> = {
-  K: ["##...##.", "##..##..", "##.##...", "####....", "####....", "##.##...", "##..##..", "##...##."],
-  "9": [".#####.", "##...##", "##...##", ".######", ".....##", ".....##", "##...##", ".#####."],
-  w: [".........", ".........", "##.....##", "##.....##", "##..#..##", "##.###.##", ".#######.", "..##.##.."],
+const GLYPHS: Record<string, readonly string[]> = {
+  K: ["██╗  ██╗", "██║ ██╔╝", "█████╔╝ ", "██╔═██╗ ", "██║  ██╗", "╚═╝  ╚═╝"],
+  "9": [" █████╗ ", "██╔══██╗", "╚██████║", " ╚═══██║", " █████╔╝", " ╚════╝ "],
+  W: ["██╗    ██╗", "██║    ██║", "██║ █╗ ██║", "██║███╗██║", "╚███╔███╔╝", " ╚══╝╚══╝ "],
 };
 
-const GAP = 2;
-
-/** One letter as text rows: each pair of pixel rows is one row of █ ▀ ▄ and spaces. */
-function letterRows(ch: string): string[] {
-  const g = GRIDS[ch];
-  if (!g) throw new Error(`no glyph for ${ch}`);
-  const w = Math.max(...g.map((r) => r.length));
-  const px = (r: number, c: number) => g[r]?.[c] === "#";
-  const rows: string[] = [];
-  for (let r = 0; r < g.length; r += 2) {
-    let s = "";
-    for (let c = 0; c < w; c++) {
-      const top = px(r, c);
-      const bot = px(r + 1, c);
-      s += top && bot ? "█" : top ? "▀" : bot ? "▄" : " ";
-    }
-    rows.push(s);
-  }
-  return rows;
-}
-
-/** A word as text rows, letters GAP columns apart. */
+/** A word as text rows, letters side by side (each glyph carries its own spacing). */
 export function blockRows(word: string): string[] {
-  const letters = [...word].map(letterRows);
+  const letters = [...word.toUpperCase()].map((ch) => {
+    const g = GLYPHS[ch];
+    if (!g) throw new Error(`no glyph for ${ch}`);
+    return g;
+  });
   const n = letters[0]?.length ?? 0;
-  const gap = " ".repeat(GAP);
-  return Array.from({ length: n }, (_, r) => letters.map((l) => l[r]).join(gap));
+  return Array.from({ length: n }, (_, r) => letters.map((l) => l[r]).join(""));
 }
 
-/** "K9w" split in the quiet part and the bright part; every row of the two has the same width. */
+/** "K9W" split in the accent part and the bright part; every row of each has the same width. */
 export function blockLogo(): { dim: string[]; hi: string[] } {
-  const gap = " ".repeat(GAP);
-  return { dim: blockRows("K9").map((r) => r + gap), hi: blockRows("w") };
+  return { dim: blockRows("K9"), hi: blockRows("W") };
 }
 
 export function BlockLogo(props: { class?: string }): JSX.Element {

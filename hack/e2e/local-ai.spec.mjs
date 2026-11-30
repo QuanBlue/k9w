@@ -145,7 +145,7 @@ test("the conversation ends with the session: after signing out and in, the old 
   await idle(page);
   const mine = await convId(page);
   await page.keyboard.press("Escape"); // out of the input
-  await page.keyboard.press("Escape"); // closes the panel; : is the app's key again
+  await page.keyboard.press("Control+c"); // closes the panel; : is the app's key again
   await expect(U.dock).toHaveCount(0);
   await signOut(page);
   await page.goto(`${BASE}/ns/${NS}/pods`);

@@ -251,8 +251,8 @@ export const BINDINGS: readonly Binding[] = [
   // assistant: "a" in a view opens (or focuses) the panel; inside it the keys below
   { keys: ["a"], action: "ai", help: "Assistant", ctx: "assist", group: "general", hint: true },
   { keys: ["Enter"], action: "aiSend", help: "Send (shift-enter: new line)", ctx: "ai", group: "general", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Leave the input, then close", ctx: "ai", group: "general", hint: true },
-  { keys: ["C-c"], action: "aiStop", help: "Stop the answer", ctx: "ai", group: "general", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Leave the input", ctx: "ai", group: "general", hint: true },
+  { keys: ["C-c"], action: "aiStop", help: "Stop, clear the input, or close", ctx: "ai", group: "general", hint: true },
   { keys: digits(1, 4), action: "aiPick", help: "Answer with option 1-4 (empty input)", ctx: "ai", group: "resource" },
   { keys: ["y"], action: "aiYes", help: "Confirm the proposal (input not focused)", ctx: "ai", group: "resource", hint: true },
   { keys: ["n"], action: "aiNo", help: "Reject the proposal (input not focused)", ctx: "ai", group: "resource", hint: true },

@@ -28,7 +28,8 @@
 .ai-root {
   /* The panels of the conversation (input, your messages, questions): lifted from the page
      in every theme, whatever the theme's own input colour is. */
-  --panel-bg: color-mix(in srgb, var(--text) 9%, var(--bg));
+  /* 15%: at 9% a panel on a pure black theme was barely lighter than the page. */
+  --panel-bg: color-mix(in srgb, var(--text) 15%, var(--bg));
   flex: 1;
   min-height: 0;
   display: flex;
@@ -133,7 +134,7 @@
 .block-logo {
   margin: 0;
   font: inherit;
-  line-height: 0.9;
+  line-height: 1; /* box-drawing shadows join only without leading */
   letter-spacing: 0;
   white-space: pre;
   text-rendering: geometricPrecision;
@@ -337,6 +338,23 @@
   color: var(--pending);
   animation: ai-pulse 1s steps(2, start) infinite;
 }
+/* the time a read or a turn takes: counts while it runs, then stays */
+.ai-took {
+  color: var(--dim);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.ai-tool-start .ai-took,
+.ai-working .ai-took {
+  color: var(--pending);
+}
+.ai-working-text {
+  background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 35%, var(--text) 50%, var(--dim) 65%, var(--dim) 100%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ai-shimmer 1.6s linear infinite;
+}
 /* a read that runs: a spinner glyph, and a light sweeping over the words */
 .ai-tool-start .ai-dot {
   color: var(--pending);
@@ -350,7 +368,7 @@
   -webkit-text-fill-color: transparent;
   animation: ai-shimmer 1.6s linear infinite;
 }
- ai-shimmer {
+@keyframes ai-shimmer {
   from {
     background-position: 100% 0;
   }
@@ -376,7 +394,8 @@
   .ai-tool-start .ai-dot {
     animation: ai-pulse 1s steps(2, start) infinite;
   }
-  .ai-tool-start .ai-tool-text {
+  .ai-tool-start .ai-tool-text,
+  .ai-working-text {
     animation: none;
     background: none;
     -webkit-text-fill-color: currentColor;
@@ -601,6 +620,7 @@
   color: var(--btn-fg);
 }
 .ai-inputrow {
+  position: relative; /* the command list floats above it */
   flex: none;
   display: flex;
   gap: 1ch;
@@ -649,17 +669,20 @@
 }
 
 /* slash commands: the list under a "/", like a command palette */
+/* Floats above the input row (its positioned parent), over whatever is there; opaque so the
+   text under it does not show through. */
 .ai-slash {
-  flex: none;
-  max-height: 40%;
+  position: absolute;
+  left: -2px;
+  right: 0;
+  bottom: calc(100% + 2px);
+  z-index: 5;
+  max-height: calc(var(--row-h) * 12 + 4px);
   overflow: hidden auto;
-  background: var(--panel-bg);
+  background: color-mix(in srgb, var(--text) 15%, var(--bg));
   border-left: 2px solid var(--border-focus);
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 35%);
   padding: 2px 0;
-  margin-bottom: 2px;
-}
-.ai-fresh > .ai-slash {
-  width: min(84ch, 100%);
 }
 .ai-slash-row,
 .ai-help-row {
@@ -737,12 +760,6 @@
 }
 .ai-hist-empty {
   padding: 0 1ch;
-}
-/* with the command list open the welcome screen steps aside */
-.ai-popup .ai-welcome,
-.ai-popup .ai-tip,
-.ai-popup .ai-welcome-keys {
-  display: none;
 }
 .ai-slash-row {
   grid-template-columns: 10ch 16ch 1fr;

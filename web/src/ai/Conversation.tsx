@@ -12,7 +12,7 @@ import type { Registry } from "../resources";
 import type { Route } from "../router";
 import { shownTracker } from "./guard";
 import { aiKey, optionKey, type KeyState } from "./input";
-import { toolFacts } from "./tool";
+import { formatMs, formatSecs, toolFacts } from "./tool";
 import { cardRoute, toolLink } from "./links";
 import { keyNote, UNAVAILABLE, usable } from "./models";
 import { exportName, toMarkdown } from "./exportmd";
@@ -568,6 +568,10 @@ export function Conversation(props: ConversationProps): JSX.Element {
         return props.onClose();
       case "stop":
         return st.stop();
+      case "clear":
+        setDraft("");
+        if (input) input.value = "";
+        return autosize();
       case "pick":
         return st.answer("", cmd.n - 1);
       case "yes":
@@ -635,19 +639,42 @@ export function Conversation(props: ConversationProps): JSX.Element {
     );
   }
 
+  /** "working…" while the model thinks: the words shimmer and the time since it appeared counts. */
+  function Working(): JSX.Element {
+    const [ms, setMs] = createSignal(0);
+    const t0 = performance.now();
+    const t = setInterval(() => setMs(performance.now() - t0), 100);
+    onCleanup(() => clearInterval(t));
+    return (
+      <div class="ai-dim ai-working">
+        <span class="ai-dot">●</span> <span class="ai-working-text">working…</span>
+        <Show when={ms() >= 1000}>
+          <span class="ai-took">{"  " + formatSecs(ms())}</span>
+        </Show>
+      </div>
+    );
+  }
+
   function ToolLine(p: { t: ToolEvent }): JSX.Element {
     const reg = props.reg();
     const link = createMemo(() => (reg ? toolLink(p.t.target, reg) : null));
     const verb = () => (p.t.name === "ask_user" || p.t.name === "propose_action" ? "" : p.t.state === "start" ? "reading " : p.t.state === "error" ? "could not read " : "read ");
     const [open, setOpen] = createSignal(toolsOpen());
     const [frame, setFrame] = createSignal(0);
+    const [elapsed, setElapsed] = createSignal(0);
     createEffect(on(toolsOpen, (v) => setOpen(v), { defer: true }));
-    // A read that runs shows a spinner (a pulsing dot when the person prefers less motion).
+    // A read that runs shows a spinner (a pulsing dot when the person prefers less motion)
+    // and counts its time; when it ends, the time the server measured replaces the count.
     createEffect(() => {
-      if (p.t.state !== "start" || reducedMotion()) return;
-      const t = setInterval(() => setFrame((f) => (f + 1) % SPIN.length), 80);
+      if (p.t.state !== "start") return;
+      const t0 = performance.now();
+      const t = setInterval(() => {
+        if (!reducedMotion()) setFrame((f) => (f + 1) % SPIN.length);
+        setElapsed(performance.now() - t0);
+      }, 80);
       onCleanup(() => clearInterval(t));
     });
+    const took = () => (p.t.state === "start" ? (elapsed() >= 100 ? formatSecs(elapsed()) : "") : p.t.ms !== undefined ? formatMs(p.t.ms) : "");
     const glyph = () => (p.t.state === "error" ? "✕" : p.t.state === "start" && !reducedMotion() ? SPIN[frame()] : "●");
     const toggle = () => setOpen((o) => !o);
     return (
@@ -689,6 +716,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
           </span>
           <Show when={p.t.note}>
             <span class="ai-dim">{"  " + visible(p.t.note ?? "")}</span>
+          </Show>
+          <Show when={took()}>
+            <span class="ai-took">{"  " + took()}</span>
           </Show>
         </div>
         <Show when={open()}>
@@ -980,9 +1010,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     )}
                   </For>
                   <Show when={s().running && s().items.at(-1)?.kind !== "tool"}>
-                    <div class="ai-dim ai-working">
-                      <span class="ai-dot">●</span> working…
-                    </div>
+                    <Working />
+
                   </Show>
                 </div>
 
@@ -993,6 +1022,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     </button>
                   )}
                 </Show>
+                <div class="ai-inputrow">
+                {/* The command list floats over what is above the input: nothing moves or hides. */}
                 <Show when={popup()}>
                   <div class="ai-slash" role="listbox" aria-label="Commands">
                     <For each={sugg()}>
@@ -1014,7 +1045,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     </For>
                   </div>
                 </Show>
-                <div class="ai-inputrow">
                   <span class="ai-prompt" aria-hidden="true">
                     ›
                   </span>

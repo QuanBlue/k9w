@@ -117,11 +117,13 @@ test("a opens the panel; the hint, the data notice and the context chip", async 
   await expect(page.locator(".ai-chip")).toContainText(`context: ${NS}/pods/crashy · table`);
   // The view next to the panel is still there and keeps its rows.
   await expect(page.locator("#main-grid")).toBeVisible();
-  // Esc leaves the input, a second Esc closes the panel and gives the grid its keys back.
+  // Esc leaves the input but never closes the panel (too easy to hit); ctrl-c closes it and gives the grid its keys back.
   await page.keyboard.press("Escape");
   await expect(U.input).not.toBeFocused();
   await expect(U.dock).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // a second Esc: still open
+  await expect(U.dock).toBeVisible();
+  await page.keyboard.press("Control+c");
   await expect(U.dock).toHaveCount(0);
   await expect(page.locator("#main-grid")).toBeFocused();
   // a again: the notice is not asked again in this browser session.
@@ -402,16 +404,16 @@ test(":ai is the full-screen view; z toggles panel and full; the conversation is
   await expect(page.locator(".ai-dock-panel")).toBeVisible();
   await expect(page.locator("#main-grid")).toBeVisible();
   expect(await logText(page)).toBe(panelText);
-  // Esc closes the panel; :ai opens the same conversation full screen.
-  await page.keyboard.press("Escape");
+  // ctrl-c closes the panel; :ai opens the same conversation full screen.
+  await page.keyboard.press("Control+c");
   await expect(U.dock).toHaveCount(0);
   await command(page, "ai");
   await expect(page.locator(".ai-dock-full")).toBeVisible();
   await expect(U.input).toBeFocused();
   expect(await logText(page)).toBe(panelText);
-  // Esc, Esc: out of the input, then the full-screen view closes and the list is back.
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+  // /quit closes the full-screen view and the list is back.
+  await U.input.fill("/quit");
+  await page.keyboard.press("Enter");
   await expect(U.dock).toHaveCount(0);
   await expect(page.locator("#main-grid")).toBeVisible();
   await expect(page.locator("#main-grid")).toBeFocused();
@@ -801,7 +803,7 @@ test("a second conversation does not see the first one's pending card after a ne
 });
 
 test("the welcome screen, a read with its details, and a question are legible in dark and light themes", async () => {
-  for (const theme of ["dracula", "gruvbox-dark", "solarized-light"]) {
+  for (const theme of ["k9s", "dracula", "gruvbox-dark", "solarized-light"]) {
     await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
     await fake.reset();
     await page.reload();

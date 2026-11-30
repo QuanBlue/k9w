@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMs, toolFacts } from "./tool";
+import { formatMs, formatSecs, toolFacts } from "./tool";
 
 describe("tool line details", () => {
   it("formats the time", () => {
@@ -8,6 +8,13 @@ describe("tool line details", () => {
     expect(formatMs(1500)).toBe("1.5 s");
     expect(formatMs(12_400)).toBe("12 s");
     expect(formatMs(125_000)).toBe("2m 05s");
+  });
+
+  it("counts a running read or turn", () => {
+    expect(formatSecs(430)).toBe("0.4s");
+    expect(formatSecs(12_340)).toBe("12.3s");
+    expect(formatSecs(65_000)).toBe("1m 05s");
+    expect(formatSecs(-5)).toBe("0.0s");
   });
 
   it("an ok read says it ran, with the result and the time", () => {

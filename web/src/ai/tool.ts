@@ -12,6 +12,13 @@ export function formatMs(ms: number): string {
   return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
+/** A running count: "0.4s", "12.3s", "1m 05s". */
+export function formatSecs(ms: number): string {
+  if (ms < 60_000) return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
 export interface ToolFact {
   k: string;
   v: string;

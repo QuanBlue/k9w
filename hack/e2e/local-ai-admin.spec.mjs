@@ -347,7 +347,7 @@ test("c: personal keys: an editor sets one in :aikeys and the model says own key
 
   // Delete it: the model is shared again, and so is the next turn.
   await p1.keyboard.press("Escape"); // out of the input
-  await p1.keyboard.press("Escape"); // closes the panel; : is the app's key again
+  await p1.keyboard.press("Control+c"); // closes the panel; : is the app's key again
   await expect(ui(p1).dock).toHaveCount(0);
   await command(p1, "aikeys");
   const row1 = p1.getByRole("dialog").locator('.aikeys-row[data-provider="web1"]');

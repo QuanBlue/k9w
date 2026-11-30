@@ -27,6 +27,7 @@ export type AiCmd =
   | { cmd: "leave" }
   | { cmd: "close" }
   | { cmd: "stop" }
+  | { cmd: "clear" }
   | { cmd: "pick"; n: number }
   | { cmd: "yes" }
   | { cmd: "no" }
@@ -56,15 +57,23 @@ export function aiKey(e: KeyEventLike, s: KeyState): AiCmd | null {
   if (name === null) return null;
   const action = find(name);
   if (!action) return null;
-  // Ctrl-c is Stop only while there is something to stop; otherwise it copies.
-  if (action === "aiStop") return s.running && !s.selection ? { cmd: "stop" } : null;
+  // Ctrl-c copies a selection; else it stops what runs, else empties the input, else closes
+  // the assistant (like a terminal program). Esc never closes it: it is too easy to hit.
+  if (action === "aiStop") {
+    if (s.selection) return null;
+    if (s.running) return { cmd: "stop" };
+    if (s.typing && !s.empty) return { cmd: "clear" };
+    return { cmd: "close" };
+  }
   if (s.typing && !WHILE_TYPING.has(name)) return null;
   switch (action) {
     case "aiSend":
       if (!s.typing) return { cmd: "input" };
       return e.shiftKey ? null : { cmd: "send" }; // shift-enter: the box inserts a new line itself
     case "escape":
-      return { cmd: s.typing ? "leave" : "close" };
+      // Out of the input; outside it, Esc does nothing (it is still the assistant's, so it
+      // does not reach the view behind and go back there either).
+      return { cmd: "leave" };
     case "aiPick": {
       const n = Number(name);
       // A digit answers only a pending question, and only when no answer is being typed.

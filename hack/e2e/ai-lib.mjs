@@ -129,4 +129,4 @@ export async function apiWith(page, method, path, body, headers = {}) {
 }
 
 /** The text of the transcript as drawn, without the transient "working" line. */
-export const logText = (page) => page.locator(".ai-log").evaluate((el) => el.innerText.replace(/\s*working…\s*$/, "").trim());
+export const logText = (page) => page.locator(".ai-log").evaluate((el) => el.innerText.replace(/\s*working…(\s+[\dm. ]+s)?\s*$/, "").replace(/ {2}(\d+(\.\d)? (ms|s)|under 1 ms|\d+m \d\ds)$/gm, "").trim());

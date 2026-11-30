@@ -1,13 +1,13 @@
 // k9s header: cluster info, namespace hotkeys and key hints in columns of at most six
 // rows, and the logo on the right. Columns that do not fit are dropped from the right.
 
-import { For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
-import { clockText, sessionEnd } from "../auth/sessionEnd";
+import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEnd";
 
 export interface Hint {
   key: string;
@@ -104,6 +104,13 @@ export function Header(props: HeaderProps): JSX.Element {
     if (!f) return "";
     return ` [${f.readOnly ? "RO" : "RW"}${f.exec ? "+shell" : ""}]`;
   };
+  // A clock for the countdown, ticking only while there is a session end to count to.
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (sessionEnd() === undefined) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
+  });
   return (
     <header class="header">
       <dl class="info" aria-label="Cluster info">
@@ -137,14 +144,6 @@ export function Header(props: HeaderProps): JSX.Element {
               logout
             </button>
           </Show>
-          <Show when={me()?.mode === "local" && sessionEnd()}>
-            {(end) => (
-              <span class="sess-end" title="The login ends then (or sooner if you stay idle); you sign in again">
-                {" "}
-                session ends {clockText(end())}
-              </span>
-            )}
-          </Show>
         </dd>
         <dt>K9w Rev:</dt>
         <dd>{me()?.version ?? "n/a"}</dd>
@@ -161,7 +160,21 @@ export function Header(props: HeaderProps): JSX.Element {
       </div>
       <Pulse history={props.usageHistory ?? []} />
       <span class="sr-only">k9w</span>
-      <Logo />
+      {/* The logo, and under it how long the login has left, counting down. */}
+      <div class="logo-col">
+        <Logo />
+        <Show when={me()?.mode === "local" && sessionEnd()}>
+          {(end) => (
+            <span
+              class="sess-end"
+              classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
+              title={`The login ends at ${clockText(end())} (or sooner if you stay idle); then you sign in again`}
+            >
+              session ends in {countdownText(end(), now())}
+            </span>
+          )}
+        </Show>
+      </div>
     </header>
   );
 }

@@ -493,7 +493,7 @@ test("admin creates a user with a generated temporary password; the user must ch
     const idleLeft = Date.parse(me.idleExpiresAt) - Date.now();
     expect(idleLeft, "idleExpiresAt follows the 12 h default").toBeGreaterThan(hours12 - 180_000);
     expect(idleLeft).toBeLessThanOrEqual(hours12 + 5_000);
-    await expect(p2.locator(".info")).toContainText(/session ends \d\d:\d\d/);
+    await expect(p2.locator(".logo-col .sess-end")).toContainText(/session ends in 1[12]:\d\d:\d\d/);
     await expect(p2.locator("[data-session-warning]")).toHaveCount(0);
 
     // The session ends behind the page's back (the CLI sets a password: every session ends).

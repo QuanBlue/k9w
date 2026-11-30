@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clockText, endOf, leftText, noteSession, phaseAt, sessionEnd, WARN_BEFORE_MS } from "./sessionEnd";
+import { clockText, countdownText, endOf, leftText, noteSession, phaseAt, sessionEnd, WARN_BEFORE_MS } from "./sessionEnd";
 
 const T = Date.parse("2026-03-04T10:00:00Z");
 
@@ -35,5 +35,13 @@ describe("session end", () => {
     expect(leftText(T + 61_000, T)).toBe("2 minutes");
     expect(leftText(T + 30_000, T)).toBe("1 minute");
     expect(leftText(T, T)).toBe("less than a minute");
+  });
+
+  it("counts down in h:mm:ss, then m:ss, never below zero", () => {
+    expect(countdownText(T + (11 * 3600 + 59 * 60 + 8) * 1000, T)).toBe("11:59:08");
+    expect(countdownText(T + 3600_000, T)).toBe("1:00:00");
+    expect(countdownText(T + 545_900, T)).toBe("9:05");
+    expect(countdownText(T + 999, T)).toBe("0:00");
+    expect(countdownText(T - 5000, T)).toBe("0:00");
   });
 });

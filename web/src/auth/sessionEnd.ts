@@ -40,6 +40,15 @@ export function clockText(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** "1:59:08", "9:05", "0:00": the time left, for the countdown under the logo. */
+export function countdownText(endMs: number, now: number): string {
+  const s = Math.max(0, Math.floor((endMs - now) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
 /** "9 min", "1 min", "less than a minute": how long is left, for the warning. */
 export function leftText(endMs: number, now: number): string {
   const min = Math.ceil((endMs - now) / 60_000);

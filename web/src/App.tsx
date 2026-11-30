@@ -38,6 +38,7 @@ import { assistantOn } from "./ai/visibility";
 import { AdminView } from "./views/AdminView";
 import { PulsesView } from "./views/PulsesView";
 import { PULSES_RES } from "./pulses";
+import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
@@ -750,6 +751,12 @@ export function App(props: AppProps): JSX.Element {
             </Show>
             <Show when={ws.lastError()}>
               <span class="flash flash-err">{ws.lastError()}</span>
+            </Show>
+            {/* In the status line, not floating over the buttons. */}
+            <Show when={updateAvailable()}>
+              <button type="button" class="update-note" role="status" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => window.location.reload()} title={UPDATE_TEXT}>
+                ↻ k9w was updated: click or Ctrl+Shift+R to reload
+              </button>
             </Show>
             <span class={`conn conn-${ws.state()}`} role="status" aria-live="polite">
               {connText()}

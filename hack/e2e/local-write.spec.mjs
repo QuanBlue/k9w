@@ -103,6 +103,8 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
 
   // Decode: the view role has no Secrets.
   await page.goto(`${BASE}/ns/${NS}/secrets/db/decode`);
+  // Wait for the reveal question: an Enter pressed before the view is up is lost.
+  await expect(page.getByText(/Press <enter> to reveal them/)).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator(".text-error")).toContainText(/403/);
   expect(writes()).toBe(4);

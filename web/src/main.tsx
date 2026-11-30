@@ -14,7 +14,6 @@ import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE } from "./base";
-import { updateAvailable, UPDATE_TEXT } from "./version";
 import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
@@ -206,11 +205,6 @@ function Root(): JSX.Element {
           {(m) => <DeniedScreen message={m()} onRetry={() => dispatch({ e: "retry" })} />}
         </Match>
       </Switch>
-      <Show when={updateAvailable() && st().s === "app"}>
-        <button type="button" class="update-banner" role="status" onClick={() => window.location.reload()} title="Reload to load the new version">
-          {UPDATE_TEXT}
-        </button>
-      </Show>
       <Show when={warning()}>
         {(end) => (
           <div class="session-warn" role="status" aria-live="polite" data-session-warning>

@@ -385,6 +385,28 @@ body {
   user-select: none;
   background: none;
 }
+/* The logo on the right of the header, and the session countdown on the row under it. */
+.logo-col {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.logo-col > .logo {
+  margin: 0;
+}
+.logo-col > .sess-end {
+  line-height: var(--row-h);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sess-end.sess-warn {
+  color: var(--pending);
+}
+.sess-end.sess-over {
+  color: var(--error);
+}
 /* Cluster pulse (Pulse.tsx): CPU and MEM, meter and dot graph, against the logo. */
 .pulse {
   flex: 1 1 0;
@@ -531,7 +553,7 @@ body {
 @media (max-width: 1000px) {
   .pulse,
   .menu,
-  .header > .logo {
+  .logo-col > .logo {
     display: none;
   }
 }
@@ -2999,21 +3021,24 @@ button.link:hover {
 }
 
 /* "k9w was updated": a button that stays until the page is reloaded; it never reloads by itself */
-.update-banner {
-  position: fixed;
-  right: 1ch;
-  bottom: 1ch;
-  z-index: 90;
-  max-width: calc(100vw - 2ch);
-  padding: 4px 1.5ch;
+/* "k9w was updated" in the footer status line: one row, like the key buttons. */
+.update-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 1ch;
   font: inherit;
+  line-height: calc(var(--row-h) - 2px);
   color: var(--pending);
-  background: var(--bg);
+  background: none;
   border: 1px solid var(--pending);
+  border-radius: 2px;
   cursor: pointer;
 }
-.update-banner:hover,
-.update-banner:focus-visible {
+.update-note:hover,
+.update-note:focus-visible {
   color: var(--cursor-fg);
   background: var(--cursor-bg);
 }

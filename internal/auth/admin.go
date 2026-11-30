@@ -260,6 +260,13 @@ func (s *Service) create(r *http.Request, req createRequest) (store.User, string
 		return store.User{}, "", err
 	}
 	u := store.User{Username: req.Username, PasswordHash: hash, Groups: req.Groups, MustChangePassword: true, SessionEpoch: 1}
+	// The allowlist is checked again where the record is written, under the
+	// lock of the groups API: a group deleted meanwhile must not be given.
+	s.groupsMu.Lock()
+	defer s.groupsMu.Unlock()
+	if err := s.checkGroups(req.Groups); err != nil {
+		return store.User{}, "", err
+	}
 	switch err := s.users.Create(r.Context(), u); {
 	case errors.Is(err, store.ErrExists):
 		return store.User{}, "", errUserExists
@@ -306,6 +313,10 @@ func (s *Service) patch(r *http.Request, sess Session, name string, req patchReq
 		return store.User{}, errSelfChange
 	}
 	if req.Groups != nil {
+		// Checked and written under the lock of the groups API, so that a
+		// group deleted meanwhile is not given.
+		s.groupsMu.Lock()
+		defer s.groupsMu.Unlock()
 		if err := s.checkGroups(req.Groups); err != nil {
 			return store.User{}, err
 		}

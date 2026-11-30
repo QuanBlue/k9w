@@ -50,6 +50,11 @@ type User struct {
 	// MustChangePassword is set when an admin (or `k9w user ... --temporary`)
 	// chose the password: the first login can only change it.
 	MustChangePassword bool `json:"mustChangePassword,omitempty"`
+	// Ver counts the writes of the record. It is under the MAC, and a signed
+	// store refuses a record whose Ver is lower than one it has already seen
+	// (rollback to an older signed copy while k9w runs; integrity.go). Records
+	// made before it existed have 0.
+	Ver uint64 `json:"ver,omitempty"`
 	// MAC is the HMAC-SHA256 of the record under the integrity key. It is set
 	// when the record is written and cleared when it is read; code outside
 	// the store never sees it.
@@ -222,17 +227,24 @@ func (s *UserStore) Create(ctx context.Context, u User) error {
 		return err
 	}
 	u.ID = rand.Text()
+	if s.in != nil {
+		u.Ver = 1
+	}
 	raw, err := s.encodeUser(u)
 	if err != nil {
 		return err
 	}
-	return s.mutate(ctx, func(data map[string][]byte) error {
+	err = s.mutate(ctx, func(data map[string][]byte) error {
 		if _, ok := data[u.Username]; ok {
 			return ErrExists
 		}
 		data[u.Username] = raw
 		return nil
 	})
+	if err == nil && s.in != nil {
+		s.in.reset(u.Username, u.Ver)
+	}
+	return err
 }
 
 // Update implements Users.
@@ -261,6 +273,9 @@ func (s *UserStore) Update(ctx context.Context, name string, fn func(*User) erro
 		if u.Username != name {
 			return errors.New("store: update must not rename a user")
 		}
+		if s.in != nil {
+			u.Ver++
+		}
 		enc, err := s.encodeUser(u)
 		if err != nil {
 			return err
@@ -272,6 +287,9 @@ func (s *UserStore) Update(ctx context.Context, name string, fn func(*User) erro
 	if err != nil {
 		return User{}, err
 	}
+	if s.in != nil {
+		s.in.advance(name, out.Ver)
+	}
 	return out, nil
 }
 
@@ -280,11 +298,15 @@ func (s *UserStore) Delete(ctx context.Context, name string) error {
 	if err := ValidateUsername(name); err != nil {
 		return ErrNotFound
 	}
-	return s.mutate(ctx, func(data map[string][]byte) error {
+	err := s.mutate(ctx, func(data map[string][]byte) error {
 		if _, ok := data[name]; !ok {
 			return ErrNotFound
 		}
 		delete(data, name)
 		return nil
 	})
+	if err == nil && s.in != nil {
+		s.in.forget(name)
+	}
+	return err
 }

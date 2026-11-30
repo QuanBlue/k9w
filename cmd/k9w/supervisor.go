@@ -183,8 +183,13 @@ func (s *supervisor) candidates(cur *generation) []candidate {
 		out = append(out, candidate{file: f}, rolled())
 	default:
 		out = append(out, candidate{file: f})
-		if cur != nil && !maps.Equal(cur.file.Values, f.Values) {
-			out = append(out, candidate{file: &settings.File{Version: settings.Version, Values: maps.Clone(cur.file.Values)}, rollback: true, keys: diffKeys(cur.file.Values, f.Values)})
+		if cur != nil {
+			// The allowlist is changed live by the groups API, so the
+			// fallback keeps the one now on disk, not the start-time one.
+			prev := keepLiveGroups(cur.file.Values, f.Values)
+			if !maps.Equal(prev, f.Values) {
+				out = append(out, candidate{file: &settings.File{Version: settings.Version, Values: prev}, rollback: true, keys: diffKeys(prev, f.Values)})
+			}
 		}
 	}
 	if cur == nil && len(f.Values) > 0 {
@@ -373,7 +378,9 @@ func (s *supervisor) restart(ctx context.Context, cur *generation, reason string
 			// Make the file match what is running.
 			_, _ = s.store.Update(func(f *settings.File) error {
 				had := f.Pending != nil
+				live := f.Values
 				*f = *cur.file.Clone()
+				f.Values = keepLiveGroups(f.Values, live)
 				if !had {
 					f.Pending = nil // already confirmed (or none)
 				}
@@ -394,6 +401,22 @@ func (s *supervisor) pendingTimer() *time.Timer {
 		d = max(0, p.Deadline.Sub(s.now())) + 100*time.Millisecond
 	}
 	return time.NewTimer(d)
+}
+
+// keepLiveGroups returns a copy of vals whose "groups" value is the one in
+// live. The groups API persists the allowlist without a restart, so a fallback
+// to the start-time values must not undo groups created or deleted since.
+func keepLiveGroups(vals, live map[string]string) map[string]string {
+	out := maps.Clone(vals)
+	if out == nil {
+		out = map[string]string{}
+	}
+	if v, ok := live["groups"]; ok {
+		out["groups"] = v
+	} else {
+		delete(out, "groups")
+	}
+	return out
 }
 
 // diffKeys lists the keys whose value differs between a and b.

@@ -184,7 +184,7 @@ func TestGroupsListBindingsAndRBACError(t *testing.T) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "clusterrolebindings"}, "", errors.New("denied"))
 	})
 	g = groupEntry(t, c.do(http.MethodGet, groupsPath, ""), "k9w:editor")
-	if !strings.Contains(g["rbacError"].(string), "denied") || len(g["bindings"].([]any)) != 0 || len(strs(g["members"])) != 2 {
+	if re := g["rbacError"].(string); !strings.Contains(re, "may not manage") || strings.Contains(re, "denied") || len(g["bindings"].([]any)) != 0 || len(strs(g["members"])) != 2 {
 		t.Fatalf("%v", g)
 	}
 }

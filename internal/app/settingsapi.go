@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // Supervisor is what the settings API needs from the process that runs the
@@ -54,6 +56,11 @@ type settingsAPI struct {
 	// checkCluster verifies that a changed kubeconfig or context reaches a
 	// cluster (tests replace it).
 	checkCluster func(context.Context, *config.Config) error
+	// refuseKubeconfig refuses a kubeconfig and context set on the web that
+	// would run code or read what the settings page should not reach (tests
+	// replace it); nil is kubeconfigPolicy.
+	refuseKubeconfig func(path, context string) error
+	log              *slog.Logger
 	// policy is the live group allowlist: the groups API changes it without
 	// a restart, so it, not the start-up config, is what is shown.
 	policy *auth.GroupPolicy
@@ -193,6 +200,9 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	if f.Pending != nil {
 		return errChangePending
 	}
+	// diff is what this request changes; it is applied to the file inside
+	// Update, so a change made meanwhile (the groups API) is not overwritten.
+	diff := map[string]*string{}
 	next := f.Clone().Values
 	for _, name := range sortedKeys(req.Values) {
 		if _, ok := settings.Lookup(name); !ok {
@@ -202,10 +212,13 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		switch {
 		case v == nil:
 			delete(next, name)
+			diff[name] = nil
 		case !settings.ValidValue(*v):
 			return settingsErr(http.StatusBadRequest, "invalid_setting", fmt.Sprintf("--%s: the value is too long or has control characters", name))
 		default:
-			next[name] = strings.TrimSpace(*v)
+			tv := strings.TrimSpace(*v)
+			next[name] = tv
+			diff[name] = &tv
 		}
 	}
 
@@ -233,13 +246,19 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	if len(changed) == 0 {
 		return errNothingToChange
 	}
+	if err := s.preCheck(r.Context(), ncfg, changed, next); err != nil {
+		return err
+	}
 	if slices.Contains(changed, "groups") {
+		// Check the users against the allowlist and write it under the lock
+		// the groups API and the account calls hold, so that no user is given
+		// a group this change removes in between.
+		mu := s.svc.GroupsMu()
+		mu.Lock()
+		defer mu.Unlock()
 		if err := s.checkGroups(r.Context(), ncfg.Groups); err != nil {
 			return err
 		}
-	}
-	if err := s.preCheck(r.Context(), ncfg, changed); err != nil {
-		return err
 	}
 
 	var deadline time.Time
@@ -248,7 +267,16 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			return errChangePending
 		}
 		prev := cur.Clone().Values
-		cur.Values = next
+		if cur.Values == nil {
+			cur.Values = map[string]string{}
+		}
+		for name, v := range diff {
+			if v == nil {
+				delete(cur.Values, name)
+			} else {
+				cur.Values[name] = *v
+			}
+		}
 		if len(confirmKeys) > 0 {
 			deadline = s.now().Add(settings.ConfirmWindow)
 			cur.Pending = &settings.Pending{Previous: prev, Deadline: deadline, Keys: confirmKeys}
@@ -320,7 +348,15 @@ func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
 }
 
 // preCheck tries the network keys that changed before they are saved.
-func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed []string) error {
+//
+// A kubeconfig or context that the web sets is first read as data and refused
+// if the context it selects authenticates with an exec plugin or an auth
+// provider (kubeconfigPolicy): building a client would run that command, before
+// anything was confirmed. Such a kubeconfig works when it is given with
+// --kubeconfig/--context at start. The reachability error is a class, not the
+// text of the failure (which can carry paths and addresses); the detail is
+// logged.
+func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed []string, web map[string]string) error {
 	if slices.Contains(changed, "listen") {
 		ln, err := net.Listen("tcp", ncfg.Listen)
 		if err != nil {
@@ -329,6 +365,17 @@ func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed
 		_ = ln.Close()
 	}
 	if slices.Contains(changed, "kubeconfig") || slices.Contains(changed, "context") {
+		_, webKC := web["kubeconfig"]
+		_, webCtx := web["context"]
+		if webKC || webCtx {
+			policy := s.refuseKubeconfig
+			if policy == nil {
+				policy = s.kubeconfigPolicy
+			}
+			if err := policy(ncfg.Kubeconfig, ncfg.Context); err != nil {
+				return err
+			}
+		}
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		check := s.checkCluster
@@ -343,8 +390,42 @@ func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed
 			}
 		}
 		if err := check(cctx, ncfg); err != nil {
-			return settingsErr(http.StatusBadRequest, "cluster_unreachable", "the cluster is not reachable with this kubeconfig and context: "+err.Error())
+			s.logWarn("settings: kubeconfig check failed", err)
+			return settingsErr(http.StatusBadRequest, "cluster_unreachable", "the cluster is not reachable with this kubeconfig and context (see the server log for the reason)")
 		}
+	}
+	return nil
+}
+
+func (s *settingsAPI) logWarn(msg string, err error) {
+	if s.log != nil {
+		s.log.Warn(msg, "err", err)
+	}
+}
+
+// kubeconfigPolicy reads the kubeconfig as data (no client, no command run)
+// and refuses a context that needs an external program or auth provider, or
+// that does not exist.
+func (s *settingsAPI) kubeconfigPolicy(path, ctxName string) error {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if path != "" {
+		rules.ExplicitPath = path
+	}
+	raw, err := rules.Load()
+	if err != nil {
+		s.logWarn("settings: reading the kubeconfig", err)
+		return settingsErr(http.StatusBadRequest, "kubeconfig_unusable", "the kubeconfig cannot be read (see the server log for the reason)")
+	}
+	name := ctxName
+	if name == "" {
+		name = raw.CurrentContext
+	}
+	c := raw.Contexts[name]
+	if c == nil {
+		return settingsErr(http.StatusBadRequest, "kubeconfig_unusable", "the kubeconfig has no such context")
+	}
+	if a := raw.AuthInfos[c.AuthInfo]; a != nil && (a.Exec != nil || a.AuthProvider != nil) {
+		return settingsErr(http.StatusBadRequest, "kubeconfig_refused", "this context signs in with an external command or an auth provider; such a kubeconfig can only be given with --kubeconfig and --context when k9w starts, not set here")
 	}
 	return nil
 }

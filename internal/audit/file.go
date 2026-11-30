@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,27 +129,114 @@ func Read(path string, q Query) ([]Entry, bool, error) {
 
 	var out []Entry
 	more := false
-	// Newest file first; within a file, newest line first.
+	// Newest file first; within a file, newest line first. A file is read
+	// from its end and the read stops at the limit.
 	for _, p := range []string{path, path + ".1"} {
-		lines, err := readLines(p)
+		err := eachLineNewestFirst(p, func(line []byte) bool {
+			var e Entry
+			if json.Unmarshal(line, &e) != nil || !q.match(e, needle) {
+				return true
+			}
+			if len(out) == limit {
+				more = true
+				return false
+			}
+			out = append(out, e)
+			return true
+		})
 		if err != nil {
 			return nil, false, err
 		}
-		for i := len(lines) - 1; i >= 0; i-- {
-			var e Entry
-			if json.Unmarshal(lines[i], &e) != nil {
-				continue
-			}
-			if !q.match(e, needle) {
-				continue
-			}
-			if len(out) == limit {
-				return out, true, nil
-			}
-			out = append(out, e)
+		if more {
+			return out, true, nil
 		}
 	}
 	return out, more, nil
+}
+
+// Bounds of what Read takes from a file: k9w writes lines of about 1 KiB, so
+// a longer line is not ours and is skipped, and nothing beyond a few rotation
+// sizes is scanned for one request, whatever the file has grown to.
+const (
+	maxLineLen  = 16 << 10
+	maxScanSize = 4 * MaxFileSize
+)
+
+// eachLineNewestFirst calls fn with each complete (newline-terminated) line of
+// the file, last line first, until fn returns false. Lines longer than
+// maxLineLen and blank lines are skipped. A missing file has no lines. Memory
+// is bounded by one chunk and one line, not by the size of the file.
+func eachLineNewestFirst(path string, fn func([]byte) bool) error {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	pos := st.Size()
+	stop := max(0, pos-maxScanSize)
+	buf := make([]byte, 64<<10)
+	var cur []byte      // the end of the line being assembled (its front is earlier)
+	terminated := false // a newline has been seen: what follows it was the unfinished last line
+	overflow := false   // the line being assembled is too long
+	emit := func(line []byte) bool {
+		if overflow {
+			overflow = false
+			return true
+		}
+		if line = bytes.TrimSpace(line); len(line) == 0 {
+			return true
+		}
+		return fn(line)
+	}
+	for pos > stop {
+		n := int(min(int64(len(buf)), pos-stop))
+		pos -= int64(n)
+		if _, err := f.ReadAt(buf[:n], pos); err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("audit: reading %s: %w", path, err)
+		}
+		chunk := buf[:n]
+		end := n
+		for {
+			i := bytes.LastIndexByte(chunk[:end], '\n')
+			if i < 0 {
+				if terminated && !overflow {
+					cur = append(slices.Clone(chunk[:end]), cur...)
+					if len(cur) > maxLineLen {
+						overflow, cur = true, nil
+					}
+				}
+				break
+			}
+			if !terminated {
+				terminated, cur = true, nil
+			} else {
+				var line []byte
+				if !overflow {
+					line = append(slices.Clone(chunk[i+1:end]), cur...)
+					if len(line) > maxLineLen {
+						overflow = true
+					}
+				}
+				cur = nil
+				if !emit(line) {
+					return nil
+				}
+			}
+			end = i
+		}
+	}
+	// The front of the first line of the file (or of what was scanned).
+	if pos == 0 && terminated && !overflow && len(cur) > 0 && len(cur) <= maxLineLen {
+		emit(cur)
+	}
+	return nil
 }
 
 // bounds returns the page size (default 200, at most 1000) and the lower-case
@@ -181,32 +268,4 @@ func (q Query) match(e Entry, needle string) bool {
 		return false
 	}
 	return true
-}
-
-// readLines returns the complete lines of the file; a missing file has none.
-func readLines(path string) ([][]byte, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var lines [][]byte
-	r := bufio.NewReaderSize(f, 64<<10)
-	for {
-		b, err := r.ReadBytes('\n')
-		if len(b) > 0 && b[len(b)-1] == '\n' {
-			if b = bytes.TrimSpace(b); len(b) > 0 {
-				lines = append(lines, b)
-			}
-		}
-		if err == io.EOF {
-			return lines, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("audit: reading %s: %w", path, err)
-		}
-	}
 }

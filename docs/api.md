@@ -390,7 +390,15 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
 - Create: `400 invalid_group`, `invalid_role`, `invalid_namespace`; `409 group_exists`;
   `400 namespace_not_found` (a RoleBinding in a namespace that does not exist). The RBAC
   objects are created first, then the group is allowlisted; if creating fails, what was
-  created is deleted again and the answer is `502 rbac_failed` with the Kubernetes message.
+  created is deleted again and the answer is `502 rbac_failed`. The bindings are made with
+  k9w's own credential, so before anything is created k9w asks the API server, as the acting
+  admin (impersonated, a `SelfSubjectAccessReview`), whether that admin may `bind` the
+  `ClusterRole` (in each namespace of a `RoleBinding`); if not, `403 bind_forbidden` and
+  nothing is created. An admin can therefore not hand out more than their own RBAC lets them.
+  Holding the role's rules is not enough: the admin needs the `bind` verb on the role, or `*`
+  (cluster-admin has it).
+  The Kubernetes error text is not returned (it is logged): `rbac_failed` carries a class
+  such as "k9w's own account may not manage these RBAC objects", and so does `rbacError`.
 - Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`), `409 group_in_use`
   (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
   the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if

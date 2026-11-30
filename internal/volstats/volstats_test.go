@@ -286,8 +286,8 @@ func TestPollerPartialAndTotalFailure(t *testing.T) {
 	nodes := []Node{{Name: "a", IP: gp.Addr()}, {Name: "b", IP: gp.Addr()}}
 	p := NewPoller(Options{
 		Interval: time.Hour, Parallel: 1,
-		Kubelet:  NewKubelet(&http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, int(gp.Port()), time.Second),
-		Nodes:    func(context.Context) ([]Node, error) { return nodes, nil },
+		Kubelet: NewKubelet(&http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, int(gp.Port()), time.Second),
+		Nodes:   func(context.Context) ([]Node, error) { return nodes, nil },
 	})
 	// Some nodes answer: their volumes are kept, the failure is reported.
 	m, err := p.cycle(context.Background())

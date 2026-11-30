@@ -72,7 +72,7 @@ type Options struct {
 	Interval time.Duration
 	// Parallel bounds the kubelets asked at once (default 8).
 	Parallel int
-	Logger *slog.Logger
+	Logger   *slog.Logger
 }
 
 // Poller asks the kubelets for volume statistics while something wants them.

@@ -506,6 +506,13 @@ body {
   margin: 0;
   align-self: center;
 }
+/* On a desktop window the charts keep their room (PULSE_MIN_WIDTH in pulse.ts): a long
+   hint list (the admin pages, the assistant) loses its right-hand columns instead. */
+@media (min-width: 1280px) {
+  .pulse {
+    min-width: 300px;
+  }
+}
 @media (max-width: 1000px) {
   .pulse,
   .menu,

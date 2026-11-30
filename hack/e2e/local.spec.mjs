@@ -1035,7 +1035,17 @@ test("admin: the Users and Audit buttons do what the keys do: New user, New grou
   await shot(page, "admin-actions-users");
   await row(page, user).dblclick();
   await expect(dialog()).toContainText(`Groups of ${user}`);
-  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await dialog().getByRole("button", { name: "<Cancel>" }).click(); // nothing changed: closes at once
+  await expect(dialog()).toHaveCount(0);
+  await row(page, user).dblclick();
+  await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
+  await dialog().getByRole("button", { name: "<Cancel>" }).click(); // changed: asks
+  await expect(dialog().last()).toContainText("Discard the changes?");
+  await dialog().last().getByRole("button", { name: "<Keep editing>" }).click();
+  await expect(dialog()).toHaveCount(1);
+  await expect(dialog().getByRole("checkbox", { name: /k9w:editor/ })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await dialog().last().getByRole("button", { name: "<Discard>" }).click();
   await expect(dialog()).toHaveCount(0);
 
   // New group, from the toolbar, then the row buttons of the group.
@@ -1173,6 +1183,25 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await dialog().getByRole("button", { name: "<RBAC YAML>" }).click(); // the manifest opens over the form
   await expect(dialog().last().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
   await dialog().last().getByRole("button", { name: "<Close>" }).click();
+  // The form has typed input: Esc asks before throwing it away, over the form; "Keep editing" gives the focus back to it.
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(2);
+  await expect(dialog().last()).toContainText("Discard the changes?");
+  await page.keyboard.press("Escape"); // Esc in the question keeps editing
+  await expect(dialog()).toHaveCount(1);
+  await expect(dialog()).toContainText("Add cluster");
+  await expect(dialog().locator("input:focus, textarea:focus, button:focus")).toHaveCount(1);
+  await expect(page.locator("#cl-id")).toHaveValue("ssrf");
+  await dialog().getByRole("button", { name: "<Cancel>" }).click(); // the button asks as well
+  await expect(dialog().last()).toContainText("Discard the changes?");
+  await page.keyboard.press("ArrowRight"); // the arrow keys move between the question's buttons
+  await expect(dialog().last().getByRole("button", { name: "<Discard>" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog()).toHaveCount(0);
+
+  // A form nothing was typed in closes at once.
+  await bar.getByRole("button", { name: /Add cluster/ }).click();
+  await expect(dialog()).toContainText("Add cluster");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
 
@@ -1183,7 +1212,9 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await dialog().getByRole("button", { name: "<Add>" }).click();
   await stepUpIfAsked(flash());
   await expect(dialog()).toContainText(/already the primary cluster/, { timeout: 15_000 });
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // typed input: asks first
+  await expect(dialog().last()).toContainText("Discard the changes?");
+  await dialog().last().getByRole("button", { name: "<Discard>" }).click();
   await expect(dialog()).toHaveCount(0);
   await expect(row(page, "alias")).toHaveCount(0);
   if (!second) {

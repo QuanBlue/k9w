@@ -6,6 +6,16 @@
 
 export type Level = "ok" | "warn" | "hot";
 
+/** px; narrower than this the charts say nothing, so the header hides them. */
+export const PULSE_MIN_WIDTH = 300;
+/** px; from this window width the charts keep PULSE_MIN_WIDTH even when the key hints are wide (styles.css, `.pulse`); the hints give way instead. */
+export const PULSE_RESERVE_FROM = 1280;
+
+/** Whether the charts are drawn in a box of this width. */
+export function pulseFits(width: number): boolean {
+  return width >= PULSE_MIN_WIDTH;
+}
+
 /** k9s-like thresholds: under 70% fine, under 90% warning, else hot. */
 export function levelOf(v: number): Level {
   return v >= 90 ? "hot" : v >= 70 ? "warn" : "ok";

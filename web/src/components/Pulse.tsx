@@ -12,9 +12,7 @@
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { dots, levelOf, shown, summary, type Level } from "./pulse";
-
-const MIN_WIDTH = 300; // px; narrower than this, the charts say nothing
+import { dots, levelOf, pulseFits, shown, summary, type Level } from "./pulse";
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
@@ -118,7 +116,7 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
   let el!: HTMLDivElement;
   const [wide, setWide] = createSignal(false);
   onMount(() => {
-    const ro = new ResizeObserver(() => setWide(el.clientWidth >= MIN_WIDTH));
+    const ro = new ResizeObserver(() => setWide(pulseFits(el.clientWidth)));
     ro.observe(el);
     onCleanup(() => ro.disconnect());
   });

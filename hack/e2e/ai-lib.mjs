@@ -132,5 +132,16 @@ export async function apiWith(page, method, path, body, headers = {}) {
   );
 }
 
-/** The text of the transcript as drawn, without the transient "working" line. */
-export const logText = (page) => page.locator(".ai-log").evaluate((el) => el.innerText.replace(/\s*working…(\s+[\dm. ]+s)?\s*$/, "").replace(/ {2}(\d+(\.\d)? (ms|s)|under 1 ms|\d+m \d\ds)$/gm, "").trim());
+/**
+ * The text of the transcript as drawn, without the transient status line and the per-turn
+ * summary lines (they carry times and do not survive a reload), and without the time a read took.
+ */
+export const logText = (page) =>
+  page.locator(".ai-log").evaluate((el) => {
+    const hide = [...el.querySelectorAll(".ai-live, .ai-sum")];
+    const was = hide.map((h) => h.style.display);
+    hide.forEach((h) => (h.style.display = "none"));
+    const t = el.innerText;
+    hide.forEach((h, i) => (h.style.display = was[i]));
+    return t.replace(/ {2}(\d+(\.\d)? (ms|s)|under 1 ms|\d+m \d\ds)$/gm, "").trim();
+  });

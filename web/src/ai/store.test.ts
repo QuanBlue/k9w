@@ -162,6 +162,7 @@ describe("conflict state of a proposal card", () => {
       ["user", "talk"],
       ["text", "slow0 slow1 "],
       ["note", "Stopped."],
+      ["summary", expect.stringMatching(/^Stopped after \d+s$/)],
     ]);
   });
 });

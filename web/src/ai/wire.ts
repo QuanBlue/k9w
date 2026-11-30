@@ -101,8 +101,8 @@ export interface AiEvent {
   ctx?: CtxInfo;
 }
 
-/** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending; "sys" is a dim line about the conversation itself ("context compacted"). */
-export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice" | "sys";
+/** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending; "sys" is a dim line about the conversation itself ("context compacted"); "summary" closes a turn ("Worked for 12s · done 19:09", client side only). */
+export type ItemKind = "user" | "text" | "tool" | "question" | "answer" | "proposal" | "note" | "notice" | "sys" | "summary";
 export type ItemOutcome = Outcome | "expired";
 
 export interface Item {
@@ -112,6 +112,12 @@ export interface Item {
   question?: Question;
   proposal?: Card;
   outcome?: ItemOutcome;
+  /** Client-side timing (never from the server): when it began and when it last changed, in ms since the epoch. */
+  at?: number;
+  end?: number;
+  /** A "summary" line: how the turn ended, and the tokens it used when the server said. */
+  tone?: "ok" | "stop" | "fail";
+  usage?: Usage;
 }
 
 export type Waiting = "" | "question" | "proposal";

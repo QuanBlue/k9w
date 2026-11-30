@@ -79,8 +79,14 @@
   overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   padding-right: 2px;
+}
+/* clear space between the last entry (or the status line) and the input */
+.ai-log::after {
+  content: "";
+  flex: none;
+  height: calc(var(--row-h) * 1.5);
 }
 .ai-dim {
   color: var(--dim);
@@ -162,22 +168,46 @@
 }
 
 /* user and answer lines */
-/* Your messages are blocks with a bar on the left, like the input they came from; the
-   model's text and its tool lines are indented to the same column. New items fade in. */
+/* The transcript reads like a terminal: one left-aligned column, no frames. Your messages are
+   quiet full-width rows ("❯ text"); the model's text and its steps start with a "●" in a 2ch
+   gutter, and the details hang under them on a dim "└" line. The input is the one framed box. */
 .ai-user {
-  color: var(--title);
+  color: var(--text);
   white-space: pre-wrap;
-  background: var(--panel-bg);
-  border-left: 2px solid var(--menu-num);
-  padding: 4px 1ch;
-  margin: 4px 0 2px;
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+  padding: 2px 1ch 2px 0;
 }
-.ai-log > .ai-md,
-.ai-log > .ai-tool,
-.ai-log > .ai-working,
-.ai-log > .ai-question,
-.ai-log > .ai-note {
-  padding-left: calc(1ch + 2px);
+.ai-user .ai-prompt {
+  color: var(--dim);
+  font-weight: normal;
+  display: inline-block;
+  width: 2ch;
+  text-align: center;
+}
+.ai-text {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+}
+.ai-text > .ai-md {
+  min-width: 0;
+}
+.ai-bullet {
+  color: var(--text);
+  line-height: 1.5;
+}
+.ai-sub {
+  color: var(--dim);
+  padding-left: 2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* the dim line closing a turn */
+.ai-sum {
+  color: var(--dim);
+  cursor: default;
+}
+.ai-sum-fail {
+  color: var(--error);
 }
 .ai-log > * {
   animation: ai-in 0.18s ease-out;
@@ -448,22 +478,25 @@
   text-indent: -2ch;
   outline: none;
 }
-.ai-tool-row::before {
-  content: "▸";
+.ai-tool-row .ai-dot {
   display: inline-block;
-  width: 2ch;
+  width: 1ch;
+  margin-right: 1ch;
   text-indent: 0;
-  text-align: center;
+}
+/* a chevron after the line says it opens */
+.ai-tool-row::after {
+  content: " ▸";
   color: var(--dim);
   opacity: 0;
 }
-.ai-tool-row:hover::before,
-.ai-tool-row:focus-visible::before,
-.ai-tool-open > .ai-tool-row::before {
+.ai-tool-row:hover::after,
+.ai-tool-row:focus-visible::after,
+.ai-tool-open > .ai-tool-row::after {
   opacity: 1;
 }
-.ai-tool-open > .ai-tool-row::before {
-  content: "▾";
+.ai-tool-open > .ai-tool-row::after {
+  content: " ▾";
 }
 .ai-tool-row:hover .ai-tool-text,
 .ai-tool-row:focus-visible .ai-tool-text {
@@ -495,9 +528,25 @@
 .ai-tool .ai-dot {
   color: var(--on);
 }
-.ai-working .ai-dot {
+.ai-tool-error .ai-dot {
+  color: var(--error);
+}
+/* the status line of a running turn: "✻ Pondering… (12s · ↓ ~76 tokens · thinking)" */
+.ai-working {
+  color: var(--dim);
+}
+.ai-spin {
+  display: inline-block;
+  width: 1ch;
+  text-align: center;
   color: var(--pending);
-  animation: ai-pulse 1s steps(2, start) infinite;
+}
+.ai-live-detail {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.ai-live-detail.ai-stalled {
+  color: var(--pending);
 }
 /* the time a read or a turn takes: counts while it runs, then stays */
 .ai-took {
@@ -519,8 +568,7 @@
 /* a read that runs: a spinner glyph, and a light sweeping over the words */
 .ai-tool-start .ai-dot {
   color: var(--pending);
-  display: inline-block;
-  min-width: 1ch;
+  animation: ai-pulse 1s steps(2, start) infinite;
 }
 .ai-tool-start .ai-tool-text {
   background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 35%, var(--text) 50%, var(--dim) 65%, var(--dim) 100%) 0 0 / 250% 100%;
@@ -553,16 +601,13 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-tool-start .ai-dot {
-    animation: ai-pulse 1s steps(2, start) infinite;
+    animation: none;
   }
   .ai-tool-start .ai-tool-text,
   .ai-working-text {
     animation: none;
     background: none;
     -webkit-text-fill-color: currentColor;
-  }
-  .ai-working .ai-dot {
-    animation: none;
   }
 }
 
@@ -784,13 +829,22 @@
   display: flex;
   gap: 1ch;
   align-items: flex-start;
+  /* the one framed box of the screen: a rule above and below, bright when it has the focus */
   border: 0;
-  border-left: 2px solid var(--menu-num);
-  background: var(--panel-bg);
-  padding: 6px 1ch;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: none;
+  padding: 4px 0;
 }
 .ai-inputrow:focus-within {
-  border-left-color: var(--border-focus);
+  border-top-color: var(--border-focus);
+  border-bottom-color: var(--border-focus);
+}
+.ai-inputrow .ai-prompt {
+  color: var(--text);
+  display: inline-block;
+  width: 2ch;
+  text-align: center;
 }
 .ai-input {
   flex: 1;

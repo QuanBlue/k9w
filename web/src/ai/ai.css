@@ -74,10 +74,109 @@
   padding: 4px 0;
 }
 
+/* The conversation: the log above the input. A new one (ai-fresh) is a welcome screen:
+   the logo, then the input in the middle of the frame, the model and keys under it. */
+.ai-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-fresh {
+  justify-content: center;
+  align-items: center;
+  padding-bottom: 8vh;
+}
+.ai-fresh .ai-log {
+  display: none;
+}
+.ai-fresh > .ai-chip {
+  align-self: center;
+}
+.ai-fresh > .ai-inputrow,
+.ai-fresh > .ai-welcome-meta,
+.ai-fresh > .ai-welcome-keys,
+.ai-fresh > .ai-foot {
+  width: min(84ch, 100%);
+}
+.ai-fresh > .ai-inputrow {
+  padding-top: 8px;
+}
+.ai-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  max-width: min(84ch, 100%);
+  text-align: center;
+}
+.ai-welcome .ai-logo {
+  margin: 0;
+}
+/* The model line is the bottom of the input box: same background and bar, no gap. */
+.ai-welcome-meta {
+  margin-top: -4px;
+  padding: 2px 1ch 8px calc(3ch + 2px);
+  background: var(--input-bg);
+  border-left: 2px solid var(--menu-num);
+}
+.ai-fresh > .ai-inputrow:focus-within + .ai-welcome-meta {
+  border-left-color: var(--border-focus);
+}
+.ai-welcome-name {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.ai-welcome-keys {
+  text-align: right;
+  margin-top: 4px;
+}
+.ai-welcome-keys b {
+  color: var(--text);
+  font-weight: normal;
+  margin-left: 1.5ch;
+}
+.ai-tip {
+  margin-top: 24px;
+  max-width: min(84ch, 100%);
+}
+.ai-tip-dot {
+  color: var(--pending);
+}
+
 /* user and answer lines */
+/* Your messages are blocks with a bar on the left, like the input they came from; the
+   model's text and its tool lines are indented to the same column. New items fade in. */
 .ai-user {
   color: var(--title);
   white-space: pre-wrap;
+  background: var(--input-bg);
+  border-left: 2px solid var(--menu-num);
+  padding: 4px 1ch;
+  margin: 4px 0 2px;
+}
+.ai-log > .ai-md,
+.ai-log > .ai-tool,
+.ai-log > .ai-working,
+.ai-log > .ai-question,
+.ai-log > .ai-note {
+  padding-left: calc(1ch + 2px);
+}
+.ai-log > * {
+  animation: ai-in 0.18s ease-out;
+}
+@keyframes ai-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-log > * {
+    animation: none;
+  }
 }
 .ai-prompt {
   color: var(--menu-num);
@@ -364,12 +463,13 @@
   display: flex;
   gap: 1ch;
   align-items: flex-start;
-  border: 1px solid var(--input-border);
+  border: 0;
+  border-left: 2px solid var(--menu-num);
   background: var(--input-bg);
-  padding: 2px 6px;
+  padding: 6px 1ch;
 }
 .ai-inputrow:focus-within {
-  border-color: var(--border-focus);
+  border-left-color: var(--border-focus);
 }
 .ai-input {
   flex: 1;

@@ -257,8 +257,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["n"], action: "aiNo", help: "Reject the proposal (input not focused)", ctx: "ai", group: "resource", hint: true },
   { keys: ["f"], action: "aiForce", help: "Force apply after a field conflict (proposal)", ctx: "ai", group: "resource" },
   { keys: ["C-l"], action: "aiNew", help: "New conversation", ctx: "ai", group: "general", hint: true },
-  { keys: ["m", "C-o"], action: "aiModel", help: "Choose the model", ctx: "ai", group: "general", hint: true },
-  { keys: ["z", "C-e"], action: "aiSize", help: "Panel / full screen", ctx: "ai", group: "general", hint: true },
+  // The ctrl form first: hints show it, and it also works while the input has the focus.
+  { keys: ["C-o", "m"], action: "aiModel", help: "Choose the model", ctx: "ai", group: "general", hint: true },
+  { keys: ["C-e", "z"], action: "aiSize", help: "Panel / full screen", ctx: "ai", group: "general", hint: true },
   { keys: ["x"], action: "aiChip", help: "Drop the context chip", ctx: "ai", group: "general" },
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
   { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },

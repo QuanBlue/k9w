@@ -6,6 +6,7 @@ import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
+import { Logo } from "../components/Logo";
 import type { Registry } from "../resources";
 import type { Route } from "../router";
 import { shownTracker } from "./guard";
@@ -21,6 +22,15 @@ import type { Store } from "./store";
 import type { Item, ToolEvent, ViewContext } from "./wire";
 
 export type Mode = "panel" | "full";
+
+/** One is shown on the welcome screen. */
+const TIPS = [
+  "The row selected in the view goes with your question as context; x drops it.",
+  "Every change is a proposal: nothing happens until you confirm it with y.",
+  "ctrl-l starts a new conversation.",
+  "Ask about a failing pod: it reads the events and logs for you.",
+  "tab goes back to the view and keeps the panel open.",
+];
 
 export interface ConversationProps {
   store: Store;
@@ -460,7 +470,12 @@ export function Conversation(props: ConversationProps): JSX.Element {
     return "ask about this cluster (enter sends, shift-enter new line)";
   };
 
-  const frameHint = () => (props.mode === "panel" ? "<z> Full screen" : "<z> Panel");
+  /** No message yet: the welcome screen (not while the model list is open). */
+  const fresh = () => s().items.length === 0 && !s().running && !picking();
+  const tip = TIPS[Math.floor(Math.random() * TIPS.length)];
+
+  // ctrl-e, not z: the input has the focus most of the time, and there z is just a letter.
+  const frameHint = () => (props.mode === "panel" ? "<ctrl-e> Full screen" : "<ctrl-e> Panel");
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
@@ -550,12 +565,18 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   </div>
                 }
               >
-                <div ref={logEl} class="ai-log" role="log" aria-live="polite" aria-relevant="additions" onScroll={onScroll}>
-                  <Show when={s().items.length === 0}>
+                {/* A new conversation starts on a welcome screen: the logo, then the input in
+                    the middle with the model under it. The first message moves the input down. */}
+                <div class="ai-body" classList={{ "ai-fresh": fresh() }}>
+                <Show when={fresh()}>
+                  <div class="ai-welcome">
+                    <Logo class="ai-logo" />
                     <div class="ai-dim ai-empty">
                       Ask what is wrong, why a pod restarts, what changed. The assistant reads the cluster with your own permissions and asks you only what the cluster cannot tell.
                     </div>
-                  </Show>
+                  </div>
+                </Show>
+                <div ref={logEl} class="ai-log" role="log" aria-live="polite" aria-relevant="additions" onScroll={onScroll}>
                   <Show when={shown().hidden > 0}>
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
@@ -595,6 +616,26 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     }}
                   />
                 </div>
+                <Show when={fresh() && model()}>
+                  {(m) => (
+                    <>
+                      <div class="ai-welcome-meta">
+                        <span class="ai-welcome-name">Assistant</span> · {m().label} <span class="ai-dim">{m().provider}</span>
+                      </div>
+                      <div class="ai-welcome-keys ai-dim">
+                        <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> back to the view
+                      </div>
+                    </>
+                  )}
+                </Show>
+                <Show when={fresh()}>
+                  <div class="ai-tip">
+                    <span class="ai-tip-dot" aria-hidden="true">
+                      ●
+                    </span>{" "}
+                    <b>Tip</b> <span class="ai-dim">{tip}</span>
+                  </div>
+                </Show>
                 <div class="ai-foot" aria-live="off">
                   <Show when={hint()}>
                     <span class="ai-hint">{hint()} </span>
@@ -605,6 +646,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   <Show when={info()?.readOnly}>
                     <span class="ai-dim">server is read-only: proposals are advice only </span>
                   </Show>
+                </div>
                 </div>
               </Show>
               </Show>

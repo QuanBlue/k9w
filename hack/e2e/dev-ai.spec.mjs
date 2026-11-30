@@ -102,6 +102,17 @@ test("a opens the panel; the hint, the data notice and the context chip", async 
   await expect(page.locator(".ai-status")).toContainText("data goes to: fake");
   await expect(page.locator(".ai-status")).toContainText("secret filter: on");
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
+  // A new conversation is a welcome screen: the logo above the input, the model under it.
+  await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
+  await expect(page.locator(".ai-welcome-meta")).toContainText("Fake Small");
+  await xshot(page, "ai-welcome");
+  // ctrl-e switches panel / full screen while typing (z would just type a letter).
+  await expect(page.locator(".ai-frame")).toContainText("<ctrl-e> Full screen");
+  await page.keyboard.press("Control+e");
+  await expect(page.locator(".ai-dock-full")).toBeVisible();
+  await expect(U.input).toHaveValue("");
+  await page.keyboard.press("Control+e");
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
   // The chip names the row under the cursor.
   await expect(page.locator(".ai-chip")).toContainText(`context: ${NS}/pods/crashy · table`);
   // The view next to the panel is still there and keeps its rows.

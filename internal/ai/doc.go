@@ -77,7 +77,7 @@ func withDetail(kind error, format string, args ...any) error {
 
 // DecodeDoc reads one ConfigDoc, refusing unknown fields and trailing data.
 func DecodeDoc(b []byte) (ConfigDoc, error) {
-	var d ConfigDoc
+	d := ConfigDoc{Limits: defaultLimits()}
 	if len(b) > MaxDocBytes {
 		return d, withDetail(ErrInvalidConfig, "the configuration is larger than %d bytes", MaxDocBytes)
 	}

@@ -2,6 +2,8 @@ package ai
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,8 +37,21 @@ const (
 	entryConfig     = "config"
 	entrySharedPfx  = "key."
 	entryUserPfx    = "ukey."
+	entryBindPfx    = "bind." // bind.<key entry name>: fingerprint of the endpoint the key was entered for
 	maxStoreRetries = 10
 )
+
+// bindEntry is the entry that records the endpoint of key entry name.
+func bindEntry(name string) string { return entryBindPfx + name }
+
+// bindFP is the fingerprint of the endpoint a provider sends its requests to:
+// type, normalised base URL and allowInsecure. It is not secret.
+func bindFP(typ, baseURL string, insecure bool) string {
+	h := sha256.Sum256([]byte(typ + "\x00" + strings.ToLower(normBase(typ, baseURL)) + "\x00" + fmt.Sprint(insecure)))
+	return hex.EncodeToString(h[:16])
+}
+
+func providerFP(p *ProviderConfig) string { return bindFP(p.Type, p.BaseURL, p.AllowInsecure) }
 
 func sharedEntry(provider string) string { return entrySharedPfx + provider }
 func userEntry(user, provider string) string {
@@ -79,6 +94,10 @@ type stored struct {
 	doc    *ConfigDoc                   // nil: no web configuration
 	shared map[string]string            // provider -> key
 	user   map[string]map[string]string // username -> provider -> key
+	// sharedBind and userBind are the endpoint fingerprints the keys were
+	// entered for (bindFP); a key with none predates them.
+	sharedBind map[string]string
+	userBind   map[string]map[string]string
 }
 
 // load reads and opens everything. An entry that does not open or parse is
@@ -89,10 +108,23 @@ func (s *Store) load(ctx context.Context) (stored, error) {
 	if err != nil {
 		return stored{}, err
 	}
-	out := stored{shared: map[string]string{}, user: map[string]map[string]string{}}
+	out := stored{
+		shared: map[string]string{}, user: map[string]map[string]string{},
+		sharedBind: map[string]string{}, userBind: map[string]map[string]string{},
+	}
 	for _, name := range sortedNames(snap.Data) {
 		raw := snap.Data[name]
 		switch {
+		case strings.HasPrefix(name, entryBindPfx):
+			inner := strings.TrimPrefix(name, entryBindPfx)
+			if p, ok := strings.CutPrefix(inner, entrySharedPfx); ok {
+				out.sharedBind[p] = string(raw)
+			} else if u, p, ok := parseUserEntry(inner); ok {
+				if out.userBind[u] == nil {
+					out.userBind[u] = map[string]string{}
+				}
+				out.userBind[u][p] = string(raw)
+			}
 		case name == entryConfig:
 			d, err := DecodeDoc(raw)
 			if err != nil {
@@ -206,6 +238,7 @@ func rebindKeys(data map[string][]byte, old []ProviderDoc, next []ProviderDoc) [
 		if p, ok := strings.CutPrefix(name, entrySharedPfx); ok {
 			if del, rep := drop(p); del {
 				delete(data, name)
+				delete(data, bindEntry(name))
 				if rep {
 					note(p).Shared = true
 				}
@@ -215,6 +248,7 @@ func rebindKeys(data map[string][]byte, old []ProviderDoc, next []ProviderDoc) [
 		if _, p, ok := parseUserEntry(name); ok {
 			if del, rep := drop(p); del {
 				delete(data, name)
+				delete(data, bindEntry(name))
 				if rep {
 					note(p).Users++
 				}
@@ -292,25 +326,27 @@ func (s *Store) deleteDoc(ctx context.Context, file []ProviderDoc) ([]KeyClear, 
 }
 
 // setShared seals and stores the shared key of provider.
-func (s *Store) setShared(ctx context.Context, provider, key string) error {
+func (s *Store) setShared(ctx context.Context, provider, key, fp string) error {
 	sealed, err := store.Seal(s.key, sharedAAD(provider), []byte(key))
 	if err != nil {
 		return fmt.Errorf("ai store: sealing a key: %w", err)
 	}
 	return s.mutate(ctx, func(data map[string][]byte) error {
 		data[sharedEntry(provider)] = sealed
+		data[bindEntry(sharedEntry(provider))] = []byte(fp)
 		return nil
 	})
 }
 
 // setUser seals and stores user's own key for provider.
-func (s *Store) setUser(ctx context.Context, user, provider, key string) error {
+func (s *Store) setUser(ctx context.Context, user, provider, key, fp string) error {
 	sealed, err := store.Seal(s.key, userAAD(user, provider), []byte(key))
 	if err != nil {
 		return fmt.Errorf("ai store: sealing a key: %w", err)
 	}
 	return s.mutate(ctx, func(data map[string][]byte) error {
 		data[userEntry(user, provider)] = sealed
+		data[bindEntry(userEntry(user, provider))] = []byte(fp)
 		return nil
 	})
 }
@@ -319,6 +355,7 @@ func (s *Store) setUser(ctx context.Context, user, provider, key string) error {
 func (s *Store) deleteEntry(ctx context.Context, name string) error {
 	return s.mutate(ctx, func(data map[string][]byte) error {
 		delete(data, name)
+		delete(data, bindEntry(name))
 		return nil
 	})
 }
@@ -336,6 +373,7 @@ func (s *Store) deleteUser(ctx context.Context, user string) error {
 		for name := range data {
 			if u, _, ok := parseUserEntry(name); ok && u == user {
 				delete(data, name)
+				delete(data, bindEntry(name))
 			}
 		}
 		return nil
@@ -374,4 +412,31 @@ func validKey(k string) bool {
 		}
 	}
 	return true
+}
+
+// adoptBindings records, for keys that have no recorded endpoint (stored
+// before keys were bound), the endpoint they now apply to: the first load of
+// such a key decides, as there is nothing older to compare with. shared is
+// provider -> fingerprint; user is username -> provider -> fingerprint. An
+// entry that has a binding, or no key, is left alone.
+func (s *Store) adoptBindings(ctx context.Context, shared map[string]string, user map[string]map[string]string) error {
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		adopt := func(name, fp string) {
+			if _, ok := data[name]; !ok {
+				return
+			}
+			if _, bound := data[bindEntry(name)]; !bound {
+				data[bindEntry(name)] = []byte(fp)
+			}
+		}
+		for p, fp := range shared {
+			adopt(sharedEntry(p), fp)
+		}
+		for u, m := range user {
+			for p, fp := range m {
+				adopt(userEntry(u, p), fp)
+			}
+		}
+		return nil
+	})
 }

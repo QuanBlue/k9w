@@ -493,7 +493,7 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}
-	if err := claimProposal(r, ai.Executed{Kind: ai.ActionApply, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name}); err != nil {
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionApply, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: force}); err != nil {
 		return err
 	}
 	// The proposal is claimed first so that a stale refusal ends it as failed
@@ -573,7 +573,7 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	case grace != nil && (*grace < 0 || *grace > maxGrace):
 		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
 	}
-	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name}); err != nil {
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds}); err != nil {
 		return err
 	}
 	ctx, cancel := mutationContext(r)

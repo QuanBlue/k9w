@@ -101,7 +101,7 @@ func TestProbeCollectsTheSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := r.lookup("prod")
-	r.probe(e)
+	r.probe(context.Background(), e)
 	a := r.adminInfo(e)
 	if a.Status != StatusOK || a.Version != "v1.34.1" {
 		t.Fatalf("%+v", a.Info)
@@ -124,12 +124,12 @@ func TestProbeCollectsTheSnapshot(t *testing.T) {
 	}
 	// One NotReady node.
 	api.nodeStatus.Store("NotReady")
-	r.probe(e)
+	r.probe(context.Background(), e)
 	if h := r.adminInfo(e).Health; *h.NodesReady != 1 || *h.NodesTotal != 2 {
 		t.Fatalf("%+v", h)
 	}
 	api.nodeStatus.Store("Ready,SchedulingDisabled")
-	r.probe(e)
+	r.probe(context.Background(), e)
 	if h := r.adminInfo(e).Health; *h.NodesReady != 2 {
 		t.Fatalf("a cordoned node is still Ready: %+v", h)
 	}
@@ -145,7 +145,7 @@ func TestProbeNotAvailable(t *testing.T) {
 	e := r.lookup("prod")
 
 	api.noMetrics.Store(true)
-	r.probe(e)
+	r.probe(context.Background(), e)
 	h := r.adminInfo(e).Health
 	if h.NodesTotal == nil || h.CPUPct != nil || h.MemPct != nil || h.LastError != "" {
 		t.Fatalf("no metrics-server: %+v", h)
@@ -153,7 +153,7 @@ func TestProbeNotAvailable(t *testing.T) {
 
 	api.noMetrics.Store(false)
 	api.nodesDenied.Store(true)
-	r.probe(e)
+	r.probe(context.Background(), e)
 	a := r.adminInfo(e)
 	if a.Status != StatusOK || a.NodesTotal != nil || a.NodesReady != nil || a.CPUPct != nil || a.LastError != "" || a.LastErrorAt != nil {
 		t.Fatalf("nodes forbidden: %+v", a)
@@ -188,14 +188,14 @@ func TestProbeStateChangesAreReportedOnce(t *testing.T) {
 		defer mu.Unlock()
 		return strings.Join(events, ",")
 	}
-	r.probe(e) // up from the start: no event
-	r.probe(e)
+	r.probe(context.Background(), e) // up from the start: no event
+	r.probe(context.Background(), e)
 	if got() != "" {
 		t.Fatalf("%s", got())
 	}
 	api.down.Store(true)
 	for range 3 { // down, and down again: one event
-		r.probe(e)
+		r.probe(context.Background(), e)
 	}
 	if got() != "prod:false" {
 		t.Fatalf("%s", got())
@@ -206,8 +206,8 @@ func TestProbeStateChangesAreReportedOnce(t *testing.T) {
 	}
 	firstErr := *a.LastErrorAt
 	api.down.Store(false)
-	r.probe(e)
-	r.probe(e)
+	r.probe(context.Background(), e)
+	r.probe(context.Background(), e)
 	if got() != "prod:false,prod:true" {
 		t.Fatalf("%s", got())
 	}
@@ -309,7 +309,7 @@ func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	if _, err := r.Add(context.Background(), spec, false); err != nil {
 		t.Fatal(err)
 	}
-	r.probe(r.lookup("prod"))
+	r.probe(context.Background(), r.lookup("prod"))
 	var prod Info
 	for _, i := range r.Visible([]string{"k9w:viewer"}) {
 		if i.ID == "prod" {

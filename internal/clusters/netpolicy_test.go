@@ -299,7 +299,7 @@ func TestConnectionTestAndHealthUseTheDialer(t *testing.T) {
 	}
 	// The health check dials too.
 	e := r.lookup("rebind")
-	r.probe(e)
+	r.probe(context.Background(), e)
 	if i := r.info(e, false); i.Status != StatusUnreachable {
 		t.Fatalf("health: %+v", i)
 	}

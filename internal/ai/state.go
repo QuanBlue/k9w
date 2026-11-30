@@ -12,6 +12,9 @@ const (
 	SourceWeb  = "web"
 	SourceFile = "file"
 	SourceNone = "none"
+	// SourceStale: a key is stored but was entered for another endpoint; it is
+	// not used until it is entered again.
+	SourceStale = "stale"
 )
 
 // state is the effective configuration of the Service with every key it may
@@ -27,6 +30,11 @@ type state struct {
 	shared map[string]keyRef
 	// user is username -> provider id -> the person's own key.
 	user map[string]map[string]string
+	// staleShared and staleUser are the stored keys (web) kept out of use
+	// because they were entered for another endpoint than the provider has
+	// now: they must be entered again.
+	staleShared map[string]bool
+	staleUser   map[string]map[string]bool
 	// userKeys is false when personal keys cannot exist (dev mode, no store).
 	userKeys bool
 }
@@ -51,7 +59,10 @@ func fileState(cfg *Config) *state {
 // what the store holds. A stored document replaces the file configuration;
 // the file still gives the key of a provider with the same id.
 func buildState(file *Config, web stored, webCfg *Config, userKeys bool) *state {
-	st := &state{shared: map[string]keyRef{}, user: web.user, userKeys: userKeys}
+	st := &state{
+		shared: map[string]keyRef{}, user: map[string]map[string]string{}, userKeys: userKeys,
+		staleShared: map[string]bool{}, staleUser: map[string]map[string]bool{},
+	}
 	switch {
 	case webCfg != nil:
 		st.cfg, st.source = webCfg, SourceWeb
@@ -67,13 +78,65 @@ func buildState(file *Config, web stored, webCfg *Config, userKeys bool) *state 
 		}
 	}
 	for _, p := range st.cfg.Providers {
-		if k := web.shared[p.ID]; k != "" {
+		want := providerFP(&p)
+		k := web.shared[p.ID]
+		if k != "" && bindOK(web.sharedBind[p.ID], want) {
 			st.shared[p.ID] = keyRef{k, SourceWeb}
-		} else if fp := fileBy[p.ID]; fp != nil && fp.key != "" && fileKeyFits(fp, &p) {
+			continue
+		}
+		if k != "" {
+			st.staleShared[p.ID] = true
+		}
+		if fp := fileBy[p.ID]; fp != nil && fp.key != "" && fileKeyFits(fp, &p) {
 			st.shared[p.ID] = keyRef{fp.key, SourceFile}
 		}
 	}
+	for u, m := range web.user {
+		for _, p := range st.cfg.Providers {
+			k := m[p.ID]
+			if k == "" {
+				continue
+			}
+			if bindOK(web.userBind[u][p.ID], providerFP(&p)) {
+				if st.user[u] == nil {
+					st.user[u] = map[string]string{}
+				}
+				st.user[u][p.ID] = k
+				continue
+			}
+			if st.staleUser[u] == nil {
+				st.staleUser[u] = map[string]bool{}
+			}
+			st.staleUser[u][p.ID] = true
+		}
+	}
 	return st
+}
+
+// bindOK says whether a key recorded for endpoint rec may be used for the
+// endpoint want. A key with no record (stored before keys were bound) is taken
+// as entered for the endpoint it first meets; see Store.adoptBindings.
+func bindOK(rec, want string) bool { return rec == "" || rec == want }
+
+// unbound lists, as fingerprints, the endpoints that the stored keys without a
+// record apply to in cfg.
+func unbound(web stored, cfg *Config) (shared map[string]string, user map[string]map[string]string) {
+	shared, user = map[string]string{}, map[string]map[string]string{}
+	for i := range cfg.Providers {
+		p := &cfg.Providers[i]
+		if web.shared[p.ID] != "" && web.sharedBind[p.ID] == "" {
+			shared[p.ID] = providerFP(p)
+		}
+		for u, m := range web.user {
+			if m[p.ID] != "" && web.userBind[u][p.ID] == "" {
+				if user[u] == nil {
+					user[u] = map[string]string{}
+				}
+				user[u][p.ID] = providerFP(p)
+			}
+		}
+	}
+	return shared, user
 }
 
 // fileKeyFits reports whether the key the file gives to fp may be used for p,
@@ -88,6 +151,7 @@ func fileKeyFits(fp, p *ProviderConfig) bool {
 // offers no model until an admin adds one.
 func EmptyConfig() *Config {
 	c := &Config{AllowedGroups: append([]string(nil), DefaultAllowedGroups...)}
+	c.Limits = defaultLimits()
 	c.Limits.ToolCallsPerTurn = DefaultToolCallsPerTurn
 	return c
 }

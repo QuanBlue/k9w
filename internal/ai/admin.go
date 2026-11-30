@@ -134,10 +134,37 @@ func (a *Admin) reloadLocked(ctx context.Context) error {
 		}
 	}
 	a.st = buildState(a.file, a.cur, webCfg, a.store != nil)
+	if err == nil && a.store != nil {
+		a.adoptLocked(ctx)
+	}
 	if a.svc != nil {
 		a.svc.setState(a.st)
 	}
 	return err
+}
+
+// adoptLocked records the endpoint of the stored keys that have none (see
+// Store.adoptBindings). A failure only means they are tried again next time.
+func (a *Admin) adoptLocked(ctx context.Context) {
+	shared, user := unbound(a.cur, a.st.cfg)
+	if len(shared) == 0 && len(user) == 0 {
+		return
+	}
+	if err := a.store.adoptBindings(ctx, shared, user); err != nil {
+		a.log.Warn("ai store: cannot record the endpoint of the stored API keys", "err", err)
+		return
+	}
+	for p, fp := range shared {
+		a.cur.sharedBind[p] = fp
+	}
+	for u, m := range user {
+		if a.cur.userBind[u] == nil {
+			a.cur.userBind[u] = map[string]string{}
+		}
+		for p, fp := range m {
+			a.cur.userBind[u][p] = fp
+		}
+	}
 }
 
 // writable says why a change cannot be made, or nil.
@@ -251,10 +278,11 @@ func (a *Admin) SetSharedKey(ctx context.Context, provider, key string) error {
 		return err
 	}
 	return a.write(ctx, func(st *state) error {
-		if providerOf(st, provider) == nil {
+		p := providerOf(st, provider)
+		if p == nil {
 			return ErrUnknownProvider
 		}
-		return storeErr(a.store.setShared(ctx, provider, key))
+		return storeErr(a.store.setShared(ctx, provider, key, providerFP(p)))
 	})
 }
 
@@ -289,7 +317,7 @@ func (a *Admin) SetUserKey(ctx context.Context, user, provider, key string) erro
 		case !p.AllowUserKeys:
 			return ErrUserKeysDisabled
 		}
-		return storeErr(a.store.setUser(ctx, user, provider, key))
+		return storeErr(a.store.setUser(ctx, user, provider, key, providerFP(p)))
 	})
 }
 
@@ -371,6 +399,8 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		v.Keys[p.ID] = SourceNone
 		if r, ok := st.shared[p.ID]; ok {
 			v.Keys[p.ID] = r.source
+		} else if st.staleShared[p.ID] {
+			v.Keys[p.ID] = SourceStale
 		}
 		n := 0
 		for _, keys := range cur.user {
@@ -399,6 +429,11 @@ type UserKeyInfo struct {
 	AllowUserKeys bool   `json:"allowUserKeys"`
 	HasOwnKey     bool   `json:"hasOwnKey"`
 	HasSharedKey  bool   `json:"hasSharedKey"`
+	// OwnKeyStale and SharedKeyStale say that a key is stored but was entered
+	// for another endpoint than the provider has now: it is not used until it
+	// is entered again.
+	OwnKeyStale    bool `json:"ownKeyStale,omitempty"`
+	SharedKeyStale bool `json:"sharedKeyStale,omitempty"`
 }
 
 // UserKeys lists the providers in effect with the state of user's keys.
@@ -415,6 +450,7 @@ func (a *Admin) UserKeys(user string) ([]UserKeyInfo, error) {
 		out = append(out, UserKeyInfo{
 			ID: p.ID, Label: p.Label, Type: p.Type, AllowUserKeys: p.AllowUserKeys,
 			HasOwnKey: st.user[user][p.ID] != "", HasSharedKey: shared,
+			OwnKeyStale: st.staleUser[user][p.ID], SharedKeyStale: st.staleShared[p.ID],
 		})
 	}
 	return out, nil
@@ -522,19 +558,21 @@ type ModelsQuery struct {
 
 // sameBase reports whether two base URLs of one type are the same server.
 func sameBase(typ, a, b string) bool {
-	def := func(s string) string {
-		s = strings.TrimRight(s, "/")
-		if s == "" {
-			switch typ {
-			case "openai":
-				return openAIDefaultBase
-			case "anthropic":
-				return anthropicDefaultBase
-			}
+	return strings.EqualFold(normBase(typ, a), normBase(typ, b))
+}
+
+// normBase is base without trailing slashes, or the type's default when empty.
+func normBase(typ, s string) string {
+	s = strings.TrimRight(s, "/")
+	if s == "" {
+		switch typ {
+		case "openai":
+			return openAIDefaultBase
+		case "anthropic":
+			return anthropicDefaultBase
 		}
-		return s
 	}
-	return strings.EqualFold(def(a), def(b))
+	return s
 }
 
 // draftKey resolves the key of a request about a provider that may not be

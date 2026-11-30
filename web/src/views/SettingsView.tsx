@@ -602,7 +602,7 @@ function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restar
             <p>
               Open <Show when={safeUrl()} fallback={<b>{props.r.url}</b>}>
                 {(u) => (
-                  <a href={u()} rel="noopener">
+                  <a href={u()}>
                     {u()}
                   </a>
                 )}
@@ -615,7 +615,7 @@ function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restar
               No answer in 90 s. If the new settings keep k9w from starting, it rolls back by itself after the confirmation time. Try again, or open k9w at its address
               <Show when={safeUrl()}>
                 {" ("}
-                <a href={safeUrl()} rel="noopener">
+                <a href={safeUrl()}>
                   {safeUrl()}
                 </a>
                 {")"}

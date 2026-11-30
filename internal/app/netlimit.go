@@ -18,7 +18,7 @@ type netLimiter struct {
 }
 
 const (
-	netLimitPerMinute = 10
+	netLimitPerMinute = 5
 	netLimitMaxUsers  = 1000
 )
 

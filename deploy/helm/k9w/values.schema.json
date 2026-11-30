@@ -177,6 +177,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
+        "strict": {"type": "boolean"},
         "ingressFrom": {"type": "array", "items": {"type": "object"}},
         "apiServer": {
           "type": "object",

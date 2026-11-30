@@ -330,24 +330,18 @@ func (t *turn) providerEnd(err error) endInfo {
 	}
 	var pe *ProviderError
 	if errors.As(err, &pe) {
-		t.s.log.Warn("model call failed", "provider", t.pc.ID, "code", pe.Code, "status", pe.Status)
+		t.s.log.Warn("model call failed", "provider", t.pc.ID, "code", pe.Code, "status", pe.Status, "detail", clip(pe.Message, 300))
 		return endInfo{End: EndError, Code: "provider", Note: providerNote(pe), failed: true}
 	}
 	t.s.log.Warn("model call failed", "provider", t.pc.ID)
 	return endInfo{End: EndError, Code: "provider", Note: noteUnexpected, failed: true}
 }
 
-// providerNote is a plain sentence from a ProviderError, which is safe to show.
+// providerNote is a plain sentence from a ProviderError, which is safe to show:
+// the generic class text of ProbeError. The provider's own message (key-redacted
+// but still the provider's words) goes to the log, not to the chat.
 func providerNote(pe *ProviderError) string {
-	what := strings.ReplaceAll(pe.Code, "_", " ")
-	if what == "" {
-		what = "error"
-	}
-	msg := strings.TrimSpace(pe.Message)
-	if msg == "" {
-		return fmt.Sprintf("The model provider reported a problem (%s).", what)
-	}
-	return fmt.Sprintf("The model provider reported a problem (%s): %s", what, msg)
+	return "The model provider reported a problem. " + ProbeError(pe, 0)
 }
 
 // handleCalls answers the tool calls of the assistant message just appended.

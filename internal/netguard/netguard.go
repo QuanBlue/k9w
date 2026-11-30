@@ -32,7 +32,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strings"
 	"syscall"
 	"time"
 
@@ -307,11 +306,10 @@ func (p *Policy) GuardProxy(proxy func(*http.Request) (*url.URL, error)) func(*h
 	}
 }
 
-// IsBlocked reports whether err comes from the network policy, anywhere in the
-// chain or in the text of a wrapped transport error.
+// IsBlocked reports whether err comes from the network policy: a *BlockedError
+// (or ErrBlocked) anywhere in the chain. The text of an error is never looked
+// at, so words in a remote server's answer cannot pass for the policy.
 func IsBlocked(err error) bool {
-	if errors.Is(err, ErrBlocked) {
-		return true
-	}
-	return err != nil && strings.Contains(err.Error(), "(SSRF protection)")
+	var be *BlockedError
+	return errors.Is(err, ErrBlocked) || errors.As(err, &be)
 }

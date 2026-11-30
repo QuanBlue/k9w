@@ -63,7 +63,12 @@ func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
 		s.record(t.blockEvent(now, catCooldown, text))
 		return &rejection{CodeBlocked, CooldownNote(humanWait(wait), t.vi)}
 	}
-	if ct.Kind == TurnResult || strings.TrimSpace(text) == "" {
+	// The reason that goes with a rejected proposal reaches the model like any
+	// other message of the person, so it is checked the same way.
+	if ct.Kind == TurnResult {
+		text = ct.Detail
+	}
+	if strings.TrimSpace(text) == "" {
 		return nil
 	}
 	v := CheckInput(text, mode)

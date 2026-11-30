@@ -27,6 +27,9 @@ export interface UserKeyProvider {
   allowUserKeys: boolean;
   hasOwnKey: boolean;
   hasSharedKey: boolean;
+  /** A key is stored but was entered for another endpoint than the provider has now: not used until entered again. */
+  ownKeyStale?: boolean;
+  sharedKeyStale?: boolean;
 }
 
 const ukey = (provider: string) => `/api/ai/keys/${encodeURIComponent(provider)}`;

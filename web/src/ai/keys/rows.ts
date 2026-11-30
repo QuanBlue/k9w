@@ -14,16 +14,19 @@ export interface KeyRow {
   action: "Set" | "Replace";
 }
 
+function keyState(p: UserKeyProvider, canSet: boolean): string {
+  if (p.ownKeyStale) return "your key was entered for another address of this provider: enter it again";
+  if (p.sharedKeyStale && !p.hasSharedKey) return "the shared key must be entered again (the provider's address changed): ask an admin";
+  if (!canSet) return "shared key only";
+  if (p.hasOwnKey) return "your key is set and used";
+  if (p.hasSharedKey) return "no key of yours: the shared key is used";
+  return "no key: add yours to use this provider";
+}
+
 export function keyRow(p: UserKeyProvider): KeyRow {
   const canSet = !!p.allowUserKeys;
-  const state = !canSet
-    ? "shared key only"
-    : p.hasOwnKey
-      ? "your key is set and used"
-      : p.hasSharedKey
-        ? "no key of yours: the shared key is used"
-        : "no key: add yours to use this provider";
-  return { id: p.id, label: p.label || p.id, canSet, hasOwn: canSet && !!p.hasOwnKey, state, action: p.hasOwnKey ? "Replace" : "Set" };
+  const state = keyState(p, canSet);
+  return { id: p.id, label: p.label || p.id, canSet, hasOwn: canSet && !!p.hasOwnKey, state, action: p.hasOwnKey || p.ownKeyStale ? "Replace" : "Set" };
 }
 
 /** Providers that let people use their own key first, the rest after, each in the server's order. */

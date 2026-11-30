@@ -26,6 +26,7 @@ import {
   freeGroups,
   fromDoc,
   keyProblem,
+  keyStateText,
   limitText,
   normalizeView,
   parseCount,
@@ -595,6 +596,13 @@ describe("my API keys rows", () => {
     expect(rows[3]).toMatchObject({ canSet: false, hasOwn: false, state: "shared key only" });
     expect(anyUserKeys([p({ allowUserKeys: false })])).toBe(false);
     expect(anyUserKeys([p({})])).toBe(true);
+  });
+  it("shows a key entered for another endpoint as needing re-entry", () => {
+    const [own, shared] = keyRows([p({ id: "a", ownKeyStale: true }), p({ id: "b", hasSharedKey: false, sharedKeyStale: true, allowUserKeys: false })]);
+    expect(own).toMatchObject({ hasOwn: false, action: "Replace" });
+    expect(own!.state).toMatch(/enter it again/);
+    expect(shared!.state).toMatch(/must be entered again/);
+    expect(keyStateText("stale")).toMatch(/needs re-entry/);
   });
 });
 

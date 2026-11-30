@@ -157,6 +157,18 @@ func (e *adminEnv) put(doc string) {
 
 func (e *adminEnv) entries() []string {
 	e.t.Helper()
+	var out []string
+	for _, n := range e.allEntries() {
+		if !strings.HasPrefix(n, entryBindPfx) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// allEntries is entries with the endpoint records of the keys.
+func (e *adminEnv) allEntries() []string {
+	e.t.Helper()
 	snap, err := e.b.Load(context.Background())
 	if err != nil {
 		e.t.Fatal(err)

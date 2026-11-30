@@ -162,6 +162,9 @@ networkPolicy:
   #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
   # Empty: any source may reach the HTTP port (all other ports stay closed).
   ingressFrom: []
+  # true: refuse to render when ingressFrom, apiServer.cidrs or (with the assistant on)
+  # ai.to is empty, i.e. when the policy would let any address through on those ports.
+  strict: false
   apiServer:
     # The API server cannot be selected by name. After DNAT most CNIs see the
     # endpoint IPs: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes`.

@@ -44,7 +44,8 @@ export interface AIConfigDoc {
   guard: string;
 }
 
-export type KeySource = "web" | "file" | "none";
+/** "stale": a key is stored but was entered for another endpoint; it is not used until entered again. */
+export type KeySource = "web" | "file" | "none" | "stale";
 export type ConfigSource = "web" | "file" | "none";
 
 export interface UsageRow {
@@ -508,7 +509,7 @@ export function usageNote(since: string): string {
 
 /** The shared key of a provider as the row says it. */
 export function keyStateText(s: KeySource | undefined): string {
-  return s === "web" ? "web" : s === "file" ? "file" : "none";
+  return s === "web" ? "web" : s === "file" ? "file" : s === "stale" ? "needs re-entry (the endpoint changed)" : "none";
 }
 
 /** The view as the server may send it, with missing parts filled in (an empty configuration has no maps). */

@@ -107,6 +107,16 @@ type entry struct {
 
 	// stop ends the monitor of this entry; guarded by Registry.wmu.
 	stop context.CancelFunc
+
+	// life ends when the entry is removed or replaced (end, called by
+	// stopEntry): a probe still running then is cancelled with it.
+	life context.Context
+	end  context.CancelFunc
+}
+
+func (e *entry) startLife() *entry {
+	e.life, e.end = context.WithCancel(context.Background())
+	return e
 }
 
 func (e *entry) display() string {
@@ -177,7 +187,7 @@ func New(primary *kube.Factory, st *Store, o Options) *Registry {
 		o.MonitorMaxBackoff = 5 * time.Minute
 	}
 	r := &Registry{opt: o, store: st, entries: map[string]*entry{}}
-	r.primary = &entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}
+	r.primary = (&entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}).startLife()
 	return r
 }
 
@@ -243,7 +253,7 @@ func (r *Registry) Load(ctx context.Context) error {
 }
 
 func newEntry(c Stored, f *kube.Factory) *entry {
-	return &entry{id: c.ID, stored: c, factory: f, status: StatusUnknown}
+	return (&entry{id: c.ID, stored: c, factory: f, status: StatusUnknown}).startLife()
 }
 
 func (r *Registry) groupSource() kube.GroupSource {
@@ -405,7 +415,7 @@ func (r *Registry) refreshIfStale(e *entry) {
 	}
 	e.checking = true
 	e.mu.Unlock()
-	go r.probe(e)
+	go r.probe(e.life, e)
 }
 
 // Test connects with the credentials a spec resolves to. With id set, the

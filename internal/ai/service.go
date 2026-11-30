@@ -530,7 +530,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		msg = userMsg
 		items = []Item{{Kind: ItemUser, Text: ct.Text}}
 	case ct.Kind == TurnAsk && p.kind == "question":
-		msg = p.resultsMessage("The person answered: " + ct.Text)
+		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(ct.Text))
 		items = []Item{{Kind: ItemAnswer, Text: ct.Text}}
 	case ct.Kind == TurnAsk:
 		var text string
@@ -549,7 +549,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 			}
 			text = p.question.Options[*ct.Choice]
 		}
-		msg = p.resultsMessage("The person answered: " + text)
+		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(text))
 		items = []Item{{Kind: ItemAnswer, Text: text}}
 	default: // TurnResult
 		if p == nil || p.kind != "proposal" || !constantEq(ct.Proposal, p.card.ID) {

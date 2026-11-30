@@ -78,7 +78,7 @@ func TestDiagnosisScript(t *testing.T) {
 	if len(h) != 5 || !bytes.Equal(h[1].Raw, e.prov.resps[0].Message.Raw) || !bytes.Equal(h[3].Raw, e.prov.resps[1].Message.Raw) {
 		t.Fatalf("history of call 3: %d messages", len(h))
 	}
-	if r := h[4].ToolResults; len(r) != 1 || r[0].CallID != "c3" || r[0].Content != "The person answered: Nothing" || r[0].IsError {
+	if r := h[4].ToolResults; len(r) != 1 || r[0].CallID != "c3" || r[0].Content != "The person answered:\n"+wrapUntrusted("Nothing") || r[0].IsError {
 		t.Errorf("answer result: %+v", r)
 	}
 	snap, _ = e.svc.Conversation(idAlice, c)
@@ -125,7 +125,7 @@ func TestTypedAnswerThroughAsk(t *testing.T) {
 	c := convOf(e.ask(idAlice, "", "help"))
 	wantShape(t, e.ask(idAlice, c, "  prod, I think\x00 "), "conv text done:answer")
 	r := lastMsg(e.prov.req(1)).ToolResults
-	if len(r) != 1 || r[0].CallID != "q1" || r[0].Content != "The person answered:   prod, I think " {
+	if len(r) != 1 || r[0].CallID != "q1" || r[0].Content != "The person answered:\n"+wrapUntrusted("  prod, I think ") {
 		t.Errorf("results: %+v", r)
 	}
 	snap, _ := e.svc.Conversation(idAlice, c)
@@ -192,7 +192,7 @@ func TestOneInteractiveCallPerMessage(t *testing.T) {
 			t.Errorf("result %d answers %q", i, res[i].CallID)
 		}
 	}
-	if res[0].Content != "The person answered: my answer" || res[0].IsError {
+	if res[0].Content != "The person answered:\n"+wrapUntrusted("my answer") || res[0].IsError {
 		t.Errorf("a: %+v", res[0])
 	}
 	for _, i := range []int{1, 2} {
@@ -301,7 +301,7 @@ func TestRetryableProviderError(t *testing.T) {
 	e.script(stepErr(retry), stepErr(retry), stepErr(retry), stepText("never"))
 	evs = e.ask(idAlice, "", "q")
 	d := last(evs)
-	if d.End != EndError || d.Code != "provider" || !strings.Contains(d.Note, "busy") || !strings.Contains(d.Note, "overloaded") || e.prov.calls() != 3 {
+	if d.End != EndError || d.Code != "provider" || !strings.Contains(d.Note, "overloaded") || !strings.Contains(d.Note, "try again later") || e.prov.calls() != 3 {
 		t.Errorf("done: %+v, %d calls", d, e.prov.calls())
 	}
 	if turns := e.auditOf(audit.AITurn); len(turns) != 1 || turns[0].Outcome != audit.Failure {
@@ -317,7 +317,7 @@ func TestNonRetryableProviderError(t *testing.T) {
 	e.script(stepErr(&ProviderError{Status: 401, Code: "auth", Message: "the API key was refused"}), stepText("never"))
 	evs := e.ask(idAlice, "", "q")
 	d := last(evs)
-	if d.End != EndError || d.Code != "provider" || !strings.Contains(d.Note, "the API key was refused") || e.prov.calls() != 1 || len(e.slept) != 0 {
+	if d.End != EndError || d.Code != "provider" || !strings.Contains(d.Note, "the provider refused the key") || strings.Contains(d.Note, "the API key was refused") || e.prov.calls() != 1 || len(e.slept) != 0 {
 		t.Errorf("done: %+v, %d calls", d, e.prov.calls())
 	}
 	snap, _ := e.svc.Conversation(idAlice, convOf(evs))

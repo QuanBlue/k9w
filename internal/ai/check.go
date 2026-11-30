@@ -39,7 +39,7 @@ func ProbeError(err error, timeout time.Duration) string {
 	}
 	status := ""
 	if pe.Status != 0 {
-		status = fmt.Sprintf(" (HTTP %d %s)", pe.Status, http.StatusText(pe.Status))
+		status = " (" + strings.TrimSpace(fmt.Sprintf("HTTP %d %s", pe.Status, http.StatusText(pe.Status))) + ")"
 	}
 	low := strings.ToLower(pe.Message)
 	switch pe.Code {

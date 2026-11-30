@@ -133,9 +133,8 @@ export function Header(props: HeaderProps): JSX.Element {
         <dd>
           {me()?.username ?? "…"}
           <Show when={me()?.mode === "local" && props.onLogout}>
-            {" "}
             <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
-              [logout]
+              logout
             </button>
           </Show>
           <Show when={me()?.mode === "local" && sessionEnd()}>

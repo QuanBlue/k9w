@@ -64,7 +64,7 @@ const en: Section[] = [
           { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
           {
             keys: [
-              [":logout", "Sign out of this session (also the `[logout]` link in the header)"],
+              [":logout", "Sign out of this session (also the `logout` button next to your name in the header)"],
               [":logout-all", "Sign out of every session of your account"],
               [":passwd", "Change your password; every session ends and you sign in again"],
             ],
@@ -401,7 +401,7 @@ const vi: Section[] = [
           { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
           {
             keys: [
-              [":logout", "Đăng xuất phiên này (hoặc liên kết `[logout]` trên header)"],
+              [":logout", "Đăng xuất phiên này (hoặc nút `logout` cạnh tên bạn trên header)"],
               [":logout-all", "Đăng xuất mọi phiên của tài khoản"],
               [":passwd", "Đổi mật khẩu; mọi phiên kết thúc và bạn đăng nhập lại"],
             ],

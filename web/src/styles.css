@@ -258,9 +258,24 @@ body {
   color: var(--dim);
   font-weight: normal;
 }
-.logout {
-  color: var(--dim) !important;
+/* A small outlined button next to the user name, red on hover. */
+.info .logout {
+  display: inline-block;
+  margin-left: 1ch;
+  padding: 0 0.8ch;
+  line-height: calc(var(--row-h) - 4px);
+  border: 1px solid color-mix(in srgb, var(--kill) 45%, transparent);
+  border-radius: 2px;
+  background: none;
+  color: var(--kill) !important;
   font-weight: normal;
+  text-decoration: none;
+  cursor: pointer;
+}
+.info .logout:hover,
+.info .logout:focus-visible {
+  background: color-mix(in srgb, var(--kill) 18%, transparent);
+  text-decoration: none;
 }
 .sess-end {
   color: var(--dim);
@@ -905,15 +920,18 @@ body {
   pointer-events: none;
   z-index: 1;
 }
+/* Solid, not a fade: text half showing behind the marker is hard to read. */
 .edge-left {
   left: 0;
   padding-left: 2px;
-  background: linear-gradient(to right, var(--bg) 55%, transparent);
+  background: var(--bg);
+  border-right: 1px solid var(--sep);
 }
 .edge-right {
   text-align: right;
   padding-right: 2px;
-  background: linear-gradient(to left, var(--bg) 55%, transparent);
+  background: var(--bg);
+  border-left: 1px solid var(--sep);
 }
 
 .text-view {

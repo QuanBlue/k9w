@@ -210,3 +210,14 @@ describe(":ctx", () => {
     expect(completions("co", reg, [])).toContain("context");
   });
 });
+
+describe(":rbac", () => {
+  it.each([
+    ["rbac", { kind: "rbac" }],
+    [":rbac view", { kind: "rbac", name: "view" }],
+    ["rbac system:aggregate-to-edit", { kind: "rbac", name: "system:aggregate-to-edit" }],
+    ["rbac default/pod-reader", { kind: "rbac", ns: "default", name: "pod-reader" }],
+  ])("%s", (input, want) => expect(parseCommand(input, reg)).toEqual(want));
+  it.each(["rbac a b", "rbac default/", "rbac a/b/c", "rbac BAD_NS/role"])("%s is an error", (input) => expect(parseCommand(input, reg)?.kind).toBe("error"));
+  it("completes", () => expect(completions("rb", reg, [])).toContain("rbac"));
+});

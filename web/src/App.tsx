@@ -32,6 +32,8 @@ import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { HelmHistory } from "./views/HelmHistory";
+import { RulesView } from "./views/RulesView";
+import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { AdminView } from "./views/AdminView";
 import { PulsesView } from "./views/PulsesView";
@@ -75,6 +77,7 @@ type ViewSpec =
   | { kind: "text"; res: ResourceInfo; text: TextKind }
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
+  | { kind: "rules"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
   | { kind: "logs" }
@@ -272,7 +275,7 @@ export function App(props: AppProps): JSX.Element {
     }
     if (!v) {
       const a = enterAction(hit);
-      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : "describe" }, { replace: true }));
+      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe" }, { replace: true }));
       return { kind: "loading" };
     }
     switch (v) {
@@ -289,6 +292,8 @@ export function App(props: AppProps): JSX.Element {
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
       case "edit":
         return { kind: "edit", res: hit };
+      case "rules":
+        return isRoleRes(hit) ? { kind: "rules", res: hit } : { kind: "error", message: "rules exist only for Roles and ClusterRoles (:rbac)" };
       case "history":
       case "values":
         return { kind: "error", message: `${v} exists only for Helm releases (:helm)` };
@@ -417,6 +422,18 @@ export function App(props: AppProps): JSX.Element {
           switchCluster(found.id);
         })();
         return;
+      case "rbac": {
+        const list = c.name === undefined || c.ns === undefined ? rg.byGroupResource(RBAC_GROUP, "clusterroles") : rg.byGroupResource(RBAC_GROUP, "roles");
+        if (!list) return setFlash("this cluster does not serve RBAC roles", "err");
+        const clusterScoped = c.ns === undefined;
+        const listNs = clusterScoped ? CLUSTER_NS : c.ns!;
+        router.navigate({ ns: listNs, resource: list.urlName });
+        if (c.name === undefined) return;
+        // The role's rules go on top of its list, so Esc returns to the list.
+        const at = route();
+        if (at.resource === list.urlName && at.ns === listNs) router.navigate({ ns: listNs, resource: list.urlName, name: c.name, view: "rules" }, { child: true });
+        return;
+      }
       case "help":
         setHelpOpen(true);
         return;
@@ -647,6 +664,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <RulesView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />

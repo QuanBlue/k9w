@@ -13,6 +13,8 @@ export type Command =
   | { kind: "help" }
   /** The Pulses dashboard (aliases pulse, pu). */
   | { kind: "pulses" }
+  /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
+  | { kind: "rbac"; name?: string; ns?: string }
   | { kind: "guide" }
   | { kind: "about" }
   | { kind: "quit" }
@@ -32,7 +34,7 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd", "ctx", "context", "cluster", "pulses", "pulse", "pu"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -65,6 +67,18 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     if (args.length > 1) return { kind: "error", message: "usage: :ns [name]" };
     const a = nsArg(args[0]!);
     return "error" in a ? { kind: "error", message: a.error } : { kind: "ns", name: a.ns };
+  }
+  if (cmd === "rbac") {
+    const usage = { kind: "error", message: "usage: :rbac [clusterrole | namespace/role]" } as const;
+    if (args.length === 0) return { kind: "rbac" };
+    if (args.length > 1) return usage;
+    const arg = args[0]!;
+    const slash = arg.indexOf("/");
+    if (slash < 0) return { kind: "rbac", name: arg };
+    const ns = arg.slice(0, slash);
+    const name = arg.slice(slash + 1);
+    if (!name || name.includes("/")) return usage;
+    return isNamespace(ns) ? { kind: "rbac", ns, name } : { kind: "error", message: `invalid namespace name: ${ns}` };
   }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
   if (cmd === "pulses" || cmd === "pulse" || cmd === "pu") return args.length === 0 ? { kind: "pulses" } : { kind: "error", message: "usage: :pulses" };

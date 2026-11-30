@@ -903,7 +903,7 @@ test("m: metrics: the admin console shows the Prometheus of the file and tests i
   expect((await api(np, "DELETE", "/api/admin/ai/metrics/secret")).status).toBe(403);
 });
 
-test("tab cycles the panes: admin sidebar, content, assistant, and round again (Shift-Tab reverses)", async () => {
+test("tab cycles the panes: admin sidebar, content, assistant, and round again (Shift-Tab reverses in the console, switches model in the assistant)", async () => {
   const { page } = adm;
   await command(page, "admin");
   await expect(page).toHaveURL(/\/admin(\/|$)/);
@@ -936,13 +936,13 @@ test("tab cycles the panes: admin sidebar, content, assistant, and round again (
   await expect.poll(where).toBe("assistant");
   await page.keyboard.press("Tab");
   await expect.poll(where).toBe("sidebar");
-  // Shift-Tab goes the other way round.
-  await page.keyboard.press("Shift+Tab");
-  await expect.poll(where).toBe("assistant");
-  await page.keyboard.press("Shift+Tab");
+  // Shift-Tab in the console's panes goes the other way round; in the assistant it switches the model instead, so the focus stays there.
+  await page.keyboard.press("Tab");
   await expect.poll(where).toBe("content");
   await page.keyboard.press("Shift+Tab");
   await expect.poll(where).toBe("sidebar");
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(where).toBe("assistant");
   await page.keyboard.press("Shift+Tab");
   await expect.poll(where).toBe("assistant");
   await page.locator(".ai-frame").evaluate((el) => el.matches(":focus-within") || Promise.reject(new Error("the assistant frame is not lit")));

@@ -46,7 +46,7 @@ func TestDiagnosisScript(t *testing.T) {
 	if st := evs[2].Tool; st.Call != "c1" || st.Target != "pods in default" || evs[3].Tool.Call != "c2" || evs[3].Tool.Target != "services in default" {
 		t.Errorf("start events: %+v %+v", evs[2].Tool, evs[3].Tool)
 	}
-	if evs[4].Tool.Call != "c1" || evs[4].Tool.Note != "1 rows" || evs[5].Tool.Call != "c2" {
+	if evs[4].Tool.Call != "c1" || evs[4].Tool.Note != "1 row" || evs[5].Tool.Call != "c2" {
 		t.Errorf("final events: %+v %+v", evs[4].Tool, evs[5].Tool)
 	}
 	q := evs[6].Question
@@ -85,8 +85,8 @@ func TestDiagnosisScript(t *testing.T) {
 	want := []Item{
 		{Kind: ItemUser, Text: "why is api failing?"},
 		{Kind: ItemText, Text: "Let me look."},
-		{Kind: ItemTool, Tool: &ToolEvent{Call: "c1", Name: ToolList, Target: "pods in default", State: "ok", Note: "1 rows"}},
-		{Kind: ItemTool, Tool: &ToolEvent{Call: "c2", Name: ToolList, Target: "services in default", State: "ok", Note: "1 rows"}},
+		{Kind: ItemTool, Tool: &ToolEvent{Call: "c1", Name: ToolList, Target: "pods in default", State: "ok", Note: "1 row"}},
+		{Kind: ItemTool, Tool: &ToolEvent{Call: "c2", Name: ToolList, Target: "services in default", State: "ok", Note: "1 row"}},
 		{Kind: ItemQuestion, Question: &Question{ID: "c3", Text: "What changed?", Options: []string{"A deploy", "Nothing"}}},
 		{Kind: ItemAnswer, Text: "Nothing"},
 		{Kind: ItemText, Text: "Rolled back then."},

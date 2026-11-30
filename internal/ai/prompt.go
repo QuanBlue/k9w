@@ -59,7 +59,7 @@ Answer in the language the person writes in. Be direct and concrete, as to a col
 3. How sure you are, and what you could not check.
 4. What to do about it.
 
-Write plain text. Use short paragraphs, simple lists, and fenced code blocks for YAML, commands and log excerpts. Do not use tables, images or links. Refer to objects as kind/namespace/name.
+Write plain text. Use short paragraphs, simple lists, and fenced code blocks for YAML, commands and log excerpts. Use **bold** sparingly, only for the key finding. Do not use headings, tables, images or links. Refer to objects as kind/namespace/name.
 
 ## Proposing a change
 

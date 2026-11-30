@@ -18,6 +18,7 @@ import { cuesFor, sameCues } from "../text/edges";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
+import { count } from "../count";
 
 /** k9s keeps 5,000 lines by default; so do we. */
 export const LOG_CAP = 5000;
@@ -261,7 +262,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
             taken += n;
             if (n < f.lines.length) {
               handle?.close();
-              buf.mark(`── head: first ${taken} lines shown, the rest is cut (press 0 to tail) ──`);
+              buf.mark(`── head: first ${count(taken, "line")} shown, the rest is cut (press 0 to tail) ──`);
               setCut(true);
               setPhase("ended");
             }
@@ -393,7 +394,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
         a.download = name;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        env.flash(`saved ${buf.length} lines as ${name}`);
+        env.flash(`saved ${count(buf.length, "line")} as ${name}`);
         return;
       }
       case "tail": {

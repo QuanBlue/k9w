@@ -10,6 +10,9 @@ function Inlines(props: { inl: Inline[] }): JSX.Element {
     <Match when={i().t === "code"}>
       <code class="ai-ic">{i().s}</code>
     </Match>
+    <Match when={i().t === "b"}>
+      <strong>{i().s}</strong>
+    </Match>
     <Match when={true}>{i().s}</Match>
   </Switch>}</Index>;
 }

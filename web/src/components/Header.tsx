@@ -4,6 +4,7 @@
 import { For, Show, type JSX } from "solid-js";
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
+import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
 import { clockText, sessionEnd } from "../auth/sessionEnd";
@@ -123,7 +124,7 @@ export function Header(props: HeaderProps): JSX.Element {
             {(c) => (
               <span class={`cl-status cl-${c().status === "ok" ? "ok" : c().status === "unreachable" ? "bad" : "dim"}`} title={`${c().server}${c().version ? ` ${c().version}` : ""}`}>
                 {" "}
-                [{c().status}]
+                [{statusLabel(c().status)}]
               </span>
             )}
           </Show>

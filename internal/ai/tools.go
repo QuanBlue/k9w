@@ -647,7 +647,7 @@ func (t *Toolbox) listKinds(ctx context.Context, _ args) outcome {
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
-	return ok(strings.Join(lines, "\n")+"\n", fmt.Sprintf("%d kinds", len(lines)))
+	return ok(strings.Join(lines, "\n")+"\n", plural(len(lines), "kind"))
 }
 
 func (t *Toolbox) selectors(a args) (kube.Selectors, *outcome) {
@@ -792,7 +792,7 @@ func (t *Toolbox) list(ctx context.Context, a args) outcome {
 	if trunc {
 		out += fmt.Sprintf("... truncated at %d rows; narrow with a selector or namespace\n", MaxListRows)
 	}
-	return ok(out, fmt.Sprintf("%d rows", len(rows)))
+	return ok(out, plural(len(rows), "row"))
 }
 
 var reKind = regexp.MustCompile(`^[A-Za-z0-9]{1,63}$`)
@@ -835,7 +835,7 @@ func (t *Toolbox) events(ctx context.Context, a args) outcome {
 		}
 		out += fmt.Sprintf("... showing the newest %d of %d%s events\n", len(rows), total, more)
 	}
-	return ok(out, fmt.Sprintf("%d events", len(rows)))
+	return ok(out, plural(len(rows), "event"))
 }
 
 var reAge = regexp.MustCompile(`(\d+)([ydhms])`)
@@ -911,7 +911,7 @@ func (t *Toolbox) getYAML(ctx context.Context, a args) outcome {
 		return fail("error", "the object could not be rendered as YAML")
 	}
 	y = t.maybeRedact(y)
-	return ok(y, fmt.Sprintf("%d lines", lineCount(y)))
+	return ok(y, plural(lineCount(y), "line"))
 }
 
 func (t *Toolbox) describe(ctx context.Context, a args) outcome {
@@ -927,7 +927,7 @@ func (t *Toolbox) describe(ctx context.Context, a args) outcome {
 		return kerr(err, "get", g.Resource, scopeOf(ns, res.Namespaced))
 	}
 	s = t.maybeRedact(s)
-	return ok(s, fmt.Sprintf("%d lines", lineCount(s)))
+	return ok(s, plural(lineCount(s), "line"))
 }
 
 // ---- logs ----
@@ -1010,7 +1010,7 @@ func (t *Toolbox) logs(ctx context.Context, a args) outcome {
 	if start > 0 {
 		text = fmt.Sprintf(notice, start) + text
 	}
-	return ok(t.maybeRedact(text), fmt.Sprintf("%d lines", len(lines)-start))
+	return ok(t.maybeRedact(text), plural(len(lines)-start, "line"))
 }
 
 // ---- usage ----
@@ -1062,7 +1062,7 @@ func (t *Toolbox) usage(ctx context.Context, a args) outcome {
 	if len(rows) > shown {
 		out += fmt.Sprintf("... truncated at %d rows; narrow with a namespace\n", MaxListRows)
 	}
-	return ok(out, fmt.Sprintf("%d rows", shown))
+	return ok(out, plural(shown, "row"))
 }
 
 // ---- helm ----
@@ -1121,7 +1121,7 @@ func (t *Toolbox) helmList(ctx context.Context, a args) outcome {
 		}
 		return infos[i].Name < infos[j].Name
 	})
-	return ok(helmRows(infos, a.Namespace == ""), fmt.Sprintf("%d releases", len(infos)))
+	return ok(helmRows(infos, a.Namespace == ""), plural(len(infos), "release"))
 }
 
 func (t *Toolbox) helmHistory(ctx context.Context, a args) outcome {
@@ -1135,7 +1135,7 @@ func (t *Toolbox) helmHistory(ctx context.Context, a args) outcome {
 	if len(infos) == 0 {
 		return fail("not found", "not found (404)")
 	}
-	return ok(helmRows(infos, false), fmt.Sprintf("%d revisions", len(infos)))
+	return ok(helmRows(infos, false), plural(len(infos), "revision"))
 }
 
 func (t *Toolbox) helmRelease(ctx context.Context, a args, onRead func(ns, name string, err error)) (*kube.HelmRelease, *outcome) {
@@ -1178,7 +1178,7 @@ func (t *Toolbox) helmValues(ctx context.Context, a args) outcome {
 		return fail("error", "the release values could not be rendered")
 	}
 	out := Redact(string(b))
-	return ok(out, fmt.Sprintf("%d lines", lineCount(out)))
+	return ok(out, plural(lineCount(out), "line"))
 }
 
 func (t *Toolbox) helmManifest(ctx context.Context, a args) outcome {
@@ -1188,5 +1188,5 @@ func (t *Toolbox) helmManifest(ctx context.Context, a args) outcome {
 	}
 	m, _ := kube.MaskManifest(rel.Manifest)
 	m = t.maybeRedact(m)
-	return ok(m, fmt.Sprintf("%d lines", lineCount(m)))
+	return ok(m, plural(lineCount(m), "line"))
 }

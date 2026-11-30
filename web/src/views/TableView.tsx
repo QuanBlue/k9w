@@ -17,6 +17,7 @@ import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
 import { armReveal, armShell, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
+import { count } from "../count";
 
 const GRID_ID = "main-grid";
 
@@ -120,7 +121,7 @@ export function TableFrame(props: {
         )}
       </Show>
       <Show when={m.loading() && !m.error() && !props.error}>
-        <Banner level="info">Loading… {m.total() > 0 ? `${m.total()} rows` : ""}</Banner>
+        <Banner level="info">Loading… {m.total() > 0 ? count(m.total(), "row") : ""}</Banner>
       </Show>
       {props.bar}
       <VirtualTable

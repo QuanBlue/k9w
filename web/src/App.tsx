@@ -154,6 +154,20 @@ export function App(props: AppProps): JSX.Element {
   }
   const clusterTimer = setInterval(() => void loadClusters(), 30_000);
   onCleanup(() => clearInterval(clusterTimer));
+  // The server checks a cluster as soon as it starts; until that first answer the status is
+  // "unknown". Ask again soon (not after 30 s) so the header leaves "checking…" quickly.
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  let rechecks = 0;
+  createEffect(() => {
+    const list = clusters();
+    if (!list || !list.some((c) => c.status === "unknown") || rechecks >= 10) return;
+    clearTimeout(recheck);
+    recheck = setTimeout(() => {
+      rechecks++;
+      void loadClusters();
+    }, 1500);
+  });
+  onCleanup(() => clearTimeout(recheck));
   /** The cluster this page shows. */
   const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
   const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());

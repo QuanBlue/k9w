@@ -914,3 +914,11 @@ func TestParseAction(t *testing.T) {
 		t.Errorf("10000 replicas: %v", err)
 	}
 }
+
+func TestPluralNotes(t *testing.T) {
+	for n, want := range map[int]string{0: "0 rows", 1: "1 row", 2: "2 rows"} {
+		if got := plural(n, "row"); got != want {
+			t.Errorf("plural(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

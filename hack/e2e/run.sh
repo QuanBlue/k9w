@@ -138,6 +138,8 @@ providers:
     models:
       - {id: fake-small, label: "Fake Small"}
       - {id: fake-large, label: "Fake Large"}
+# The specs make many turns a minute; the default per-user limits would refuse them.
+limits: {requestsPerMinute: 0, tokensPerDay: 0}
 AICONF
 }
 

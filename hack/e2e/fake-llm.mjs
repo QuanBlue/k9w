@@ -47,8 +47,11 @@ let nextId = 1;
 const words = (s, n) => s.trim().split(/\s+/).slice(0, n).join(" ");
 const call = (name, args) => ({ name, args });
 
-/** The text after "The person answered: " of an ask_user result. */
-const answered = (s) => s.replace(/^The person answered:\s*/, "");
+/** The text after "The person answered: " of an ask_user result, without the data wrapper k9w puts around it. */
+const answered = (s) =>
+  s
+    .replace(/^The person answered:\s*/, "")
+    .replace(/^<k9w-tool-data>\n?([\s\S]*?)\n?<\/k9w-tool-data>$/, "$1");
 
 const SCRIPTS = {
   diagnose: ({ n, results, last }) => {
@@ -142,7 +145,7 @@ const SCRIPTS = {
 
   // 500 once (the server retries 5xx), then a normal answer.
   error: () => ({ text: "Recovered after a provider error.", http500Once: true }),
-  // 400 every time: not retried, the person sees the provider's note.
+  // 400 every time: not retried, the person sees the error class (the provider's text is logged).
   fatal: () => ({ http: { status: 400, body: { error: { message: "fake provider rejected the request", type: "invalid_request_error" } } } }),
 
   // Never stops asking for a read: the server's tool-call limit ends the turn.

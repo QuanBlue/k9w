@@ -501,6 +501,7 @@ func (t *Toolbox) Describe(call ToolCall) ToolEvent {
 // the ToolEvent says "ok" or "error" with a short Note. It never panics on any input.
 func (t *Toolbox) Run(ctx context.Context, call ToolCall) (res ToolResult, ev ToolEvent) {
 	ev = t.Describe(call)
+	started := time.Now()
 	res = ToolResult{CallID: call.ID}
 	defer func() {
 		if recover() != nil {
@@ -515,6 +516,7 @@ func (t *Toolbox) Run(ctx context.Context, call ToolCall) (res ToolResult, ev To
 	}
 	res.Content, res.IsError = text, out.isErr
 	ev.Note = out.note
+	ev.Ms = time.Since(started).Milliseconds()
 	if out.isErr {
 		ev.State = "error"
 	} else {

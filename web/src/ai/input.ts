@@ -35,6 +35,7 @@ export type AiCmd =
   | { cmd: "model" }
   | { cmd: "size" }
   | { cmd: "chip" }
+  | { cmd: "tools" }
   | { cmd: "input" }
   | { cmd: "view" }
   | { cmd: "scroll"; by: "down" | "up" | "top" | "bottom" | "pageDown" | "pageUp" };
@@ -83,6 +84,8 @@ export function aiKey(e: KeyEventLike, s: KeyState): AiCmd | null {
       return { cmd: "model" };
     case "aiSize":
       return { cmd: "size" };
+    case "aiTools":
+      return { cmd: "tools" };
     case "aiChip":
       return { cmd: "chip" };
     case "aiInput":

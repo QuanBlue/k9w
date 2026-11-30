@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inline, parseBlocks } from "./render";
+import { inline, parseBlocks, splitQuestion } from "./render";
 
 describe("answer renderer", () => {
   it("makes paragraphs, keeping line breaks inside one", () => {
@@ -94,5 +94,78 @@ describe("answer renderer", () => {
   it("handles CRLF and empty input", () => {
     expect(parseBlocks("a\r\nb")).toEqual([{ t: "p", inl: [{ t: "text", s: "a\nb" }] }]);
     expect(parseBlocks("")).toEqual([]);
+  });
+
+  describe("fences inside lists", () => {
+    const code = (lang: string, text: string) => ({ t: "code", lang, text });
+    const txt = (s: string) => [{ t: "text", s }];
+
+    it("nests fences, with and without a language, under their list item", () => {
+      const src = [
+        "- Spec của container `main` chạy:",
+        "  ```sh",
+        "  sh -c 'echo \"run started $(date +%s)\"; sleep 3; exit 1'",
+        "  ```",
+        "- Log:",
+        "  ```",
+        "  run started 1796024190",
+        "  ```",
+      ].join("\n");
+      expect(parseBlocks(src)).toEqual([
+        {
+          t: "ul",
+          items: [[{ t: "text", s: "Spec của container " }, { t: "code", s: "main" }, { t: "text", s: " chạy:" }], txt("Log:")],
+          subs: [[code("sh", "sh -c 'echo \"run started $(date +%s)\"; sleep 3; exit 1'")], [code("", "run started 1796024190")]],
+        },
+      ]);
+      expect(JSON.stringify(parseBlocks(src))).not.toContain("```");
+    });
+
+    it("~~~ fences work, the other marker does not close them, and the indent is stripped", () => {
+      const b = parseBlocks("1. run\n   ~~~yaml\n   a: 1\n   ```\n     b: 2\n   ~~~\n2. next");
+      expect(b).toEqual([
+        { t: "ol", start: 1, items: [txt("run"), txt("next")], subs: [[code("yaml", "a: 1\n```\n  b: 2")], []] },
+      ]);
+    });
+
+    it("a blank line before an indented fence, and text after it, stay in the item", () => {
+      const b = parseBlocks("- Log:\n\n  ```\n  x\n  ```\n  that was it\n- b");
+      expect(b).toEqual([{ t: "ul", items: [txt("Log:"), txt("b")], subs: [[code("", "x"), { t: "p", inl: txt("that was it") }], []] }]);
+    });
+
+    it("an unclosed fence in a list item runs to the end (streaming)", () => {
+      expect(parseBlocks("- Log:\n  ```\n  run sta")).toEqual([{ t: "ul", items: [txt("Log:")], subs: [[code("", "run sta")]] }]);
+    });
+
+    it("lists without fences have no subs", () => {
+      expect(parseBlocks("- a\n- b")[0]).not.toHaveProperty("subs");
+    });
+
+    it("a top-level ~~~ fence is a code block too", () => {
+      expect(parseBlocks("~~~\nls\n~~~\nok")).toEqual([code("", "ls"), { t: "p", inl: txt("ok") }]);
+    });
+  });
+
+  describe("a question at the end", () => {
+    it("takes the last paragraph when it ends with ?", () => {
+      const b = parseBlocks("The pod crashes.\n\nWant me to restart the deployment?");
+      const { rest, ask } = splitQuestion(b);
+      expect(rest).toHaveLength(1);
+      expect(ask).toEqual([{ t: "text", s: "Want me to restart the deployment?" }]);
+    });
+
+    it("also with trailing markup, and a full-width mark", () => {
+      expect(splitQuestion(parseBlocks("**Restart it?**")).ask).not.toBeNull();
+      expect(splitQuestion(parseBlocks("Bạn muốn tiếp tục không？")).ask).not.toBeNull();
+      expect(splitQuestion(parseBlocks("(should I look at the logs?)")).ask).not.toBeNull();
+    });
+
+    it("is not a question when the answer does not end with one", () => {
+      expect(splitQuestion(parseBlocks("Why? Because the image is missing.")).ask).toBeNull();
+      expect(splitQuestion(parseBlocks("Is it ok?\n\nYes.")).ask).toBeNull();
+      expect(splitQuestion(parseBlocks("Done.\n\n```\nwhat?\n```")).ask).toBeNull();
+      expect(splitQuestion(parseBlocks("- really?")).ask).toBeNull();
+      expect(splitQuestion([]).ask).toBeNull();
+    });
   });
 });

@@ -151,6 +151,15 @@ const SCRIPTS = {
   // Never stops asking for a read: the server's tool-call limit ends the turn.
   loop: () => ({ text: "", calls: [call("list_kinds", {})] }),
 
+  // A list with fenced blocks nested in its items, and a question at the end of the text.
+  rich: ({ n }) => {
+    if (n === 0) return { text: "Let me look. ", calls: [call("list", { gvr: "v1/pods", namespace: NS, label_selector: "", field_selector: "" })] };
+    return {
+      text:
+        "Two things I found:\n\n- The container `main` runs:\n  ```sh\n  sh -c 'echo run; exit 1'\n  ```\n- Log:\n  ```\n  run started 1796024190\n  ```\n\nDo you want me to restart the deployment?",
+    };
+  },
+
   // Plain answer, for tests that only need some text.
   plain: ({ arg }) => ({ text: arg ? `Plain answer: ${arg}.` : "Plain answer." }),
 };

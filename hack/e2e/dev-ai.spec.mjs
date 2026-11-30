@@ -150,6 +150,42 @@ test("keys typed in the input never reach the app", async () => {
   await U.input.fill("");
 });
 
+test("rich answer: a tool line opens its details, fences nest in list items, a closing question is a callout", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "what runs in crashy? [scenario:rich]");
+  await idle(page);
+  // The read line is collapsed; a click opens the details: it ran, what it was, how long it took.
+  await expect(U.tools).toHaveCount(1);
+  await expect(page.locator(".ai-tool-detail")).toHaveCount(0);
+  const row = U.tools.first().locator(".ai-tool-row");
+  await expect(row).toHaveAttribute("aria-expanded", "false");
+  await row.click({ position: { x: 4, y: 4 } });
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const detail = U.tools.first().locator(".ai-tool-detail");
+  await expect(detail).toContainText("ran, ok");
+  await expect(detail).toContainText("list");
+  await expect(detail).toContainText(`pods in ${NS}`);
+  await expect(detail).toContainText(/took\s*(under 1 ms|\d+ ms|[\d.]+ s)/);
+  // t opens or closes every read at once (outside the input).
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("t");
+  await expect(detail).toHaveCount(1);
+  await page.keyboard.press("t");
+  await expect(detail).toHaveCount(0);
+  await page.keyboard.press("t");
+  await expect(detail).toHaveCount(1);
+  await page.keyboard.press("i");
+  // The fences are code blocks nested in the list items, not literal ``` text.
+  await expect(page.locator(".ai-md li .ai-code")).toHaveCount(2);
+  await expect(page.locator(".ai-md li .ai-code").first()).toContainText("sh -c 'echo run; exit 1'");
+  await expect(page.locator(".ai-md li .ai-code").last()).toContainText("run started 1796024190");
+  expect(await logText(page)).not.toContain("```");
+  // The question at the end is set apart.
+  await expect(page.locator(".ai-ask")).toContainText("Do you want me to restart the deployment?");
+  await xshot(page, "ai-rich");
+});
+
 test("diagnose: tool lines, a question card answered with a digit, the final text; the provider saw real data", async () => {
   await fake.reset();
   await openPanel();
@@ -688,6 +724,32 @@ test("a second conversation does not see the first one's pending card after a ne
   await expect(page.locator(".ai-card")).toHaveCount(0);
   await expect(U.input).toHaveAttribute("placeholder", /ask about this cluster/);
   expect(replicas()).toBe(1);
+});
+
+test("the welcome screen, a read with its details, and a question are legible in dark and light themes", async () => {
+  for (const theme of ["dracula", "gruvbox-dark", "solarized-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await fake.reset();
+    await page.reload();
+    await openPanel();
+    await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
+    // The input panel is lifted from the page background in every theme.
+    const bg = await page.evaluate(() => {
+      const css = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
+      return { page: css(".ai-root"), input: css(".ai-inputrow") };
+    });
+    expect(bg.input).not.toBe(bg.page);
+    await xshot(page, `ai-welcome-${theme}`);
+    await ask(page, "what runs in crashy? [scenario:rich]");
+    await idle(page);
+    await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });
+    await xshot(page, `ai-rich-${theme}`);
+    await page.keyboard.press("Control+l");
+    await ask(page, "why? [scenario:diagnose]");
+    await expect(page.locator(".ai-question")).toBeVisible();
+    await xshot(page, `ai-question-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
 });
 
 test("no console errors and no CSP violations", async () => {

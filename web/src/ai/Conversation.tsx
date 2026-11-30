@@ -6,11 +6,12 @@ import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
-import { Logo } from "../components/Logo";
+import { BlockLogo } from "../components/BlockLogo";
 import type { Registry } from "../resources";
 import type { Route } from "../router";
 import { shownTracker } from "./guard";
 import { aiKey, optionKey, type KeyState } from "./input";
+import { toolFacts } from "./tool";
 import { cardRoute, toolLink } from "./links";
 import { keyNote, UNAVAILABLE, usable } from "./models";
 import { Markdown } from "./Markdown";
@@ -53,6 +54,13 @@ export interface ConversationProps {
 /** When each proposal card was first on screen: its confirm keys wait (guard.ts). Survives panel/full toggles. */
 const shownCards = shownTracker();
 
+/** The sentence behind the read-only badge. */
+const READ_ONLY_NOTE = "server is read-only: proposals are advice only";
+
+/** Braille frames of the spinner of a read that is running. */
+const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const MAX_INPUT = 8000;
 const INPUT_MAX_PX = 160;
 
@@ -76,6 +84,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [hint, setHint] = createSignal("");
   const [now, setNow] = createSignal(Date.now());
   const [dismissed, setDismissed] = createSignal("");
+  /** Every tool line shows its details (t). */
+  const [toolsOpen, setToolsOpen] = createSignal(false);
   const [inside, setInside] = createSignal(false);
   /** The pending card has been on screen long enough to be confirmed. */
   const [armed, setArmed] = createSignal(false);
@@ -274,6 +284,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
       else if (e.key === "Escape") (consume(), root.focus({ preventScroll: true }));
       return;
     }
+    // A tool line has the focus: Enter and Space open its details (its own handler).
+    if (t?.classList?.contains("ai-tool-row") && (e.key === "Enter" || e.key === " ")) return;
     const typing = t === input;
     if (!typing && isTypingTarget(t)) return; // the command bar, a dialog field...
     if (!ready()) {
@@ -320,6 +332,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
         return setPicking(true);
       case "size":
         return props.onToggleSize();
+      case "tools":
+        return setToolsOpen((v) => !v);
       case "chip":
         return void (chip() && setDismissed(JSON.stringify(chip())));
       case "input":
@@ -353,37 +367,95 @@ export function Conversation(props: ConversationProps): JSX.Element {
   // ---- pieces ----
   const model = () => st.model();
 
+  /** The server is read-only: a small badge, the sentence is its tooltip. On the welcome screen the model line has it instead of the status line. */
+  function ReadOnlyBadge(): JSX.Element {
+    return (
+      <Show when={info()?.readOnly}>
+        <span class="ai-ro" title={READ_ONLY_NOTE} aria-label={READ_ONLY_NOTE}>
+          read-only
+        </span>
+      </Show>
+    );
+  }
+
   function ToolLine(p: { t: ToolEvent }): JSX.Element {
     const reg = props.reg();
     const link = createMemo(() => (reg ? toolLink(p.t.target, reg) : null));
     const verb = () => (p.t.name === "ask_user" || p.t.name === "propose_action" ? "" : p.t.state === "start" ? "reading " : p.t.state === "error" ? "could not read " : "read ");
+    const [open, setOpen] = createSignal(toolsOpen());
+    const [frame, setFrame] = createSignal(0);
+    createEffect(on(toolsOpen, (v) => setOpen(v), { defer: true }));
+    // A read that runs shows a spinner (a pulsing dot when the person prefers less motion).
+    createEffect(() => {
+      if (p.t.state !== "start" || reducedMotion()) return;
+      const t = setInterval(() => setFrame((f) => (f + 1) % SPIN.length), 80);
+      onCleanup(() => clearInterval(t));
+    });
+    const glyph = () => (p.t.state === "error" ? "✕" : p.t.state === "start" && !reducedMotion() ? SPIN[frame()] : "●");
+    const toggle = () => setOpen((o) => !o);
     return (
-      <div class={`ai-tool ai-tool-${p.t.state}`}>
-        <span class="ai-dot" aria-hidden="true">
-          {p.t.state === "error" ? "✕" : "●"}
-        </span>{" "}
-        {verb()}
-        <Show when={link()} fallback={visible(p.t.target)}>
-          {(l) => (
-            <>
-              {visible(l().before)}
-              <button type="button" class="link ai-link" tabindex="-1" title="Open this object" onClick={() => props.open(l().route)}>
-                {visible(l().label)}
-              </button>
-              {visible(l().after)}
-            </>
-          )}
-        </Show>
-        <Show when={p.t.state === "start"}>…</Show>
-        <Show when={p.t.note}>
-          <span class="ai-dim">{"  " + visible(p.t.note ?? "")}</span>
+      <div class={`ai-tool ai-tool-${p.t.state}`} classList={{ "ai-tool-open": open() }}>
+        <div
+          class="ai-tool-row"
+          role="button"
+          tabindex="0"
+          aria-expanded={open()}
+          title={open() ? "Hide the details" : "Show the details (t: all)"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            if (!(e.target as HTMLElement).closest(".ai-link")) toggle();
+          }}
+          on:keydown={(e) => {
+            if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+            e.preventDefault();
+            e.stopPropagation();
+            toggle();
+          }}
+        >
+          <span class="ai-dot" aria-hidden="true">
+            {glyph()}
+          </span>{" "}
+          <span class="ai-tool-text">
+            {verb()}
+            <Show when={link()} fallback={visible(p.t.target)}>
+              {(l) => (
+                <>
+                  {visible(l().before)}
+                  <button type="button" class="link ai-link" tabindex="-1" title="Open this object" onClick={() => props.open(l().route)}>
+                    {visible(l().label)}
+                  </button>
+                  {visible(l().after)}
+                </>
+              )}
+            </Show>
+            <Show when={p.t.state === "start"}>…</Show>
+          </span>
+          <Show when={p.t.note}>
+            <span class="ai-dim">{"  " + visible(p.t.note ?? "")}</span>
+          </Show>
+        </div>
+        <Show when={open()}>
+          <dl class="ai-tool-detail">
+            <For each={toolFacts(p.t)}>
+              {(f) => (
+                <div class="ai-fact">
+                  <dt class="ai-fk">{f.k}</dt>
+                  <dd class="ai-fv" classList={{ "ai-fv-err": f.k === "error" || (f.k === "status" && f.v === "failed") }}>
+                    {visible(f.v)}
+                  </dd>
+                </div>
+              )}
+            </For>
+          </dl>
         </Show>
       </div>
     );
   }
 
-  function ItemView(p: { it: Item }): JSX.Element {
+  function ItemView(p: { it: Item; last: boolean }): JSX.Element {
     const it = () => p.it;
+    /** The turn is over and this is its last text: a closing question is the assistant waiting for you. */
+    const closing = () => p.last && !s().running && s().waiting === "";
     return (
       <>
         <Show when={it().kind === "user" || it().kind === "answer"}>
@@ -395,16 +467,16 @@ export function Conversation(props: ConversationProps): JSX.Element {
           </div>
         </Show>
         <Show when={it().kind === "text"}>
-          <Markdown text={it().text ?? ""} />
+          <Markdown text={it().text ?? ""} callout={closing()} />
         </Show>
         <Show when={it().kind === "tool" && it().tool}>{(t) => <ToolLine t={t()} />}</Show>
         <Show when={it().kind === "question" && it().question}>
           {(q) => {
             const active = () => question()?.id === q().id;
             return (
-              <div class="ai-question">
+              <div class="ai-question" classList={{ "ai-question-active": active() }} role="group" aria-label="The assistant asks">
                 <div class="ai-q">
-                  <span class="ai-prompt" aria-hidden="true">
+                  <span class="ai-qmark" aria-hidden="true">
                     ?
                   </span>{" "}
                   {visible(q().text)}
@@ -417,7 +489,11 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   )}
                 </For>
                 <Show when={active()}>
-                  <div class="ai-dim">or type your own answer and press enter</div>
+                  <div class="ai-dim ai-q-hint">
+                    <Show when={q().options.length > 0} fallback="type your answer below and press enter">
+                      press 1-{q().options.length}, or type your own answer and press enter
+                    </Show>
+                  </div>
                 </Show>
               </div>
             );
@@ -465,7 +541,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const placeholder = () => {
     const c = s();
     if (c.running) return "working…  ctrl-c stops";
-    if (c.waiting === "question") return "type an answer, or press 1-4";
+    if (c.waiting === "question") return "type your answer, or press 1-4";
     if (c.waiting === "proposal") return card() && st.conflicts()[card()!.id] ? "f force apply · n reject · or type why you reject" : "y confirm · n reject · or type why you reject";
     return "ask about this cluster (enter sends, shift-enter new line)";
   };
@@ -509,6 +585,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
                       <button type="button" class="link ai-model" tabindex="-1" title="Choose the model (m)" onMouseDown={(e) => e.preventDefault()} onClick={() => setPicking(true)}>
                         {m().label}
                       </button>
+                      <Show when={!fresh()}>
+                        <ReadOnlyBadge />
+                      </Show>
                     </>
                   )}
                 </Show>
@@ -570,7 +649,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                 <div class="ai-body" classList={{ "ai-fresh": fresh() }}>
                 <Show when={fresh()}>
                   <div class="ai-welcome">
-                    <Logo class="ai-logo" />
+                    <BlockLogo class="ai-logo" />
                     <div class="ai-dim ai-empty">
                       Ask what is wrong, why a pod restarts, what changed. The assistant reads the cluster with your own permissions and asks you only what the cluster cannot tell.
                     </div>
@@ -580,7 +659,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   <Show when={shown().hidden > 0}>
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
-                  <Index each={shown().items}>{(it) => <ItemView it={it()} />}</Index>
+                  <Index each={shown().items}>{(it, i) => <ItemView it={it()} last={i === shown().items.length - 1} />}</Index>
                   <Show when={s().running && s().items.at(-1)?.kind !== "tool"}>
                     <div class="ai-dim ai-working">
                       <span class="ai-dot">●</span> working…
@@ -621,6 +700,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
                     <>
                       <div class="ai-welcome-meta">
                         <span class="ai-welcome-name">Assistant</span> · {m().label} <span class="ai-dim">{m().provider}</span>
+                        <ReadOnlyBadge />
                       </div>
                       <div class="ai-welcome-keys ai-dim">
                         <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> back to the view
@@ -642,9 +722,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
                   </Show>
                   <Show when={s().usage.in + s().usage.out > 0}>
                     <span class="ai-dim">tokens {s().usage.in}/{s().usage.out} </span>
-                  </Show>
-                  <Show when={info()?.readOnly}>
-                    <span class="ai-dim">server is read-only: proposals are advice only </span>
                   </Show>
                 </div>
                 </div>

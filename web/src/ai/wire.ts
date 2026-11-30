@@ -69,6 +69,8 @@ export interface ToolEvent {
   target: string;
   state: "start" | "ok" | "error";
   note?: string;
+  /** How long the read took, in milliseconds (the final event). */
+  ms?: number;
 }
 
 export type End = "answer" | "question" | "proposal" | "limit" | "refusal" | "stopped" | "error";

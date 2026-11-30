@@ -100,7 +100,7 @@ func TestDiagnosisScript(t *testing.T) {
 			t.Errorf("item %d: %+v want %+v", i, a, b)
 			continue
 		}
-		if a.Tool != nil && *a.Tool != *b.Tool {
+		if at := a.Tool; at != nil && (func() ToolEvent { c := *at; c.Ms = 0; return c })() != *b.Tool {
 			t.Errorf("item %d tool: %+v", i, a.Tool)
 		}
 		if a.Question != nil && (a.Question.ID != b.Question.ID || !slices.Equal(a.Question.Options, b.Question.Options)) {

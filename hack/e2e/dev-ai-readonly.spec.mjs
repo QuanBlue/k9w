@@ -30,7 +30,11 @@ test("the server says it is read-only; a scale proposal is shown as advice with 
   await page.keyboard.press("a");
   await acceptNotice(page);
   expect((await api(page, "GET", "/api/ai/config")).body.readOnly).toBe(true);
-  await expect(page.locator(".ai-foot")).toContainText("server is read-only: proposals are advice only");
+  // A small badge on the welcome model line (the status line once there is a message); the sentence is its tooltip.
+  const ro = page.locator(".ai-welcome-meta .ai-ro");
+  await expect(ro).toHaveText("read-only");
+  await expect(ro).toHaveAttribute("title", "server is read-only: proposals are advice only");
+  await expect(page.locator(".ai-foot")).not.toContainText("read-only");
 
   await ask(page, "scale it [scenario:scale:3]");
   const card = page.locator(".ai-card");

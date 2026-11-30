@@ -76,6 +76,7 @@ export type Action =
   | "aiModel"
   | "aiSize"
   | "aiChip"
+  | "aiTools"
   | "aiInput"
   | "aiView"
   | "groupAdd"
@@ -261,6 +262,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["C-o", "m"], action: "aiModel", help: "Choose the model", ctx: "ai", group: "general", hint: true },
   { keys: ["C-e", "z"], action: "aiSize", help: "Panel / full screen", ctx: "ai", group: "general", hint: true },
   { keys: ["x"], action: "aiChip", help: "Drop the context chip", ctx: "ai", group: "general" },
+  { keys: ["t"], action: "aiTools", help: "Expand or collapse the details of the reads", ctx: "ai", group: "general" },
   { keys: ["i"], action: "aiInput", help: "Type a message", ctx: "ai", group: "general" },
   { keys: ["Tab"], action: "aiView", help: "Back to the view, panel stays", ctx: "ai", group: "general" },
   { keys: ["a"], action: "ai", help: "Close the panel", ctx: "ai", group: "general" },

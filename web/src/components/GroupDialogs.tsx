@@ -3,7 +3,8 @@
 import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import type { AdminUser } from "../api";
 import { groupNameProblem, namespaceProblem, parseNamespaces, rbacPreview, ROLES, type GroupRole } from "../groups";
-import { Modal } from "./Dialogs";
+import { isDirty } from "../dirty";
+import { Modal, useDiscardGuard } from "./Dialogs";
 
 export type Scope = "cluster" | "namespaces";
 
@@ -22,6 +23,7 @@ export function GroupDialog(props: {
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   onMount(() => nameInput.focus());
+  const guard = useDiscardGuard(() => isDirty(["", "view", "cluster", ""], [name(), role(), scope(), nsText()]), () => props.onCancel());
 
   const nsList = createMemo(() => parseNamespaces(nsText()));
   const nameErr = () => (props.existing.includes(name()) ? "this group exists" : groupNameProblem(name()));
@@ -48,7 +50,8 @@ export function GroupDialog(props: {
   }
 
   return (
-    <Modal title="Add group" onCancel={props.onCancel} danger={danger()}>
+    <>
+    <Modal title="Add group" onCancel={guard.request} danger={danger()}>
       <form class="auth-form acct-form" onSubmit={(e) => void submit(e)}>
         <label for="grp-name">Group name</label>
         <input
@@ -134,12 +137,14 @@ export function GroupDialog(props: {
           <button type="submit" class="btn" classList={{ "btn-danger": danger() }} disabled={!valid() || busy()}>
             {busy() ? "Creating…" : "<Create>"}
           </button>
-          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
             &lt;Cancel&gt;
           </button>
         </div>
       </form>
     </Modal>
+    {guard.dialog()}
+    </>
   );
 }
 
@@ -153,6 +158,8 @@ export function MembersDialog(props: { group: string; candidates: readonly Admin
   const [picked, setPicked] = createSignal(new Set<string>());
   const shown = createMemo(() => props.candidates.filter((u) => u.username.includes(q().trim().toLowerCase())));
   onMount(() => (filterInput ?? firstBox)?.focus());
+  // The filter text is not data: only the ticked users count.
+  const guard = useDiscardGuard(() => isDirty(new Set<string>(), picked()), () => props.onCancel());
   function toggle(n: string, on: boolean) {
     const s = new Set(picked());
     if (on) s.add(n);
@@ -160,7 +167,8 @@ export function MembersDialog(props: { group: string; candidates: readonly Admin
     setPicked(s);
   }
   return (
-    <Modal title={`Add members to ${props.group}`} onCancel={props.onCancel}>
+    <>
+    <Modal title={`Add members to ${props.group}`} onCancel={guard.request}>
       <form
         class="auth-form acct-form"
         onSubmit={(e) => {
@@ -192,11 +200,13 @@ export function MembersDialog(props: { group: string; candidates: readonly Admin
           <button type="submit" class="btn" disabled={picked().size === 0}>
             {"<Add>"}
           </button>
-          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
             &lt;Cancel&gt;
           </button>
         </div>
       </form>
     </Modal>
+    {guard.dialog()}
+    </>
   );
 }

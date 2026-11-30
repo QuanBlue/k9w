@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { dots, levelOf, loadHistory, push, saveHistory, shown, summary, yRange } from "./pulse";
+import { readFileSync } from "node:fs";
+import { dots, levelOf, loadHistory, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
+
+describe("header charts", () => {
+  it("draws the charts from the minimum width up", () => {
+    expect(pulseFits(0)).toBe(false);
+    expect(pulseFits(PULSE_MIN_WIDTH - 1)).toBe(false);
+    expect(pulseFits(PULSE_MIN_WIDTH)).toBe(true);
+  });
+
+  it("styles.css reserves that width for the charts on desktop windows", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const m = css.match(/@media \(min-width: (\d+)px\) \{\s*\.pulse \{\s*min-width: (\d+)px;/);
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBe(PULSE_RESERVE_FROM);
+    expect(PULSE_RESERVE_FROM).toBeLessThanOrEqual(1280);
+    expect(Number(m![2])).toBe(PULSE_MIN_WIDTH);
+  });
+});
 
 describe("pulse chart", () => {
   it("scales the y axis to the data, at least 10 points", () => {

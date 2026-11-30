@@ -9,7 +9,8 @@ import { errorText, type AdminCluster, type ClusterTest } from "../api";
 import { emptyForm, formOf, formProblems, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
 import { parseKubeconfig } from "../kubeconfig";
 import { MultiSelect } from "../views/SettingFields";
-import { Modal } from "./Dialogs";
+import { isDirty } from "../dirty";
+import { Modal, useDiscardGuard } from "./Dialogs";
 
 /** What a save that did not happen leaves for the dialog to show. */
 export interface SaveFailure {
@@ -55,6 +56,9 @@ export function ClusterDialog(props: {
   const [picking, setPicking] = createSignal(false);
   let first!: HTMLInputElement;
   onMount(() => first.focus());
+  // Esc, the backdrop and Cancel ask first when the form differs from what it opened with.
+  const initial = f();
+  const guard = useDiscardGuard(() => isDirty(initial, f()), () => props.onCancel());
 
   /** The contexts of the pasted kubeconfig; null when it cannot be read (the user types the name). */
   const info = createMemo(() => parseKubeconfig(f().kubeconfig));
@@ -133,7 +137,8 @@ export function ClusterDialog(props: {
   const bad = (field: FormField) => !!errs()[field];
 
   return (
-    <Modal title={edit ? `Edit cluster ${props.cluster!.id}` : "Add cluster"} onCancel={props.onCancel} danger={f().insecure}>
+    <>
+    <Modal title={edit ? `Edit cluster ${props.cluster!.id}` : "Add cluster"} onCancel={guard.request} danger={f().insecure}>
       <form
         class="auth-form cl-form"
         onSubmit={(e) => {
@@ -430,11 +435,13 @@ export function ClusterDialog(props: {
               &lt;RBAC YAML&gt;
             </button>
           </Show>
-          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
             &lt;Cancel&gt;
           </button>
         </div>
       </form>
     </Modal>
+    {guard.dialog()}
+    </>
   );
 }

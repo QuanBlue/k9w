@@ -3,6 +3,7 @@
 // leaves keys alone while one is open ([data-modal]); Esc cancels.
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { closeAction } from "../dirty";
 
 export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean }): JSX.Element {
   let el!: HTMLDivElement;
@@ -147,7 +148,64 @@ export function LeaveDialog(props: { title: string; message: JSX.Element; saveLa
   );
 }
 
-const MAX_REPLICAS = 2 ** 31 - 1;
+/** Asked when a changed form is closed: Discard (close it) or Keep editing (back to the form). */
+export function DiscardDialog(props: { onDiscard: () => void; onKeep: () => void }): JSX.Element {
+  let keep!: HTMLButtonElement;
+  onMount(() => keep.focus());
+  return (
+    <Modal title="Discard the changes?" onCancel={props.onKeep}>
+      <div class="confirm-msg">
+        <p>What you entered has not been saved.</p>
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
+          &lt;Discard&gt;
+        </button>
+        <button ref={keep} type="button" class="btn btn-dim" onClick={() => props.onKeep()}>
+          &lt;Keep editing&gt;
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Guards a form dialog's close: `request` closes at once when the form is clean, else shows
+ * `dialog` (render it next to the form's Modal, so it stacks on top and has the keys). Pass
+ * `request` as the Modal's onCancel and the Cancel button's handler. After "Keep editing" the
+ * focus goes back into the form. */
+export function useDiscardGuard(dirty: () => boolean, onCancel: () => void): { request: () => void; dialog: () => JSX.Element } {
+  const [asking, setAsking] = createSignal(false);
+  let form: Element | null = null;
+  let from: Element | null = null;
+  const request = () => {
+    const a = closeAction(dirty(), asking());
+    if (a === "close") onCancel();
+    else if (a === "ask") {
+      const modals = document.querySelectorAll("[data-modal]");
+      form = modals[modals.length - 1] ?? null;
+      from = document.activeElement;
+      setAsking(true);
+    }
+  };
+  const keep = () => {
+    setAsking(false);
+    // After the confirm's own focus restore (a microtask queued when it unmounts).
+    queueMicrotask(() =>
+      queueMicrotask(() => {
+        const target = from && from.isConnected && form?.contains(from) ? from : form?.querySelector("input:not([disabled]), textarea:not([disabled]), button:not([disabled])");
+        (target as HTMLElement | null)?.focus({ preventScroll: true });
+      }),
+    );
+  };
+  const dialog = () => (
+    <Show when={asking()}>
+      <DiscardDialog onKeep={keep} onDiscard={onCancel} />
+    </Show>
+  );
+  return { request, dialog };
+}
+
+const MAX_REPLICAS =2 ** 31 - 1;
 
 export function ScaleDialog(props: { title: string; current: number | null | undefined; onApply: (n: number) => void; onCancel: () => void }): JSX.Element {
   let input!: HTMLInputElement;

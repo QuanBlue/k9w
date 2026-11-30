@@ -3,7 +3,8 @@
 // the :passwd inputs are uncontrolled, read once on submit and cleared.
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { Modal } from "./Dialogs";
+import { isDirty } from "../dirty";
+import { Modal, useDiscardGuard } from "./Dialogs";
 
 /** What each default group lets a user do; other allowlisted groups show without a note. */
 const GROUP_NOTES: Record<string, string> = {
@@ -45,6 +46,8 @@ export function UserDialog(props: {
   const pwErr = () => (adding && typed() !== "" && [...typed()].length < MIN_PASSWORD ? `at least ${MIN_PASSWORD} characters` : "");
   const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed() && pwErr() === "";
   onMount(() => (adding ? nameInput : firstBox)?.focus());
+  const initial = { name: name(), picked: new Set(picked()), typed: "" };
+  const guard = useDiscardGuard(() => isDirty(initial, { name: name(), picked: picked(), typed: typed() }), () => props.onCancel());
   function toggle(g: string, on: boolean) {
     const s = new Set(picked());
     if (on) s.add(g);
@@ -52,7 +55,8 @@ export function UserDialog(props: {
     setPicked(s);
   }
   return (
-    <Modal title={adding ? "Add user" : `Groups of ${props.name}`} onCancel={props.onCancel}>
+    <>
+    <Modal title={adding ? "Add user" : `Groups of ${props.name}`} onCancel={guard.request}>
       <form
         class="auth-form acct-form"
         onSubmit={(e) => {
@@ -110,12 +114,14 @@ export function UserDialog(props: {
           <button type="submit" class="btn" disabled={!valid()}>
             {adding ? "<Create>" : "<Save>"}
           </button>
-          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
             &lt;Cancel&gt;
           </button>
         </div>
       </form>
     </Modal>
+    {guard.dialog()}
+    </>
   );
 }
 

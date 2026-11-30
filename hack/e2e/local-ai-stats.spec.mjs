@@ -96,7 +96,8 @@ test("a: :stats opens the section with tiles and charts; the range switches by k
   expect(Number(await tileValue("st-sessions"))).toBeGreaterThanOrEqual(1);
   // Charts are inline SVG; those without data say so.
   await expect(page.locator(".st svg.sc-svg").first()).toBeVisible();
-  if (!SEEDED) await expect(page.locator(".sc-empty", { hasText: "no data yet" }).first()).toBeVisible();
+  // A chart with no data says so (whether one is empty depends on what ran before in this server).
+  if (!SEEDED && Number(await tileValue("st-questions")) === 0) await expect(page.locator(".sc-empty", { hasText: "no data yet" }).first()).toBeVisible();
   await expect(page.locator("#stats-note")).toContainText("Counts and durations only");
   await expect(page.locator("#stats-note")).toContainText("stats.json"); // local mode keeps the file next to the users file
 

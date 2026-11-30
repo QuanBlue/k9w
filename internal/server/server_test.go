@@ -15,6 +15,7 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -449,6 +450,8 @@ func TestClientIP(t *testing.T) {
 		{"10.0.0.2:1234", "", "10.0.0.2"},
 		{"10.0.0.2:1234", "garbage, 10.0.0.9", "10.0.0.9"},
 		{"[::ffff:10.0.0.2]:1", "1.2.3.4", "1.2.3.4"},
+		{"not-an-address", "1.2.3.4", ""}, // one parser (auth.ClientIP): no address, no answer
+		{"203.0.113.5", "", "203.0.113.5"},
 	}
 	for _, tt := range tests {
 		r := httptest.NewRequest("GET", "/", nil)
@@ -458,6 +461,10 @@ func TestClientIP(t *testing.T) {
 		}
 		if got := ClientIP(r, trusted); got != tt.want {
 			t.Errorf("%s / %q: got %s, want %s", tt.remote, tt.xff, got, tt.want)
+		}
+		// Never drifts from the auth implementation.
+		if a := auth.ClientIP(r, trusted); a.IsValid() && a.String() != tt.want {
+			t.Errorf("%s / %q: auth says %s, want %s", tt.remote, tt.xff, a, tt.want)
 		}
 	}
 }

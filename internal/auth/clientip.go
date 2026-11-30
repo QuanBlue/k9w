@@ -29,13 +29,13 @@ func trusted(a netip.Addr, proxies []netip.Prefix) bool {
 	return false
 }
 
-// clientIP returns the address of the client (spec 10). X-Forwarded-For is
+// ClientIP returns the address of the client (spec 10). X-Forwarded-For is
 // used only when the socket peer is a trusted proxy, and is walked from the
 // right: each hop appended by a trusted proxy is skipped and the first
 // untrusted address is the client. Entries left of it were written by the
 // client and are ignored. A malformed entry stops the walk at the last
 // trusted hop.
-func clientIP(r *http.Request, proxies []netip.Prefix) netip.Addr {
+func ClientIP(r *http.Request, proxies []netip.Prefix) netip.Addr {
 	peer, ok := parseHop(r.RemoteAddr)
 	if !ok {
 		return netip.Addr{}

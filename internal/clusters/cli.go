@@ -333,8 +333,15 @@ func (c *cli) add(a cliArgs) error {
 	if a.force {
 		fmt.Fprintln(c.stdout, "saved without a connection test (--force)")
 	}
+	c.noteHome()
 	c.warnRestart()
 	return nil
+}
+
+// noteHome says what the CLI cannot check: it has no connection to the cluster
+// k9w runs in, so it cannot refuse that cluster as the web does.
+func (c *cli) noteHome() {
+	fmt.Fprintln(c.stdout, "note: the CLI cannot tell whether this is the cluster k9w runs in (the web refuses that one); do not add it")
 }
 
 func (c *cli) warnRestart() {
@@ -381,5 +388,6 @@ func (c *cli) test(a cliArgs) error {
 	for _, w := range res.Warnings {
 		fmt.Fprintf(c.stdout, "warning: %s\n", w)
 	}
+	c.noteHome()
 	return nil
 }

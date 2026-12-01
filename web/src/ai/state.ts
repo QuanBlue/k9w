@@ -48,6 +48,14 @@ export type Act =
 /** done.code of a turn the input guard refused, or that fell in the cooldown after repeated refusals. */
 export const BLOCKED = "blocked";
 
+/**
+ * done.code of a turn for a conversation the server does not have: it is kept in the memory of
+ * one process, which restarted, or another replica answered. The transcript stays on screen,
+ * the id is dropped, and the next question starts a new conversation.
+ */
+export const GONE = "not_found";
+export const GONE_NOTE = "This conversation is gone from the server (it restarted, or another replica answered). Your next question starts a new one, without what was said above.";
+
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
@@ -152,12 +160,14 @@ function onEvent(s: ConvState, ev: AiEvent, at?: number): ConvState {
     case "done": {
       const end = ev.end ?? "answer";
       let items = settle(s.items);
-      const text = end === "answer" || end === "question" || end === "proposal" ? "" : ev.note || defaultNote(end);
+      const gone = ev.code === GONE;
+      const text = end === "answer" || end === "question" || end === "proposal" ? "" : gone ? GONE_NOTE : ev.note || defaultNote(end);
       if (text) items = [...items, { kind: ev.code === BLOCKED ? "notice" : "note", text }];
       if (ev.code !== BLOCKED) items = [...items, ...summary(s.turn, end, at, ev.usage)];
       const usage = ev.usage ? { in: s.usage.in + ev.usage.in, out: s.usage.out + ev.usage.out } : s.usage;
       const waiting: Waiting = end === "question" ? "question" : end === "proposal" ? "proposal" : "";
-      return { ...s, items, running: false, waiting, usage, ctx: ev.ctx ?? s.ctx, turn: null };
+      const done = { ...s, items, running: false, waiting, usage, ctx: ev.ctx ?? s.ctx, turn: null };
+      return gone ? { ...done, conv: "", usage: emptyUsage(), ctx: null } : done;
     }
   }
   return s;

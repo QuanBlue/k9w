@@ -2,12 +2,14 @@ package app
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
 )
 
 func badAuditParam(msg string) *auth.Error {
@@ -20,24 +22,46 @@ func writeAuditJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// auditList serves GET /api/admin/audit from the audit file at path (local
-// mode): "source" is "file".
-func auditList(path string) func(http.ResponseWriter, *http.Request, auth.Session) error {
-	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) { return audit.Read(path, q) },
-		map[string]any{"source": "file"})
+// auditRead answers a query; extra are fields of this answer.
+type auditRead func(q audit.Query) (events []audit.Entry, more bool, extra map[string]any, err error)
+
+// auditRoute serves GET /api/admin/audit from what the sinks keep; nil: there
+// is nothing to read. "source" says what is read: "file" or "memory". With
+// several replicas the answer also names the one that gave it ("replica") and
+// their number ("replicas").
+func auditRoute(cfg *config.Config, s *auditSinks) func(http.ResponseWriter, *http.Request, auth.Session) error {
+	meta := map[string]any{}
+	if cfg.Shared() {
+		meta["replica"], meta["replicas"] = cfg.ReplicaName, cfg.Replicas
+	}
+	switch {
+	case s.ring != nil:
+		// A cluster without an audit file: the events this pod kept in memory,
+		// "since" it started collecting. The full log is the pod's stdout.
+		meta["source"], meta["since"] = "memory", s.ring.Since().UTC().Format(time.RFC3339)
+		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
+			events, more := s.ring.Query(q)
+			return events, more, nil, nil
+		}, meta)
+	case s.path == "":
+		return nil
+	}
+	meta["source"] = "file"
+	if cfg.Mode != config.ModeInCluster {
+		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
+			events, more, err := audit.Read(s.path, q)
+			return events, more, nil, err
+		}, meta)
+	}
+	// In a cluster the volume may hold the files of other replicas and of
+	// earlier pods: they are merged by time. "files" is how many were read.
+	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
+		events, more, files, err := audit.ReadReplicas(s.path, q)
+		return events, more, map[string]any{"files": files}, err
+	}, meta)
 }
 
-// auditRingList serves GET /api/admin/audit from the events the pod kept in
-// memory (a cluster has no audit file): "source" is "memory" and "since" is
-// when the pod started collecting. The full log is the pod's stdout.
-func auditRingList(r *audit.Ring) func(http.ResponseWriter, *http.Request, auth.Session) error {
-	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
-		events, more := r.Query(q)
-		return events, more, nil
-	}, map[string]any{"source": "memory", "since": r.Since().UTC().Format(time.RFC3339)})
-}
-
-func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
+func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	return func(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 		v := r.URL.Query()
 		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), Q: v.Get("q")}
@@ -55,7 +79,7 @@ func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[
 			}
 			q.Before = t
 		}
-		events, more, err := read(q)
+		events, more, extra, err := read(q)
 		if err != nil {
 			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}
 		}
@@ -63,9 +87,8 @@ func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[
 			events = []audit.Entry{}
 		}
 		out := map[string]any{"events": events, "more": more}
-		for k, x := range meta {
-			out[k] = x
-		}
+		maps.Copy(out, meta)
+		maps.Copy(out, extra)
 		writeAuditJSON(w, out)
 		return nil
 	}

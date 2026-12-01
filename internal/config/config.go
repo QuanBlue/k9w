@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -91,6 +92,17 @@ type Config struct {
 	// DataDir is a directory for audit.jsonl and stats.json in a cluster (--data-dir,
 	// a mounted volume); empty keeps both in memory. Local mode uses the directory of UsersFile.
 	DataDir string
+	// AuditFile is a file the audit log is also written to (--audit-file,
+	// in-cluster only, on a mounted volume). It wins over DataDir for the audit log.
+	AuditFile string
+	// AuditWebhook posts the audit log to an HTTP endpoint (--audit-webhook-url).
+	AuditWebhook AuditWebhook
+	// Replicas is how many replicas of k9w run (--replicas). With more than one,
+	// the sign-in state is shared through Secrets (docs/security.md, "Replicas").
+	Replicas int
+	// ReplicaName names this replica in file names and in the audit view: the pod
+	// name (POD_NAME), else the host name.
+	ReplicaName string
 	// AIConfig is the assistant configuration file (--ai-config). It is read
 	// later by the app, not here. Ignored unless Features.AI is on.
 	AIConfig string
@@ -144,6 +156,23 @@ type Config struct {
 	Sources map[string]string
 	Usage   map[string]string
 }
+
+// AuditWebhook is where audit events are posted. An empty URL turns it off.
+type AuditWebhook struct {
+	URL string
+	// TokenFile holds a bearer token, read again for every request.
+	TokenFile string
+	// CAFile holds the PEM certificates that may sign the server's certificate,
+	// instead of the system roots.
+	CAFile string
+}
+
+// MaxReplicas is the largest --replicas: every replica reads the shared Secrets
+// and keeps its own limits in memory.
+const MaxReplicas = 10
+
+// Shared reports whether sign-in state must be shared between replicas.
+func (c *Config) Shared() bool { return c.Replicas > 1 }
 
 // Origin returns the serialized origin of the external URL, as a browser
 // would send it in the Origin header.
@@ -250,6 +279,11 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
 		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster: writable directory (a volume) for the audit log and the statistics of the admin console; empty keeps them in memory (env K9W_DATA_DIR)")
+		auditFile   = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster: file on a volume the audit log is also written to, as JSON lines; with several replicas the pod name is added to the file name (env K9W_AUDIT_FILE)")
+		hookURL     = fs.String("audit-webhook-url", env("K9W_AUDIT_WEBHOOK_URL", ""), "also post audit events, as batches of JSON lines, to this https URL (http only for loopback) (env K9W_AUDIT_WEBHOOK_URL)")
+		hookToken   = fs.String("audit-webhook-token-file", env("K9W_AUDIT_WEBHOOK_TOKEN_FILE", ""), "file with the bearer token sent to --audit-webhook-url (env K9W_AUDIT_WEBHOOK_TOKEN_FILE)")
+		hookCA      = fs.String("audit-webhook-ca-file", env("K9W_AUDIT_WEBHOOK_CA_FILE", ""), "file with the CA certificates that sign the certificate of --audit-webhook-url, instead of the system roots (env K9W_AUDIT_WEBHOOK_CA_FILE)")
+		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; above 1 the sign-in state (lockouts, revoked sessions, idle times) is shared through Secrets. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
@@ -332,10 +366,17 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 
 	c := &Config{
-		Listen:           *listen,
-		Context:          *kubeCtx,
-		UsersFile:        ExpandHome(*usersFile, getenv),
-		DataDir:          ExpandHome(*dataDir, getenv),
+		Listen:    *listen,
+		Context:   *kubeCtx,
+		UsersFile: ExpandHome(*usersFile, getenv),
+		DataDir:   ExpandHome(*dataDir, getenv),
+		AuditFile: ExpandHome(*auditFile, getenv),
+		AuditWebhook: AuditWebhook{
+			URL:       strings.TrimSpace(*hookURL),
+			TokenFile: ExpandHome(*hookToken, getenv),
+			CAFile:    ExpandHome(*hookCA, getenv),
+		},
+		ReplicaName:      ReplicaName(getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
 		TOTPIssuer:       totpIssuer,
 		SessionIdle:      idle,
@@ -376,6 +417,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	c.Dev = c.Mode == ModeDev
 	if err := c.LogLevel.UnmarshalText([]byte(*logLevel)); err != nil {
 		return nil, fmt.Errorf("--log-level: %w", err)
+	}
+	if c.Replicas, err = strconv.Atoi(strings.TrimSpace(*replicas)); err != nil || c.Replicas < 1 {
+		return nil, fmt.Errorf("--replicas %q: need a number from 1 to %d", *replicas, MaxReplicas)
 	}
 	if c.TrustedProxies, err = ParseCIDRs(*proxies); err != nil {
 		return nil, fmt.Errorf("--trusted-proxies: %w", err)
@@ -480,6 +524,12 @@ func (c *Config) Validate() error {
 	if c.DataDir != "" && c.Mode != ModeInCluster {
 		return errors.New("--data-dir is for a cluster; local mode keeps its data next to the users file")
 	}
+	if err := c.validateReplicas(); err != nil {
+		return err
+	}
+	if err := c.validateAudit(); err != nil {
+		return err
+	}
 	if c.SessionIdle < time.Minute || c.SessionMax < time.Minute || c.SessionIdle > c.SessionMax {
 		return errors.New("session timeouts: need 1m <= --session-idle-timeout <= --session-absolute-timeout")
 	}
@@ -534,6 +584,99 @@ func (c *Config) validatePortForwardOrigin() error {
 		return fmt.Errorf("--port-forward-origin %q must name another host or port than the external URL and the listen address", o)
 	}
 	return nil
+}
+
+// validateReplicas refuses several replicas where they cannot share state.
+// A zero Replicas (a Config built by hand) means one.
+func (c *Config) validateReplicas() error {
+	if c.Replicas < 0 || c.Replicas > MaxReplicas {
+		return fmt.Errorf("--replicas %d: need a number from 1 to %d", c.Replicas, MaxReplicas)
+	}
+	if !c.Shared() {
+		return nil
+	}
+	if c.Mode != ModeInCluster {
+		return errors.New("--replicas above 1 is for a cluster: dev and local mode keep their state in one process and its files")
+	}
+	if c.ReplicaName == "" {
+		return errors.New("--replicas above 1 needs a pod name: set POD_NAME (the chart does)")
+	}
+	return nil
+}
+
+func (c *Config) validateAudit() error {
+	if f := c.AuditFile; f != "" {
+		if c.Mode != ModeInCluster {
+			return errors.New("--audit-file is for a cluster; local mode writes audit.jsonl next to the users file")
+		}
+		if !path.IsAbs(f) || path.Clean(f) != f || f == "/" {
+			return fmt.Errorf("--audit-file %q: need the absolute path of a file, without . or .. parts", f)
+		}
+	}
+	w := c.AuditWebhook
+	if w.URL == "" {
+		if w.TokenFile != "" || w.CAFile != "" {
+			return errors.New("--audit-webhook-token-file and --audit-webhook-ca-file need --audit-webhook-url")
+		}
+		return nil
+	}
+	if _, err := ParseWebhookURL(w.URL); err != nil {
+		return fmt.Errorf("--audit-webhook-url: %w", err)
+	}
+	return nil
+}
+
+// ParseWebhookURL checks the URL audit events are posted to: https, or http for
+// a loopback host, without credentials, query or fragment. The errors do not
+// repeat the URL, which could carry a secret someone put there by mistake.
+func ParseWebhookURL(s string) (*url.URL, error) {
+	if strings.ContainsAny(s, "?#") {
+		return nil, errors.New("must not have a query or fragment (send the token with --audit-webhook-token-file)")
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil, errors.New("not a URL")
+	}
+	switch {
+	case u.Host == "" || u.Hostname() == "" || u.Opaque != "":
+		return nil, errors.New("need https://host[:port]/path")
+	case u.User != nil:
+		return nil, errors.New("credentials are not allowed in the URL; use --audit-webhook-token-file")
+	case u.Scheme == "https":
+	case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+	case u.Scheme == "http":
+		return nil, errors.New("http is accepted only for a loopback host; use https")
+	default:
+		return nil, errors.New("scheme must be https")
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
+			return nil, errors.New("invalid port")
+		}
+	}
+	return u, nil
+}
+
+// ReplicaName returns POD_NAME, else the host name, reduced to the characters
+// of a pod name so that it can be part of a file name.
+func ReplicaName(getenv func(string) string) string {
+	name := strings.TrimSpace(getenv("POD_NAME"))
+	if name == "" {
+		name, _ = os.Hostname()
+	}
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '.':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return '-'
+	}, name)
+	if len(name) > 63 {
+		name = name[len(name)-63:] // the end of a pod name is what tells it apart
+	}
+	return strings.Trim(name, "-.")
 }
 
 // ParsePortForwardOrigin checks an origin for port forwards: https, or http for

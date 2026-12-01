@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyConv, MAX_SHOWN, pendingProposal, pendingQuestion, reduce, shownItems, type Act, type ConvState } from "./state";
+import { emptyConv, GONE, GONE_NOTE, MAX_SHOWN, pendingProposal, pendingQuestion, reduce, shownItems, type Act, type ConvState } from "./state";
 import type { AiEvent, Card, Item, Snapshot } from "./wire";
 
 const play = (s: ConvState, ...acts: Act[]) => acts.reduce(reduce, s);
@@ -71,6 +71,25 @@ describe("conversation reducer", () => {
     expect(s.running).toBe(false);
     expect(s.items.at(-1)).toEqual({ kind: "text", text: "Scaled." });
     expect(s.items.filter((i) => i.kind === "note")).toEqual([]);
+  });
+
+  it("drops a conversation the server no longer has, and keeps the transcript", () => {
+    let s = play(emptyConv("claude/opus"), ...turn1, ...turn2);
+    s = play(s, { type: "scope", ns: "default" }, { type: "decided", outcome: "failed" });
+    // Another replica answers: it never heard of c-1.
+    s = play(s, ev({ ev: "done", end: "error", code: GONE, note: "That conversation does not exist (any more)." }));
+    expect(s.conv).toBe("");
+    expect(s.running).toBe(false);
+    expect(s.waiting).toBe("");
+    expect(pendingProposal(s)).toBeNull();
+    expect(s.usage).toEqual({ in: 0, out: 0 });
+    expect(s.ctx).toBeNull();
+    expect(s.ns).toBe("default"); // the next question carries the scope along
+    expect(s.items[0]).toMatchObject({ kind: "user" });
+    expect(s.items.at(-1)).toEqual({ kind: "note", text: GONE_NOTE });
+    // The next question starts a conversation of its own.
+    s = play(s, { type: "asked", text: "again" }, ev({ ev: "conv", conv: "c-2" }));
+    expect(s.conv).toBe("c-2");
   });
 
   it("a read that fails replaces its start line with the error", () => {

@@ -84,8 +84,28 @@ good rbac-cluster-wide "${url[@]}" --set rbac.editorClusterWide=true
 good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
 good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
 bad persistence-bad-size "size" "${url[@]}" --set persistence.enabled=true --set persistence.size=lots
-# The chart runs exactly one pod (a ReadWriteOnce volume cannot be shared): there is no replicaCount to raise.
-bad persistence-replicas "replicaCount" "${url[@]}" --set persistence.enabled=true --set replicaCount=2
+# Several pods share a volume, so it must be ReadWriteMany (or a claim of the operator's).
+bad persistence-replicas "persistence.accessModes needs ReadWriteMany" "${url[@]}" --set persistence.enabled=true --set replicaCount=2
+bad audit-replicas "audit.persistence.accessModes needs ReadWriteMany" "${url[@]}" --set audit.persistence.enabled=true --set replicaCount=2
+good replicas "${url[@]}" --set replicaCount=3
+good replicas-affinity "${url[@]}" --set replicaCount=2 --set 'affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=zone' \
+  --set 'affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=Exists'
+good replicas-volumes "${url[@]}" --set replicaCount=2 --set persistence.enabled=true --set 'persistence.accessModes={ReadWriteMany}' \
+  --set audit.persistence.enabled=true --set 'audit.persistence.accessModes={ReadWriteMany}' --set audit.persistence.storageClass=shared
+good replicas-existing "${url[@]}" --set replicaCount=2 --set audit.persistence.enabled=true --set audit.persistence.existingClaim=my-audit
+good audit-volume "${url[@]}" --set audit.persistence.enabled=true --set audit.persistence.size=2Gi
+good audit-webhook "${url[@]}" --set audit.webhook.url=https://logs.example.com:8443/k9w --set audit.webhook.tokenSecret.name=hook \
+  --set audit.webhook.tokenSecret.key=bearer --set audit.webhook.caConfigMap=hook-ca --set networkPolicy.audit.enabled=true \
+  --set 'networkPolicy.audit.to[0].ipBlock.cidr=203.0.113.0/24' --set 'networkPolicy.audit.ports={8443}'
+good audit-webhook-loopback "${url[@]}" --set audit.webhook.url=http://127.0.0.1:9000/in
+bad audit-webhook-http "url" "${url[@]}" --set audit.webhook.url=http://logs.example.com/in
+bad audit-webhook-query "url" "${url[@]}" --set 'audit.webhook.url=https://logs.example.com/in?token=x'
+bad audit-webhook-userinfo "url" "${url[@]}" --set audit.webhook.url=https://user:pw@logs.example.com/in
+bad audit-webhook-strict "networkPolicy.audit.to is empty" "${url[@]}" --set audit.webhook.url=https://logs.example.com --set networkPolicy.audit.enabled=true \
+  --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+bad audit-unknown-key "additional properties" "${url[@]}" --set audit.webhook.token=x
+bad replicas-zero "replicaCount" "${url[@]}" --set replicaCount=0
+bad replicas-too-many "replicaCount" "${url[@]}" --set replicaCount=11
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic'
   --set 'ai.config.providers[0].apiKeyFile=/etc/k9w/ai/keys/anthropic'
@@ -132,6 +152,60 @@ grep -q 'type: Recreate' "$out/persistence.yaml" || { echo "FAIL  persistence: s
 grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: claim not mounted"; fail=1; }
 ! grep -q 'kind: PersistentVolumeClaim' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: a PVC was created"; fail=1; }
 ! grep -q 'K9W_DATA_DIR' "$out/defaults.yaml" || { echo "FAIL  defaults: a data dir without persistence"; fail=1; }
+
+# One replica: nothing of the several-replica set-up is rendered.
+for pat in 'K9W_REPLICAS' 'k9w-logins' 'k9w-activity' 'PodDisruptionBudget' 'sessionAffinity' 'podAntiAffinity' 'RollingUpdate' 'K9W_AUDIT'; do
+  if grep -v '^ *#' "$out/defaults.yaml" | grep -q "$pat"; then
+    echo "FAIL  defaults: '$pat' was rendered"
+    fail=1
+  fi
+done
+grep -q 'type: Recreate' "$out/defaults.yaml" || { echo "FAIL  defaults: strategy is not Recreate"; fail=1; }
+grep -q 'replicas: 1$' "$out/defaults.yaml" || { echo "FAIL  defaults: not one replica"; fail=1; }
+
+# Several replicas: rolled one by one, told how many they are, kept apart, protected from
+# drains, a client kept on one pod, and the two shared Secrets, named in the only rule.
+f="$out/replicas.yaml"
+grep -q 'replicas: 3$' "$f" || { echo "FAIL  replicas: not three"; fail=1; }
+grep -q 'type: RollingUpdate' "$f" && ! grep -q 'type: Recreate' "$f" || { echo "FAIL  replicas: strategy is not RollingUpdate"; fail=1; }
+grep -A1 'name: K9W_REPLICAS' "$f" | grep -q 'value: "3"' || { echo "FAIL  replicas: K9W_REPLICAS is not 3"; fail=1; }
+grep -A3 'name: POD_NAME$' "$f" | grep -q 'fieldPath: metadata.name' || { echo "FAIL  replicas: POD_NAME is not the pod name"; fail=1; }
+grep -A4 'kind: PodDisruptionBudget' "$f" >/dev/null && grep -q 'minAvailable: 1' "$f" || { echo "FAIL  replicas: no PodDisruptionBudget"; fail=1; }
+grep -q 'preferredDuringSchedulingIgnoredDuringExecution' "$f" || { echo "FAIL  replicas: no anti-affinity"; fail=1; }
+grep -q 'sessionAffinity: ClientIP' "$f" || { echo "FAIL  replicas: no sessionAffinity"; fail=1; }
+for s in k9w-logins k9w-activity; do
+  grep -q "^  name: $s$" "$f" || { echo "FAIL  replicas: Secret $s missing"; fail=1; }
+done
+grep -q 'resourceNames: \[k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity\]' "$f" || { echo "FAIL  replicas: the Role does not name the shared Secrets"; fail=1; }
+[ "$(grep -cE 'resources: .*secrets' "$f")" = 1 ] || { echo "FAIL  replicas: a second rule grants Secrets"; fail=1; }
+grep -A3 'resourceNames: \[k9w-users' "$f" | grep -q 'verbs: \[get, update\]' || { echo "FAIL  replicas: the Secrets Role is not get, update"; fail=1; }
+# The two renders differ in no permission but the two names above.
+if [ "$(grep -cE '^ +(- apiGroups|resources|verbs):' "$f")" != "$(grep -cE '^ +(- apiGroups|resources|verbs):' "$out/defaults.yaml")" ]; then
+  echo "FAIL  replicas: more permissions than the default renders"
+  fail=1
+fi
+! grep -q 'podAntiAffinity' "$out/replicas-affinity.yaml" || { echo "FAIL  replicas-affinity: the default affinity replaced the given one"; fail=1; }
+grep -q 'nodeAffinity' "$out/replicas-affinity.yaml" || { echo "FAIL  replicas-affinity: the given affinity is missing"; fail=1; }
+[ "$(grep -c '^kind: PersistentVolumeClaim$' "$out/replicas-volumes.yaml")" = 2 ] || { echo "FAIL  replicas-volumes: expected two PVCs"; fail=1; }
+grep -q 'claimName: my-audit' "$out/replicas-existing.yaml" || { echo "FAIL  replicas-existing: claim not mounted"; fail=1; }
+
+# The audit volume: its own PVC and mount, writable, and the file k9w writes.
+f="$out/audit-volume.yaml"
+grep -A1 'name: K9W_AUDIT_FILE' "$f" | grep -q 'value: /var/lib/k9w-audit/audit.jsonl' || { echo "FAIL  audit-volume: K9W_AUDIT_FILE"; fail=1; }
+grep -q 'name: k9w-audit$' "$f" && grep -q 'mountPath: /var/lib/k9w-audit' "$f" || { echo "FAIL  audit-volume: no volume"; fail=1; }
+grep -q 'fsGroup: 65532' "$f" || { echo "FAIL  audit-volume: no fsGroup"; fail=1; }
+grep -q 'type: Recreate' "$f" || { echo "FAIL  audit-volume: strategy is not Recreate"; fail=1; }
+! grep -q 'K9W_DATA_DIR' "$f" || { echo "FAIL  audit-volume: a data dir appeared"; fail=1; }
+
+# The audit webhook: URL, token and CA as files, egress.
+f="$out/audit-webhook.yaml"
+grep -A1 'name: K9W_AUDIT_WEBHOOK_URL' "$f" | grep -q 'value: "https://logs.example.com:8443/k9w"' || { echo "FAIL  audit-webhook: URL"; fail=1; }
+grep -A1 'name: K9W_AUDIT_WEBHOOK_TOKEN_FILE' "$f" | grep -q 'value: /etc/k9w/audit/token/token' || { echo "FAIL  audit-webhook: token file"; fail=1; }
+grep -A1 'name: K9W_AUDIT_WEBHOOK_CA_FILE' "$f" | grep -q 'value: /etc/k9w/audit/ca/ca.crt' || { echo "FAIL  audit-webhook: CA file"; fail=1; }
+grep -q 'secretName: hook$' "$f" && grep -q 'key: bearer' "$f" || { echo "FAIL  audit-webhook: the token Secret is not mounted"; fail=1; }
+grep -q 'name: hook-ca' "$f" || { echo "FAIL  audit-webhook: the CA ConfigMap is not mounted"; fail=1; }
+grep -B6 -A4 'cidr: 203.0.113.0/24' "$f" | grep -q 'port: 8443' || { echo "FAIL  audit-webhook: no egress rule"; fail=1; }
+! grep -q 'K9W_AUDIT_WEBHOOK_TOKEN_FILE' "$out/audit-webhook-loopback.yaml" || { echo "FAIL  audit-webhook-loopback: a token without a Secret"; fail=1; }
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/k9w$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/k9w missing"; fail=1; }

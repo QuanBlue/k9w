@@ -13,10 +13,20 @@
 {{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
 {{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl and stats.json (the data dir). */ -}}
 {{- $persist := .Values.persistence.enabled -}}
+{{- /* The audit sinks besides stdout: a volume of its own at /var/lib/k9w-audit, and a webhook. */ -}}
+{{- $auditPersist := .Values.audit.persistence.enabled -}}
+{{- $hook := .Values.audit.webhook -}}
+{{- $hookToken := and $hook.url (not (empty $hook.tokenSecret.name)) -}}
+{{- $hookCA := and $hook.url (not (empty $hook.caConfigMap)) -}}
+{{- /* Above one pod the state is shared and the pods are rolled one by one. */ -}}
+{{- $replicas := int .Values.replicaCount -}}
+{{- $ha := gt $replicas 1 -}}
+{{- include "k9w.checkReplicas" . -}}
 {{- $psc := deepCopy .Values.podSecurityContext -}}
-{{- if and $persist (not (hasKey $psc "fsGroup")) -}}
+{{- if and (or $persist $auditPersist) (not (hasKey $psc "fsGroup")) -}}
 {{- $_ := set $psc "fsGroup" (default 65532 $psc.runAsGroup) -}}
 {{- end -}}
+{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,11 +35,23 @@ metadata:
   labels:
     {{- include "k9w.labels" . | nindent 4 }}
 spec:
-  # Rate limits, lockouts and step-up state live in memory: exactly one replica,
-  # and never two at once during a rollout.
+  {{- if $ha }}
+  # Sign-outs, lockouts and session activity are shared through Secrets
+  # (docs/deploy.md "Replicas"). Change replicaCount in the chart, never with
+  # kubectl scale: K9W_REPLICAS must follow.
+  replicas: {{ $replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- else }}
+  # One pod (replicaCount), never two at once during a rollout: alone it keeps
+  # lockouts and session activity in memory.
   replicas: 1
   strategy:
     type: Recreate
+  {{- end }}
   revisionHistoryLimit: 3
   selector:
     matchLabels:
@@ -132,6 +154,31 @@ spec:
             - name: K9W_DATA_DIR
               value: /var/lib/k9w
             {{- end }}
+            {{- if $ha }}
+            # The pods share state; each is known by its name.
+            - name: K9W_REPLICAS
+              value: {{ $replicas | quote }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
+            {{- if $auditPersist }}
+            - name: K9W_AUDIT_FILE
+              value: /var/lib/k9w-audit/audit.jsonl
+            {{- end }}
+            {{- if $hook.url }}
+            - name: K9W_AUDIT_WEBHOOK_URL
+              value: {{ $hook.url | quote }}
+            {{- if $hookToken }}
+            - name: K9W_AUDIT_WEBHOOK_TOKEN_FILE
+              value: /etc/k9w/audit/token/token
+            {{- end }}
+            {{- if $hookCA }}
+            - name: K9W_AUDIT_WEBHOOK_CA_FILE
+              value: /etc/k9w/audit/ca/ca.crt
+            {{- end }}
+            {{- end }}
             {{- if $vs.enabled }}
             # Used space of volumes (USED, %USED), read from the kubelets with short-lived tokens
             # of a ServiceAccount that can only read node statistics (`volumeStats` in values.yaml).
@@ -186,11 +233,26 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          {{- if or $aiFile $aiKeys $volCA $persist }}
+          {{- if $mounts }}
           volumeMounts:
             {{- if $persist }}
             - name: data
               mountPath: /var/lib/k9w
+            {{- end }}
+            {{- if $auditPersist }}
+            - name: audit
+              mountPath: /var/lib/k9w-audit
+            {{- end }}
+            {{- if $hookToken }}
+            # Mounted as a directory, so that a rotated token appears in it.
+            - name: audit-token
+              mountPath: /etc/k9w/audit/token
+              readOnly: true
+            {{- end }}
+            {{- if $hookCA }}
+            - name: audit-ca
+              mountPath: /etc/k9w/audit/ca
+              readOnly: true
             {{- end }}
             {{- if $promSecret }}
             - name: ai-prom-secret
@@ -219,12 +281,33 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or $aiFile $aiKeys $volCA $persist }}
+      {{- if $mounts }}
       volumes:
         {{- if $persist }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+        {{- end }}
+        {{- if $auditPersist }}
+        - name: audit
+          persistentVolumeClaim:
+            claimName: {{ .Values.audit.persistence.existingClaim | default (printf "%s-audit" $fullname) }}
+        {{- end }}
+        {{- if $hookToken }}
+        - name: audit-token
+          secret:
+            secretName: {{ $hook.tokenSecret.name }}
+            items:
+              - key: {{ $hook.tokenSecret.key | default "token" }}
+                path: token
+        {{- end }}
+        {{- if $hookCA }}
+        - name: audit-ca
+          configMap:
+            name: {{ $hook.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
         {{- if $promSecret }}
         - name: ai-prom-secret
@@ -265,9 +348,20 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- if .Values.affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- toYaml .Values.affinity | nindent 8 }}
+      {{- else if $ha }}
+      # Preferably on different nodes (set `affinity` to choose otherwise).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "k9w.selectorLabels" . | nindent 20 }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

@@ -95,10 +95,27 @@ func (r *Revocations) Load(ctx context.Context, now time.Time) (map[string]Revoc
 	return out, nil
 }
 
+// ErrAlreadyRevoked is returned by Claim for an ID that is already listed.
+var ErrAlreadyRevoked = errors.New("store: session is already revoked")
+
 // Revoke records id until expires. Expired entries are pruned on the way.
 // Revoking an ID again keeps the later expiry.
 func (r *Revocations) Revoke(ctx context.Context, id string, rev Revocation, now time.Time) error {
-	for range maxRetries {
+	return r.revoke(ctx, id, rev, now, false)
+}
+
+// Claim records id like Revoke, but fails with ErrAlreadyRevoked when it is
+// listed already. Of several replicas replacing or ending the same session at
+// the same time, exactly one gets to record it.
+func (r *Revocations) Claim(ctx context.Context, id string, rev Revocation, now time.Time) error {
+	return r.revoke(ctx, id, rev, now, true)
+}
+
+func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now time.Time, claim bool) error {
+	for attempt := range CASAttempts {
+		if err := CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
 		snap, err := r.b.Load(ctx)
 		if err != nil {
 			return err
@@ -114,6 +131,9 @@ func (r *Revocations) Revoke(ctx context.Context, id string, rev Revocation, now
 		}
 		user := rev.User
 		if cur, ok := m[id]; ok {
+			if claim {
+				return ErrAlreadyRevoked
+			}
 			rev.Rotated = rev.Rotated || cur.Rot
 			if cur.Exp > rev.Expires.Unix() {
 				rev.Expires = time.Unix(cur.Exp, 0)

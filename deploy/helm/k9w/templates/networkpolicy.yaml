@@ -5,6 +5,7 @@
 {{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
 {{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
 {{- if and $.Values.ai.enabled $.Values.ai.metrics.prometheus.url $np.prometheus.enabled (not $np.prometheus.to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
+{{- if and $.Values.audit.webhook.url $np.audit.enabled (not $np.audit.to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- end }}
 # Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
@@ -76,6 +77,19 @@ spec:
           protocol: TCP
         {{- end }}
       {{- with $np.prometheus.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if and $.Values.audit.webhook.url $np.audit.enabled }}
+    # The audit webhook (audit.webhook.url and networkPolicy.audit.enabled). Without `to`,
+    # any address on these ports.
+    - ports:
+        {{- range $np.audit.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- with $np.audit.to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}

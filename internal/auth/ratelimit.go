@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// Brute-force protection (spec 8.4). All state is in memory, which is why the
-// Deployment runs exactly one replica.
+// Brute-force protection (spec 8.4). The limiters here are in memory. Several
+// replicas share the per-username rules through one document (shared_logins.go)
+// and divide the limit per address between them (shared.go).
 
 // RateLimits configures the limiters. Zero fields take the defaults.
 type RateLimits struct {

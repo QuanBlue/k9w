@@ -12,6 +12,9 @@
 // (the hours merged) before that. A collector without a directory keeps
 // everything in memory only.
 //
+// In-cluster, several replicas may share the directory: each writes its own
+// file (stats-<replica>.json) and a query adds all of them up (NewReplica).
+//
 // Size bound of stats.json: 48 hourly + 90 daily buckets, each at most about
 // MaxPairs user/model entries plus a few small maps; in the worst case about
 // 6 MiB, a typical installation stays under 100 KiB.
@@ -106,6 +109,9 @@ type Collector struct {
 	now  func() time.Time
 	path string
 	log  *slog.Logger
+	// others is the directory whose other statistics files a query adds to
+	// these numbers; empty: none.
+	others string
 
 	mu      sync.Mutex
 	hours   map[int64]*Bucket
@@ -143,6 +149,29 @@ func New(dir string, now func() time.Time, log *slog.Logger) (*Collector, error)
 	return c, nil
 }
 
+// NewReplica is New for a directory that other replicas may write too. The
+// collector writes stats-<replica>.json (stats.json when replica is empty) and
+// its queries add up every statistics file of the directory, so one left behind
+// by an earlier pod still counts. Files not written for the whole retention are
+// removed.
+func NewReplica(dir, replica string, now func() time.Time, log *slog.Logger) (*Collector, error) {
+	c, err := New("", now, log)
+	if err != nil || dir == "" {
+		return c, err
+	}
+	name := FileName
+	if replica != "" {
+		name = "stats-" + replica + ".json"
+	}
+	c.path, c.others = filepath.Join(dir, name), dir
+	for _, f := range otherFiles(dir, c.path) {
+		if c.now().Sub(f.written) > Retention {
+			_ = os.Remove(f.path)
+		}
+	}
+	return c, c.load()
+}
+
 // Persisted reports whether the data is written to a file.
 func (c *Collector) Persisted() bool { return c != nil && c.path != "" }
 
@@ -173,7 +202,7 @@ func (c *Collector) load() error {
 		}
 	}
 	_ = os.Rename(c.path, c.path+".bad")
-	return errors.New("stats: " + FileName + " was unreadable and was moved aside: " + err.Error())
+	return errors.New("stats: " + filepath.Base(c.path) + " was unreadable and was moved aside: " + err.Error())
 }
 
 // reindexLocked rebuilds the sets of known names from the buckets.
@@ -579,7 +608,7 @@ func (c *Collector) Start(sessions func() int) {
 				c.Sample(sessions())
 			}
 			if err := c.Flush(); err != nil {
-				c.log.Warn("stats: cannot write "+FileName, "err", err)
+				c.log.Warn("stats: cannot write "+filepath.Base(c.path), "err", err)
 			}
 			select {
 			case <-stop:

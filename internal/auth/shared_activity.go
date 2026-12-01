@@ -1,0 +1,202 @@
+package auth
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// When sessions were last used, for the idle timeout of several replicas. The
+// cookie carries the activity of HTTP requests to every replica; this covers a
+// WebSocket held by one replica while the requests of its session reach
+// others. It is written rarely and read only when a replica is about to end a
+// session as idle, so another replica's activity is seen late by up to a step
+// plus a write interval: a session may then end that much early, never late.
+
+const (
+	activityDataKey = "activity"
+	// maxActivity keeps the Secret far below 1 MiB.
+	maxActivity = 5000
+	// The most and, with a short idle timeout, a quarter of it between two
+	// published times of one session; writes are collected for half of that.
+	maxActivityStep  = time.Minute
+	maxActivityEvery = 30 * time.Second
+
+	activityTimeout = 10 * time.Second
+)
+
+type activityRecord struct {
+	Seen    int64 `json:"s"`
+	Expires int64 `json:"e"`
+}
+
+type activitySync struct {
+	b     store.Backend
+	now   func() time.Time
+	log   *slog.Logger
+	step  time.Duration
+	every time.Duration
+
+	mu      sync.Mutex
+	pending map[string]activityRecord
+	// queued is the last time queued per session, to skip near repeats.
+	queued map[string]activityRecord
+	timer  *time.Timer
+	closed bool
+	// writing serialises flushes.
+	writing sync.Mutex
+}
+
+func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, log *slog.Logger) *activitySync {
+	step := min(maxActivityStep, idle/4)
+	return &activitySync{b: b, now: now, log: log, step: step, every: min(maxActivityEvery, step/2),
+		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}}
+}
+
+// note records that sid was used at seen; expires is when its login ends.
+func (a *activitySync) note(sid string, seen, expires time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return
+	}
+	if last, ok := a.queued[sid]; ok && seen.Sub(time.Unix(last.Seen, 0)) < a.step {
+		return
+	}
+	if len(a.queued) >= 2*maxActivity {
+		now := a.now().Unix()
+		maps.DeleteFunc(a.queued, func(_ string, r activityRecord) bool { return r.Expires <= now })
+		if len(a.queued) >= 2*maxActivity {
+			clear(a.queued)
+		}
+	}
+	r := activityRecord{Seen: seen.Unix(), Expires: expires.Unix()}
+	a.queued[sid], a.pending[sid] = r, r
+	a.scheduleLocked()
+}
+
+func (a *activitySync) scheduleLocked() {
+	if a.timer == nil && !a.closed && len(a.pending) > 0 {
+		a.timer = time.AfterFunc(a.every, a.flush)
+	}
+}
+
+// flush writes the pending times. What cannot be written stays pending.
+func (a *activitySync) flush() {
+	a.writing.Lock()
+	defer a.writing.Unlock()
+	a.mu.Lock()
+	batch := a.pending
+	a.pending = map[string]activityRecord{}
+	a.timer = nil
+	a.mu.Unlock()
+	if len(batch) == 0 {
+		return
+	}
+	err := a.write(batch)
+	if err == nil {
+		return
+	}
+	a.log.Warn("auth: cannot write the shared session activity; idle sessions may end early on other replicas", "err", err)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for sid, r := range batch {
+		if r.Seen > a.pending[sid].Seen && len(a.pending) < maxActivity {
+			a.pending[sid] = r
+		}
+	}
+	a.scheduleLocked()
+}
+
+func (a *activitySync) write(batch map[string]activityRecord) error {
+	ctx, cancel := context.WithTimeout(context.Background(), activityTimeout)
+	defer cancel()
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := a.b.Load(ctx)
+		if err != nil {
+			return err
+		}
+		m := decodeActivity(snap.Data[activityDataKey])
+		for sid, r := range batch {
+			if r.Seen > m[sid].Seen {
+				m[sid] = r
+			}
+		}
+		now := a.now().Unix()
+		maps.DeleteFunc(m, func(_ string, r activityRecord) bool { return r.Expires <= now })
+		if over := len(m) - maxActivity; over > 0 {
+			ids := slices.SortedFunc(maps.Keys(m), func(x, y string) int { return cmp.Compare(m[x].Seen, m[y].Seen) })
+			for _, id := range ids[:over] {
+				delete(m, id)
+			}
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[activityDataKey] = raw
+		err = a.b.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return store.ErrConflict
+}
+
+// decodeActivity reads the document. A damaged one is empty: losing activity
+// only ends sessions sooner.
+func decodeActivity(raw []byte) map[string]activityRecord {
+	m := map[string]activityRecord{}
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
+		return map[string]activityRecord{}
+	}
+	return m
+}
+
+// lookup returns the shared last activity of sid.
+func (a *activitySync) lookup(ctx context.Context, sid string) (time.Time, bool) {
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	defer cancel()
+	snap, err := a.b.Load(ctx)
+	if err != nil {
+		a.log.Warn("auth: cannot read the shared session activity", "err", err)
+		return time.Time{}, false
+	}
+	r, ok := decodeActivity(snap.Data[activityDataKey])[sid]
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.Unix(r.Seen, 0), true
+}
+
+// close writes what is pending and stops writing.
+func (a *activitySync) close() {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	a.closed = true
+	if a.timer != nil {
+		a.timer.Stop()
+		a.timer = nil
+	}
+	a.mu.Unlock()
+	a.flush()
+}

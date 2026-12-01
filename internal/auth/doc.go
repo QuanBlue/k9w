@@ -41,8 +41,12 @@
 // when done through this process. The cookie also carries the account's
 // random ID, so it never matches a re-created account of the same name. A
 // step-up replaces the session: new cookie and CSRF token, old ID revoked.
-// The in-memory part (revoked session IDs, limiters) is why k9w runs as
-// exactly one replica.
+//
+// # Replicas
+//
+// What a cookie cannot carry (revoked session IDs, limiters, activity) is in
+// memory. With Options.Shared several replicas share it through Secrets
+// (shared.go, docs/decisions/0012-replicas-and-audit-sink.md).
 package auth
 
 import (

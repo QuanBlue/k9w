@@ -83,6 +83,9 @@ type Handler struct {
 	// (default 60 s); an error closes the socket. Nil disables it.
 	Recheck         func(*http.Request) error
 	RecheckInterval time.Duration
+	// RecheckFresh is how long a passed re-check also covers new
+	// subscriptions and log streams (default 5 s).
+	RecheckFresh time.Duration
 	// MaxExec is the per-connection exec limit (default 2).
 	MaxExec int
 	// ExecIdleTimeout ends an exec session without input (default 15 min).
@@ -544,10 +547,14 @@ func (c *conn) sessionValid() bool {
 }
 
 // sessionFresh is sessionValid, unless the session passed a check less than
-// recheckFresh ago: a view that opens many subscriptions does not cost a
+// RecheckFresh ago: a view that opens many subscriptions does not cost a
 // session lookup each.
 func (c *conn) sessionFresh() bool {
-	if time.Since(time.Unix(0, c.okAt.Load())) < recheckFresh {
+	fresh := recheckFresh
+	if c.h != nil && c.h.RecheckFresh > 0 {
+		fresh = c.h.RecheckFresh
+	}
+	if time.Since(time.Unix(0, c.okAt.Load())) < fresh {
 		return true
 	}
 	return c.sessionValid()

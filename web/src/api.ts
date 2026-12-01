@@ -516,13 +516,18 @@ export interface AuditQuery {
 export const listAudit = (q: AuditQuery, o: { background?: boolean } = {}) =>
   request<AuditPage>(`/api/admin/audit?${auditQueryString(q)}`, o);
 
-/** One page of the audit log. `source` is "file" (local mode) or "memory": the latest events of this pod since `since` (a cluster). */
+/** One page of the audit log. `source` is "file" (an audit file) or "memory": the latest events of this pod since `since` (a cluster without a file). */
 export interface AuditPage {
   events: AuditEvent[];
   more: boolean;
   source?: "file" | "memory";
   /** RFC 3339: when the pod started collecting; only with source "memory". */
   since?: string;
+  /** In a cluster with source "file": how many replicas' files were read. */
+  files?: number;
+  /** With several replicas: the one that answered, and how many there are. */
+  replica?: string;
+  replicas?: number;
 }
 export const auditActions = () => request<{ actions: string[]; outcomes: string[] }>("/api/admin/audit/actions");
 

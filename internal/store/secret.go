@@ -29,6 +29,12 @@ const (
 	// with their credentials sealed. Like k9w-ai it is created empty by the
 	// Helm chart and only filled by the server.
 	ClustersSecretName = "k9w-clusters"
+	// LoginsSecretName and ActivitySecretName hold what several replicas share
+	// besides the keys blob: lockouts and sign-in limits, and when sessions
+	// were last used (internal/auth). The chart creates them only when there
+	// is more than one replica.
+	LoginsSecretName   = "k9w-logins"
+	ActivitySecretName = "k9w-activity"
 )
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
@@ -152,6 +158,26 @@ func InClusterClustersBackend(namespace string) (*SecretBackend, error) {
 		}
 	}
 	return NewSecretBackend(cfg, namespace, ClustersSecretName)
+}
+
+// InClusterSharedBackends returns the backends of Secrets k9w-logins and
+// k9w-activity for a pod, like InClusterAIBackend. It does not check that the
+// Secrets exist.
+func InClusterSharedBackends(namespace string) (logins, activity *SecretBackend, err error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	if namespace == "" {
+		if namespace, err = InClusterNamespace(); err != nil {
+			return nil, nil, err
+		}
+	}
+	if logins, err = NewSecretBackend(cfg, namespace, LoginsSecretName); err != nil {
+		return nil, nil, err
+	}
+	activity, err = NewSecretBackend(cfg, namespace, ActivitySecretName)
+	return logins, activity, err
 }
 
 // secretObject holds the fields we read and write. Metadata is kept raw so a

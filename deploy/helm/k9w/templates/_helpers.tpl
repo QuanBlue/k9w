@@ -103,6 +103,20 @@ touch. Also refuses duplicates.
 {{- end -}}
 {{- end -}}
 
+{{/*
+Several pods need volumes they can all mount. An existing claim is the
+operator's to check.
+*/}}
+{{- define "k9w.checkReplicas" -}}
+{{- if gt (int .Values.replicaCount) 1 -}}
+{{- range $name, $v := dict "persistence" .Values.persistence "audit.persistence" .Values.audit.persistence -}}
+{{- if and $v.enabled (not $v.existingClaim) (not (has "ReadWriteMany" $v.accessModes)) -}}
+{{- fail (printf "%s: with replicaCount above 1 the pods share the volume, so %s.accessModes needs ReadWriteMany (or give an existingClaim they can all mount)" $name $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Namespaces only k9w:admin may reach through k9w: the release namespace and protectedNamespaces. */}}
 {{- define "k9w.protectedNamespaces" -}}
 {{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}

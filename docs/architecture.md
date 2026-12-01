@@ -175,7 +175,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 One socket per tab, bound to one cluster, with JSON text frames and binary frames for terminal data. Each client message carries an `id` and the server echoes it on every frame of that stream. The exact frames are in [api.md](api.md).
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
-- The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
+- The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended. A new subscription or log stream also checks it unless it passed a check in the last 5 seconds (1 second with several replicas); a new shell always does.
 - A ping goes out every 30 seconds. At most 12 subscriptions (the Pulses dashboard uses nine with the header's stats), log streams counting too and allowed 20 past that for the logs of a workload's pods ([ADR 0011](decisions/0011-aggregated-logs.md)), and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
 - Log and shell output of a connection is queued by one stream at a time, so many log streams cannot fill the send queue together.
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
@@ -189,7 +189,8 @@ internal/
                          conversations in memory, proposals, secret filter
   app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
   auth/                  login, sessions, TOTP, passkeys, recovery codes, step-up, rate limits, user CLI
-  audit/                 audit log writer with a closed vocabulary, and the rotated audit file
+  audit/                 audit log writer with a closed vocabulary; its sinks: rotated files
+                         and the webhook
   clusters/              remote clusters: validation, sealed store, connection test, health
   config/                flags, environment, validation
   integrity/             HMAC over stored records
@@ -208,6 +209,7 @@ hack/
                          assistant included (with a scripted model server)
   kind-install-e2e.sh    install with Helm and Kustomize on kind behind Envoy Gateway
   helm-lint.sh           chart and overlay checks
+  replicas-it.sh         integration test of the state replicas share, on a test cluster
   metrics-server.sh      install metrics-server on kind, or scale it down and up
 site/                    landing page (GitHub Pages)
 docs/                    api.md, architecture.md, deploy.md, keybindings.md, local-mode.md, security.md,
@@ -229,10 +231,11 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 | Last accepted TOTP step, passkeys (sealed with the TOTP key), recovery codes, session epoch | In the account record | Yes |
 | Settings changed in the admin console (local mode) | File `settings.json` | Yes |
 | Remote clusters, credentials encrypted | File `clusters.json` or Secret `k9w-clusters`; encrypted with the TOTP key | Yes |
-| Audit log | Standard output; in local mode (or with the chart's `persistence.enabled`) also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
-| Rate limits, lockouts, passkey challenges, logged-out and replaced session ids, per-session activity | Process memory | No |
+| Audit log | Standard output; in local mode, or with a volume in a cluster, also `audit.jsonl` (rotated above 10 MiB); optionally a webhook | The file: yes |
+| Logged-out and replaced session ids | In the keys file or Secret `k9w-keys` | Yes |
+| Rate limits, lockouts, per-session activity, passkey challenges | Process memory; in a cluster, Secrets `k9w-logins`, `k9w-activity` and `k9w-challenges` | In a cluster: yes |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |
 
-This split is why k9w runs as one replica. See [security.md](security.md).
+With one replica, memory is enough. With several ([ADR 0012](decisions/0012-replicas-and-audit-sink.md)) what sign-in depends on is shared through Secrets of k9w's namespace: `internal/auth` reads the revocation list again when its copy is 2 seconds old and writes each attempt to `k9w-logins` before and after checking it; `internal/app` reads the cluster and assistant stores every 4 seconds. There is no leader, and replicas do not talk to each other. Watches, WebSockets, conversations and budgets stay per replica. The guarantees are in [security.md](security.md#replicas).

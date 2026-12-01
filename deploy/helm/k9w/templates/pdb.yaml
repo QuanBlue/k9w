@@ -1,0 +1,15 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+# A drain keeps at least one pod serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "k9w.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "k9w.selectorLabels" . | nindent 6 }}
+{{- end }}

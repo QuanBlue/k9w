@@ -403,7 +403,7 @@ Charts of what the assistant, the logins and the audited actions did, for the la
 
 There is no toolbar: press `?` to see the keys; the pickers in the bar are clickable, and a double click on an event opens its details.
 
-Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds the source IP); success is green, denied and failure red, anything else amber. Newest first, read from the server's `audit.jsonl`. The first page (200 events) is re-read every 5 seconds while the list is scrolled to the top.
+Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds the source IP); success is green, denied and failure red, anything else amber. Newest first, read from the server's `audit.jsonl` (in a cluster from the audit files of a volume, else from the pod's memory; the note above the table says which, see [deploy.md](deploy.md#audit-log)). The first page (200 events) is re-read every 5 seconds while the list is scrolled to the top.
 
 | Key | Action |
 |---|---|

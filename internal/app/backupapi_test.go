@@ -185,6 +185,12 @@ func TestBackupExportImportRestore(t *testing.T) {
 		t.Fatalf("no refused backup_preview in:\n%s", e.audit.String())
 	}
 
+	// Five backup operations this minute (the export and four uploads, the
+	// refused ones too): the next one waits.
+	expect(t, root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)}), 429, "rate_limited")
+	e.clock.Advance(61 * time.Second)
+	root.stepUp()
+
 	// The preview: the backup has root, the installation root and carol.
 	r = root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)})
 	var pv struct {
@@ -229,6 +235,10 @@ func TestBackupExportImportRestore(t *testing.T) {
 	r = root.post(restorePath, `{"token":"`+pv.Token+`","confirm":"restore"}`)
 	if r.status != 200 || r.header.Get("Content-Type") != "application/x-ndjson" {
 		t.Fatalf("restore %d %s", r.status, r.body)
+	}
+	// No proxy may hold the safety backup back, nor keep a copy.
+	if r.header.Get("X-Accel-Buffering") != "no" || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("restore headers %v", r.header)
 	}
 	safety, done := readRestoreStream(t, r.body)
 	if done["done"] == nil {
@@ -291,6 +301,41 @@ func TestBackupPreviewExpiresAndIsCancelled(t *testing.T) {
 	expect(t, root.post(restorePath, `{"token":"`+t3+`","confirm":"restore"}`), 404, "preview_gone")
 }
 
+// One checked backup per process, reserved before the upload is read: a
+// second administrator is refused without a decryption, and the refusals do
+// not spend their uploads of the minute.
+func TestBackupOnePreviewPerProcess(t *testing.T) {
+	e, _ := newBackupEnv(t, 0)
+	e.addUser("root", "k9w:admin")
+	e.addUser("ann", "k9w:admin")
+	root := e.client()
+	root.enroll("root")
+	root.stepUp()
+	ann := e.client()
+	ann.enroll("ann")
+	ann.stepUp()
+	file := root.exportBackup(false).body
+	r := root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)})
+	if r.status != 200 {
+		t.Fatalf("preview %d %s", r.status, r.body)
+	}
+	tok := r.json()["token"].(string)
+	before := strings.Count(e.audit.String(), `"action":"backup_preview"`)
+	for range backupPreviewsPerMinute + 1 {
+		expect(t, ann.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)}), 429, "backup_busy")
+	}
+	if n := strings.Count(e.audit.String(), `"action":"backup_preview"`); n != before {
+		t.Fatalf("a refused upload was decrypted: %d backup_preview lines, want %d", n, before)
+	}
+	expect(t, root.do("DELETE", previewPath+"/"+tok, ""), 204, "")
+	// The refusals spent nothing: ann still has every upload of the minute.
+	for range backupPreviewsPerMinute {
+		if r := ann.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)}); r.status != 200 {
+			t.Fatalf("ann's preview %d %s", r.status, r.body)
+		}
+	}
+}
+
 func TestBackupUploadLimit(t *testing.T) {
 	e, _ := newBackupEnv(t, 2048)
 	e.addUser("root", "k9w:admin")
@@ -324,6 +369,10 @@ func TestBackupRestoreHoldsTheReload(t *testing.T) {
 	if len(reloads) != 0 {
 		t.Fatal("reloaded while a restore of this server answers")
 	}
+	// Meanwhile this generation has the replaced keys: it answers 503.
+	if !w.Paused() {
+		t.Fatal("serving with the replaced state while the reload waits")
+	}
 	release()
 	release()
 	if len(reloads) != 1 {
@@ -354,7 +403,7 @@ func readRestoreStream(t *testing.T, body []byte) ([]byte, map[string]any) {
 	var last map[string]any
 	sc := bufio.NewScanner(bytes.NewReader(body))
 	sc.Buffer(make([]byte, 0, 1<<20), 8<<20)
-	started := false
+	started, safetyDone := false, false
 	for sc.Scan() {
 		var m map[string]any
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
@@ -364,17 +413,31 @@ func readRestoreStream(t *testing.T, body []byte) ([]byte, map[string]any) {
 		case m["start"] != nil:
 			started = true
 		case m["safety"] != nil:
+			if safetyDone {
+				t.Fatal("safety bytes after safetyDone")
+			}
 			b, err := base64.StdEncoding.DecodeString(m["safety"].(string))
 			if err != nil {
 				t.Fatal(err)
 			}
 			safety = append(safety, b...)
+		case m["safetyDone"] != nil:
+			// The browser saves the file here, before anything is written.
+			d := m["safetyDone"].(map[string]any)
+			sum := sha256.Sum256(safety)
+			if d["sha256"] != hex.EncodeToString(sum[:]) || int(d["size"].(float64)) != len(safety) {
+				t.Fatalf("safetyDone %v does not match the %d bytes sent", d, len(safety))
+			}
+			safetyDone = true
 		default:
 			last = m
 		}
 	}
 	if !started {
 		t.Fatal("no start line")
+	}
+	if len(safety) > 0 && !safetyDone {
+		t.Fatal("no safetyDone line after the safety backup")
 	}
 	return safety, last
 }

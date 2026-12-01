@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,9 +38,11 @@ const (
 	// installation is about 22 Secrets of at most 1 MiB each, about 30 MiB
 	// once each value is base64 in the backup's JSON; the state of a local
 	// installation is the same files, in practice a few MiB. 64 MiB covers
-	// both with room, and keeps what a server holds for a pending restore
-	// (the decrypted backup, at most the same size) well inside the chart's
-	// 192 MiB memory limit next to argon2's 64 MiB. A larger backup is
+	// both with room. With one checked backup per process (in flight or
+	// waiting, maxBackupPreviews) and one import step at a time, a server
+	// holds at most argon2's derivation (up to 128 MiB, freed before the body
+	// is decrypted) or one decrypted backup of at most this size, next to an
+	// export's (64 MiB): inside the chart's 192 MiB limit. A larger backup is
 	// restored with the CLI, which reads up to 128 MiB.
 	maxBackupUpload = 64 << 20
 	// backupUploadSlack is the room for the multipart framing and the
@@ -50,11 +54,12 @@ const (
 	// backupPreviewTTL is how long a checked backup waits for the
 	// confirmation.
 	backupPreviewTTL = 10 * time.Minute
-	// maxBackupPreviews bounds the checked backups a server holds (one per
-	// login; a new upload replaces the login's previous one).
-	maxBackupPreviews = 2
-	// backupPreviewsPerMinute bounds the uploads of one admin: each one costs
-	// an argon2 derivation (64 MiB) and connects to the backup's clusters.
+	// maxBackupPreviews bounds the checked backups a process holds, the one
+	// being decrypted included: the slot is reserved before the upload is
+	// read. A new upload of the same login replaces its previous one.
+	maxBackupPreviews = 1
+	// backupPreviewsPerMinute bounds the uploads and exports of one admin:
+	// each one costs an argon2 derivation (64 MiB or more).
 	backupPreviewsPerMinute = 5
 	// backupIODeadline is the read or write deadline of an upload, an export
 	// and a restore, past the server's 30 s read and 60 s write timeouts.
@@ -93,8 +98,8 @@ type backupAPI struct {
 
 	mu      sync.Mutex
 	pending map[string]*pendingRestore
-	// busy admits one import step at a time in this process: the decryption
-	// of an upload (argon2 takes up to 128 MiB) or a restore.
+	// busy admits one backup step at a time in this process: an export, the
+	// decryption of an upload (argon2 takes up to 128 MiB) or a restore.
 	busy chan struct{}
 }
 
@@ -236,15 +241,36 @@ func (h *headerWriter) Write(p []byte) (int, error) {
 	return h.w.Write(p)
 }
 
-// enter takes the process's one import slot: a backup being checked or
-// restored. It does not wait: 429 backup_busy when taken.
+// enter takes the process's one backup slot: a backup being exported,
+// checked or restored. It does not wait: 429 backup_busy when taken.
 func (b *backupAPI) enter() (func(), error) {
 	select {
 	case b.busy <- struct{}{}:
 		return func() { <-b.busy }, nil
 	default:
-		return nil, &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second, Message: "another backup is being checked or restored on this server; try again in a few seconds"}
+		return nil, &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second, Message: "another backup is being exported, checked or restored on this server; try again in a few seconds"}
 	}
+}
+
+// rate spends one of the admin's backup operations of the minute. Called
+// after the refusals that cost nothing (backup_busy), so those spend none.
+func (b *backupAPI) rate(sess auth.Session) error {
+	wait, ok := b.limit.allow(sess.Username, b.now())
+	if ok {
+		return nil
+	}
+	secs := int((wait + time.Second - 1) / time.Second)
+	return &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
+		Message: "too many backup exports and uploads (" + strconv.Itoa(backupPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s"}
+}
+
+// noStore marks an answer that holds a backup: never cached, never buffered
+// by a proxy (nginx honours X-Accel-Buffering), so each piece reaches the
+// browser when it is flushed.
+func noStore(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // export streams a new backup to the browser: the snapshot is read and
@@ -263,13 +289,21 @@ func (b *backupAPI) export(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	if err != nil {
 		return err
 	}
+	release, err := b.enter()
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := b.rate(sess); err != nil {
+		return err
+	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(backupIODeadline))
 	name := backup.FileName(b.now())
 	hw := &headerWriter{w: w, set: func(h http.Header) {
 		h.Set("Content-Type", "application/octet-stream")
 		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
-		h.Set("X-Content-Type-Options", "nosniff")
+		noStore(h)
 	}}
 	conv := body.Conversations == nil || *body.Conversations
 	_, err = backup.Export(r.Context(), env, hw, backup.ExportOptions{
@@ -335,21 +369,29 @@ func openError(err error, limit int64) *auth.Error {
 // decrypts and checks it, and answers what a restore would change. Nothing
 // is written: the checked backup waits in memory for the confirmation.
 func (b *backupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if wait, ok := b.limit.allow(sess.Username, b.now()); !ok {
-		secs := int((wait + time.Second - 1) / time.Second)
-		return &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
-			Message: "too many backup uploads (" + strconv.Itoa(backupPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s"}
-	}
 	release, err := b.enter()
 	if err != nil {
 		return err
 	}
 	defer release()
+	// Room for the backup before a byte of it is read: the decrypted copy
+	// must fit next to what is held (maxBackupPreviews).
+	if err := b.reserve(sess); err != nil {
+		return err
+	}
+	if err := b.rate(sess); err != nil {
+		return err
+	}
 	env, err := b.installation()
 	if err != nil {
 		return err
 	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(backupIODeadline))
+	// The upload, the derivation, the clusters' connection test and the
+	// answer all take place in this one request: past the server's 30 s read
+	// and 60 s write timeouts.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(backupIODeadline))
+	_ = rc.SetWriteDeadline(time.Now().Add(backupIODeadline))
 	fail := func(e *auth.Error) error {
 		b.record(r, sess, audit.BackupPreview, audit.Failure, "reason="+e.Code)
 		return e
@@ -436,20 +478,37 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// keep holds a checked backup for the confirmation and returns its token.
-func (b *backupAPI) keep(sess auth.Session, bundle *backup.Bundle, pass *backup.Passphrase) (string, time.Time, error) {
+// reserve makes room for a new checked backup of sess: it drops the login's
+// previous one and the expired ones, and refuses when the others fill the
+// process. It runs under the busy slot, so no other upload is in flight.
+func (b *backupAPI) reserve(sess auth.Session) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.reserveLocked(sess.LoginID())
+}
+
+func (b *backupAPI) reserveLocked(login string) error {
 	now := b.now()
-	login := sess.LoginID()
 	for tok, p := range b.pending {
 		if p.login == login || !now.Before(p.expires) {
 			b.dropLocked(tok)
 		}
 	}
 	if len(b.pending) >= maxBackupPreviews {
-		return "", time.Time{}, &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: time.Minute,
-			Message: "other administrators have restores waiting for their confirmation on this server; try again when they are done (at most 10 minutes)"}
+		return &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: time.Minute,
+			Message: "another administrator has a restore waiting for its confirmation on this server; try again when it is done or dropped (at most 10 minutes)"}
+	}
+	return nil
+}
+
+// keep holds a checked backup for the confirmation and returns its token.
+func (b *backupAPI) keep(sess auth.Session, bundle *backup.Bundle, pass *backup.Passphrase) (string, time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	login := sess.LoginID()
+	if err := b.reserveLocked(login); err != nil {
+		return "", time.Time{}, err
 	}
 	tok := rand.Text()
 	p := &pendingRestore{user: sess.Username, login: login, created: now, expires: now.Add(backupPreviewTTL), bundle: bundle, pass: pass}
@@ -529,7 +588,7 @@ func (s *restoreStream) line(v any) error {
 		s.started = true
 		h := s.w.Header()
 		h.Set("Content-Type", "application/x-ndjson")
-		h.Set("X-Content-Type-Options", "nosniff")
+		noStore(h)
 		s.w.WriteHeader(http.StatusOK)
 	}
 	b, err := json.Marshal(v)
@@ -553,18 +612,49 @@ func (sw safetyWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// teeCloser writes the safety backup to the stream and, in local mode, to a
-// file in the data directory.
-type teeCloser struct {
-	io.Writer
-	f *os.File
+// safetySink writes the safety backup to the stream and, in local mode, to a
+// file in the data directory. Close ends it with {"safetyDone": {...}}: the
+// restore closes the safety backup before it writes anything, so the browser
+// saves the file at that line, and a line that cannot be sent stops the
+// restore with nothing written.
+type safetySink struct {
+	w    io.Writer
+	h    hashWriter
+	f    *os.File
+	s    *restoreStream
+	name string
 }
 
-func (t teeCloser) Close() error {
-	if t.f == nil {
-		return nil
+type hashWriter struct {
+	sum interface {
+		io.Writer
+		Sum([]byte) []byte
 	}
-	return t.f.Close()
+	n int64
+}
+
+func (t *safetySink) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	_, _ = t.h.sum.Write(p[:n])
+	t.h.n += int64(n)
+	return n, err
+}
+
+func (t *safetySink) Close() error {
+	var err error
+	if t.f != nil {
+		if err = t.f.Sync(); err == nil {
+			err = t.f.Close()
+		} else {
+			_ = t.f.Close()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return t.s.line(map[string]any{"safetyDone": map[string]any{
+		"name": t.name, "size": t.h.n, "sha256": hex.EncodeToString(t.h.sum.Sum(nil)),
+	}})
 }
 
 // restore replaces the whole state with the confirmed backup.
@@ -614,11 +704,13 @@ func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Se
 		start := map[string]any{"name": safetyName}
 		var f *os.File
 		if b.safetyDir != "" {
-			safetyPath = filepath.Join(b.safetyDir, safetyName)
+			p := filepath.Join(b.safetyDir, safetyName)
 			var err error
-			if f, err = os.OpenFile(safetyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+			if f, err = os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
 				return nil, "", err
 			}
+			// Only a file this restore created is ever removed.
+			safetyPath = p
 			start["path"] = safetyPath
 		}
 		if err := st.line(map[string]any{"start": start}); err != nil {
@@ -636,7 +728,7 @@ func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Se
 		if safetyPath != "" {
 			name = safetyPath
 		}
-		return teeCloser{Writer: out, f: f}, name, nil
+		return &safetySink{w: out, h: hashWriter{sum: sha256.New()}, f: f, s: st, name: safetyName}, name, nil
 	}
 	// A browser that goes away must not leave a mixed state: the restore
 	// runs to its end once it has started writing.

@@ -44,6 +44,9 @@ type payload struct {
 	Issued int64  `json:"iat"`
 	Seen   int64  `json:"ls"`
 	StepUp int64  `json:"su,omitempty"`
+	// LID is random per login and kept when a step-up replaces the session
+	// (LoginID). Absent from the cookies of older releases.
+	LID string `json:"lid,omitempty"`
 	// Pending is the TOTP secret during enrollment, between "start" and
 	// "confirm". The cookie is encrypted, so it stays confidential.
 	Pending string `json:"pe,omitempty"`
@@ -156,6 +159,11 @@ func (s Session) LoginID() string {
 	if s.p.SID == "" {
 		return ""
 	}
+	if s.p.LID != "" {
+		h := sha256.Sum256([]byte("k9w/login-ref/v2\x00" + s.p.LID))
+		return base64.RawURLEncoding.EncodeToString(h[:18])
+	}
+	// A cookie of an older release: the account and the second of the login.
 	h := sha256.Sum256([]byte("k9w/login-ref/v1\x00" + s.p.UID + "\x00" + s.p.User + "\x00" + strconv.FormatInt(s.p.Issued, 10)))
 	return base64.RawURLEncoding.EncodeToString(h[:18])
 }

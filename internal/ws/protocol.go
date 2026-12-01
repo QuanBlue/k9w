@@ -243,6 +243,44 @@ func rowsBody(rows []entry, more bool) []byte {
 	return b.Bytes()
 }
 
+// diffBodies encodes a change as diff frames of at most kube.PageSize rows and
+// about maxDiffBytes each: one frame for an ordinary change, none for an empty
+// one. A UID is in one frame only, so the client may apply them one by one.
+func diffBodies(add, upd []entry, del []string) [][]byte {
+	var (
+		out        [][]byte
+		a, u       []entry
+		d          []string
+		rows, size int
+	)
+	flush := func() {
+		out = append(out, diffBody(a, u, d))
+		a, u, d, rows, size = nil, nil, nil, 0, 0
+	}
+	room := func(n int) {
+		if rows == kube.PageSize || (rows > 0 && size+n > maxDiffBytes) {
+			flush()
+		}
+		rows, size = rows+1, size+n
+	}
+	for _, e := range add {
+		room(len(e.row))
+		a = append(a, e)
+	}
+	for _, e := range upd {
+		room(len(e.row))
+		u = append(u, e)
+	}
+	for _, uid := range del {
+		room(len(uid) + 3)
+		d = append(d, uid)
+	}
+	if rows > 0 {
+		flush()
+	}
+	return out
+}
+
 func diffBody(add, upd []entry, del []string) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"t":"diff"`)

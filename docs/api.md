@@ -127,6 +127,9 @@ See `docs/decisions/0001-contract-clarifications.md`.
   drops all rows for that `id` and rebuilds from the `rows` frames that follow.
 - Entries in `diff.add` and `diff.upd` have the same shape as entries in `rows`.
   `diff.del` holds UIDs. Empty arrays may be omitted.
+- A change of many rows (a metrics poll of a big table) arrives as several `diff` frames
+  in a row, each with at most 500 rows and about 512 KiB. A UID is in only one of them,
+  so a client applies each frame as it comes.
 - An `err` frame ends the stream for that `id`. The server has already released the
   subscription; the client may send a new `sub`.
 - A client message that cannot be parsed, or that has no `id`, gets

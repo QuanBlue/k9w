@@ -33,6 +33,8 @@ interface Sub {
   onFrame: (f: TableFrame | StatsFrame) => void;
   /** Times in a row the server refused it for its rate limit, and the pending ask. */
   refused?: number;
+  /** Times the server ended it for falling behind (client_too_slow); only a reconnect resets it. */
+  slow?: number;
   retry?: ReturnType<typeof setTimeout>;
 }
 
@@ -73,6 +75,13 @@ const HEALTHY_AFTER_MS = 5_000;
  * these waits. The view gets the error only when the last one is refused too.
  */
 export const RATE_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000];
+
+/**
+ * A subscription the server ended for falling too far behind (client_too_slow) is asked for again
+ * after these waits; the view keeps its rows meanwhile. A table that keeps outrunning the browser
+ * gets the error after the last one, so it does not loop.
+ */
+export const SLOW_RETRY_MS: readonly number[] = [2_000, 10_000];
 
 export function backoffDelay(attempt: number, rand: () => number = Math.random): number {
   const base = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** attempt);
@@ -268,11 +277,12 @@ export class WsClient {
   }
 
   /** Asks for a rate-limited subscription again later; false when it has used up its tries. */
-  private retrySub(id: string, sub: Sub): boolean {
-    const n = sub.refused ?? 0;
-    const wait = RATE_RETRY_MS[n];
+  private retrySub(id: string, sub: Sub, slow = false): boolean {
+    const n = (slow ? sub.slow : sub.refused) ?? 0;
+    const wait = (slow ? SLOW_RETRY_MS : RATE_RETRY_MS)[n];
     if (wait === undefined) return false;
-    sub.refused = n + 1;
+    if (slow) sub.slow = n + 1;
+    else sub.refused = n + 1;
     clearTimeout(sub.retry);
     sub.retry = setTimeout(() => {
       // Not when the view unsubscribed (or the client stopped) in the meantime.
@@ -295,6 +305,7 @@ export class WsClient {
       for (const s of this.subs.values()) {
         clearTimeout(s.retry);
         s.refused = 0;
+        s.slow = 0;
         this.send(s.msg);
       }
       for (const [id, s] of [...this.streams]) {
@@ -334,6 +345,8 @@ export class WsClient {
         if (f.t === "err") {
           // The rate limit passes by itself: ask again rather than leave the view in error.
           if (f.reason === "rate_limited" && this.retrySub(f.id, sub)) return;
+          // Falling behind on a burst passes too; a fresh snapshot replaces the rows.
+          if (f.reason === "client_too_slow" && this.retrySub(f.id, sub, true)) return;
           this.subs.delete(f.id);
         } else sub.refused = 0;
         if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stats") sub.onFrame(f);

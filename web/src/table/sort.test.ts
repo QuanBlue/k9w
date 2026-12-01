@@ -91,6 +91,29 @@ describe("TableData sorting", () => {
     expect(names(d)).toEqual(["new", "db", "web", "api"]);
     expect(ch.flash).toEqual([["b", "mod"]]);
   });
+  it.each([false, true])("places a change of many rows as a full sort would (desc %s)", (desc) => {
+    const make = (i: number, k: number) => row("u" + i, "pod-" + i, "Running", String((i * k) % 97), "1d");
+    const many = (n: number, k: number, from = 0) => Array.from({ length: n }, (_, i) => make(from + i, k));
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: many(300, 7) });
+    d.setSort({ col: "RESTARTS", desc });
+    // u5 is updated and deleted by the same frame; "nope" was never there.
+    const ch = d.apply({ id: "1", t: "diff", add: many(20, 3, 300), upd: many(200, 13), del: ["u5", "u250", "nope"] });
+    expect(ch.order).toBe(true);
+    expect(ch.removed).toEqual(["u5", "u250"]);
+    expect(d.order).toHaveLength(318);
+    const full = new TableData();
+    full.apply(cols);
+    full.setSort(d.sort);
+    full.apply({ id: "1", t: "rows", rows: [...d.rows.values()] });
+    expect(d.order).toEqual(full.order);
+  });
+  it("moves a row that a later page replaces", () => {
+    const d = table();
+    d.apply({ id: "1", t: "rows", rows: [row("a", "aaa", "Running", "0", "3d")] });
+    expect(names(d)).toEqual(["aaa", "api", "db"]);
+  });
   it("sorts names naturally (node-2 before node-10), by default and by NAME", () => {
     const d = new TableData();
     d.apply(cols);

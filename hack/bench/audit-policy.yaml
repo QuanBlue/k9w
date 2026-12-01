@@ -1,0 +1,10 @@
+# API server audit of the benchmark cluster: one metadata line per read, so the
+# driver can count the requests of k9w (user agent "k9w/..."). Writes are the
+# load generator's own and are not logged.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  - level: Metadata
+    verbs: [get, list, watch]
+  - level: None

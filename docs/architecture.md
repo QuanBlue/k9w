@@ -55,7 +55,7 @@ Each rule below exists to keep memory flat as the cluster grows. Measured on 202
 | Image download, compressed (the published `edge` image) | about 13 MB amd64, 11 MB arm64 |
 | Initial JavaScript, gzipped | 83.2 KB (budget 150 KB) |
 
-A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Memory with thousands of objects has not been measured on the current build.
+A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Measurements with up to 20,000 pods are in [benchmark.md](benchmark.md).
 
 ### Lists use the Table API
 
@@ -75,7 +75,7 @@ Watches are keyed by the impersonated identity. A watch opened for user A never 
 
 ### Events are coalesced
 
-**Built.** Watch events are buffered for 200 ms. Each tick sends one batch of row diffs (`add`, `update`, `delete`, keyed by UID) instead of one frame per event. A busy cluster costs a bounded number of frames per second per viewer.
+**Built.** Watch events are buffered for 200 ms. Each tick sends one batch of row diffs (`add`, `update`, `delete`, keyed by UID) instead of one frame per event. A busy cluster costs a bounded number of frames per second per viewer. A batch of more than 500 rows (or about 512 KiB) is split into several frames (see backpressure below).
 
 ### Initial lists are paged
 
@@ -111,7 +111,7 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 
 **Exec.** The server opens an exec session through the API server, always with a terminal. Terminal bytes travel in binary WebSocket frames: one length byte, the stream id, then the payload. Input goes the other way and is queued (64 chunks) with a short wait, so slow containers push back on the browser. Resize and close are JSON frames. A session counts against a limit of 2 per connection and ends after the idle timeout without input (15 minutes by default). Start and end go to the audit log. The page loads xterm.js only when a shell opens.
 
-**Backpressure.** Each connection has a send queue capped at 512 frames and 4 MiB. Table frames never wait: a client that cannot keep up with them is disconnected ("client too slow"). Log and shell streams are different. When the queue is more than half full by count or above 1 MiB, they pause and stop reading from the API server until the queue drains.
+**Backpressure.** Each connection has a send queue capped at 512 frames and 4 MiB. Log and shell streams wait: when the queue is more than half full by count or above 1 MiB, they pause and stop reading from the API server until the queue drains. Two kinds of table data wait for the same marks, because they can be larger than the whole queue: the snapshot of an already cached table, and a change too large for one frame (a metrics poll updates nearly every row, about 5 MB for 20,000 pods). Both are sent frame by frame, with later changes held back behind them; a subscription that falls more than 16 MiB or 4096 frames behind ends with `client_too_slow`. Other table frames never wait: a client that cannot keep up with them is disconnected ("client too slow").
 
 ## Port forwarding
 
@@ -167,7 +167,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 - The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell, and `?filter=` and `&sort=` for lists. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
 - xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
-- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 83.2 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
+- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 90.5 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
 - The login screens, QR code (generated in the browser), recovery code screen and step-up dialog are part of the same bundle.
 
 ## WebSocket behavior

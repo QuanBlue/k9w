@@ -11,8 +11,8 @@ export type Command =
   | { kind: "resource"; res: ResourceInfo; ns?: string }
   | { kind: "ns"; name?: string }
   | { kind: "help" }
-  /** The Pulses dashboard (aliases pulse, pu). */
-  | { kind: "pulses" }
+  /** The Pulses dashboard (aliases pulse, pu); ns: a namespace name, or "" for all. */
+  | { kind: "pulses"; ns?: string }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
   | { kind: "rbac"; name?: string; ns?: string }
   | { kind: "guide" }
@@ -81,7 +81,12 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     return isNamespace(ns) ? { kind: "rbac", ns, name } : { kind: "error", message: `invalid namespace name: ${ns}` };
   }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
-  if (cmd === "pulses" || cmd === "pulse" || cmd === "pu") return args.length === 0 ? { kind: "pulses" } : { kind: "error", message: "usage: :pulses" };
+  if (cmd === "pulses" || cmd === "pulse" || cmd === "pu") {
+    if (args.length === 0) return { kind: "pulses" };
+    if (args.length > 1) return { kind: "error", message: "usage: :pulses [namespace | all]" };
+    const a = nsArg(args[0]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "pulses", ns: a.ns };
+  }
   if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
   if (cmd === "about" || cmd === "version") return { kind: "about" };
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };
@@ -159,7 +164,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
-  const isNs = head === "ns" || head === "namespace" || head === "namespaces";
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu";
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);

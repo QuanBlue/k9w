@@ -89,6 +89,7 @@ export type Action =
   | "expand"
   | "pulseJump"
   | "pulseNext"
+  | "pulseNs"
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
@@ -141,7 +142,7 @@ export type Action =
  *   hvalues: the values view (toggle all values)
  * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
- * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, Enter opens
+ * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -283,6 +284,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
   // Pulses dashboard (:pulses); the arrows and j k come from the nav context
   { keys: digits(0, 9), action: "pulseJump", help: "Open tile 0-9 (Deployments ... Mem)", ctx: "pulses", group: "navigation" },
+  { keys: ["n"], action: "pulseNs", help: "Choose the namespace (all, or one)", ctx: "pulses", group: "navigation", hint: true },
   { keys: ["Tab"], action: "pulseNext", help: "Next tile (Shift-Tab: previous)", ctx: "pulses", group: "navigation", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Tile to the left", ctx: "pulses", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Tile to the right", ctx: "pulses", group: "navigation" },

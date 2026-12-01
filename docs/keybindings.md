@@ -195,7 +195,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:<resource> <ns>` | Open it in namespace `<ns>`. `all`, `_all`, `-a` or `--all-namespaces` mean all namespaces. Refused for cluster-scoped resources |
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
-| `:pulses` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
+| `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
@@ -443,6 +443,7 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 |---|---|
 | `0`-`9` | Open the list of that tile (CPU and Memory open the nodes) |
 | `Enter` | Open the selected tile's list |
+| `n`, click on the `ns:` chip | Choose the namespace: a picker with `all` first, then the namespaces you may list (or your recent ones and a typed name when listing is forbidden); `/` filters, `j` `k` move, `Enter` picks, `Esc` or a click outside closes. Picking navigates to `/ns/<namespace>/pulses` (Back returns); `:pulses <namespace>` and `:pulses all` do the same |
 | `Tab` `Shift-Tab` | Next / previous tile |
 | `h` `j` `k` `l`, arrows | Move between tiles |
 | `g` `G` | First / last tile |

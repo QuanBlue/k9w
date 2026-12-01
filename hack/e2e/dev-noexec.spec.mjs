@@ -1,6 +1,6 @@
 // Dev mode without --feature-exec: the shell key explains itself and sends nothing.
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, expectClean, filter, headers, loaded, names, NS, PREFIX, row, rows, selectRow, SHOTS, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, expectClean, filter, headers, kubectl, loaded, names, NS, PREFIX, row, rows, selectRow, SHOTS, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -179,6 +179,76 @@ test(":pulses: a tile per kind with counts, keys and mouse select, Enter opens t
   await command(page, "pods");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   expect(w.sent.filter((s) => s.includes('"op":"unsub"')).length).toBeGreaterThanOrEqual(8);
+});
+
+test("Pulses namespace picker: n or the chip opens it, a pick navigates, all and :pulses <ns> work, Esc closes", async () => {
+  const total = (tile) => page.locator(`.pt[data-tile="${tile}"]`).evaluate((el) => Array.from(el.querySelectorAll(".pt-ok, .pt-bad")).slice(0, 2).reduce((a, n) => a + Number(n.textContent), 0));
+  const podCount = (ns) => kubectl("get", "pods", "-n", ns, "-o", "name").split("\n").filter(Boolean).length;
+  await page.goto(`${BASE}/ns/${NS}/pulses`);
+  await expect(title(page)).toContainText(`Pulses(${NS})`);
+  await expect(page.locator("#pulses-ns")).toContainText(NS);
+
+  // n opens the picker over a dimmed page; Esc closes it and nothing changes.
+  await page.locator("#main-grid").focus();
+  await page.keyboard.press("n");
+  const picker = page.locator(".ns-picker");
+  await expect(picker).toBeVisible();
+  await expect(page.locator(".menu-backdrop")).toBeVisible();
+  await expect(picker.locator("[role=option]").first()).toContainText("all");
+  await expect(page.locator(`#nspick-opt-${NS}`)).toHaveCount(1);
+  await xshot(page, "pulses-picker");
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  // A click outside closes it too.
+  await page.locator("#pulses-ns").click();
+  await expect(picker).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(picker).toHaveCount(0);
+
+  // Pick all with the keys: g goes to the first row once the names are in, Enter picks it.
+  await page.locator("#main-grid").focus();
+  await page.keyboard.press("n");
+  await expect(page.locator(`#nspick-opt-${NS}`)).toBeVisible();
+  await page.keyboard.press("g");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
+  await expect(title(page)).toContainText("Pulses(all)");
+  await expect(page.locator("#pulses-ns")).toContainText("all");
+  await expect.poll(async () => (await total("pods")) - podCount(NS), { timeout: 20_000 }).toBeGreaterThan(0);
+
+  // Pick the namespace by filtering: /, type, Enter. The tile counts follow it.
+  await page.locator("#main-grid").focus();
+  await page.keyboard.press("n");
+  await expect(picker).toBeVisible();
+  await expect(page.locator(`#nspick-opt-${NS}`)).toBeVisible();
+  await page.keyboard.press("/");
+  await page.keyboard.type(NS);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  await expect(title(page)).toContainText(`Pulses(${NS})`);
+  await expect.poll(async () => (await total("pods")) - podCount(NS), { timeout: 20_000 }).toBe(0);
+  await xshot(page, "pulses-ns-picked");
+
+  // Back returns to all; the chip picks too. (Each switch opens eight subscriptions, and the server's bucket refills at 10 a second.)
+  await page.waitForTimeout(3000);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
+  await page.locator("#pulses-ns").click();
+  await page.locator(`#nspick-opt-${NS}`).click();
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+
+  // The command prompt: :pulses all, :pulses <ns>.
+  await page.waitForTimeout(3000);
+  await command(page, "pulses all");
+  await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
+  await command(page, `pulses ${NS}`);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  await expect(title(page)).toContainText(`Pulses(${NS})`);
+  await expect.poll(async () => (await total("pods")) - podCount(NS), { timeout: 20_000 }).toBe(0);
+  // The choice is the app's current namespace: a list opened next follows it.
+  await command(page, "pods");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
 test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules of a row, Esc returns", async () => {

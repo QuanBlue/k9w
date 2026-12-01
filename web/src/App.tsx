@@ -444,7 +444,7 @@ export function App(props: AppProps): JSX.Element {
         setHelpOpen(true);
         return;
       case "pulses":
-        router.navigate({ ns: lastNs(), resource: PULSES_RES });
+        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
         return;
       case "about":
         setAboutOpen(true);
@@ -673,8 +673,9 @@ export function App(props: AppProps): JSX.Element {
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "admin" && (spec() as { section: AdminSection })}>{(s) => <AdminView section={s().section} />}</Match>
-              <Match when={spec().kind === "pulses"}>
-                <PulsesView route={untrack(route)} />
+              {/* Keyed by the namespace: choosing another one in the view starts the dashboard afresh. */}
+              <Match when={spec().kind === "pulses" && route().ns} keyed>
+                {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />

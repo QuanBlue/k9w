@@ -4,6 +4,7 @@
 // The view (views/PulsesView.tsx) wires it to the sockets and the page.
 
 import { levelOf, push, type Level } from "./components/pulse";
+import { isNamespace } from "./names";
 import { rowState, stateCols, statusClass } from "./table/status";
 import { cellText, type Col, type Row, type TableFrame } from "./ws/protocol";
 
@@ -228,4 +229,25 @@ export function moveTile(from: number, dx: number, dy: number, cols: number, cou
   const next = from + dx + dy * cols;
   if (dx !== 0) return Math.min(Math.max(next, 0), count - 1);
   return next < 0 || next >= count ? from : next;
+}
+
+export interface NsChoice {
+  /** The namespace, "" for all of them. */
+  value: string;
+  label: string;
+  note?: string;
+}
+
+/**
+ * The rows of the namespace picker: "all", then the namespaces. names null: the list could not be
+ * read (not allowed to list namespaces), so the favourites stand in and any valid name typed in
+ * the filter is offered as a row of its own.
+ */
+export function nsChoices(names: readonly string[] | null, favs: readonly string[], query: string): NsChoice[] {
+  const q = query.trim().toLowerCase();
+  const known = names ?? [...new Set(favs.filter((f) => f !== ""))];
+  const rows: NsChoice[] = [{ value: "", label: "all", note: "all namespaces" }, ...known.map((n) => ({ value: n, label: n }))];
+  const out = rows.filter((r) => r.label.toLowerCase().includes(q));
+  if (names === null && q && isNamespace(q) && q !== "all" && !known.includes(q)) out.push({ value: q, label: q, note: "typed name, not checked" });
+  return out;
 }

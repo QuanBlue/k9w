@@ -4,7 +4,10 @@
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import type { Binding } from "../keys";
+import { getNamespaces } from "../api";
 import { Frame } from "../components/Frame";
+import { NsPicker } from "../components/NsPicker";
+import { favourites } from "../favs";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
 import {
   addSample,
@@ -13,6 +16,7 @@ import {
   historyKey,
   historyOf,
   moveTile,
+  PULSES_RES,
   SAMPLE_MS,
   stepTile,
   Tally,
@@ -43,6 +47,24 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   const [version, setVersion] = createSignal(0);
   const [width, setWidth] = createSignal(1200);
   let grid!: HTMLDivElement;
+  // The namespace picker: the names are read when it opens (undefined: reading; null: not allowed).
+  const [picking, setPicking] = createSignal(false);
+  const [names, setNames] = createSignal<string[] | null | undefined>(undefined);
+  const nsValue = ns === ALL_NS ? "" : ns;
+  function openPicker() {
+    setNames(undefined);
+    setPicking(true);
+    getNamespaces().then(setNames, () => setNames(null));
+  }
+  function closePicker() {
+    setPicking(false);
+    focusGrid();
+  }
+  function pickNs(v: string) {
+    setPicking(false);
+    if (v === nsValue) return focusGrid();
+    env.router.navigate({ ns: v === "" ? ALL_NS : v, resource: PULSES_RES });
+  }
 
   // One subscription per kind, namespaced ones in the namespace of the route.
   const snaps = new Map<string, Accessor<Snap>>();
@@ -107,6 +129,8 @@ export function PulsesView(props: { route: Route }): JSX.Element {
         return open(Number(e.key));
       case "select":
         return open(sel());
+      case "pulseNs":
+        return openPicker();
       case "pulseNext":
         return setSel(stepTile(sel(), e.shiftKey ? -1 : 1));
       case "left":
@@ -138,6 +162,11 @@ export function PulsesView(props: { route: Route }): JSX.Element {
 
   return (
     <Frame title={{ name: "Pulses", scope: scopeOf(ns) }}>
+      <div class="pulses-bar">
+        <button type="button" class="pulses-ns" id="pulses-ns" aria-haspopup="dialog" title="Choose the namespace (n)" onClick={openPicker}>
+          ns: <b>{scopeOf(ns) ?? "all"}</b> ▾
+        </button>
+      </div>
       <div
         ref={grid}
         id="main-grid"
@@ -164,6 +193,9 @@ export function PulsesView(props: { route: Route }): JSX.Element {
           )}
         </For>
       </div>
+      <Show when={picking()}>
+        <NsPicker names={names()} favs={favourites()} current={nsValue} onPick={pickNs} onClose={closePicker} />
+      </Show>
     </Frame>
   );
 }

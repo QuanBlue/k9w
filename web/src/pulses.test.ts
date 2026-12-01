@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { addSample, bars, classifier, clearHistories, gridColumns, historyKey, historyOf, moveTile, SAMPLES, stepTile, Tally, TILES, usageBars } from "./pulses";
+import { addSample, bars, classifier, clearHistories, gridColumns, historyKey, historyOf, moveTile, nsChoices, SAMPLES, stepTile, Tally, TILES, usageBars } from "./pulses";
 import type { Col, Row, TableFrame } from "./ws/protocol";
 
 const cols = (...names: string[]): Col[] => names.map((name) => ({ name, priority: 0 }));
@@ -154,5 +154,22 @@ describe("tile navigation", () => {
   });
   it("uses 2 to 4 columns by width", () => {
     expect([500, 800, 1400].map(gridColumns)).toEqual([2, 3, 4]);
+  });
+});
+
+describe("nsChoices", () => {
+  it("lists all first, then the namespaces, filtered by the query", () => {
+    expect(nsChoices(["a", "kube-system"], [], "").map((c) => c.value)).toEqual(["", "a", "kube-system"]);
+    expect(nsChoices(["a", "kube-system"], [], "KUBE").map((c) => c.value)).toEqual(["kube-system"]);
+    expect(nsChoices(["a"], [], "al").map((c) => c.label)).toEqual(["all"]);
+  });
+  it("offers no row for a name that is not listed", () => {
+    expect(nsChoices(["a"], [], "zz")).toEqual([]);
+    expect(nsChoices(["a"], [], "a").map((c) => c.value)).toEqual(["", "a"]);
+  });
+  it("falls back to the favourites when the namespaces cannot be listed", () => {
+    expect(nsChoices(null, ["", "default", "x"], "").map((c) => c.value)).toEqual(["", "default", "x"]);
+    expect(nsChoices(null, ["", "default"], "other").map((c) => c.value)).toEqual(["other"]);
+    expect(nsChoices(null, ["", "default"], "Bad Name!")).toEqual([]);
   });
 });

@@ -25,6 +25,7 @@ import {
   startRestore,
   strength,
   type BackupInfo,
+  type Preview,
   type PreviewAnswer,
   type RestoreOutcome,
   type Summary,
@@ -368,10 +369,40 @@ export function partsText(parts: string[]): string {
 
 const list = (v: string[] | undefined) => (v && v.length ? v.join(", ") : "-");
 
-/** The warnings about where the backup comes from go first. */
-function sortWarnings(w: string[]): string[] {
-  const first = (s: string) => /installation|external URL/i.test(s);
-  return [...w.filter(first), ...w.filter((s) => !first(s))];
+/** Where the backup comes from: "same", "other" or "unknown" (no ID recorded). */
+export function originOf(pv: Preview): "same" | "other" | "unknown" {
+  if (pv.sameInstallation) return "same";
+  return pv.backup.installation ? "other" : "unknown";
+}
+
+const shortID = (id?: string) => (id ? id.slice(0, 12) : "-");
+
+/** The banner about the backup's origin: it decides whom a restore trusts. */
+function Origin(props: { pv: Preview }): JSX.Element {
+  const o = () => originOf(props.pv);
+  return (
+    <div class={o() === "same" ? "bk-origin" : "bk-origin bk-origin-bad"} role={o() === "same" ? undefined : "alert"} data-origin={o()}>
+      <Show when={o() !== "same"} fallback={<p>This backup was made by this installation{props.pv.safety ? " (a safety backup, written by an earlier restore)" : ""}.</p>}>
+        <p>
+          <b>{o() === "other" ? "ANOTHER INSTALLATION." : "UNKNOWN INSTALLATION."}</b> {o() === "other" ? "This backup was not made here." : "This backup does not say which installation made it (an older k9w): maybe another one."} A restore
+          installs all of its keys and cluster credentials: whoever made or can change the file, and knows its passphrase, could sign in here as anyone. Restore it only if you trust where it comes from.
+        </p>
+      </Show>
+      <Show when={props.pv.problems?.length}>
+        <p>
+          This safety backup does not pass the checks ({props.pv.problems!.join("; ")}). The admin console does not restore it: use <code>k9w restore --force</code> on the command line.
+        </p>
+      </Show>
+    </div>
+  );
+}
+
+/** The warnings, without those the origin banner shows; the external URL goes first. */
+export function sortWarnings(w: string[]): string[] {
+  const shown = (s: string) => /^This (backup comes from|safety backup does not pass)/.test(s);
+  const first = (s: string) => /external URL/i.test(s);
+  const rest = w.filter((s) => !shown(s));
+  return [...rest.filter(first), ...rest.filter((s) => !first(s))];
 }
 
 export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; onGo: () => void }): JSX.Element {
@@ -382,6 +413,7 @@ export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; o
   const c = () => pv().current;
   const rows = (): [string, string, string][] => [
     ["made by", `k9w ${b().version || "-"}${b().created ? ", " + new Date(b().created!).toLocaleString() : ""}`, `k9w ${c().version || "-"}`],
+    ["installation", shortID(b().installation), shortID(c().installation)],
     ["mode", whereOf(b()), whereOf(c())],
     ["external URL", b().externalURL || "-", c().externalURL || "-"],
     ["users (admins)", `${b().users} (${b().admins})`, `${c().users} (${c().admins})`],
@@ -395,7 +427,8 @@ export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; o
   return (
     <Modal title="Restore preview · nothing written yet" onCancel={props.onCancel} danger class="bk-preview" foot={<Hints items={[["tab", "next"], ["enter", "choose"], ["esc", "cancel"]]} />}>
       <div class="bk-scroll" data-backup-preview>
-        <Show when={pv().warnings.length}>
+        <Origin pv={pv()} />
+        <Show when={sortWarnings(pv().warnings).length}>
           <ul class="bk-warn" role="alert" aria-label="Warnings">
             <For each={sortWarnings(pv().warnings)}>{(w) => <li>{w}</li>}</For>
           </ul>
@@ -448,7 +481,7 @@ export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; o
         <p class="bk-note">Checked: format, every part, integrity with the backup's own keys. This check waits until {new Date(props.a.expiresAt).toLocaleTimeString()}.</p>
       </div>
       <div class="row">
-        <button ref={go} type="button" class="btn btn-danger" onClick={() => props.onGo()}>
+        <button ref={go} type="button" class="btn btn-danger" disabled={!!pv().problems?.length} onClick={() => props.onGo()}>
           &lt;Restore…&gt;
         </button>
         <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
@@ -475,6 +508,11 @@ export function ConfirmRestoreDialog(props: { a: PreviewAnswer; onCancel: () => 
         }}
       >
         <div class="confirm-msg">
+          <Show when={originOf(props.a.preview) !== "same"}>
+            <p class="bk-bad" data-origin-confirm>
+              <b>{originOf(props.a.preview) === "other" ? "This backup comes from another installation." : "This backup does not say which installation made it."}</b> Its keys and credentials will be trusted here.
+            </p>
+          </Show>
           <p>
             Everything here is replaced by the backup: accounts, keys, clusters, assistant settings and conversations. <b>Everyone is signed out</b>, you too. The servers answer "restore in progress" for about 15 seconds.
           </p>

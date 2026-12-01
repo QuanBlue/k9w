@@ -33,7 +33,7 @@ vi.mock("./api", async (orig) => {
 });
 
 import { ApiError } from "../../api";
-import BackupSection, { ConfirmRestoreDialog, ExportDialog, ImportDialog, partsText, PreviewDialog } from "./BackupSection";
+import BackupSection, { ConfirmRestoreDialog, ExportDialog, ImportDialog, originOf, partsText, PreviewDialog, sortWarnings } from "./BackupSection";
 import { dispositionName, readRestore, strength, type PreviewAnswer } from "./api";
 
 function answer(): PreviewAnswer {
@@ -44,11 +44,12 @@ function answer(): PreviewAnswer {
     file: { name: "k9w-backup.k9wb", size: 2048, sha256: "cd".repeat(32) },
     safetyDir: "/data",
     preview: {
-      backup: { ...s, version: "v1" },
-      current: { ...s, users: 2, version: "v1" },
+      backup: { ...s, version: "v1", installation: "inst-backup-0001" },
+      current: { ...s, users: 2, version: "v1", installation: "inst-here-0002" },
       parts: [{ name: "users", action: "replace" }],
-      warnings: ["Every session ends: everyone signs in again.", "This backup comes from another installation: its keys and records replace this one's."],
+      warnings: ["Every session ends: everyone signs in again.", "The external URL differs (backup a, here b): passkeys ...", "This backup comes from another installation. A restore installs every key."],
       valuesDiff: [],
+      sameInstallation: false,
       confirm: "restore",
     },
   };
@@ -188,21 +189,50 @@ describe("import dialog", () => {
 });
 
 describe("preview and confirmation", () => {
-  it("shows the comparison and the warnings, the installation one first", () => {
+  it("shows the origin first, then the comparison and the other warnings", () => {
     const onGo = vi.fn();
     const onCancel = vi.fn();
     const root = mount(PreviewDialog, { a: answer(), onGo, onCancel });
     const text = textOf(root);
     expect(text).toContain("nothing written yet");
     expect(text).toContain("BACKUP");
+    const origin = findAll(root, "div").find((n) => n.props["data-origin"] !== undefined)!;
+    expect(origin.props["data-origin"]).toBe("other");
+    expect(origin.props.role).toBe("alert");
+    expect(textOf(origin)).toContain("ANOTHER INSTALLATION");
     const warn = findAll(root, "ul").find((n) => n.props.class === "bk-warn")!;
-    expect(textOf(warn.kids[0]!)).toContain("another installation");
+    // The banner says it: not twice; the external URL goes first.
+    expect(warn.kids.length).toBe(2);
+    expect(textOf(warn.kids[0]!)).toContain("external URL");
+    expect(textOf(findAll(root, "tr").find((n) => n.props["data-row"] === "installation")!)).toBe("installationinst-backup-inst-here-00");
     const users = findAll(root, "tr").find((n) => n.props["data-row"] === "users (admins)")!;
     expect(textOf(users)).toBe("users (admins)1 (1)2 (1)");
     findAll(root, "button")[0]!.props.onClick();
     expect(onGo).toHaveBeenCalled();
     overlay(root).props.onMouseDown({ target: overlay(root), preventDefault() {} });
     expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("tells a backup of this installation, of another, and of an unknown one apart", () => {
+    const a = answer();
+    expect(originOf(a.preview)).toBe("other");
+    expect(originOf({ ...a.preview, backup: { ...a.preview.backup, installation: undefined } })).toBe("unknown");
+    expect(originOf({ ...a.preview, sameInstallation: true })).toBe("same");
+    const same = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, sameInstallation: true, safety: true } }, onGo() {}, onCancel() {} });
+    const o = findAll(same, "div").find((n) => n.props["data-origin"] !== undefined)!;
+    expect(o.props["data-origin"]).toBe("same");
+    expect(o.props.role).toBeUndefined();
+    expect(textOf(o)).toContain("a safety backup");
+    const unknown = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, backup: { ...a.preview.backup, installation: "" } } }, onGo() {}, onCancel() {} });
+    expect(textOf(unknown)).toContain("UNKNOWN INSTALLATION");
+  });
+
+  it("never offers the restore of a damaged safety backup: that is the CLI's --force", () => {
+    const a = answer();
+    const root = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, safety: true, problems: ["users: a record does not verify"] } }, onGo() {}, onCancel() {} });
+    expect(textOf(root)).toContain("k9w restore --force");
+    expect(findAll(root, "button")[0]!.props.disabled).toBe(true);
+    expect(sortWarnings(["This safety backup does not pass the checks (x): ...", "y"])).toEqual(["y"]);
   });
 
   it("asks for the typed word before it goes ahead", () => {

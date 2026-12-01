@@ -326,7 +326,9 @@ func openError(err error, limit int64) *auth.Error {
 	case errors.Is(err, backup.ErrTampered), errors.Is(err, backup.ErrTruncated):
 		return backupErr(http.StatusBadRequest, "backup_damaged", strings.TrimPrefix(err.Error(), "backup: "))
 	}
-	return backupErr(http.StatusBadRequest, "backup_invalid", "the backup does not pass the checks: "+strings.TrimPrefix(err.Error(), "backup: "))
+	// A damaged safety backup can be restored as it was only with the CLI
+	// (k9w restore --force): the admin console never offers it.
+	return backupErr(http.StatusBadRequest, "backup_invalid", "the backup does not pass the checks: "+strings.TrimPrefix(err.Error(), "backup: ")+" (a safety backup of a damaged state can be restored only with the CLI: k9w restore --force)")
 }
 
 // preview reads an upload (the passphrase field first, then the file),

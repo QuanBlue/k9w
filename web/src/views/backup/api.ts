@@ -37,6 +37,8 @@ export interface Summary extends Counts {
   externalURL?: string;
   version?: string;
   created?: string;
+  /** The installation ID ("" or absent when unknown: an older k9w). */
+  installation?: string;
   aiProviders: string[];
   settings: boolean;
 }
@@ -48,6 +50,12 @@ export interface Preview {
   warnings: string[];
   valuesDiff: string[];
   reach?: { id: string; name: string; ok: boolean; error?: string }[];
+  /** The backup was made by this installation (the same installation ID). */
+  sameInstallation: boolean;
+  /** A safety backup, written by an earlier restore. */
+  safety?: boolean;
+  /** What the checks found in a damaged safety backup (only the CLI opens one). */
+  problems?: string[];
   confirm: string;
   [k: string]: unknown;
 }

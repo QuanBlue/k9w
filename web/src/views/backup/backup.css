@@ -63,6 +63,19 @@
   max-height: 64vh;
   overflow: auto;
 }
+.bk-origin {
+  margin: 4px 0 8px;
+  padding: 4px 1ch;
+  border: 1px solid var(--border);
+  color: var(--dim);
+}
+.bk-origin p {
+  margin: 2px 0;
+}
+.bk-origin-bad {
+  border: 2px solid var(--error);
+  color: var(--error);
+}
 .bk-warn {
   margin: 4px 0 10px;
   padding: 6px 1ch 6px 3ch;

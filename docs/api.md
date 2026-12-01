@@ -497,6 +497,7 @@ preview**. The passphrase is never logged, stored or answered.
   "file": {"name": "k9w-backup-20261202-101500.k9wb", "size": 33792, "sha256": "..."},
   "preview": {                         // backup.Preview, as k9w restore --dry-run prints it
     "backup":  {"mode": "local", "dir": "", "externalURL": "...", "version": "v0.2.0", "created": "...",
+                "installation": "...",   // the installation ID; absent from an older k9w's backup
                 "users": 3, "admins": 1, "clusters": 0, "conversations": 4, "aiKeys": 1,
                 "aiProviders": ["main (openai)"], "settings": true},
     "current": { /* the same fields for this installation */ },
@@ -504,6 +505,8 @@ preview**. The passphrase is never logged, stored or answered.
     "warnings": ["The external URL differs (...): passkeys ... will not work here; ...", "Every session ends: ..."],
     "valuesDiff": ["server.readOnly: true -> false"],
     "reach": [{"id": "prod", "name": "Prod", "ok": false, "error": "..."}],   // the backup's remote clusters, tested from this server
+    "sameInstallation": false,         // made by this installation; false: another one, or the ID is unknown
+    "safety": false,                   // a safety backup, written by an earlier restore
     "confirm": "restore"
   },
   "safetyDir": "/home/me/.k9w"         // "" in a cluster: the safety backup is only downloaded
@@ -514,17 +517,21 @@ preview**. The passphrase is never logged, stored or answered.
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
 only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. At most 2 checked backups per server (`429 backup_busy`), one decryption at a time
-(`429 backup_busy`), 5 uploads a minute per admin (`429 rate_limited`). Refusals:
+pass. At most 2 checked backups per server (`429 backup_busy`), one import step at a time per
+process, a decryption or a restore (`429 backup_busy`; argon2 alone takes up to 128 MiB), 5
+uploads a minute per admin (`429 rate_limited`). Refusals:
 `400 wrong_passphrase`, `not_a_backup`, `backup_damaged` (changed or cut), `backup_newer`
-(made by a newer k9w), `backup_invalid` (another check), `weak_passphrase`, `bad_request` (the
+(made by a newer k9w), `backup_invalid` (another check: the admin console opens a backup only
+when every check passes; a safety backup of a damaged state is restored with the CLI,
+`k9w restore --force`), `weak_passphrase`, `bad_request` (the
 fields in another order, or more than two); each is audited as `backup_preview` with
 `reason=<code>`, a success with `sha256=`.
 
 **Restore.** `404 preview_gone` when the token is unknown, used, expired or another login's
 (a step-up keeps the login: it is the same browser sign-in); `401 stepup_required` until a
-step-up made after the preview; `400 confirm_mismatch`; `409 restore_running` (this server) or
-`restore_locked` (another restore holds the lock, also on another replica). The token is
+step-up made after the preview; `400 confirm_mismatch`; `429 backup_busy` (this process is
+checking or restoring another backup) or `409 restore_locked` (another restore holds the lock,
+also on another replica). The token is
 used once, whatever happens next. Then the answer is a stream of JSON lines:
 
 ```jsonc

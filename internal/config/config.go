@@ -122,7 +122,8 @@ type Config struct {
 
 	Features Features
 
-	// MaxSubscriptions per WebSocket connection (subscriptions plus logs).
+	// MaxSubscriptions per WebSocket connection (subscriptions plus logs; log
+	// streams may go ws.DefaultLogHeadroom past it).
 	MaxSubscriptions int
 	// MaxExecSessions per WebSocket connection.
 	MaxExecSessions int

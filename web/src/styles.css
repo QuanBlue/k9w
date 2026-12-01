@@ -1262,6 +1262,15 @@ body.splitting .admin-main {
   color: var(--match-fg);
 }
 
+/* The characters a fuzzy ("-f") filter matched: underlined in the row's own colour, so the
+   row state and the cursor bar stay readable in every theme. */
+.fz {
+  background: none;
+  color: inherit;
+  font-weight: bold;
+  text-decoration: underline;
+}
+
 /* ---- Logs ---- */
 /* k9s status line, centred under the title. */
 .log-indicator {
@@ -1328,6 +1337,25 @@ body.splitting .admin-main {
 }
 .ll-ts {
   color: var(--completed);
+}
+/* "pod/container" in the aggregated logs: one colour per stream. */
+.ll-tag-0 {
+  color: var(--title);
+}
+.ll-tag-1 {
+  color: var(--menu-num);
+}
+.ll-tag-2 {
+  color: var(--on);
+}
+.ll-tag-3 {
+  color: var(--logo);
+}
+.ll-tag-4 {
+  color: var(--menu-key);
+}
+.ll-tag-5 {
+  color: var(--mod);
 }
 .ll-info {
   color: var(--pending);
@@ -2355,6 +2383,11 @@ button.link:hover {
 }
 .confirm-msg p {
   margin: 4px 0;
+}
+/* What a bookmark points to, under the title of its dialog. */
+.bm-target {
+  color: var(--completed);
+  overflow-wrap: anywhere;
 }
 .confirm-name {
   color: var(--title-hl);

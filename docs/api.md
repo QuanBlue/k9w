@@ -69,7 +69,8 @@ Requirements:
 - On watch failure (410 Gone, network), re-list and send a fresh `cols` + `rows`
   snapshot; the client replaces the table.
 - Server ping every 30 s; close idle exec sessions after the configured timeout.
-- Limit concurrent subscriptions (default 12) and exec sessions (default 2) per connection.
+- Limit concurrent subscriptions (default 12; log streams count too and may go 20 past it,
+  [ADR 0011](decisions/0011-aggregated-logs.md)) and exec sessions (default 2) per connection.
 - Limit open connections: 16 per user and 256 per process. An upgrade over a limit is
   `429 too_many_connections` (the client retries with backoff); during shutdown it is
   `503 shutting_down`.
@@ -214,7 +215,15 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
 
 - `container` may be empty on `logs` and `exec` when the pod has exactly one container.
 - `close` ends a `logs` or `exec` stream; the server sends nothing further for that `id`.
-- `logs` streams count against the subscription limit. `exec` has its own limit.
+- `labelSelector` and `fieldSelector` are passed to the API server as they are. k9w refuses
+  one longer than 1024 characters or with control characters (`err` 400, `invalid or too long
+  selector`); a syntax error is the API server's `err` 400.
+- `logs` streams count against the subscription limit and may go 20 past it: by default a
+  connection holds at most 12 table and stats subscriptions, and at most 32 subscriptions and
+  log streams together (`err` 429 `too many subscriptions on this connection`). `exec` has its
+  own limit.
+- There is no operation for the logs of several pods: the aggregated view opens one `logs`
+  stream per container, each checked like any other.
 - `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401).
 
 **Binary frames (terminal data).** Layout: one byte `N` (1–255), then `N` bytes of stream

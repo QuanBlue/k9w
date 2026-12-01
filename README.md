@@ -44,7 +44,10 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
 - Sort, filter (`/`, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
+- Label selectors (`/-l app=web,tier!=db`, applied by the cluster) and fuzzy name match (`/-f`); filter and order are part of the address.
 - Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs.
+- Logs of all pods of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service (`l`): one view with a `pod/container` prefix that follows rollouts (up to 20 containers).
+- Bookmarks: keep a list view under a name (`Shift-b`), open it again from `:bm`; stored in the browser only.
 - Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.
 - CPU and memory columns and header charts (needs metrics-server).
 - Cluster diagnostic in the header: one line that says whether the cluster is healthy (nodes, failing pods, API server, recent warnings), with a detail panel on `!`; read with your own permissions.
@@ -207,7 +210,8 @@ Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EX
 | `/` | Filter or search |
 | `:` | Command bar: `:pods`, `:deploy`, `:ns`, `:ctx`, `:helm` |
 | `d` `y` | Describe / YAML |
-| `l` `s` | Logs / shell (on pods) |
+| `l` `s` | Logs / shell (on pods); `l` on a workload or service: logs of all its pods |
+| `Shift-b` | Bookmark the list; `:bm` shows the bookmarks |
 | `a` | Assistant, when it is on |
 | `?` | Help for the current view |
 

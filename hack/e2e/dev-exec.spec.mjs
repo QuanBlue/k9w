@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
+  atList,
   BASE,
   ORIGIN,
   PREFIX,
@@ -201,7 +202,7 @@ test("d describes a pod", async () => {
   await expect(text).toContainText("Service Account:");
   await shot(page, "describe");
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
 });
 
 test("y on the Secret shows masked values and the note; the value never reaches the browser", async () => {
@@ -496,7 +497,7 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
 
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
   await expect(page.locator(".xterm")).toHaveCount(0);
 });
 
@@ -596,7 +597,7 @@ test("Enter on a namespace opens its pods as a child: Esc returns to the namespa
   await expect(page.locator(".crumb")).toHaveText(["<namespaces>", "<pods>"]);
   await loaded(page);
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/ns\/_\/namespaces$/);
+  await expect(page).toHaveURL(atList(`/ns/_/namespaces`));
 });
 
 test("Esc still goes back after a mouse click anywhere", async () => {
@@ -609,7 +610,7 @@ test("Esc still goes back after a mouse click anywhere", async () => {
     await loaded(page);
     await page.locator(sel).first().click({ position: { x: 2, y: 2 }, force: true });
     await page.keyboard.press("Escape");
-    await expect(page, `after a click on ${sel}`).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+    await expect(page, `after a click on ${sel}`).toHaveURL(atList(`/ns/${NS}/pods`));
   }
 });
 
@@ -652,7 +653,7 @@ test("container picker and help overlay: keys work even after a click elsewhere"
   await expect(page.locator("[role=option][aria-selected=true]")).toContainText("sidecar");
   await page.mouse.click(2, 2); // the backdrop
   await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(0);
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
 
   await loaded(page);
   await page.keyboard.press("?");

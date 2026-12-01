@@ -76,9 +76,14 @@ export async function command(page, text) {
 export async function filter(page, text) {
   await page.keyboard.press("/");
   await expect(page.locator(".prompt input")).toBeFocused();
+  // A list brings its filter back (the address keeps it): replace what the box starts with.
+  await page.keyboard.press("Control+a");
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
 }
+
+/** The address of the list at path with whatever filter and order it carries (selectRow leaves its filter). */
+export const atList = (path) => new RegExp(`${path}(\\?(filter|sort)=[^#]*)?$`);
 
 /** Waits until the table finished loading and has at least n rows. */
 export async function loaded(page, n = 1) {

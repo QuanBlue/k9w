@@ -1,4 +1,6 @@
 // History router for [/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]][?c=<container>&prev=1].
+// A list (and the pods or containers view of an object) also carries its filter and order:
+// ?filter=<text, -l selector or -f text>&sort=[-]<COLUMN>.
 // The optional /c/<cluster> prefix names a remote cluster; without it the primary one ("default")
 // is meant, so every older URL keeps working. Navigation keeps the cluster you are in unless a
 // route names another. The admin console is cluster-independent but keeps the prefix too, so
@@ -31,12 +33,30 @@ export interface Route {
   previous?: boolean;
   /** Helm revision, for the values view; absent: the latest. */
   revision?: number;
+  /** The filter of a list, as typed after "/". */
+  filter?: string;
+  /** The order of a list: a column name in upper case, "-" first for descending; absent: the default. */
+  sort?: string;
 }
 
 export const DEFAULT_ROUTE: Route = { ns: "default", resource: "pods" };
 
 const OBJECT_NAME = /^[^\s/\\\u0000-\u001f\u007f]{1,253}$/;
 const CONTAINER = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+/** Longer than any selector the server takes ("-l " and 1024 characters). */
+export const MAX_FILTER = 1100;
+
+/** Routes whose view is a table that keeps its filter and order in the address. */
+export function hasListState(r: Pick<Route, "name" | "view">): boolean {
+  return r.name === undefined || r.view === "pods" || r.view === "containers";
+}
+
+/** The same view without its filter and order: what identifies the page being shown. */
+export function withoutListState(r: Route): Route {
+  const { filter: _f, sort: _s, ...rest } = r;
+  return rest;
+}
 
 export function isNsSegment(s: string): boolean {
   return s === ALL_NS || s === CLUSTER_NS || isNamespace(s);
@@ -87,8 +107,19 @@ export function parseRoute(pathname: string, search = ""): Route | null {
       r.revision = Number(rev);
     }
   }
+  if (hasListState(r)) {
+    const q = new URLSearchParams(search);
+    // A value the address bar cannot mean (too long, control characters) is dropped, not an error.
+    const f = q.get("filter");
+    if (f && f.length <= MAX_FILTER && !CONTROL.test(f)) r.filter = f;
+    const s = q.get("sort");
+    if (s && s.length <= 65 && !CONTROL.test(s)) r.sort = s;
+  }
   return r;
 }
+
+/** encodeURIComponent, and "'" too: browsers encode it in a query, and the address must come back unchanged. */
+const encodeQuery = (v: string) => encodeURIComponent(v).replace(/'/g, "%27");
 
 function clusterPrefix(id: string | undefined): string {
   const c = clusterOfRoute(id);
@@ -105,6 +136,8 @@ export function formatRoute(r: Route): string {
   if ((r.view === "logs" || r.view === "shell") && r.container) q.push(`c=${encodeURIComponent(r.container)}`);
   if (r.view === "logs" && r.previous) q.push("prev=1");
   if (r.view === "values" && r.revision) q.push(`rev=${r.revision}`);
+  if (r.filter && hasListState(r)) q.push(`filter=${encodeQuery(r.filter)}`);
+  if (r.sort && hasListState(r)) q.push(`sort=${encodeQuery(r.sort)}`);
   return q.length ? `${p}?${q.join("&")}` : p;
 }
 

@@ -6,7 +6,7 @@ import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getRes
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
 import { lazyDialog, lazyView } from "./components/Lazy";
-import { completions, parseCommand } from "./command";
+import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
@@ -15,7 +15,7 @@ import { createDiag, scopeOf } from "./diag";
 import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
-import { drillsToPods, enterAction } from "./drill";
+import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
 import { favourites, setNamespaceLimit, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
 import { finishStepUp } from "./auth/stepup";
@@ -24,7 +24,8 @@ import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
-import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./router";
+import { ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
+import { parseTableFilter } from "./filter";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
 import { EnvCtx, useEnv, type Env, type FlashLevel, type ViewHandle } from "./views/env";
@@ -99,6 +100,22 @@ const KeysDialog = lazy(
   ),
 );
 type AiMode = "off" | "panel" | "full";
+// The aggregated logs of a workload's pods are their own chunk.
+const MultiLogsView = lazy(
+  orElse(
+    () => import("./views/MultiLogsView"),
+    (_: { route: Route; res: ResourceInfo }) => <ChunkFailedDialog what="the logs of all pods" onClose={() => history.back()} />,
+  ),
+);
+// Bookmarks (the :bm list and the name dialog of shift-b) are one chunk.
+const bookmarksFailed = () => <ChunkFailedDialog what="the bookmarks" onClose={() => history.back()} />;
+const BookmarksView = lazy(orElse(() => import("./views/BookmarksView"), bookmarksFailed));
+const BookmarkDialog = lazy(
+  orElse<{ route: Route; onDone: (message?: string) => void }>(
+    () => import("./views/BookmarksView").then((m) => ({ default: m.BookmarkDialog })),
+    (p: { route: Route; onDone: (message?: string) => void }) => <ChunkFailedDialog what="the bookmarks" onClose={() => p.onDone()} />,
+  ),
+);
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
 
@@ -119,7 +136,9 @@ type ViewSpec =
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
+  | { kind: "bookmarks" }
   | { kind: "logs" }
+  | { kind: "multilogs"; res: ResourceInfo }
   | { kind: "shell" };
 
 export interface AppProps {
@@ -144,6 +163,8 @@ export function App(props: AppProps): JSX.Element {
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
+  // The view being bookmarked (shift-b), as it was when the key was pressed.
+  const [bookmarking, setBookmarking] = createSignal<Route | null>(null);
   // The clusters the user may use (GET /api/clusters): the header's status and the :ctx picker.
   const [clusters, setClusters] = createSignal<ClusterInfo[] | null>(null);
   const [clustersErr, setClustersErr] = createSignal<string | null>(null);
@@ -293,6 +314,10 @@ export function App(props: AppProps): JSX.Element {
     }
     if (adm?.kind === "error") return adm;
     if (adm) return adm;
+    // Neither are the bookmarks: /ns/_/k9w-bookmarks.
+    if (r.resource === BOOKMARKS_RES) {
+      return r.name === undefined ? { kind: "bookmarks" } : { kind: "error", message: "bookmarks have no object views; open them with :bm" };
+    }
     // The Pulses dashboard is not a Kubernetes resource either: /ns/<namespace>/pulses.
     if (r.resource === PULSES_RES) {
       if (r.name !== undefined) return { kind: "error", message: "Pulses has no object views; open it with :pulses" };
@@ -351,7 +376,8 @@ export function App(props: AppProps): JSX.Element {
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
-        return isPod ? { kind: "logs" } : { kind: "error", message: "logs exist only for pods" };
+        if (isPod) return { kind: "logs" };
+        return aggregatesLogs(hit) ? { kind: "multilogs", res: hit } : { kind: "error", message: "logs exist only for pods, workloads and services" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
       case "edit":
@@ -506,6 +532,9 @@ export function App(props: AppProps): JSX.Element {
       case "help":
         setHelpOpen(true);
         return;
+      case "bookmarks":
+        router.navigate({ ns: CLUSTER_NS, resource: BOOKMARKS_RES });
+        return;
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
         return;
@@ -575,8 +604,24 @@ export function App(props: AppProps): JSX.Element {
   function closePrompt(cancel: boolean) {
     const kind = prompt();
     if (!kind) return;
-    if (cancel && kind === "/") view()?.filter?.set("");
+    if (kind === "/") {
+      if (cancel) view()?.filter?.set("");
+      commitFilter();
+    }
     setPrompt(null);
+  }
+
+  /** The filter in the prompt is final. A list without label filters drops one and says so. */
+  function commitFilter() {
+    const v = view();
+    const f = v?.filter;
+    if (!v || !f) return;
+    const kind = parseTableFilter(f.value())?.kind;
+    if (!f.labels && v.ctxs.includes("table") && (kind === "label" || kind === "label-error")) {
+      f.set("");
+      setFlash("label filters (-l) work on lists of Kubernetes resources only", "warn");
+    }
+    f.commit?.(f.value());
   }
 
   // Closing the prompt moves the frame up; on a mouse click, wait for the button to be
@@ -651,6 +696,7 @@ export function App(props: AppProps): JSX.Element {
     if (b.action === "command") return openPrompt(":");
     if (b.action === "help") return setHelpOpen(true);
     if (b.action === "diag") return openDiag();
+    if (b.action === "bookmark") return setBookmarking(route());
     if (b.action === "filter" && v.filter) return openPrompt("/");
     v.act(b, e);
   }
@@ -698,6 +744,7 @@ export function App(props: AppProps): JSX.Element {
                 setPrompt(null);
                 focusView();
                 if (kind === ":") runCommand(v);
+                else commitFilter();
               }}
               onCancel={() => {
                 closePrompt(true);
@@ -710,7 +757,8 @@ export function App(props: AppProps): JSX.Element {
         <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
         <div class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
         {/* The admin console keeps its sidebar and focus when its section changes. */}
-        <Show when={spec().kind === "admin" ? "admin" : formatRoute(route()) + "|" + spec().kind} keyed>
+        {/* The filter and order of a list live in the address too, and do not rebuild it. */}
+        <Show when={spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind} keyed>
           {(_key) => (
             <Switch>
               <Match when={spec().kind === "loading"}>
@@ -741,6 +789,17 @@ export function App(props: AppProps): JSX.Element {
               <Match when={spec().kind === "pulses" && route().ns} keyed>
                 {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
+              <Match when={spec().kind === "bookmarks"}>
+                <Suspense
+                  fallback={
+                    <Frame title={{ name: "Bookmarks" }}>
+                      <Banner level="info">Loading the bookmarks…</Banner>
+                    </Frame>
+                  }
+                >
+                  <BookmarksView />
+                </Suspense>
+              </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
               </Match>
@@ -762,6 +821,19 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "multilogs" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => (
+                  <Suspense
+                    fallback={
+                      <Frame title={{ name: "Logs" }}>
+                        <Banner level="info">Loading the logs view…</Banner>
+                      </Frame>
+                    }
+                  >
+                    <MultiLogsView route={untrack(route)} res={res()} />
+                  </Suspense>
+                )}
               </Match>
               <Match when={spec().kind === "shell"}>
                 <ShellView route={untrack(route)} />
@@ -885,6 +957,20 @@ export function App(props: AppProps): JSX.Element {
               return null;
             }}
           />
+        </Show>
+        <Show when={bookmarking()} keyed>
+          {(r) => (
+            <Suspense>
+              <BookmarkDialog
+                route={r}
+                onDone={(message) => {
+                  setBookmarking(null);
+                  if (message) setFlash(message);
+                  focusView();
+                }}
+              />
+            </Suspense>
+          )}
         </Show>
         <Show when={keysOpen()}>
           <Suspense>

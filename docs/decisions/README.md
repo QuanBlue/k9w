@@ -15,3 +15,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0007](0007-helm-releases.md) | Helm releases (native, no Helm SDK) | Accepted |
 | [0008](0008-ai-assistant.md) | AI assistant (read-only, proposals confirmed by a person, raw HTTP providers) | Accepted |
 | [0009](0009-more-write-actions.md) | More write actions: nodes, rollouts, images, CronJobs | Accepted |
+| [0011](0011-aggregated-logs.md) | Logs of all pods of a workload, and room for their streams | Accepted |

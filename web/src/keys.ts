@@ -19,7 +19,11 @@ export type Action =
   | "diag"
   | "describe"
   | "yaml"
+  | "bookmark"
+  | "bookmarkRename"
+  | "bookmarkDelete"
   | "logs"
+  | "prefix"
   | "prevLogs"
   | "shell"
   | "sortName"
@@ -139,9 +143,12 @@ export type Action =
  * - global: ":" and "?" (every view except a running shell)
  * - nav: cursor/scroll movement
  * - table: filter, select, back, wide, sort
- * - res: describe / YAML (resource lists)
+ * - res: describe / YAML and bookmark (resource lists)
+ * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - pod: logs / previous logs / shell (pods and containers)
+ * - wlogs: logs of all the pods (workload and service lists)
+ * - mlogs: the extra keys of that aggregated log view
  * - text: search, wrap and sideways scroll in describe/YAML
  * - logs: log view toggles
  * - ended: a finished shell session
@@ -171,8 +178,11 @@ export type KeyCtx =
   | "nav"
   | "table"
   | "res"
+  | "bookmarks"
   | "nsKeys"
   | "pod"
+  | "wlogs"
+  | "mlogs"
   | "text"
   | "logs"
   | "ended"
@@ -237,7 +247,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
   { keys: ["!"], action: "diag", help: "Cluster diagnostic", ctx: "global", group: "general" },
   // tables
-  { keys: ["/"], action: "filter", help: "Filter (! inverts)", ctx: "table", group: "general" },
+  { keys: ["/"], action: "filter", help: "Filter (! inverts, -l labels, -f fuzzy)", ctx: "table", group: "general" },
   { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back / clear filter", ctx: "table", group: "general" },
   // k9s uses Ctrl-w, which browsers reserve for closing the tab.
@@ -249,10 +259,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
+  { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
+  { keys: ["r"], action: "bookmarkRename", help: "Rename", ctx: "bookmarks", group: "resource", hint: true },
+  { keys: ["C-d"], action: "bookmarkDelete", help: "Delete", ctx: "bookmarks", group: "resource", hint: true },
   { keys: digits(0, 9), action: "nsFav", help: "Namespace favourite (0 = all)", ctx: "nsKeys", group: "general" },
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  { keys: ["l"], action: "logs", help: "Logs (all pods)", ctx: "wlogs", group: "resource", hint: true },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },
   { keys: ["C-d"], action: "delete", help: "Delete", ctx: "delete", group: "resource", hint: true },
@@ -385,6 +399,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["f"], action: "fullScreen", help: "Toggle FullScreen", ctx: "logs", group: "resource", hint: true },
   { keys: ["t"], action: "timestamps", help: "Toggle Timestamp", ctx: "logs", group: "resource", hint: true },
   { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "logs", group: "resource", hint: true },
+  { keys: ["p"], action: "prefix", help: "Toggle Prefix", ctx: "mlogs", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Scroll left", ctx: "logs", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Scroll right", ctx: "logs", group: "navigation" },
   { keys: digits(0, 6), action: "tail", help: "Range: tail, head, 1m, 5m, 15m, 30m, 1h", ctx: "logs", group: "resource" },

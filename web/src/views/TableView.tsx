@@ -1,6 +1,6 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
-import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, untrack, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
 import { withStepUp } from "../auth/stepup";
 import type { ActionDialogProps } from "../components/ActionDialogs";
@@ -8,12 +8,15 @@ import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
-import { enterAction, podQueryFor, type PodQuery } from "../drill";
+import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
-import { ALL_NS, formatRoute, type Route } from "../router";
+import { ALL_NS, formatRoute, withoutListState, type Route } from "../router";
+import { parseTableFilter } from "../filter";
+import { joinSelectors } from "../selector";
+import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
@@ -108,6 +111,10 @@ export function TableFrame(props: {
   extra?: string;
   label: string;
   error?: string | null;
+  /** A problem that leaves the rows in place (a filter that is not applied). */
+  notice?: string | null;
+  /** Said before the server's error, when it comes from what the view asked for. */
+  explain?: (code: number) => string;
   onActivate?: () => void;
   /** A bar between the banners and the table (the audit filters). */
   bar?: JSX.Element;
@@ -125,10 +132,14 @@ export function TableFrame(props: {
       <Show when={m.error()}>
         {(err) => (
           <Banner level="err">
+            {props.explain?.(err().code)}
             {err().code ? `${err().code}: ` : ""}
             {err().message}
           </Banner>
         )}
+      </Show>
+      <Show when={props.notice}>
+        <Banner level="err">{props.notice}</Banner>
       </Show>
       <Show when={m.loading() && !m.error() && !props.error}>
         <Banner level="info">Loading… {m.total() > 0 ? count(m.total(), "row") : ""}</Banner>
@@ -162,10 +173,54 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   const listRes = createMemo(() => (drill() ? (env.reg.byGroupResource("", "pods") ?? props.res) : props.res));
   const [query, setQuery] = createSignal<PodQuery | null>(null);
   const [qErr, setQErr] = createSignal<string | null>(null);
-  const path = () => formatRoute(props.route);
+  /** This page, whatever its filter and order: what the cursor memory is keyed by. */
+  const base = formatRoute(withoutListState(props.route));
+  const path = () => base;
+  const here = (r: Route) => formatRoute(withoutListState(r)) === base;
+  // The filter and order of the address. They change without the view being rebuilt (a commit,
+  // Back); a route of another page, seen while this view is being replaced, is ignored.
+  const address = createMemo(
+    (prev: { filter: string; sort: string }) => {
+      const r = env.router.route();
+      return here(r) ? { filter: r.filter ?? "", sort: r.sort ?? "" } : prev;
+    },
+    { filter: props.route.filter ?? "", sort: props.route.sort ?? "" },
+    { equals: (a, b) => a.filter === b.filter && a.sort === b.sort },
+  );
+  /** "-l" is applied by the server, so only what the address holds (a finished filter) is sent. */
+  const applied = createMemo(() => parseTableFilter(address().filter));
+  const labelSel = createMemo(() => {
+    const f = applied();
+    return f?.kind === "label" && !isHelmRes(listRes()) ? f.selector : "";
+  });
+  const [selErr, setSelErr] = createSignal<string | null>(null);
+  const notice = () => {
+    const f = applied();
+    if (f?.kind === "label-error") return `Invalid label selector: ${f.error}. The rows are not filtered by labels: / edits the filter, Esc clears it.`;
+    if (f?.kind === "label" && isHelmRes(listRes())) return "Label filters do not apply to Helm releases: the rows are not filtered.";
+    return selErr();
+  };
 
   createEffect(
-    on(path, () => {
+    on(address, (a) =>
+      untrack(() => {
+        if (a.filter !== m.filter()) m.setFilter(a.filter);
+        if (a.sort !== sortParam(m.sort())) m.setSort(parseSort(a.sort));
+      }),
+    ),
+  );
+  /** Writes into the address, in place: the view, its history entry and the stack stay. */
+  function toAddress(change: Partial<Pick<Route, "filter" | "sort">>) {
+    const r = untrack(env.router.route);
+    const differs = ("filter" in change && change.filter !== r.filter) || ("sort" in change && change.sort !== r.sort);
+    if (differs && here(r)) env.router.navigate({ ...r, ...change }, { replace: true });
+  }
+  const commitFilter = (v: string) => toAddress({ filter: v.trim() ? v : undefined });
+  createEffect(on(m.sort, (s) => toAddress({ sort: sortParam(s) || undefined }), { defer: true }));
+
+  let focused = false;
+  createEffect(
+    on(labelSel, (labels) => {
       const r = props.route;
       const lr = listRes();
       let unsub: (() => void) | undefined;
@@ -176,8 +231,14 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       });
       setQErr(null);
       setQuery(null);
+      setSelErr(null);
       let restored = false;
       const cursor = env.recallCursor(path());
+      // Only the first time: a later run follows a new label filter, and the focus stays where it is.
+      const focus = () => {
+        if (!focused) focusGrid();
+        focused = true;
+      };
       const onFrame = (f: Parameters<TableModel["apply"]>[0]) => {
         m.apply(f);
         if (!restored && cursor && !m.loading()) {
@@ -187,12 +248,12 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       };
       if (!drill()) {
         const ns = lr.namespaced ? wireNs(r.ns) : "";
-        m.clear(lr.namespaced && r.ns === ALL_NS);
-        unsub = env.ws.subscribe(lr.gvr, ns, onFrame);
-        focusGrid();
+        m.clear(lr.namespaced && r.ns === ALL_NS, true);
+        unsub = env.ws.subscribe(lr.gvr, ns, onFrame, { labelSelector: labels || undefined });
+        focus();
         return;
       }
-      m.clear(false);
+      m.clear(false, true);
       getObjectJson(objectPath(props.res, wireNs(r.ns), r.name!))
         .then(({ object }) => {
           if (!alive) return;
@@ -203,8 +264,12 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
             return;
           }
           setQuery(q);
-          m.clear(q.ns === "");
-          unsub = env.ws.subscribe(lr.gvr, q.ns, onFrame, { labelSelector: q.labelSelector, fieldSelector: q.fieldSelector });
+          m.clear(q.ns === "", true);
+          // The drill-down's selector and the filter's: a row must match both.
+          const both = joinSelectors(q.labelSelector, labels);
+          if ("error" in both) setSelErr(`The filter is not applied: ${both.error}.`);
+          const labelSelector = ("ok" in both ? both.ok : q.labelSelector) || undefined;
+          unsub = env.ws.subscribe(lr.gvr, q.ns, onFrame, { labelSelector, fieldSelector: q.fieldSelector });
         })
         .catch((e) => {
           if (!alive) return;
@@ -212,7 +277,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
           m.apply({ id: "", t: "rows", rows: [] });
           env.flash(errorText(e), "err");
         });
-      focusGrid();
+      focus();
     }),
   );
 
@@ -222,6 +287,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
     if (isPods()) c.push("pod");
+    if (aggregatesLogs(listRes())) c.push("wlogs");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
     c.push(...writeCtxs(listRes()));
@@ -379,6 +445,11 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   }
 
   function act(b: Binding, e: KeyboardEvent) {
+    if (b.action === "escape" && m.filter()) {
+      m.setFilter("");
+      commitFilter("");
+      return;
+    }
     if (tableKeys(env, m, b)) return;
     const row = m.selectedRow();
     switch (b.action) {
@@ -448,7 +519,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         const r = m.selectedRow();
         return r ? { ns: r.ns, name: r.name } : undefined;
       },
-      filter: { value: m.filter, set: m.setFilter, label: "Filter" },
+      filter: { value: m.filter, set: m.setFilter, label: "Filter", commit: commitFilter, labels: true },
       hidden: helm() ? helmHidden(env.me.features) : hiddenActions(listRes(), env.me.features),
     });
   });
@@ -473,6 +544,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         extra={extra()}
         label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
         error={qErr()}
+        notice={notice()}
+        explain={(code) => (code === 400 && labelSel() ? "The cluster refused the label filter. " : "")}
         onActivate={activate}
       />
       <Show when={dlg()} keyed>

@@ -1,5 +1,6 @@
 // Breadcrumb chips for the navigation stack: "pods › web-0 › logs".
 
+import { BOOKMARKS_RES } from "./command";
 import { parseRoute, type Loc, type Route } from "./router";
 
 export interface Crumb {
@@ -14,6 +15,7 @@ function routeOf(path: string): Route | null {
 }
 
 function labels(r: Route, prev: Route | null): string[] {
+  if (r.resource === BOOKMARKS_RES) return ["bookmarks"];
   const res = r.resource.split(".")[0]!;
   if (r.name === undefined) return [res];
   // The admin console: "admin › audit", not an object with a view.

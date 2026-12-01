@@ -2,7 +2,7 @@
 // only re-renders the rows it names; membership changes only touch the window.
 
 import { batch, createMemo, createSelector, createSignal, type Accessor, type Signal } from "solid-js";
-import { filterKeys, parseFilter } from "../filter";
+import { filterKeys, parseTableFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
 import { DEFAULT_SORT, toggleSort, type SortSpec } from "./sort";
@@ -29,11 +29,15 @@ export interface TableModel {
   error: Accessor<TableError | null>;
   filter: Accessor<string>;
   setFilter(f: string): void;
+  /** The text of an active "-f" filter (lower case), whose characters the NAME cells highlight; else "". */
+  fuzzy: Accessor<string>;
   wide: Accessor<boolean>;
   setWide(w: boolean): void;
   sort: Accessor<SortSpec>;
   /** Sort by a column (upper-case name); again reverses. Returns false if the column is absent. */
   toggleSort(col: string): boolean;
+  /** Sets the order, before or after the columns arrive (a link or a bookmark carries one). */
+  setSort(s: SortSpec): void;
   visibleCols: Accessor<number[]>;
   selectedIndex: Accessor<number>;
   selectedKey: Accessor<string | undefined>;
@@ -49,8 +53,8 @@ export interface TableModel {
   /** Installed by the view to scroll its element. */
   onScrollRequest?: (top: number) => void;
   apply(f: TableFrame): void;
-  /** Drop everything and show the loading state (view switch). */
-  clear(withNs?: boolean): void;
+  /** Drop everything and show the loading state (view switch). keep: the filter and the order stay. */
+  clear(withNs?: boolean, keep?: boolean): void;
   dispose(): void;
 }
 
@@ -76,7 +80,15 @@ export function createTableModel(): TableModel {
   let viewTop = 0;
   let viewHeight = 0;
 
-  const filterActive = createMemo(() => parseFilter(filter()) !== null);
+  const parsed = createMemo(() => parseTableFilter(filter()));
+  const filterActive = createMemo(() => {
+    const k = parsed()?.kind;
+    return k === "text" || k === "fuzzy";
+  });
+  const fuzzy = createMemo(() => {
+    const f = parsed();
+    return f?.kind === "fuzzy" ? f.needle : "";
+  });
   const sc = createMemo(() => stateCols(cols()));
 
   // equals:false because TableData mutates `order` in place.
@@ -84,7 +96,7 @@ export function createTableModel(): TableModel {
     () => {
       orderVer();
       if (filterActive()) dataVer(); // cell edits can change matches
-      return filterKeys(data.order, data.text, filter());
+      return filterKeys(data.order, data.text, filter(), (k) => data.rows.get(k)?.name ?? "");
     },
     undefined,
     { equals: false },
@@ -173,6 +185,7 @@ export function createTableModel(): TableModel {
     loading,
     error,
     filter,
+    fuzzy,
     wide,
     setWide,
     sort,
@@ -207,6 +220,13 @@ export function createTableModel(): TableModel {
         if (i >= 0) moveTo(i);
       }
       return true;
+    },
+    setSort(s) {
+      if (!data.setSort(s)) return;
+      batch(() => {
+        setSortSig(s);
+        setOrderVer((v) => v + 1);
+      });
     },
     setFilter(f) {
       batch(() => {
@@ -272,16 +292,16 @@ export function createTableModel(): TableModel {
         setError(data.error);
       });
     },
-    clear(withNs = false) {
+    clear(withNs = false, keep = false) {
       batch(() => {
-        setSortSig(DEFAULT_SORT);
+        if (!keep) setSortSig(DEFAULT_SORT);
         reset(withNs);
         setCols([]);
         setWidths([]);
         setTotal(0);
         setLoading(true);
         setError(null);
-        setFilterRaw("");
+        if (!keep) setFilterRaw("");
         setSelKey(undefined);
         lastIdx = 0;
         setOrderVer((v) => v + 1);

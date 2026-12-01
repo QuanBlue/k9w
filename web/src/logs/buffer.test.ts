@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { linesText } from "./actions";
 import { LogBuffer, splitTimestamp } from "./buffer";
 
 const texts = (b: LogBuffer) => Array.from({ length: b.length }, (_, i) => b.at(i)!.text);
@@ -84,5 +85,29 @@ describe("LogBuffer", () => {
     expect(b.length).toBe(0);
     b.push(["b"]);
     expect(b.at(0)!.seq).toBeGreaterThan(s);
+  });
+});
+
+describe("tagged lines (logs of several pods)", () => {
+  const tag = { text: "web-a/app", colour: 0 };
+  it("filters on the tag only while the prefix is shown", () => {
+    const b = new LogBuffer(10);
+    b.push(["2026-01-01T00:00:00Z one"], tag);
+    b.push(["two"], { text: "web-b/app", colour: 1 });
+    b.setFilter("web-a");
+    expect(texts(b)).toEqual(["one"]);
+    b.setMatchTags(false);
+    expect(texts(b)).toEqual([]);
+    b.setMatchTags(true);
+    b.setFilter("!web-a");
+    expect(texts(b)).toEqual(["two"]);
+  });
+  it("copies the prefix and the timestamp only when shown", () => {
+    const b = new LogBuffer(10);
+    b.push(["2026-01-01T00:00:00Z one"], tag);
+    b.mark("── m ──");
+    expect(linesText(b, true, true)).toBe("web-a/app 2026-01-01T00:00:00Z one\n── m ──\n");
+    expect(linesText(b, false, false)).toBe("one\n── m ──\n");
+    expect(linesText(b, false)).toBe("one\n── m ──\n");
   });
 });

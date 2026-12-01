@@ -375,11 +375,20 @@ func TestSlowLogClientBoundedMemory(t *testing.T) {
 	}}
 	c, _ := streamServer(t, fs, func(h *Handler) { h.Logger = slog.New(slog.DiscardHandler) })
 	write(t, c, `{"op":"logs","id":"x","ns":"default","pod":"p","follow":true}`)
-	time.Sleep(500 * time.Millisecond)
+	// Socket buffers absorb some data; after that reading must stop. Filling them takes
+	// longer on a loaded machine (with -race), so wait until the count settles first,
+	// then require it to stay put.
 	a := src.n.Load()
-	time.Sleep(500 * time.Millisecond)
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(300 * time.Millisecond)
+		n := src.n.Load()
+		if n == a && n > 0 {
+			break
+		}
+		a = n
+	}
+	time.Sleep(time.Second)
 	b := src.n.Load()
-	// Socket buffers absorb some data; after that reading must stop.
 	if a != b {
 		t.Fatalf("source still read while the client is stalled: %d -> %d", a, b)
 	}

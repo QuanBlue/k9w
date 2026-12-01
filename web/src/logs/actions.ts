@@ -44,12 +44,13 @@ export function markLine(d: Date): string {
   return `${"─".repeat(24)} mark ${hms(d)} ${"─".repeat(24)}`;
 }
 
-/** The visible (filtered) lines as text, with timestamps when they are shown. */
-export function linesText(buf: Pick<LogBuffer, "length" | "at">, withTs: boolean): string {
+/** The visible (filtered) lines as text, with timestamps and "pod/container" tags when they are shown. */
+export function linesText(buf: Pick<LogBuffer, "length" | "at">, withTs: boolean, withTags = false): string {
   const out: string[] = [];
   for (let i = 0; i < buf.length; i++) {
     const l = buf.at(i)!;
-    out.push(withTs && l.ts ? `${l.ts} ${l.text}` : l.text);
+    const tag = withTags && l.tag ? `${l.tag.text} ` : "";
+    out.push(tag + (withTs && l.ts ? `${l.ts} ${l.text}` : l.text));
   }
   return out.length ? out.join("\n") + "\n" : "";
 }

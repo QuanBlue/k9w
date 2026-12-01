@@ -16,6 +16,12 @@ export function enterAction(r: Pick<ResourceInfo, "group" | "resource">): EnterA
   return "describe";
 }
 
+/** Objects whose pods' logs open as one view: the workloads and services (by their selector). */
+export function aggregatesLogs(r: Pick<ResourceInfo, "group" | "resource">): boolean {
+  const k = `${r.group}/${r.resource}`;
+  return k === "/services" || WORKLOADS.has(k);
+}
+
 export function drillsToPods(r: Pick<ResourceInfo, "group" | "resource">): boolean {
   return enterAction(r) === "pods";
 }

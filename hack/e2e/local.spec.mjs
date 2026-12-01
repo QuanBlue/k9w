@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { atList, ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -116,7 +116,7 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   // Refused: straight back to the list, the reason in the status line.
   await expect(page.locator(".flash-err")).toContainText(/403/);
   await expect(page.locator(".flash-err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
 });
 
 test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {
@@ -193,7 +193,7 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   expect(w.sent.filter((s) => s.includes('"op":"exec"')).length - execsBefore, "exec sent, refused, sent again").toBe(2);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
   await signOut();
 });
 
@@ -1561,9 +1561,9 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods/multi/describe`);
   await expect(page.locator(".text-view")).toContainText("multi");
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
+  await expect(page).toHaveURL(atList(`${BASE}/c/${id}/ns/${NS}/pods`));
   await page.reload();
-  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
+  await expect(page).toHaveURL(atList(`${BASE}/c/${id}/ns/${NS}/pods`));
   await loaded(page);
   expect(await names(page)).toContain("multi");
 

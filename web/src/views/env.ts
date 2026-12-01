@@ -14,6 +14,10 @@ export interface FilterTarget {
   value(): string;
   set(v: string): void;
   label: string;
+  /** The filter is final (Enter, a click elsewhere, Esc): a list writes it into the address. */
+  commit?(v: string): void;
+  /** The view can apply "-l" label filters (resource lists). */
+  labels?: boolean;
 }
 
 /** Registered by the active view; drives key dispatch, hints and help. */

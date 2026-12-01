@@ -59,7 +59,19 @@ func (c *conn) newStream(id string, exec bool) *ioStream {
 
 // sendStream queues f for st, waiting for queue space first. It returns
 // false when st is no longer the live stream for its id.
+//
+// One stream at a time waits and queues. Dozens of log streams that passed the
+// marks together would each add a batch on top of them, and that could push a
+// slow but healthy client over the hard cap.
 func (c *conn) sendStream(st *ioStream, f outFrame) bool {
+	if c.gate != nil {
+		select {
+		case c.gate <- struct{}{}:
+			defer func() { <-c.gate }()
+		case <-st.ctx.Done():
+			return false
+		}
+	}
 	if !c.waitSpace(st.ctx) {
 		return false
 	}
@@ -107,7 +119,7 @@ func (c *conn) start(st *ioStream) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n, execs := c.countsLocked()
-	if (!st.exec && n >= c.maxSubs) || (st.exec && execs >= c.maxExec()) {
+	if (!st.exec && n >= c.maxSubs+c.logHeadroom()) || (st.exec && execs >= c.maxExec()) {
 		return false
 	}
 	c.streams[st.id] = st

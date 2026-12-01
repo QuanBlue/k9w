@@ -77,7 +77,7 @@ export function wsURL(loc: { protocol: string; host: string }, base = "", cluste
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws${q}`;
 }
 
-type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<AiMsg, "id">;
+export type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<AiMsg, "id">;
 
 export class WsClient {
   private stateSig = createSignal<ConnState>("closed");

@@ -17,7 +17,7 @@ Keys are read on the whole page, so a mouse click (on a row, the header, the bre
 `Esc` closes the topmost thing first, then goes back one level:
 
 1. The help overlay, the step-up dialog, the command bar or the filter box, if one is open (`Esc` in the filter box also clears the filter).
-2. An active filter or search in the current view.
+2. An active filter or search in the current view. (A list keeps its filter when you open one of its objects, and has it again when you come back.)
 3. Otherwise one level of the navigation stack shown in the breadcrumbs: containers to pods, pods of a deployment to deployments, logs or describe to the list, a namespace's pods to the namespaces list.
 
 A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s. There `Esc` has nothing to go back to: the view stays and the status line says so. The browser's Back button still returns to the previous view.
@@ -55,7 +55,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `:` | Open the command bar |
 | `?` | Help overlay |
 | `!` | Cluster diagnostic: the details behind the status line in the header (see [Cluster diagnostic](#cluster-diagnostic)) |
-| `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match |
+| `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match; `-l` filters by labels, `-f` fuzzy by name (see [Filters](#filters)) |
 | `Esc` | Clear the filter if one is set, otherwise go back one level (see [What `Esc` does](#what-esc-does)) |
 | `Enter` | Drill down (see below) |
 | `w` | Toggle wide columns |
@@ -63,10 +63,39 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `d` | Describe (not in containers) |
 | `y` | YAML (not in containers) |
 | `0`-`9` | Namespace shortcuts (see below; top-level namespaced lists only) |
-| `l` | Logs (pods and containers) |
+| `l` | Logs (pods and containers); on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services the [logs of all pods](#logs-of-all-pods) |
 | `p` | Previous container logs (pods and containers) |
 | `s` | Shell (pods and containers); needs the server flag, see below |
+| `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `a` | Assistant panel, when the server has it on (see [Assistant](#assistant-a-ai)) |
+
+### Filters
+
+| Typed after `/` | Rows shown |
+|---|---|
+| `web` | Rows whose text holds `web`, case ignored |
+| `!web` | Rows whose text does not hold `web` |
+| `-l app=web,tier!=db` | Objects with these labels. The Kubernetes selector syntax: `k`, `!k`, `k=v`, `k==v`, `k!=v`, `k in (a,b)`, `k notin (a,b)`, `k>1`, `k<1`; a comma means "and" |
+| `-f wb7` | Names that hold these characters in this order (`web-5c8-7xk`); the matched characters are marked. Spaces are ignored |
+
+- `/-l` is applied by the cluster: the list is read again with the selector, so objects that do not match are never sent. It is applied when you finish the filter (`Enter`, or a click outside the box), not at every keystroke; a wrong selector shows what is wrong above the table and the rows are then not filtered by labels. In a drill-down (the pods of a deployment) a row must match the object's selector and yours. It works on lists of Kubernetes resources; Helm releases, containers, users and the other tables say so.
+- The filter stays in the title (`Pods(default)[3] </-l app=web>`) until `Esc` clears it.
+- The filter and the sort order are part of the address (`?filter=...&sort=-AGE`): a link, a reload, [a bookmark](#bookmarks-bm) and `Esc` back from an object bring them back.
+
+### Bookmarks (`:bm`)
+
+`Shift-b` on a list asks for a name and keeps the view: cluster, resource, namespace, filter and sort order. A view that is bookmarked already is renamed. `:bm` (also `:bookmarks`) shows them with the columns `NAME`, `CLUSTER`, `NAMESPACE`, `RESOURCE`, `FILTER` and `SORT`.
+
+| Key | Action |
+|---|---|
+| `Enter`, double click | Open the view; `Esc` comes back to the bookmarks |
+| `r` | Rename |
+| `Ctrl-d` | Delete (asks first) |
+| `/` | Filter the bookmarks |
+| `N` | Sort by name |
+| `Esc` | Clear the filter, then go back |
+
+Bookmarks are kept in this browser only (local storage, one list per k9w address and base path), at most 100. The server never sees the list. Opening one is opening its link: what you may not read stays refused.
 
 ### What `Enter` does
 
@@ -138,6 +167,21 @@ Opened with `l` (follow) or `p` (previous container instance, not followed). If 
 
 As in k9s, the header shows the range presets where the namespace shortcuts usually are, the frame title shows the range (`Logs(ns/pod:container)[tail]`), and a status line under it shows the five toggles. The toggles are kept when the range changes. The view keeps the newest 5,000 lines. If the connection drops, the stream resumes with the lines written since the last one received and prints a marker that some lines may be repeated or missing. A previous-instance view does not resume.
 
+### Logs of all pods
+
+`l` on a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service opens one log view of all the pods its selector matches: every app container and sidecar, each line behind a coloured `pod/container` prefix. The title reads `Logs(ns/name:deployment)[tail] <2 pods, 4 containers>`. All keys and ranges above work, and:
+
+| Key | Action |
+|---|---|
+| `p` | Show or hide the prefix. Hidden, it is also left out of `c` and `Ctrl-s`, and `/` no longer matches it |
+| `/` | Filter lines; with the prefix shown, `/pod-name` keeps one pod and `/!pod-name` hides it |
+| `Ctrl-s` | Save as `<kind>-<name>-<time>.log` |
+
+- At most 20 containers are followed at once (pods in name order); a notice says how many pods are left out. A slot that becomes free is filled.
+- Pods that appear (a rollout, a scale up) are picked up. A pod that goes ends with `── pod <name> is gone ──`. A container that is not ready yet is tried again, and a restarted one is read on.
+- Lines appear in the order they arrive; with timestamps on (`t`) they can be a little out of time order right after the view opens. Range `1` (head) shares the 5,000 lines between all containers.
+- Each container is a log stream of its own, with the same permission checks as the logs of one pod.
+
 ## Container picker
 
 Shown for logs and shell when a pod has more than one container. The shell picker lists app containers only, not init containers.
@@ -197,6 +241,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
 | `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
+| `:bm` `:bookmarks` | The [bookmarks](#bookmarks-bm) of this browser |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
@@ -276,6 +321,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
 The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
@@ -391,7 +437,7 @@ A few k9s aliases that Kubernetes does not advertise are built in:
 
 Examples: `:svc`, `:no`, `:deploy kube-system`, `:dp all`, `:events.events.k8s.io`, `:crontabs.stable.example.com`.
 
-The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]` (`/c/<cluster>` only for a cluster other than the default), so views can be bookmarked and the back button works. `_all` stands for all namespaces and `_` for cluster-scoped resources.
+The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]` (`/c/<cluster>` only for a cluster other than the default; a list adds `?filter=` and `&sort=`), so views can be bookmarked and the back button works. `_all` stands for all namespaces and `_` for cluster-scoped resources.
 
 ## Write actions
 

@@ -158,7 +158,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 
 - The DOM holds only the visible rows. Tables, describe, YAML and logs are virtualized lists.
 - A row update patches that row. An event never re-renders the whole table.
-- The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
+- The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell, and `?filter=` and `&sort=` for lists. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
 - xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
 - No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 83.2 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
@@ -170,7 +170,8 @@ One socket per tab, bound to one cluster, with JSON text frames and binary frame
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
 - The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
-- A ping goes out every 30 seconds. At most 12 subscriptions (logs count; the Pulses dashboard uses nine with the header's stats) and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
+- A ping goes out every 30 seconds. At most 12 subscriptions (the Pulses dashboard uses nine with the header's stats), log streams counting too and allowed 20 past that for the logs of a workload's pods ([ADR 0011](decisions/0011-aggregated-logs.md)), and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
+- Log and shell output of a connection is queued by one stream at a time, so many log streams cannot fill the send queue together.
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
 
 ## Repository layout

@@ -3,6 +3,7 @@
 // The steps change cluster objects, so this file runs serially.
 import { expect, test } from "@playwright/test";
 import {
+  atList,
   api,
   BASE,
   command,
@@ -165,7 +166,7 @@ test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the 
   await xshot(page, "edit");
   await page.keyboard.press("Control+s");
   await expect(flash()).toContainText(`applied ConfigMap ${NS}/k9w-edit`);
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/configmaps`));
   expect(getJson("-n", NS, "get", "cm", "k9w-edit").data[key]).toBe(MARKER);
   const mf = getJson("-n", NS, "get", "cm", "k9w-edit", "--show-managed-fields").metadata.managedFields;
   expect(mf.some((m) => m.manager === "k9w" && m.operation === "Apply")).toBe(true);
@@ -224,7 +225,7 @@ test(":q on a changed editor, then Discard, goes back without applying; Esc neve
   await page.keyboard.type(":q"); // :q is the way out; with changes it asks first
   await page.keyboard.press("Enter");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/configmaps`));
   expect(puts()).toBe(before);
 });
 
@@ -276,7 +277,7 @@ test("the editor is vim: opens in NORMAL, i types, Esc returns, :w applies and s
   await expect(editorText(page)).toBeFocused();
   await page.keyboard.type(":q");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/configmaps`));
 });
 
 test("masked Secret YAML is refused; e reveals the real values; editing them changes the Secret", async () => {
@@ -332,7 +333,7 @@ test("x decodes a Secret; the audit line names it without the value; leaving dro
   for (const v of [NEW_VALUE, b64(NEW_VALUE), REVEAL_VALUE, b64(REVEAL_VALUE), MARKER]) expect(log).not.toContain(v);
 
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/secrets$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/secrets`));
   expect(await page.content()).not.toContain(NEW_VALUE);
 
   const before = w.requests.filter((r) => r.includes("reveal=true")).length;
@@ -695,7 +696,8 @@ test("i sets an image and asks before dropping changes; h shows the rollout hist
   expect(mainImage("deployments", "ops-web")).toBe(BASE_IMAGE);
   await current("deployments", "ops-web", BASE_IMAGE);
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/ns/${OPS}/deployments$`));
+  // Back on the list, which gets its filter back (feat/w24-browse).
+  await expect(page).toHaveURL(new RegExp(`/ns/${OPS}/deployments\\?filter=ops-web$`));
   const log = serverLog();
   for (const a of ["set_image", "rollout_undo"]) expect(log, a).toMatch(new RegExp(`"action":"${a}"[^\\n]*"name":"ops-web"[^\\n]*"outcome":"success"`));
 });

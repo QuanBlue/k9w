@@ -4,7 +4,7 @@
 // the first one with a fake password) and k9w-second from hack/e2e/charts/hello.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, expectClean, headers, kubectl, loaded, NS, row, rows, selectRow, serverLog, SHOTS, title, trackCsp, watch } from "./lib.mjs";
+import { atList, api, BASE, command, expectClean, headers, kubectl, loaded, NS, row, rows, selectRow, serverLog, SHOTS, title, trackCsp, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -131,7 +131,7 @@ test("Enter asks before values; v on the list is the confirmation; v toggles all
   await page.keyboard.press("v");
   await expect(textView()).not.toContainText("replicas:");
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/helm$`));
+  await expect(page).toHaveURL(atList(`/ns/${NS}/helm`));
   expect(await page.content()).not.toContain(PW);
 
   // v on the list is the confirmation: no prompt.

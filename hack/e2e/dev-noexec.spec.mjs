@@ -21,7 +21,8 @@ test("s shows the disabled message and sends no exec", async () => {
   await selectRow(page, pod);
   await page.keyboard.press("s");
   await expect(page.locator(".flash")).toContainText("shell is disabled");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  // Still the list (selectRow left its filter, which the address keeps).
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods\\?filter=${pod}$`));
 
   // A deep link to the shell view says the same and sends nothing either.
   await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);

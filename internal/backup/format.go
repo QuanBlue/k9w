@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -141,6 +142,18 @@ func NewPassphrase(p string) (*Passphrase, error) {
 
 const passAAD = "k9w-backup/v1 passphrase"
 
+// kek derives the key that wraps the file key, then hands argon2's memory
+// back to the OS at once. A restore derives twice (the backup, then the safety
+// backup) inside a pod whose memory limit it shares with the running server;
+// without this the garbage of the first derivation is still resident during
+// the second, and the process was OOM-killed on kind in the middle of a
+// restore (192 MiB limit).
+func kek(pass []byte, s stanza) []byte {
+	k := argon2.IDKey(pass, s.Salt, s.Time, s.MemoryKiB, s.Threads, 32)
+	debug.FreeOSMemory()
+	return k
+}
+
 func (p *Passphrase) wrap(fileKey []byte) (stanza, error) {
 	s := stanza{Type: "passphrase", KDF: "argon2id", Salt: make([]byte, 16), Time: p.time, MemoryKiB: p.memKiB, Threads: argonThreads, Nonce: make([]byte, chacha20poly1305.NonceSizeX)}
 	if _, err := rand.Read(s.Salt); err != nil {
@@ -149,7 +162,7 @@ func (p *Passphrase) wrap(fileKey []byte) (stanza, error) {
 	if _, err := rand.Read(s.Nonce); err != nil {
 		return s, err
 	}
-	aead, err := chacha20poly1305.NewX(argon2.IDKey(p.pass, s.Salt, s.Time, s.MemoryKiB, s.Threads, 32))
+	aead, err := chacha20poly1305.NewX(kek(p.pass, s))
 	if err != nil {
 		return s, err
 	}
@@ -166,7 +179,7 @@ func (p *Passphrase) unwrap(s stanza) ([]byte, error) {
 		s.Threads < 1 || s.Threads > maxArgonThread || len(s.Key) != fileKeySize+tagSize {
 		return nil, fmt.Errorf("%w: unexpected passphrase parameters", ErrTampered)
 	}
-	aead, err := chacha20poly1305.NewX(argon2.IDKey(p.pass, s.Salt, s.Time, s.MemoryKiB, s.Threads, 32))
+	aead, err := chacha20poly1305.NewX(kek(p.pass, s))
 	if err != nil {
 		return nil, err
 	}

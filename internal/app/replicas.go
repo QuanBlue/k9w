@@ -88,7 +88,7 @@ func (c centralStores) auth(cfg *config.Config) *auth.Shared {
 	if c.logins == nil {
 		return nil
 	}
-	return &auth.Shared{Replicas: max(cfg.Replicas, 1), Logins: c.logins, Activity: c.activity}
+	return &auth.Shared{Replicas: max(cfg.Replicas, 1), Logins: c.logins, Activity: c.activity, Challenges: c.challenges}
 }
 
 // newStats is the statistics collector: its totals are in the central Secret in

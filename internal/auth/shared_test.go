@@ -64,16 +64,16 @@ func (f *flaky) Save(ctx context.Context, base store.Snapshot, data map[string][
 // replicas are two services that share users, keys and the shared state, as two
 // pods behind one Service do.
 type replicas struct {
-	a, b                   *harness
-	keys, logins, activity *flaky
+	a, b                               *harness
+	keys, logins, activity, challenges *flaky
 }
 
 func newReplicas(t *testing.T, mod func(*Options)) *replicas {
 	t.Helper()
-	r := &replicas{keys: newFlaky(), logins: newFlaky(), activity: newFlaky()}
+	r := &replicas{keys: newFlaky(), logins: newFlaky(), activity: newFlaky(), challenges: newFlaky()}
 	shared := func(o *Options) {
 		o.Revocations = store.NewRevocations(r.keys)
-		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity, LoginGap: -1}
+		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity, Challenges: r.challenges, LoginGap: -1}
 		// Tests send many attempts from one address.
 		o.RateLimits = RateLimits{IPBurst: 1000}
 		if mod != nil {
@@ -111,7 +111,8 @@ func TestSharedOptions(t *testing.T) {
 		}
 		o := Options{Users: store.NewUserStore(store.NewMemoryBackend()), Keys: keys, ExternalOrigin: testOrigin, PasswordParams: testParams,
 			Revocations: store.NewRevocations(store.NewMemoryBackend()),
-			Shared:      &Shared{Replicas: 3, Logins: store.NewMemoryBackend(), Activity: store.NewMemoryBackend()}}
+			Shared: &Shared{Replicas: 3, Logins: store.NewMemoryBackend(), Activity: store.NewMemoryBackend(),
+				Challenges: store.NewMemoryBackend()}}
 		mod(&o)
 		svc, err := New(o)
 		if err == nil {
@@ -127,6 +128,7 @@ func TestSharedOptions(t *testing.T) {
 		"no revocations": func(o *Options) { o.Revocations = nil },
 		"no logins":      func(o *Options) { o.Shared.Logins = nil },
 		"no activity":    func(o *Options) { o.Shared.Activity = nil },
+		"no challenges":  func(o *Options) { o.Shared.Challenges = nil },
 	} {
 		if err := base(mod); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -172,7 +174,7 @@ func TestSharedLogoutReachesOtherReplica(t *testing.T) {
 	// A replica started later refuses it too.
 	late := newHarness(t, func(o *Options) {
 		o.Revocations = store.NewRevocations(r.keys)
-		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity}
+		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity, Challenges: r.challenges}
 		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
 	})
 	c = stolen
@@ -605,7 +607,7 @@ func TestSharedActiveSessions(t *testing.T) {
 	// A replica that starts now knows them too.
 	c := newHarness(t, func(o *Options) {
 		o.Revocations = store.NewRevocations(r.keys)
-		o.Shared = &Shared{Replicas: 1, Logins: r.logins, Activity: r.activity, LoginGap: -1}
+		o.Shared = &Shared{Replicas: 1, Logins: r.logins, Activity: r.activity, Challenges: r.challenges, LoginGap: -1}
 		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
 	})
 	t.Cleanup(c.svc.Close)

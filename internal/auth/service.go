@@ -131,7 +131,7 @@ type Service struct {
 	// rp is the WebAuthn relying party (webauthn.go); challenges are the
 	// passkey requests waiting for an answer.
 	rp         relyingParty
-	challenges *challengeStore
+	challenges challengeKeeper
 	// groupsMu serialises every change that depends on the group allowlist
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
@@ -314,6 +314,7 @@ func New(o Options) (*Service, error) {
 		svc.log.Info("auth: passkeys are not available", "reason", svc.rp.reason)
 	}
 	if sh := o.Shared; sh != nil {
+		svc.challenges = &sharedChallengeStore{b: sh.Challenges, log: svc.log, seal: svc.SealShared, open: svc.OpenShared}
 		gate := newSharedGate(sh.Logins, rl, o.Keys.CSRF, sh.LoginGap, o.Now, o.Logger)
 		gate.reset = svc.integrityReset("logins", "the shared sign-in limits are damaged and were reset: earlier lockouts are forgotten.")
 		gate.locked = func() { svc.record("", netip.Addr{}, audit.Lockout, audit.Denied) }

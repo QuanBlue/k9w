@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -902,8 +903,18 @@ func TestChallengeStoreIsBounded(t *testing.T) {
 	cs := newChallengeStore(3)
 	now := time.Unix(1000, 0)
 	p := payload{User: "ann"}
+	ctx := context.Background()
 	put := func(sid string, at time.Time) {
-		cs.put(challengeKey{sid, ceremonyLogin}, challenge{user: "ann", expires: at.Add(time.Minute)}, at)
+		if err := cs.put(ctx, challengeKey{sid, ceremonyLogin}, challenge{user: "ann", expires: at.Add(time.Minute)}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take := func(sid string, p payload, at time.Time) bool {
+		_, ok, err := cs.take(ctx, challengeKey{sid, ceremonyLogin}, p, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
 	}
 	for i, sid := range []string{"a", "b", "c", "d"} {
 		put(sid, now.Add(time.Duration(i)*time.Second))
@@ -911,7 +922,7 @@ func TestChallengeStoreIsBounded(t *testing.T) {
 	if len(cs.m) != 3 {
 		t.Fatalf("%d entries", len(cs.m))
 	}
-	if _, ok := cs.take(challengeKey{"a", ceremonyLogin}, p, now); ok {
+	if take("a", p, now) {
 		t.Fatal("the oldest was kept")
 	}
 	// Expired entries go first.
@@ -920,10 +931,10 @@ func TestChallengeStoreIsBounded(t *testing.T) {
 		t.Fatalf("%d entries", len(cs.m))
 	}
 	// Another account does not get it, and asking spends it.
-	if _, ok := cs.take(challengeKey{"e", ceremonyLogin}, payload{User: "bob"}, now.Add(time.Hour)); ok {
+	if take("e", payload{User: "bob"}, now.Add(time.Hour)) {
 		t.Fatal("given to another account")
 	}
-	if _, ok := cs.take(challengeKey{"e", ceremonyLogin}, p, now.Add(time.Hour)); ok {
+	if take("e", p, now.Add(time.Hour)) {
 		t.Fatal("given twice")
 	}
 }

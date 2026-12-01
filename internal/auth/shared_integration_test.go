@@ -60,7 +60,8 @@ func itReplica(t *testing.T, cfg *rest.Config, ns string, conflicts *atomic.Int6
 	h := newHarness(t, func(o *Options) {
 		o.Users, o.Keys, o.Now = users, keys, time.Now
 		o.Revocations = store.NewRevocations(keysBackend)
-		o.Shared = &Shared{Replicas: 2, Logins: backend(store.LoginsSecretName), Activity: backend(store.ActivitySecretName)}
+		o.Shared = &Shared{Replicas: 2, Logins: backend(store.LoginsSecretName), Activity: backend(store.ActivitySecretName),
+			Challenges: backend(store.ChallengesSecretName)}
 		o.RateLimits = RateLimits{IPBurst: 1000}
 		o.MaxConcurrentHashes = 8
 	})

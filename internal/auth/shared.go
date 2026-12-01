@@ -17,6 +17,7 @@ import (
 //   - the last activity of sessions, for the idle timeout and the number of
 //     sessions in use (shared_activity.go)
 //   - the passkey requests waiting for an answer (webauthn_shared.go)
+//   - TOTP steps already used, in the user records (store.TOTP.LastStep)
 //
 // Logout-all, disabling and deleting accounts and group changes are in the
 // user records, which with several replicas each reads again after
@@ -33,6 +34,9 @@ type Shared struct {
 	Logins store.Backend
 	// Activity holds when sessions were last used (Secret k9w-activity).
 	Activity store.Backend
+	// Challenges holds the passkey requests waiting for an answer (Secret
+	// k9w-challenges).
+	Challenges store.Backend
 	// LoginGap is the shortest time between two writes of the login state by
 	// this replica; attempts arriving meanwhile share one write. Zero means
 	// the default, negative none.
@@ -69,8 +73,8 @@ func (o *Shared) validate(revocations *store.Revocations) error {
 	switch {
 	case o.Replicas < 1:
 		return errors.New("auth: shared state needs the number of replicas")
-	case revocations == nil || o.Logins == nil || o.Activity == nil:
-		return errors.New("auth: shared state needs the revocation list and the logins and activity backends")
+	case revocations == nil || o.Logins == nil || o.Activity == nil || o.Challenges == nil:
+		return errors.New("auth: shared state needs the revocation list and the logins, activity and challenges backends")
 	}
 	return nil
 }

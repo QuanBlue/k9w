@@ -216,7 +216,7 @@ func (s *Service) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	opts, err := s.beginAssertion(u, p, ceremonyLogin, now)
+	opts, err := s.beginAssertion(r.Context(), u, p, ceremonyLogin, now)
 	if err != nil {
 		return err
 	}
@@ -248,7 +248,10 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	defer try.release(true)
-	c, ok := s.challenges.take(challengeKey{p.SID, ceremonyLogin}, p, now)
+	c, ok, err := s.challenges.take(r.Context(), challengeKey{p.SID, ceremonyLogin}, p, now)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		s.passkeyFailed(try, p.User, ip, audit.WebAuthnLogin, audit.Failure, "reason=challenge_expired", now)
 		return ErrChallengeExpired
@@ -314,7 +317,7 @@ func (s *Service) handlePasskeyStepUpBegin(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	opts, err := s.beginAssertion(u, sess.p, ceremonyStepUp, now)
+	opts, err := s.beginAssertion(r.Context(), u, sess.p, ceremonyStepUp, now)
 	if err != nil {
 		return err
 	}
@@ -347,7 +350,10 @@ func (s *Service) handlePasskeyStepUpFinish(w http.ResponseWriter, r *http.Reque
 	}
 	defer try.release(true)
 	const note = "method=passkey"
-	c, ok := s.challenges.take(challengeKey{sess.p.SID, ceremonyStepUp}, sess.p, now)
+	c, ok, err := s.challenges.take(r.Context(), challengeKey{sess.p.SID, ceremonyStepUp}, sess.p, now)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		s.passkeyFailed(try, sess.Username, ip, audit.StepUp, audit.Failure, note+" reason=challenge_expired", now)
 		return ErrChallengeExpired
@@ -456,7 +462,7 @@ func (s *Service) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	defer try.release(true)
-	opts, err := s.beginRegistration(reg.user, reg.p, now)
+	opts, err := s.beginRegistration(r.Context(), reg.user, reg.p, now)
 	if err != nil {
 		return err
 	}
@@ -501,7 +507,10 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		return err
 	}
 	defer try.release(true)
-	c, ok := s.challenges.take(challengeKey{p.SID, ceremonyRegister}, p, now)
+	c, ok, err := s.challenges.take(r.Context(), challengeKey{p.SID, ceremonyRegister}, p, now)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=challenge_expired", now)
 		return ErrChallengeExpired

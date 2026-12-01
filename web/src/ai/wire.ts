@@ -24,6 +24,8 @@ export type Outcome = "done" | "failed" | "rejected";
 /** The payload of the WebSocket op "ai". */
 export interface ClientTurn {
   conv: string;
+  /** The revision the transcript on screen is at (Snapshot.rev, or the rev of the last done); a stale one is refused with code "conflict". */
+  rev?: string;
   model: string;
   kind: TurnKind;
   text: string;
@@ -109,6 +111,8 @@ export interface AiEvent {
   code?: string;
   /** With done: the context window in use. */
   ctx?: CtxInfo;
+  /** With done: the conversation's new revision, to send with the next turn. */
+  rev?: string;
 }
 
 /** "notice" is a polite refusal of the input guard (done.code "blocked"); "note" is any other ending; "sys" is a dim line about the conversation itself ("context compacted"); "summary" closes a turn ("Worked for 12s · done 19:09", client side only). */
@@ -134,6 +138,8 @@ export type Waiting = "" | "question" | "proposal";
 
 export interface Snapshot {
   id: string;
+  /** The revision (ClientTurn.rev). */
+  rev?: string;
   model: string;
   items: Item[];
   waiting: Waiting;

@@ -82,3 +82,21 @@ export interface DraftCheckRequest extends ModelsRequest {
 }
 /** CSRF, no step-up: the live check of one model of a provider that may not be saved yet. */
 export const checkDraft = (req: DraftCheckRequest) => request<DraftCheckResult>("/api/admin/ai/check-draft", { method: "POST", body: req });
+
+/** One account's stored conversations: how many and how big, never what they say (ADR 0014). */
+export interface StoredConversations {
+  user: string;
+  count: number;
+  bytes: number;
+}
+/** "secret", "file", "memory" (dev mode), or "off" (the assistant is off). */
+export interface StoredConversationsView {
+  store: string;
+  users: StoredConversations[];
+}
+export const getStoredConversations = async (): Promise<StoredConversationsView> => {
+  const v = await request<Partial<StoredConversationsView>>("/api/admin/ai/conversations", { background: true });
+  return { store: v.store ?? "off", users: v.users ?? [] };
+};
+export const deleteStoredConversations = (user: string) =>
+  withStepUp(() => request<object>(`/api/admin/ai/conversations/${encodeURIComponent(user)}`, { method: "DELETE" }));

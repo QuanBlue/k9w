@@ -62,6 +62,7 @@ import {
 } from "./form";
 import type { AiKeep } from "./keep";
 import { ModelCombo } from "./ModelCombo";
+import { StoredConvs } from "./StoredConvs";
 import { checkPlan, createModelList, endpointChanged, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
@@ -1345,6 +1346,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             </Show>
             <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince, v()!.usageStore)}</p>
           </section>
+
+          <StoredConvs disabled={ro()} />
         </div>
       </Show>
       <Show when={ro() && v() && !v()!.enabled}>

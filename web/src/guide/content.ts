@@ -111,6 +111,7 @@ const en: Section[] = [
               [":ctx <id>", "Switch to that cluster"],
               [":helm", "Helm releases"],
               [":pulses [ns|all]", "Pulses: a dashboard of the cluster's state, one tile per kind (also `:pulse`, `:pu`)"],
+              [":bm", "The bookmarks of this browser (also `:bookmarks`)"],
               [":rbac", "ClusterRoles; `:rbac <clusterrole>` or `:rbac <ns>/<role>` shows the rules of that role"],
               [":theme", "Theme picker"],
               [":help", "Help overlay"],
@@ -141,13 +142,18 @@ const en: Section[] = [
       {
         keys: [
           ["/", "Filter rows (substring, case-insensitive; start with `!` to invert)"],
+          ["/-l app=web,tier!=db", "Filter by labels, on the server (also `in (..)`, `notin (..)`, `k`, `!k`)"],
+          ["/-f wb7", "Fuzzy match on the name; the matched characters are marked"],
           ["Esc", "Clear the filter"],
+          ["shift-b", "Bookmark this list"],
           ["shift-n shift-a shift-s shift-r shift-t", "Sort by Name, Age, Status, Ready, Restarts; again to reverse"],
           ["w", "Wide columns"],
           ["d / y", "Describe / YAML"],
           ["0-9", "Namespace shortcuts"],
         ],
       },
+      { p: "A label filter (`/-l`) reads the list again with your Kubernetes label selector; a wrong one says what is wrong and keeps the rows. In the pods of a deployment, a pod must match both. The filter and the sort order are part of the address, so a link, a reload and `Esc` back from an object keep them." },
+      { p: "**Bookmarks**: `shift-b` names the list you are on (cluster, resource, namespace, filter, order). `:bm` shows them: `Enter` opens, `r` renames, `ctrl-d` deletes, `/` filters. They stay in this browser (at most 100), and opening one is checked like any link." },
       { p: "What `Enter` opens:" },
       {
         keys: [
@@ -194,6 +200,7 @@ const en: Section[] = [
         title: "Logs",
         blocks: [
           { p: "On a pod or a container, `l` follows the logs and `p` shows the previous container instance. A pod with several containers asks which one first." },
+          { p: "On a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service, `l` shows the logs of **all its pods** in one view, each line behind a coloured `pod/container` prefix (`p` hides it; with it shown, `/` can pick or hide a pod). New pods are picked up and removed ones end with a marker. At most 20 containers are followed; a notice says when there are more." },
           {
             keys: [
               ["0", "Last 200 lines, then follow (the default)"],
@@ -204,6 +211,7 @@ const en: Section[] = [
               ["w", "Line wrap"],
               ["f", "Full screen"],
               ["shift-l", "Column lock (keep the sideways position)"],
+              ["p", "Logs of all pods: show or hide the `pod/container` prefix"],
               ["/", "Filter lines (`!` inverts)"],
               ["m", "Insert a mark line with the time"],
               ["c", "Copy the lines in view"],
@@ -472,6 +480,7 @@ const vi: Section[] = [
               [":ctx <id>", "Chuyển sang cluster đó"],
               [":helm", "Các Helm release"],
               [":pulses [ns|all]", "Pulses: bảng tổng quan tình trạng cụm, mỗi loại một ô (cũng là `:pulse`, `:pu`)"],
+              [":bm", "Các dấu trang của trình duyệt này (cũng là `:bookmarks`)"],
               [":rbac", "Các ClusterRole; `:rbac <clusterrole>` hoặc `:rbac <ns>/<role>` hiện các quy tắc của role đó"],
               [":theme", "Chọn giao diện"],
               [":help", "Bảng trợ giúp"],
@@ -502,13 +511,18 @@ const vi: Section[] = [
       {
         keys: [
           ["/", "Lọc dòng (chuỗi con, không phân biệt hoa thường; bắt đầu bằng `!` để đảo ngược)"],
+          ["/-l app=web,tier!=db", "Lọc theo label, ở phía server (có cả `in (..)`, `notin (..)`, `k`, `!k`)"],
+          ["/-f wb7", "So khớp mờ theo tên; các ký tự khớp được đánh dấu"],
           ["Esc", "Xoá bộ lọc"],
+          ["shift-b", "Đánh dấu trang danh sách này"],
           ["shift-n shift-a shift-s shift-r shift-t", "Sắp xếp theo Name, Age, Status, Ready, Restarts; nhấn lại để đảo chiều"],
           ["w", "Hiện thêm cột (wide)"],
           ["d / y", "Describe / YAML"],
           ["0-9", "Phím tắt namespace"],
         ],
       },
+      { p: "Bộ lọc label (`/-l`) đọc lại danh sách với label selector Kubernetes của bạn; selector sai thì báo lỗi ở đâu và giữ nguyên các dòng. Trong danh sách pod của một deployment, pod phải khớp cả hai. Bộ lọc và thứ tự sắp xếp nằm trong địa chỉ, nên liên kết, tải lại trang và `Esc` quay về từ một đối tượng đều giữ chúng." },
+      { p: "**Dấu trang**: `shift-b` đặt tên cho danh sách đang xem (cụm, tài nguyên, namespace, bộ lọc, thứ tự). `:bm` liệt kê chúng: `Enter` mở, `r` đổi tên, `ctrl-d` xoá, `/` lọc. Chúng chỉ nằm trong trình duyệt này (tối đa 100), và mở một dấu trang được kiểm tra quyền như mọi liên kết." },
       { p: "`Enter` mở gì:" },
       {
         keys: [
@@ -555,6 +569,7 @@ const vi: Section[] = [
         title: "Log",
         blocks: [
           { p: "Trên một pod hoặc container, `l` theo dõi log và `p` xem log của lần chạy trước. Pod có nhiều container sẽ hỏi chọn container trước." },
+          { p: "Trên Deployment, StatefulSet, DaemonSet, ReplicaSet, Job hoặc Service, `l` hiện log của **tất cả pod** trong một màn hình, mỗi dòng có tiền tố `pod/container` kèm màu (`p` ẩn đi; khi đang hiện, `/` có thể chọn hoặc ẩn một pod). Pod mới được tự thêm vào, pod bị xoá kết thúc bằng một dòng đánh dấu. Theo dõi tối đa 20 container; có thông báo khi còn nhiều hơn." },
           {
             keys: [
               ["0", "200 dòng cuối rồi theo dõi tiếp (mặc định)"],
@@ -565,6 +580,7 @@ const vi: Section[] = [
               ["w", "Xuống dòng"],
               ["f", "Toàn màn hình"],
               ["shift-l", "Khoá cột (giữ vị trí cuộn ngang)"],
+              ["p", "Log của nhiều pod: hiện hoặc ẩn tiền tố `pod/container`"],
               ["/", "Lọc dòng (`!` để đảo ngược)"],
               ["m", "Chèn một dòng đánh dấu kèm thời gian"],
               ["c", "Sao chép các dòng đang hiển thị"],

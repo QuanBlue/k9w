@@ -194,3 +194,28 @@ func TestCLIUserCanLogIn(t *testing.T) {
 		t.Fatalf("login %d %s", rr.Code, rr.Body)
 	}
 }
+
+// disable, reset-2fa and delete delete the account's stored conversations;
+// the other commands, and a command that failed, do not.
+func TestCLIAccountEndedHook(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.json")
+	var got []string
+	deps := CLIDeps{PasswordParams: testParams, Auditor: audit.New(&bytes.Buffer{}),
+		AccountEnded: func(_ context.Context, usersFile, name string) error {
+			if usersFile != path {
+				t.Errorf("users file %q", usersFile)
+			}
+			got = append(got, name)
+			return nil
+		}}
+	ff := "--users-file=" + path
+	for _, args := range [][]string{
+		{"add", "alice", "--group", "k9w:admin", ff}, {"passwd", "alice", ff}, {"disable", "alice", ff},
+		{"enable", "alice", ff}, {"reset-2fa", "alice", ff}, {"delete", "alice", ff}, {"disable", "nobody", ff},
+	} {
+		runCLI(t, deps, testPassword+"\n", args...)
+	}
+	if strings.Join(got, ",") != "alice,alice,alice" {
+		t.Fatalf("hook ran for %v", got)
+	}
+}

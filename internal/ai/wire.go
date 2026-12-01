@@ -163,7 +163,7 @@ type Item struct {
 // Snapshot is a conversation as the browser redraws it after a reload
 // (GET /api/ai/conversations/{id}).
 type Snapshot struct {
-	ID    string `json:"id"`
+	ID string `json:"id"`
 	// Rev is the revision of the conversation (see ClientTurn.Rev).
 	Rev   string `json:"rev,omitempty"`
 	Model string `json:"model"`

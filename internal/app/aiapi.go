@@ -29,10 +29,10 @@ type aiAdminAPI struct {
 	// assistant is the running assistant, nil when it is off: the stored
 	// conversations are counted and deleted through it, never read.
 	assistant *ai.Service
-	svc   *auth.Service
-	audit audit.Auditor
-	now   func() time.Time
-	log   *slog.Logger
+	svc       *auth.Service
+	audit     audit.Auditor
+	now       func() time.Time
+	log       *slog.Logger
 	// limit bounds the probes (models, check-draft, check) per administrator:
 	// each makes k9w connect to an address the admin typed. Nil: no limit.
 	limit *netLimiter

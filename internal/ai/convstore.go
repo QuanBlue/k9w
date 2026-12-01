@@ -54,7 +54,7 @@ const (
 	// recently used ones beyond it are deleted.
 	maxStoredPerUser = 10
 	// convStoreTimeout bounds one operation on the stored conversations.
-	convStoreTimeout = 10 * time.Second
+	convStoreTimeout  = 10 * time.Second
 	convRecordVersion = 1
 )
 

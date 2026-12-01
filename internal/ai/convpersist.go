@@ -341,3 +341,20 @@ func (s *Service) ConversationUsage(ctx context.Context) ([]ConvUsage, error) {
 	}
 	return s.cs.Usage(ctx)
 }
+
+// FlushConversations saves now every conversation with unsaved changes and no
+// running turn (a shutdown calls it early, through App.Flush).
+func (s *Service) FlushConversations() {
+	if s.cs == nil {
+		return
+	}
+	var cs []*conv
+	s.mu.Lock()
+	for _, c := range s.convs {
+		if c.dirty && !c.running {
+			cs = append(cs, c)
+		}
+	}
+	s.mu.Unlock()
+	s.flushAll(cs)
+}

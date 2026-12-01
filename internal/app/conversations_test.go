@@ -1,0 +1,197 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+)
+
+// askIn sends one ask over a WebSocket, in conversation conv (new when ""),
+// naming revision rev, and returns the conversation, the new revision and how
+// the turn ended (the end, or the code it was refused with).
+func askIn(t *testing.T, c *client, conv, rev, text string) (string, string, string) {
+	t.Helper()
+	ws := c.mustDial()
+	defer ws.CloseNow()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	turn, _ := json.Marshal(map[string]any{"kind": "ask", "model": "p/m", "text": text, "conv": conv, "rev": rev})
+	msg := `{"op":"ai","id":"t1","ai":` + string(turn) + `}`
+	if err := ws.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, b, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		var f struct{ Ev, Conv, End, Code, Rev string }
+		if err := json.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Ev == ai.EvConv {
+			conv = f.Conv
+		}
+		if f.Ev == ai.EvDone {
+			if f.Code != "" {
+				return conv, f.Rev, f.Code
+			}
+			return conv, f.Rev, f.End
+		}
+	}
+}
+
+func listConvs(t *testing.T, c *client) []ai.Summary {
+	t.Helper()
+	r := c.do(http.MethodGet, "/api/ai/conversations", "")
+	var out struct{ Conversations []ai.Summary }
+	if r.status != 200 || json.Unmarshal(r.body, &out) != nil {
+		t.Fatalf("list %d %s", r.status, r.body)
+	}
+	return out.Conversations
+}
+
+func aiReplicas(t *testing.T) *replicaSet {
+	t.Helper()
+	return newReplicaSet(t, replicaOptions{
+		args: []string{"--feature-ai", "--ai-config=/unused/ai.yaml"},
+		deps: func(d *Deps) {
+			y := "providers:\n  - id: p\n    type: openai\n    apiKeyEnv: K\n    models:\n      - {id: m}\n"
+			cfg, err := ai.ParseConfig([]byte(y), func(string) string { return "fake-key" }, func(string) ([]byte, error) { return nil, errors.New("no files") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.AIConfig = cfg
+			d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return meteredProvider{}, nil }
+		},
+	})
+}
+
+// A conversation begun on one replica is continued on the other, and on a
+// replica that started after it: the assistant needs no affinity.
+func TestConversationAcrossReplicas(t *testing.T) {
+	r := aiReplicas(t)
+	c := adminClient(t, r.env)
+
+	r.pick.Store(0)
+	conv, rev, end := askIn(t, c, "", "", "first question")
+	if end != ai.EndAnswer || conv == "" || rev == "" {
+		t.Fatalf("first turn: %q %q %q", conv, rev, end)
+	}
+	r.apps[0].Flush()
+
+	r.pick.Store(1)
+	if l := listConvs(t, c); len(l) != 1 || l[0].ID != conv || l[0].Title != "first question" {
+		t.Fatalf("list on replica 1: %+v", l)
+	}
+	_, rev2, end := askIn(t, c, conv, rev, "second question")
+	if end != ai.EndAnswer {
+		t.Fatalf("continue on replica 1: %q", end)
+	}
+	r.apps[1].Flush()
+
+	// A tab that still shows the first revision is told to reload.
+	r.pick.Store(0)
+	if _, _, end := askIn(t, c, conv, rev, "stale tab"); end != "conflict" {
+		t.Fatalf("stale tab: %q", end)
+	}
+	if _, _, end := askIn(t, c, conv, rev2, "third question"); end != ai.EndAnswer {
+		t.Fatalf("third turn on replica 0: %q", end)
+	}
+	r.apps[0].Flush()
+	res := c.do(http.MethodGet, "/api/ai/conversations/"+conv, "")
+	var snap ai.Snapshot
+	if json.Unmarshal(res.body, &snap) != nil || res.status != 200 || len(snap.Items) != 6 {
+		t.Fatalf("snapshot %d %s", res.status, res.body)
+	}
+
+	// The admin console counts it, without its content.
+	res = c.do(http.MethodGet, "/api/admin/ai/conversations", "")
+	if res.status != 200 || !strings.Contains(string(res.body), `"user":"root","count":1`) ||
+		strings.Contains(string(res.body), "question") || strings.Contains(string(res.body), conv) {
+		t.Fatalf("admin view %d %s", res.status, res.body)
+	}
+}
+
+// Disabling an account, resetting its second factors, ending its sessions and
+// deleting it delete its conversations; signing out everywhere does too, and a
+// plain logout keeps them.
+func TestAccountChangesDeleteConversations(t *testing.T) {
+	e := newAIApp(t)
+	root := adminClient(t, e)
+	users := map[string]*client{}
+	convs := map[string]string{}
+	for _, u := range []string{"dis", "reset", "revoke", "gone", "all", "plain"} {
+		e.clock.Advance(time.Minute) // the sign-in limits per address
+		e.addUser(u, "k9w:editor")
+		c := e.client()
+		c.enroll(u)
+		conv, _, end := askIn(t, c, "", "", "question of "+u)
+		if end != ai.EndAnswer {
+			t.Fatalf("%s: %q", u, end)
+		}
+		users[u], convs[u] = c, conv
+	}
+	e.app.Flush()
+	stored := func() map[string]int {
+		rows, err := e.app.ai.ConversationUsage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]int{}
+		for _, r := range rows {
+			m[r.User] = r.Count
+		}
+		return m
+	}
+	if m := stored(); len(m) != 6 {
+		t.Fatalf("stored %v", m)
+	}
+
+	e.clock.Advance(31 * time.Second)
+	root.me()
+	if r := root.post("/api/auth/stepup", `{"code":"`+e.code(root.totp)+`"}`); r.status != 200 {
+		t.Fatalf("stepup %d %s", r.status, r.body)
+	}
+	root.me()
+	for _, step := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/admin/users/dis", `{"disabled":true}`},
+		{http.MethodPost, "/api/admin/users/reset/reset-2fa", `{}`},
+		{http.MethodPost, "/api/admin/users/revoke/revoke-sessions", `{}`},
+		{http.MethodDelete, "/api/admin/users/gone", ""},
+	} {
+		if r := root.do(step.method, step.path, step.body); r.status >= 300 {
+			t.Fatalf("%s %s: %d %s", step.method, step.path, r.status, r.body)
+		}
+	}
+	users["all"].me()
+	users["plain"].me()
+	if r := users["all"].post("/api/auth/logout-all", `{}`); r.status != 200 {
+		t.Fatalf("logout-all %d %s", r.status, r.body)
+	}
+	if r := users["plain"].post("/api/auth/logout", `{}`); r.status != 200 {
+		t.Fatalf("logout %d %s", r.status, r.body)
+	}
+	if m := stored(); len(m) != 1 || m["plain"] != 1 {
+		t.Fatalf("stored after the changes: %v", m)
+	}
+
+	// An admin deletes the rest, and is audited.
+	if r := root.do(http.MethodDelete, "/api/admin/ai/conversations/plain", ""); r.status != 204 {
+		t.Fatalf("admin delete %d %s", r.status, r.body)
+	}
+	if m := stored(); len(m) != 0 {
+		t.Fatalf("stored after the admin delete: %v", m)
+	}
+	if !strings.Contains(e.audit.String(), `"action":"ai_conversations_delete"`) {
+		t.Fatal("not audited")
+	}
+}

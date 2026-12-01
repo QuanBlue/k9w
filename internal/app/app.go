@@ -147,6 +147,7 @@ type App struct {
 func (a *App) Flush() {
 	if a.ai != nil {
 		a.ai.FlushUsage()
+		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
 }

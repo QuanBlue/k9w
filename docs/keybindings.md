@@ -460,12 +460,15 @@ The header shows a line under the CPU and memory charts: green `● Healthy` (wi
 | Key | Action |
 |---|---|
 | `!` | Open the panel (from any view except a running shell) |
+| `j` `k` `↓` `↑` | Move the selected row of the table that has the cursor (`g` `G` first / last) |
+| `Tab` | Switch the cursor between the summary table and the findings table |
+| `Enter` | On a finding, open its object (a pod, a node...); on a summary row, open the list of the check |
 | `a` | Ask the assistant: puts a question summarising the findings in its input (only when the assistant is on for you) |
 | `r` | Read the diagnostic again |
-| `Tab` `Shift-Tab` | Move between the object links; `Enter` opens one (a pod, a node...) |
 | `Esc` `q` `!` | Close |
+| click, double click | Select a row; a double click (or a click on a name or on `open`) opens it |
 
-Nodes, pods, warning events of the last 15 minutes, and the API server (latency and errors of k9w's own requests, component health, metrics-server) are listed with each finding; objects link to their describe view and "open the list" to the pods, nodes or events list. See [the API](api.md#appendix-h-cluster-diagnostic) for what counts as a problem.
+The panel is wide and has two tables. The summary has a row per check: STATUS (`●` ok, `▲` warning, `✖` critical, `○` not read), CHECK (Nodes, Pods, Events (15m), Control plane & API), RESULT (`41 read, 2 failing`, `35/35 checks pass`...) and `open`, which goes to the pods, nodes or events list. Under it the findings table lists every finding of every check, worst first: SEV, CHECK, REASON, NAMESPACE, NAME, COUNT (`×2`) and MESSAGE (one line; the full text is in a tooltip and under the table for the selected row). With nothing to report the table gives way to a quiet `nothing to report`. Nodes, pods, warning events of the last 15 minutes, and the API server (latency and errors of k9w's own requests, component health, metrics-server) are covered. See [the API](api.md#appendix-h-cluster-diagnostic) for what counts as a problem.
 
 ## Helm releases
 

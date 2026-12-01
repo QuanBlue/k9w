@@ -620,12 +620,13 @@ body {
   --dl: var(--dim);
 }
 .dialog-confirm:has(.diag) {
-  width: min(900px, 100%);
+  width: min(1400px, 92vw);
 }
 .diag {
   outline: none;
   margin-top: 6px;
   min-width: 0;
+  overflow-x: hidden;
 }
 .diag-head {
   display: flex;
@@ -637,46 +638,77 @@ body {
   color: var(--dl);
   font-weight: bold;
 }
-.diag-sec {
-  margin: 8px 0;
-}
-.diag-sec-title {
-  margin: 0;
-  font-size: inherit;
-  font-weight: bold;
-  color: var(--info-label);
-}
-.diag-sec-title .diag-dim {
-  font-weight: normal;
-}
-.diag-sev {
-  color: var(--dl);
-}
-.diag-open {
-  margin-left: 2ch;
-  font-weight: normal;
-}
-.diag-msg {
-  margin: 0 0 0 2ch;
-}
-.diag-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 2ch;
-}
-.diag-item {
-  display: flex;
-  gap: 1ch;
+/* The two tables of the panel: grid rows like the lists, the cursor bar in the colour of the row. */
+.dg {
   min-width: 0;
+  margin-bottom: 8px;
 }
-.diag-kind {
-  flex: none;
-  color: var(--dl);
+.dg-body {
+  max-height: calc(var(--row-h) * 12);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.dg-tr {
+  --rc: var(--std);
+  display: grid;
+  grid-template-columns: var(--cols);
+  height: var(--row-h);
+  line-height: var(--row-h);
+  color: var(--rc);
+  cursor: default;
+}
+.dg-tr.dg-th {
+  color: var(--text);
+  font-weight: bold;
+  user-select: none;
+}
+.dg-tr.diag-warn {
+  --rc: var(--pending);
+}
+.dg-tr.diag-crit {
+  --rc: var(--error);
+}
+.dg-tr.diag-na,
+.dg-tr.diag-info {
+  --rc: var(--dim);
+}
+.dg-tr.sel {
+  background: var(--rc);
+  color: var(--cursor-fg);
+}
+.dg-td {
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dg-icon {
   font-weight: bold;
 }
-.diag-what {
-  min-width: 0;
+.dg-tr.diag-ok:not(.sel) .dg-icon {
+  color: var(--on);
+}
+.dg-obj {
+  all: unset;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+}
+.dg-obj:hover {
+  text-decoration-color: currentColor;
+}
+.dg-detail {
+  min-height: calc(var(--row-h) * 2);
+  line-height: var(--row-h);
+  padding: 0 2px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
   overflow-wrap: anywhere;
+}
+.diag-none {
+  margin: 0 2px;
 }
 .diag-foot {
   margin-top: 8px;

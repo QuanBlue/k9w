@@ -1,6 +1,6 @@
 // Dev mode: the cluster diagnostic of the header. The fixtures have a pod that keeps
 // crashing (crashy, CrashLoopBackOff), so the line under the charts must show a warning
-// with CrashLoop, the panel must list the pod and link to it, and Esc must close it.
+// with CrashLoop, the panel must list the pod in its findings table and open it, and Esc must close it.
 import { expect, test } from "@playwright/test";
 import { api, BASE, command, expectClean, loaded, NS, title, trackCsp, watch, xshot } from "./lib.mjs";
 
@@ -59,31 +59,71 @@ test("the line under the charts shows a warning with CrashLoop for the namespace
   await xshot(page, "diag-line");
 });
 
-test("a click opens the panel with the pod, its link goes to the pod, and Esc closes", async () => {
+const sumRows = () => panel().locator('[data-diag-table="summary"] .dg-tr[data-cat]');
+const findRows = () => panel().locator('[data-diag-table="findings"] .dg-body .dg-tr');
+const crashy = () => findRows().filter({ has: page.locator('[data-col="name"]', { hasText: /^crashy$/ }) }).filter({ has: page.locator('[data-col="reason"]', { hasText: "CrashLoopBackOff" }) });
+
+test("a click opens the panel: a summary table of four checks over a findings table; Enter on the pod opens it, Esc closes", async () => {
   await line().click();
   await expect(panel()).toBeVisible();
   await expect(panel().locator(".diag-head")).toContainText(`namespace ${NS}`);
-  const pods = panel().locator('[data-cat="pods"]');
-  await expect(pods).toContainText("CrashLoopBackOff");
-  const link = pods.locator(".diag-obj", { hasText: "crashy" });
-  await expect(link).toBeVisible();
-  await expect(panel().locator('[data-cat="nodes"]')).toContainText("Nodes");
-  await expect(panel().locator('[data-cat="events"]')).toContainText("Warning events");
-  await expect(panel().locator('[data-cat="api"]')).toContainText("Control plane and API");
+  // Summary: a row per check.
+  await expect(sumRows()).toHaveCount(4);
+  await expect(sumRows().nth(0)).toContainText("Nodes");
+  await expect(sumRows().nth(1)).toContainText("Pods");
+  await expect(sumRows().nth(2)).toContainText("Events (15m)");
+  await expect(sumRows().nth(3)).toContainText("Control plane & API");
+  await expect(sumRows().nth(1)).toContainText(/\d+ read, \d+ failing/);
+  // Findings: the crashing pod, with its reason and namespace.
+  await expect(panel().locator('[data-diag-table="findings"] .dg-th')).toContainText("NAMESPACE");
+  const row = crashy().first();
+  await expect(row).toBeVisible();
+  await expect(row.locator('[data-col="reason"]')).toHaveText("CrashLoopBackOff");
+  await expect(row.locator('[data-col="namespace"]')).toHaveText(NS);
   // Dev mode has no assistant: no Ask button.
   await expect(panel().locator(".diag-ask")).toHaveCount(0);
+  // The table has no horizontal scrollbar.
+  expect(await panel().evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // j / k move the selected finding.
+  const first = findRows().first();
+  await expect(first).toHaveClass(/(^| )sel( |$)/);
+  if ((await findRows().count()) > 1) {
+    await page.keyboard.press("j");
+    await expect(findRows().nth(1)).toHaveClass(/(^| )sel( |$)/);
+    await page.keyboard.press("k");
+    await expect(first).toHaveClass(/(^| )sel( |$)/);
+  }
+  // The full message is in the detail line under the table.
+  await row.click();
+  await expect(row).toHaveClass(/(^| )sel( |$)/);
+  await expect(panel().locator("[data-diag-detail]")).toContainText("crashy");
   await xshot(page, "diag-panel");
 
   await page.keyboard.press("Escape");
   await expect(panel()).toHaveCount(0);
 
   await line().click();
-  await panel().locator('[data-cat="pods"] .diag-obj', { hasText: "crashy" }).click();
+  await crashy().first().click();
+  await page.keyboard.press("Enter");
   await expect(panel()).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
   await expect(page.locator(".text-view")).toContainText("crashy");
-  // Esc goes back to the list the link came from.
+  // Esc goes back to the list the finding came from.
   await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+
+  // A click on the name opens it too; Tab moves to the summary, where Enter opens the list.
+  await line().click();
+  await crashy().first().locator(".dg-obj").click();
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
+  await page.keyboard.press("Escape");
+  await line().click();
+  await page.keyboard.press("Tab");
+  await expect(sumRows().first()).toHaveClass(/(^| )sel( |$)/);
+  await page.keyboard.press("j");
+  await expect(sumRows().nth(1)).toHaveClass(/(^| )sel( |$)/);
+  await page.keyboard.press("Enter");
+  await expect(panel()).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
@@ -126,10 +166,10 @@ test("all namespaces and cluster-wide lists read the whole cluster; nodes and ev
   expect(JSON.stringify(r.body)).not.toMatch(/"logs"/);
 
   await page.keyboard.press("!");
-  await expect(panel().locator('[data-cat="nodes"]')).toContainText(/\d+ total/);
-  await expect(panel().locator('[data-cat="pods"]')).toContainText("crashy");
-  // "open the list" goes to the pods of all namespaces.
-  await panel().locator('[data-cat="pods"] .diag-open').click();
+  await expect(sumRows().nth(0)).toContainText(/\d+ total/);
+  await expect(crashy().first()).toBeVisible();
+  // "open" goes to the pods of all namespaces.
+  await sumRows().nth(1).locator(".diag-open").click();
   await expect(page).toHaveURL(/\/ns\/_all\/pods$/);
 
   // A bad scope is refused, a method other than GET too.
@@ -158,6 +198,7 @@ test("screenshots: k9s dark and solarized light", async () => {
     await xshot(page, `diag-line-${t}`);
     await page.keyboard.press("!");
     await expect(panel()).toBeVisible();
+    await page.waitForTimeout(500); // the backdrop fades in
     await xshot(page, `diag-panel-${t}`);
     await page.keyboard.press("Escape");
     await expect(panel()).toHaveCount(0);

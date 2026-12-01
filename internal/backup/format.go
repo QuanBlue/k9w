@@ -117,7 +117,7 @@ type stanza struct {
 	// passphrase
 	Nonce []byte `json:"nonce,omitempty"`
 	// every kind
-	Key   []byte `json:"key"`
+	Key []byte `json:"key"`
 }
 
 // Recipient wraps the file key of a new file.

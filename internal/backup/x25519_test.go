@@ -188,9 +188,11 @@ func TestX25519Tampered(t *testing.T) {
 		want error
 	}{
 		"share of another size": {func(h map[string]any) { stanzas(h)[0].(map[string]any)["share"] = "AAAA" }, ErrTampered},
-		"key cut":               {func(h map[string]any) { stanzas(h)[0].(map[string]any)["key"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, ErrTampered},
-		"passphrase field":      {func(h map[string]any) { stanzas(h)[0].(map[string]any)["kdf"] = "argon2id" }, ErrTampered},
-		"nonce field":           {func(h map[string]any) { stanzas(h)[0].(map[string]any)["nonce"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, ErrTampered},
+		"key cut": {func(h map[string]any) {
+			stanzas(h)[0].(map[string]any)["key"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		}, ErrTampered},
+		"passphrase field": {func(h map[string]any) { stanzas(h)[0].(map[string]any)["kdf"] = "argon2id" }, ErrTampered},
+		"nonce field":      {func(h map[string]any) { stanzas(h)[0].(map[string]any)["nonce"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, ErrTampered},
 		"unknown field": {func(h map[string]any) {
 			stanzas(h)[0].(map[string]any)["extra"] = 1
 		}, ErrTampered},

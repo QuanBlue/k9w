@@ -66,6 +66,29 @@ test("the assistant is off without --feature-ai: no hint, no key, no :ai, and th
   expect(w.requests.some((r) => /assets\/Host-/.test(r))).toBe(false);
 });
 
+test("port forwarding is off without --feature-port-forward: no hint, no key, no :pf, and the endpoints refuse", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await expect(page.locator(".menu")).not.toContainText("Port-Forward");
+  await page.keyboard.press("Shift+F");
+  await page.waitForTimeout(300);
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await command(page, "pf");
+  await expect(page.locator(".flash")).toContainText("unknown command: pf");
+  expect((await api(page, "GET", "/api/me")).body.features.portForward).toBeFalsy();
+  for (const [method, path, body] of [
+    ["GET", "/api/portforward"],
+    ["POST", "/api/portforward", { namespace: NS, pod: "multi", port: 80 }],
+  ]) {
+    const r = await api(page, method, path, body);
+    expect(r.status, method).toBe(403);
+    expect(r.body.error.code).toBe("feature_disabled");
+  }
+  const proxied = await page.request.get(`${BASE}/_pf/${"a".repeat(43)}/`);
+  expect(proxied.status()).toBe(404);
+  expect(w.requests.some((r) => /assets\/PortForward/.test(r))).toBe(false);
+});
+
 test("user guide: :guide, sections, language, and back and forth with the key help", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);

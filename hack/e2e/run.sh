@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
-# and without --feature-exec, and with the write actions) and in local mode
-# (read-only, and with the write actions). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-ai|dev-ai-readonly|local-ai ...]
-#   (default: all eight). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+# and without --feature-exec, with the write actions and with port forwarding) and in
+# local mode (read-only, with the write actions, with port forwarding). Usage:
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|dev-ai|dev-ai-readonly|local-ai ...]
+#   (default: all ten). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it.
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
@@ -20,7 +20,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-ai dev-ai-readonly local-ai)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf dev-ai dev-ai-readonly local-ai)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -87,6 +87,12 @@ helm_fixtures() {
   "${h[@]}" install k9w-hello "$here/charts/hello" --set password=e2e-helm-pw-Hx4Kp >/dev/null
   "${h[@]}" upgrade k9w-hello "$here/charts/hello" --reuse-values --set greeting=hello-again >/dev/null
   "${h[@]}" install k9w-second "$here/charts/hello" --set replicas=2 >/dev/null
+}
+
+# The pod and Service of the port forwarding specs, in their own namespace.
+pf_fixtures() {
+  kc apply -f "$here/fixtures-pf.yaml" >/dev/null
+  kc -n k9w-e2e-pf wait --for=condition=Ready pod/pf-web --timeout=180s >/dev/null
 }
 
 work="$(mktemp -d)"
@@ -247,6 +253,17 @@ run_mode() {
     local-write)
       add_users "$work/local-write/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal --cluster-allow-cidrs 127.0.0.0/8
+      ;;
+    dev-pf)
+      # The forwards on their own origin: the same server under another host name.
+      pf_fixtures || { result[$mode]=1; return 0; }
+      export E2E_PF_ORIGIN="http://localhost:$port"
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --feature-port-forward --port-forward-origin "$E2E_PF_ORIGIN"
+      ;;
+    local-pf)
+      pf_fixtures || { result[$mode]=1; return 0; }
+      add_users "$work/local-pf/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-port-forward --protected-namespaces k9w-e2e-pf-locked
       ;;
     dev-ai)
       start_fake || { result[$mode]=1; return 0; }

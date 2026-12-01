@@ -1,7 +1,7 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster, in eight server modes:
+kind cluster, in ten server modes:
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -10,18 +10,22 @@ kind cluster, in eight server modes:
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`, `local-diag.spec.mjs` |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
+| `dev-pf` | `serve --dev-kubeconfig --feature-port-forward --port-forward-origin=http://localhost:<port>` | `dev-pf.spec.mjs` |
+| `local-pf` | `serve --kubeconfig --users-file <tmp> --feature-port-forward --protected-namespaces k9w-e2e-pf-locked` | `local-pf.spec.mjs` |
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
 
 The cluster diagnostic of the header has a spec in three modes: `dev-diag` (the line shows a warning with CrashLoop for the `crashy` fixture, the `!` key and a click open the panel, its link opens the pod, Esc closes, narrow windows hide the line), `local-diag` (a temporary account in a group with no RBAC sees "no access" for nodes, pods and events; a temporary viewer sees the pod; both accounts are deleted afterwards) and `dev-ai-diag` ("Ask the assistant" puts the findings in the assistant's input without sending them).
 
+The two `pf` modes apply `fixtures-pf.yaml` (namespace `k9w-e2e-pf`: a busybox pod with a small web page on port 8080 and, on port 8081, a script that echoes the request head or speaks WebSocket; and a Service). `local-pf` checks the refusals (RBAC, protected namespace, CSRF), the step-up, the sandbox of the opened page (no origin, no cookies, no k9w API), that no cookie or credential reaches the pod, a WebSocket, `:pf`, and that a link dies when stopped and at logout. `dev-pf` checks a Service forward and the separate origin.
+
 The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, and that the conversation ends with the session.
 
 ## Run
 
 ```sh
-make e2e                                   # build, then all eight modes
+make e2e                                   # build, then all ten modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
 ```
@@ -37,7 +41,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
    PATH; the Helm specs roll back and uninstall them and check the result with `helm`;
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
-4. for `local` and `local-write`, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
+4. for the local modes, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
    (`k9w:admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
    exit;
 5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, and a ServiceAccount with the minimal stats role); `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the hostPath one `n/a`;
@@ -117,11 +121,11 @@ then `hack/metrics-server.sh up`. The script refuses a context not named
 
 ## Left on the cluster
 
-Namespace `k9w-e2e` with its objects, the `crontabs.stable.example.com` and
+Namespaces `k9w-e2e`, `k9w-e2e-vol` and `k9w-e2e-pf` with their objects, the `crontabs.stable.example.com` and
 `widgets.stable.example.com` CRDs,
 ClusterRole `k9w-e2e-node-reader` and ClusterRoleBindings `k9w-e2e-viewer`,
 `k9w-e2e-viewer-nodes`, `k9w-e2e-admin`. Remove them with
-`kubectl delete -f hack/e2e/fixtures.yaml`.
+`kubectl delete -f hack/e2e/fixtures.yaml -f hack/e2e/fixtures-volumes.yaml -f hack/e2e/fixtures-pf.yaml`.
 
 ## CI
 

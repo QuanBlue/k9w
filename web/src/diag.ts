@@ -147,6 +147,111 @@ const KIND_RES: Record<string, [string, string]> = {
 };
 const CLUSTER_KINDS = new Set(["Node", "PersistentVolume"]);
 
+// ---- The panel's tables: the summary (a row per check) and the findings (a row per finding) ----
+
+export const CHECK_LABEL: Record<Category, string> = {
+  nodes: "Nodes",
+  pods: "Pods",
+  events: "Events (15m)",
+  api: "Control plane & API",
+};
+
+/** What a section found, in a few words: "41 read, 2 failing". A section that could not be read says why. */
+export function resultText(c: Category, s: DiagSection): string {
+  if (s.status === "no_access") return "no access";
+  if (s.status === "timeout") return "timed out";
+  if (s.status !== "ok") return "not available";
+  const k = (name: string) => s.counts?.[name] ?? 0;
+  switch (c) {
+    case "nodes":
+      return `${k("total")} total, ${k("notReady")} NotReady, ${k("pressure")} under pressure, ${k("cordoned")} cordoned`;
+    case "pods":
+      return `${k("total")} read, ${k("failing")} failing`;
+    case "events":
+      return `${plural(k("total"), "warning")}, ${plural(k("reasons"), "reason")}`;
+    case "api":
+      return s.counts && s.counts.checks ? `${s.counts.checks - (s.counts.failed ?? 0)}/${s.counts.checks} checks pass` : "";
+  }
+}
+
+const SHORT_LABEL: Record<Category, string> = { nodes: "Nodes", pods: "Pods", events: "Events", api: "API" };
+
+export interface SummaryRow {
+  check: Category;
+  label: string;
+  level: DiagLevel;
+  /** "●" ok, "▲" warning, "✖" critical, "○" not read. */
+  icon: string;
+  result: string;
+  /** Which list "open" goes to: false for the control plane, which has none. */
+  canOpen: boolean;
+}
+
+const LEVEL_ICON: Record<DiagLevel, string> = { ok: "●", warn: "▲", crit: "✖", na: "○" };
+const SEV_ICON: Record<Sev, string> = { ok: "●", info: "·", warn: "▲", crit: "✖" };
+export const sevIcon = (s: Sev): string => SEV_ICON[s];
+
+/** One row per check, in the order of CATEGORIES. */
+export function summaryRows(r: DiagReport): SummaryRow[] {
+  return CATEGORIES.map((c) => {
+    const s = r[c];
+    const level: DiagLevel = s.status !== "ok" ? "na" : s.severity === "crit" ? "crit" : s.severity === "warn" ? "warn" : "ok";
+    return { check: c, label: CHECK_LABEL[c], level, icon: LEVEL_ICON[level], result: resultText(c, s), canOpen: c !== "api" && s.status === "ok" };
+  });
+}
+
+export interface FindingRow {
+  key: string;
+  severity: Sev;
+  icon: string;
+  check: Category;
+  checkLabel: string;
+  reason: string;
+  namespace: string;
+  name: string;
+  /** "×3", or "" for one. */
+  count: string;
+  message: string;
+  object?: DiagObject;
+}
+
+const SEV_RANK: Record<Sev, number> = { crit: 0, warn: 1, info: 2, ok: 3 };
+
+/** Every finding of every check that could be read, worst first (critical, warning, information), then by check. */
+export function findingRows(r: DiagReport): FindingRow[] {
+  const rows: FindingRow[] = [];
+  for (const c of CATEGORIES) {
+    const s = r[c];
+    if (s.status !== "ok") continue;
+    s.findings.forEach((f, i) => {
+      if (f.severity === "ok") return;
+      rows.push({
+        key: `${c}|${f.kind}|${f.object?.namespace ?? ""}|${f.object?.name ?? ""}|${i}`,
+        severity: f.severity,
+        icon: SEV_ICON[f.severity],
+        check: c,
+        checkLabel: SHORT_LABEL[c],
+        reason: f.kind,
+        namespace: f.object?.namespace ?? "",
+        name: f.object?.name ?? "",
+        count: f.count && f.count > 1 ? `×${f.count}` : "",
+        // An event's message starts with "Kind/name: ", which the columns already show.
+        message: c === "events" && f.object ? f.message.replace(/^[^:]*: /, "") : f.message,
+        object: f.object,
+      });
+    });
+  }
+  return rows.sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || CATEGORIES.indexOf(a.check) - CATEGORIES.indexOf(b.check));
+}
+
+/** Column widths in characters: the longest of the header and the cells, plus a gap, at most cap. */
+export function columnWidths(header: string[], cells: string[][], caps: number[], gap = 2): number[] {
+  return header.map((h, i) => {
+    const longest = Math.max(h.length, ...cells.map((row) => (row[i] ?? "").length));
+    return Math.min(longest, caps[i] ?? Infinity) + gap;
+  });
+}
+
 /** The route of the object of a finding (its describe view), or null when k9w has no view of that kind. */
 export function objectRoute(o: DiagObject, reg: Pick<Registry, "byGroupResource">): Route | null {
   const gr = KIND_RES[o.kind];

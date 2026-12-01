@@ -3385,3 +3385,7 @@ button.link:hover {
 .hdr-role {
   color: var(--pending);
 }
+.rbac-yaml.rbac-short {
+  min-height: calc(var(--row-h) * 3);
+  max-height: calc(100vh - var(--row-h) * 25);
+}

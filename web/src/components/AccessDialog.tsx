@@ -171,7 +171,7 @@ export function AccessDialog(props: {
                         autocomplete="off"
                         autocapitalize="off"
                         spellcheck={false}
-                        placeholder={r().namespaces.length === 0 ? "all; type to limit" : "add"}
+                        placeholder={r().namespaces.length === 0 ? "type to limit" : "add"}
                         value={r().draft}
                         onInput={(e) => {
                           const v = e.currentTarget.value;

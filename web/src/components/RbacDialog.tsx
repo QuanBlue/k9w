@@ -61,7 +61,7 @@ export function RbacDialog(props: {
             {err()}
           </div>
         </Show>
-        <pre class="rbac-yaml" tabindex="0" aria-label="RBAC manifest">
+        <pre class="rbac-yaml" classList={{ "rbac-short": !!props.stale }} tabindex="0" aria-label="RBAC manifest">
           {text() || (err() ? "" : "loading…")}
         </pre>
         <div class="row">

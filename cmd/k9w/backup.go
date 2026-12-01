@@ -24,6 +24,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
 	"golang.org/x/term"
@@ -249,12 +250,25 @@ func parseFlags(fs *flag.FlagSet, args []string) (int, bool) {
 
 // backupCommand runs `k9w backup`.
 func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, containerLog containerLogFunc) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "keygen":
+			return keygenCommand(args[1:], stdout, stderr)
+		case "list":
+			return listCommand(args[1:], stdout, stderr, getenv)
+		}
+	}
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, backupUsage) }
+	fs.Usage = func() { fmt.Fprint(stderr, backupUsage+s3Usage) }
 	var wf whereFlags
 	wf.add(fs, getenv)
+	var sf s3Flags
+	sf.add(fs, getenv)
 	out := fs.String("out", "", "the file to write (default k9w-backup-<UTC time>.k9wb here; - for standard output)")
+	to := fs.String("to", "", "upload to object storage instead: s3://BUCKET/KEY, or s3://BUCKET/PREFIX/ for PREFIX/k9w-backup-<UTC time>.k9wb")
+	var rflag recipientFlag
+	fs.Var(&rflag, "recipient", "encrypt to this age public key (age1...) instead of a passphrase; repeatable")
 	passFile := fs.String("passphrase-file", "", "read the passphrase from the first line of this file (- for standard input)")
 	noConv := fs.Bool("no-conversations", false, "leave the assistant conversations out")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -263,6 +277,34 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "k9w backup: unexpected argument %q\n", fs.Arg(0))
 		return 2
+	}
+	if *to != "" && *out != "" {
+		fmt.Fprintln(stderr, "k9w backup: --to and --out exclude each other")
+		return 2
+	}
+	// Recipients: --recipient, or with --to the server's K9W_BACKUP_RECIPIENTS
+	// unless a passphrase is asked for.
+	rl := []string(rflag)
+	if len(rl) == 0 && *to != "" && *passFile == "" {
+		if v := strings.TrimSpace(getenv("K9W_BACKUP_RECIPIENTS")); v != "" {
+			rl = []string{v}
+		}
+	}
+	if len(rl) > 0 && *passFile != "" {
+		fmt.Fprintln(stderr, "k9w backup: --recipient and --passphrase-file exclude each other")
+		return 2
+	}
+	var target *s3Target
+	if *to != "" {
+		t, err := openS3(*to, &sf, getenv)
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w backup: %s\n", errText(err))
+			return 2
+		}
+		if t.key == "" || strings.HasSuffix(t.key, "/") {
+			t.key += backup.FileName(time.Now())
+		}
+		target = t
 	}
 	w, err := resolveWhere(wf, getenv, stderr)
 	if err != nil {
@@ -273,16 +315,41 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		fmt.Fprintln(stderr, "k9w backup: standard output is a terminal; redirect it to a file")
 		return 2
 	}
-	in := bufio.NewReader(stdin)
-	pass, err := readPassphrase(*passFile, in, stdin, stderr, true)
-	if err != nil {
-		fmt.Fprintf(stderr, "k9w backup: %v\n", err)
-		return 2
+	var recips []backup.Recipient
+	if len(rl) > 0 {
+		if recips, err = parseRecipients(rl); err != nil {
+			fmt.Fprintf(stderr, "k9w backup: %s\n", errText(err))
+			return 2
+		}
+	} else {
+		in := bufio.NewReader(stdin)
+		pass, err := readPassphrase(*passFile, in, stdin, stderr, true)
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w backup: %v\n", err)
+			return 2
+		}
+		recips = []backup.Recipient{pass}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	al, done := cliAuditor(w, stderr, containerLog)
 	defer done()
+
+	if target != nil {
+		var buf bytes.Buffer
+		res, err := backup.Export(ctx, w.env, &buf, backup.ExportOptions{NoConversations: *noConv, Version: version, Audit: al}, recips...)
+		if err == nil {
+			err = uploadBackup(ctx, target, res, buf.Bytes(), al)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w backup: %s\n", errText(err))
+			return 1
+		}
+		c := res.Manifest.Counts
+		fmt.Fprintf(stderr, "k9w backup: uploaded %s (%d bytes, sha256 %s)\n  %d users (%d admins), %d clusters, %d conversations, %d API keys; from %s\n",
+			target.url(), res.Bytes, res.SHA256, c.Users, c.Admins, c.Clusters, c.Conversations, c.AIKeys, w.env.Label())
+		return 0
+	}
 
 	name := *out
 	var dst io.Writer = stdout
@@ -297,7 +364,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		}
 		dst = f
 	}
-	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{NoConversations: *noConv, Version: version, Audit: al}, pass)
+	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{NoConversations: *noConv, Version: version, Audit: al}, recips...)
 	if f != nil {
 		if cerr := f.Close(); err == nil {
 			err = cerr
@@ -327,10 +394,14 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, containerLog containerLogFunc) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, backupUsage) }
+	fs.Usage = func() { fmt.Fprint(stderr, backupUsage+s3Usage) }
 	var wf whereFlags
 	wf.add(fs, getenv)
+	var sf s3Flags
+	sf.add(fs, getenv)
 	inPath := fs.String("in", "", "the backup to restore (- for standard input)")
+	from := fs.String("from", "", "the backup to restore from object storage: s3://BUCKET/KEY")
+	idFile := fs.String("identity", "", "an age identity file (AGE-SECRET-KEY-1...) that opens a backup encrypted to its public key, instead of a passphrase")
 	passFile := fs.String("passphrase-file", "", "read the passphrase from the first line of this file (- for standard input)")
 	dry := fs.Bool("dry-run", false, "check and show what would change; write nothing")
 	typed := fs.String("yes-i-typed", "", "the confirmation: the namespace, or \"restore\" in local mode")
@@ -365,25 +436,61 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		}
 		return 0
 	}
-	if *inPath == "" {
-		fmt.Fprint(stderr, "k9w restore: need --in FILE\n\n"+backupUsage)
+	if (*inPath == "") == (*from == "") {
+		fmt.Fprint(stderr, "k9w restore: need --in FILE or --from s3://BUCKET/KEY\n\n"+backupUsage+s3Usage)
+		return 2
+	}
+	if *idFile != "" && *passFile != "" {
+		fmt.Fprintln(stderr, "k9w restore: --identity and --passphrase-file exclude each other")
 		return 2
 	}
 	if *safetyOut == "-" && !*dry && isTerminal(stdout) {
 		fmt.Fprintln(stderr, "k9w restore: standard output is a terminal; redirect it to a file for the safety backup")
 		return 2
 	}
+	var target *s3Target
+	if *from != "" {
+		if target, err = openS3(*from, &sf, getenv); err != nil {
+			fmt.Fprintf(stderr, "k9w restore: %s\n", errText(err))
+			return 2
+		}
+		if target.key == "" || strings.HasSuffix(target.key, "/") {
+			fmt.Fprintln(stderr, "k9w restore: --from needs the key of a backup ('k9w backup list' shows them)")
+			return 2
+		}
+	}
 	in := bufio.NewReader(stdin)
-	pass, err := readPassphrase(*passFile, in, stdin, stderr, false)
-	if err != nil {
-		fmt.Fprintf(stderr, "k9w restore: %v\n", err)
-		return 2
+	// The identity opens the backup and encrypts the safety backup (to its
+	// public keys); else the passphrase does both.
+	var id backup.Identity
+	var recipient backup.Recipient
+	if *idFile != "" {
+		ids, err := readIdentities(*idFile, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w restore: %s\n", errText(err))
+			return 2
+		}
+		id, recipient = ids, backup.MultiRecipient(ids.Recipients())
+	} else {
+		pass, err := readPassphrase(*passFile, in, stdin, stderr, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w restore: %v\n", err)
+			return 2
+		}
+		id, recipient = pass, pass
 	}
 
 	// Step 1: decrypt and check; nothing is written.
 	var src io.Reader = in
 	label := "standard input"
-	if *inPath != "-" {
+	if target != nil {
+		data, err := objbackup.Fetch(ctx, target.client, target.key, 0)
+		if err != nil {
+			fmt.Fprintf(stderr, "k9w restore: %s\nNothing was written.\n", errText(err))
+			return 1
+		}
+		src, label = bytes.NewReader(data), target.url()
+	} else if *inPath != "-" {
 		f, err := os.Open(*inPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "k9w restore: %v\n", err)
@@ -396,7 +503,7 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	if *force {
 		open = backup.OpenSafety
 	}
-	b, err := open(src, pass)
+	b, err := open(src, id)
 	if err != nil {
 		fmt.Fprintf(stderr, "k9w restore: %s: %s\nNothing was written.\n", termSafe(label), errText(err))
 		if !*force && contentError(err) {
@@ -434,17 +541,28 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	}
 
 	// Steps 4 to 6.
-	safety, err := safetyOpener(*safetyOut, w, stdout)
-	if err != nil {
+	var safety func() (io.WriteCloser, string, error)
+	source := ""
+	if target != nil {
+		source = "s3"
+	}
+	if target != nil && *safetyOut == "" {
+		// Next to the backup, in PREFIX/safety/.
+		safety = objbackup.SafetyWriter(ctx, target.client, target.bucket, bucketPrefix(target.key), time.Now)
+	} else if safety, err = safetyOpener(*safetyOut, w, stdout); err != nil {
 		fmt.Fprintf(stderr, "k9w restore: %v\nNothing was written.\n", err)
 		return 2
 	}
 	al, done := cliAuditor(w, stderr, containerLog)
 	defer done()
 	fmt.Fprintln(stderr, "Restoring: lock, safety backup, then every part (about 15 seconds)...")
-	res, err := backup.Restore(ctx, b, w.env, backup.RestoreOptions{Recipient: pass, Safety: safety, Version: version, Audit: al})
+	res, err := backup.Restore(ctx, b, w.env, backup.RestoreOptions{Recipient: recipient, Safety: safety, Version: version, Audit: al, Source: source})
 	if res != nil && res.Safety != "" {
-		fmt.Fprintf(stderr, "Safety backup of the state before the restore: %s (sha256 %s, same passphrase)\n", res.Safety, res.SafetySHA256)
+		same := "same passphrase"
+		if *idFile != "" {
+			same = "encrypted to the identity's public key"
+		}
+		fmt.Fprintf(stderr, "Safety backup of the state before the restore: %s (sha256 %s, %s)\n", termSafe(res.Safety), res.SafetySHA256, same)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "k9w restore: %s\n", errText(err))

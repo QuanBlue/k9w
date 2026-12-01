@@ -24,6 +24,53 @@ import (
 // conversations). Nothing is written. An older format is accepted: the
 // restore writes it the way an upgrade would read it.
 func Open(r io.Reader, id Identity) (*Bundle, error) {
+	b, err := openArchive(r, id)
+	if err != nil {
+		return nil, err
+	}
+	c, err := check(b)
+	if err != nil {
+		return nil, err
+	}
+	b.Manifest.Counts = c
+	return b, nil
+}
+
+// ErrNotSafety: OpenSafety was given a file that is not a safety backup.
+var ErrNotSafety = errors.New("backup: not a safety backup; only a safety backup can be restored despite failed checks")
+
+// OpenSafety opens a safety backup (Manifest.Safety) for a restore despite
+// failed content checks: it holds the state a restore replaced, as it was,
+// and when that state was damaged, restoring it must stay possible. The
+// envelope is authenticated and every entry checked against the manifest as
+// by Open, and a format newer than this build is still refused; what the
+// content checks find (Open's errors) is listed in Bundle.Problems. A restore
+// of such a bundle re-signs only the user records that verify. Any other file
+// is refused with ErrNotSafety.
+func OpenSafety(r io.Reader, id Identity) (*Bundle, error) {
+	b, err := openArchive(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if !b.Manifest.Safety {
+		return nil, ErrNotSafety
+	}
+	b.unchecked = true
+	c, err := check(b)
+	switch {
+	case err == nil:
+		b.Manifest.Counts = c
+	case errors.Is(err, ErrNewer):
+		return nil, err
+	default:
+		b.Problems = append(b.Problems, err.Error())
+	}
+	return b, nil
+}
+
+// openArchive decrypts r and reads the archive, checking every entry against
+// the manifest, and hashes the whole file.
+func openArchive(r io.Reader, id Identity) (*Bundle, error) {
 	h := sha256.New()
 	dr, err := Decrypt(io.TeeReader(r, h), id)
 	if err != nil {
@@ -39,11 +86,6 @@ func Open(r io.Reader, id Identity) (*Bundle, error) {
 		return nil, err
 	}
 	b.FileSHA256 = sum(h)
-	c, err := check(b)
-	if err != nil {
-		return nil, err
-	}
-	b.Manifest.Counts = c
 	return b, nil
 }
 

@@ -46,6 +46,13 @@ type Manifest struct {
 	Mode        string    `json:"mode"`
 	Namespace   string    `json:"namespace,omitempty"`
 	ExternalURL string    `json:"externalURL,omitempty"`
+	// Installation is the installation ID of the keys (store.KeyInstallation;
+	// "" before k9w recorded one).
+	Installation string `json:"installation,omitempty"`
+	// Safety marks a safety backup: the state a restore replaced, as it was
+	// (not checked when written). Only such a file may be restored with its
+	// content problems (OpenSafety, 'k9w restore --force').
+	Safety bool `json:"safety,omitempty"`
 	// Conversations says whether the conversations were included.
 	Conversations bool         `json:"conversations"`
 	Counts        Counts       `json:"counts"`
@@ -90,6 +97,12 @@ type Bundle struct {
 	Values []byte
 	// FileSHA256 is the SHA-256 of the whole file as read.
 	FileSHA256 string
+	// Problems are what the content checks found in a safety backup opened
+	// with OpenSafety (empty for Open, which refuses such a file).
+	Problems []string
+	// unchecked: opened with OpenSafety; a restore then re-signs only the
+	// user records that verify.
+	unchecked bool
 }
 
 // writeArchive writes the bundle as a tar archive. The manifest's part list

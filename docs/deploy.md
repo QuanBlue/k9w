@@ -643,15 +643,27 @@ What a restore does:
    external URL makes passkeys useless** (they are bound to the address): those users sign in
    with TOTP or a recovery code and register a new passkey.
 3. **Asks for the namespace** to be typed (`restore` in local mode), or `--yes-i-typed`.
-4. **Writes**: takes a lock (every k9w pod answers `503` for about 15 seconds, the liveness probe
-   excepted), saves a **safety backup** of the current state with the same passphrase, writes
-   every Secret, the keys last, and lets go. Every pod reloads by itself; **everyone is signed
-   out**. Parts the backup does not have (conversations of a `--no-conversations` backup,
-   statistics) are emptied: a restore replaces everything.
+4. **Writes**: takes a lock. Every k9w pod answers `503` (the liveness probe excepted), closes
+   its live streams and port forwards, drops unsaved conversation changes and refuses to write
+   anything of the state it had. After about 15 seconds the restore saves a **safety backup** of
+   the current state with the same passphrase, writes every Secret, the keys last, and lets go.
+   Every pod reloads by itself; one that cannot start with the restored state retries for about
+   15 seconds, then exits so Kubernetes restarts it (it never goes back to the old settings).
+   **Everyone is signed out**. Parts the backup does not have (conversations of a
+   `--no-conversations` backup, statistics) are emptied: a restore replaces everything. The
+   command prints `Written:` and what it wrote; check the pods (`kubectl get pods`) to see them
+   back.
 
-A restore that fails halfway names what it wrote and leaves the lock for 10 minutes; restore
-the safety backup, and `k9w restore --namespace k9w --unlock` removes the lock if needed. Keep
-the safety backup until you have checked the result, then delete it.
+A restore that fails halfway names what it wrote and leaves the lock; each pod ignores it 10
+minutes after it first saw it. Restore the safety backup, and `k9w restore --namespace k9w
+--unlock` removes the lock if needed. A safety backup holds the state as it was, damaged or not:
+if it does not pass the checks, `k9w restore --force` restores it anyway (only safety backups;
+user records that do not verify stay refused). Keep the safety backup until you have checked the
+result, then delete it.
+
+**A restore trusts the file completely**: it replaces the signing keys, users and settings with
+the backup's. Restore only files you made, kept where only admins can write. The preview shows
+the installation the backup comes from and warns when it is another one.
 
 **Another cluster, namespace or local mode.** A backup restores anywhere: cluster to cluster,
 local mode to a cluster and back (`--users-file` selects local mode). Install the chart there

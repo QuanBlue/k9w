@@ -342,6 +342,7 @@ func clusterBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 // no replica serves other clusters than the rest.
 func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg *clusters.Registry, groups kube.GroupSource, log *slog.Logger) (problem string, err error) {
 	b, problem := clusterBackend(cfg, d)
+	b = d.guard.wrap(b)
 	var st *clusters.Store
 	if b != nil {
 		lctx, cancel := context.WithTimeout(ctx, startupTimeout)

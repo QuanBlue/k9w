@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/app"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/settings"
@@ -113,6 +114,7 @@ func startSup(t *testing.T, pre func(*settings.Store), args ...string) *harness 
 	sup.now = clk.Now
 	sup.restartTimeout = time.Second
 	sup.exitTimeout = time.Second
+	sup.restoreBackoff = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &harness{clk: clk, t: t, sup: sup, apps: apps, st: st, cancel: cancel, done: make(chan int, 1)}
 	go func() { h.done <- sup.run(ctx, func() {}) }()
@@ -212,6 +214,51 @@ func TestRestartReusesTheListener(t *testing.T) {
 	}
 	if n, closed := h.apps.counts(); n < 2 || closed != n {
 		t.Fatalf("built %d, closed %d", n, closed)
+	}
+	if got := rollbacks(h); len(got) != 0 {
+		t.Fatalf("rollbacks %v", got)
+	}
+}
+
+// A reload after a restore that fails at first is tried again.
+func TestRestoreReloadRetries(t *testing.T) {
+	h := startSup(t, nil)
+	var tries int
+	h.apps.setFail(func(*config.Config) error {
+		if tries++; tries <= 2 {
+			return errors.New("the API server is not ready")
+		}
+		return nil
+	})
+	h.sup.Restart(app.RestoreReason)
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s")
+}
+
+// A reload after a restore never falls back to the running generation or its
+// settings (they are the replaced ones): when nothing starts, the process
+// exits non-zero and the restored settings stay on disk.
+func TestRestoreReloadNeverFallsBackAndExits(t *testing.T) {
+	h := startSup(t, nil)
+	h.apps.setFail(func(c *config.Config) error {
+		if c.SessionIdle == 45*time.Minute {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	// The restored settings.json, which this build cannot start with.
+	setValues(t, h.st, map[string]string{"session-idle-timeout": "45m"}, nil)
+	h.sup.Restart(app.RestoreReason)
+	select {
+	case code := <-h.done:
+		h.done <- code
+		if code != 1 {
+			t.Fatalf("exit %d, want 1", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running on the replaced state")
+	}
+	if f, _ := h.st.Load(); f.Values["session-idle-timeout"] != "45m" {
+		t.Fatalf("the restored settings were reverted: %+v", f.Values)
 	}
 	if got := rollbacks(h); len(got) != 0 {
 		t.Fatalf("rollbacks %v", got)

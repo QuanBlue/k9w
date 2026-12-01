@@ -236,6 +236,17 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 	}
 }
 
+// CloseAll cancels every live connection (watches, log streams, shells) and
+// keeps accepting new ones: a restore took the lock (ADR 0016), and what was
+// open belongs to sessions it ends.
+func (h *Handler) CloseAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.live {
+		c.cancel()
+	}
+}
+
 // CheckOrigin reports whether the Origin header exactly matches the
 // configured origin. There is no bypass.
 func CheckOrigin(got, want string) bool {

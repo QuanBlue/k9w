@@ -11,3 +11,6 @@ export function isNamespace(s: string): boolean {
 export function isResourceName(s: string): boolean {
   return s.length <= 253 && RESOURCE.test(s);
 }
+
+/** The route resource of the Pulses dashboard: /ns/<namespace>/pulses (not a Kubernetes resource). */
+export const PULSES_RES = "pulses";

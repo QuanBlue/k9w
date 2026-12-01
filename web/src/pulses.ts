@@ -4,12 +4,11 @@
 // The view (views/PulsesView.tsx) wires it to the sockets and the page.
 
 import { levelOf, push, type Level } from "./components/pulse";
-import { isNamespace } from "./names";
+import { isNamespace, PULSES_RES } from "./names";
 import { rowState, stateCols, statusClass } from "./table/status";
 import { cellText, type Col, type Row, type TableFrame } from "./ws/protocol";
 
-/** The route resource of the dashboard: /ns/<namespace>/pulses. */
-export const PULSES_RES = "pulses";
+export { PULSES_RES };
 
 export type Health = "ok" | "bad";
 

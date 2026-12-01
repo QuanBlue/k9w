@@ -110,6 +110,11 @@
   .menu-box {
     animation: menu-pop 0.14s ease-out;
   }
+  /* A dialog whose chunk is still on its way (Lazy.tsx): the dim shows only when that takes a
+     moment, so that a quick load does not fade in twice. */
+  .menu-backdrop[data-loading] {
+    animation: menu-fade 0.12s ease-out 0.2s both;
+  }
 }
 @keyframes menu-fade {
   from {

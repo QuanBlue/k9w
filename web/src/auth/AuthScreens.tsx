@@ -9,7 +9,7 @@ import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
-import { MIN_PASSWORD } from "../components/AccountDialogs";
+import { MIN_PASSWORD } from "./password";
 
 type Dispatch = (e: AuthEvent) => void;
 

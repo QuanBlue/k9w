@@ -5,15 +5,12 @@ import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, 
 import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
-import { ClusterPicker } from "./components/ClusterPicker";
-import { ChangePasswordDialog } from "./components/AccountDialogs";
+import { lazyDialog, lazyView } from "./components/Lazy";
 import { completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
-import { About } from "./components/About";
 import { Banner, Frame } from "./components/Frame";
-import { DiagPanel } from "./components/Diag";
 import { createDiag, scopeOf } from "./diag";
 import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
@@ -30,25 +27,52 @@ import { FALLBACK, Registry, type ResourceInfo } from "./resources";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./router";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
-import { ThemePicker } from "./components/ThemePicker";
 import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
-import { HelmHistory } from "./views/HelmHistory";
-import { RulesView } from "./views/RulesView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
-import { AdminView } from "./views/AdminView";
-import { PulsesView } from "./views/PulsesView";
-import { PULSES_RES } from "./pulses";
+import { PULSES_RES } from "./names";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
+
+// Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
+// first paint of a table never waits for them and they cost nothing until they are opened.
+const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
+const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");
+const HelmHistory = lazyView(() => import("./views/HelmHistory").then((m) => ({ default: m.HelmHistory })), "History", "the Helm release history");
+const RulesView = lazyView(() => import("./views/RulesView").then((m) => ({ default: m.RulesView })), "Rules", "the rules view");
+const ThemePicker = lazyDialog(
+  () => import("./components/ThemePicker").then((m) => ({ default: m.ThemePicker })),
+  "the theme picker",
+  (p) => p.onClose(false),
+);
+const ClusterPicker = lazyDialog(
+  () => import("./components/ClusterPicker").then((m) => ({ default: m.ClusterPicker })),
+  "the cluster picker",
+  (p) => p.onClose(),
+);
+const ChangePasswordDialog = lazyDialog(
+  () => import("./components/ChangePasswordDialog").then((m) => ({ default: m.ChangePasswordDialog })),
+  "the password dialog",
+  (p) => p.onCancel(),
+);
+const About = lazyDialog(
+  () => import("./components/About").then((m) => ({ default: m.About })),
+  "the About dialog",
+  (p) => p.onClose(),
+);
+const DiagPanel = lazyDialog(
+  () => import("./components/DiagPanel").then((m) => ({ default: m.DiagPanel })),
+  "the diagnostic panel",
+  (p) => p.onClose(),
+);
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
 const Guide = lazy(

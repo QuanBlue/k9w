@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/diag"
@@ -45,5 +46,18 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 		writeError(w, http.StatusGatewayTimeout, "timeout", "the diagnostic is not ready; try again")
 		return
 	}
+	if s.adminWarnings != nil && isAdminIdentity(id) {
+		rep = diag.WithK9W(rep, s.adminWarnings())
+	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// isAdminIdentity: the account is in k9w:admin (its own groups, before the
+// access table of a remote cluster mapped them).
+func isAdminIdentity(id kube.Identity) bool {
+	groups := id.Member
+	if groups == nil {
+		groups = id.Groups
+	}
+	return slices.Contains(groups, "k9w:admin")
 }

@@ -112,6 +112,10 @@ type Options struct {
 	// every request but /healthz is answered 503 restore_in_progress. Nil:
 	// never.
 	Paused func() bool
+	// AdminWarnings returns problems of k9w itself (a failed scheduled
+	// backup) that the header diagnostic shows to members of k9w:admin, as
+	// the section "k9w" of /api/diag. Nil: none.
+	AdminWarnings func() []diag.Finding
 	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
 	// (docs/api.md B.2); the CSRF middleware skips that prefix. Required
 	// outside dev mode.
@@ -165,8 +169,11 @@ type Server struct {
 	aiKeys    AIKeys
 	protect   *protect.Policy
 	diag      *diag.Cache
-	hosts     map[string]bool
-	csp       string
+	// adminWarnings are problems of k9w itself the diagnostic shows to
+	// administrators (Options.AdminWarnings).
+	adminWarnings func() []diag.Finding
+	hosts         map[string]bool
+	csp           string
 	// pf holds the live port forwards; nil when the feature is off. pfHosts
 	// are the Host values of their separate origin, if one is configured.
 	pf      *portforward.Manager
@@ -250,13 +257,14 @@ func New(o Options) (*Server, error) {
 	}
 	s := &Server{
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
-		ai:       o.AI,
-		aiKeys:   o.AIKeys,
-		protect:  protect.New(o.Config.ProtectedNamespaces),
-		diag:     diag.NewCache(diagTTL, 8, 512),
-		hosts:    allowedHosts(o.Config),
-		csp:      contentSecurityPolicy(o.Config),
-		readyTTL: 5 * time.Second,
+		ai:            o.AI,
+		aiKeys:        o.AIKeys,
+		protect:       protect.New(o.Config.ProtectedNamespaces),
+		diag:          diag.NewCache(diagTTL, 8, 512),
+		adminWarnings: o.AdminWarnings,
+		hosts:         allowedHosts(o.Config),
+		csp:           contentSecurityPolicy(o.Config),
+		readyTTL:      5 * time.Second,
 	}
 	s.readyFunc = s.kube.Ready
 	s.stopping, s.stop = context.WithCancel(context.Background())

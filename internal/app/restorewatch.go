@@ -55,6 +55,16 @@ type restoreWatch struct {
 
 	paused   atomic.Bool
 	reloaded atomic.Bool
+	// stale: the state was restored and this generation waits to reload
+	// (a reload deferred by hold): it would serve with the replaced keys,
+	// so it answers 503 as if paused.
+	stale atomic.Bool
+	// holds counts the restores this server is running itself (the admin
+	// console): their request must end before the server reloads, or the
+	// reload would drop the answer and close the audit sinks under it.
+	// deferred is a reload that waits for them. Both under mu.
+	holds    int
+	deferred string
 	cancel   context.CancelFunc
 	done     chan struct{}
 	once     sync.Once
@@ -117,6 +127,15 @@ func (w *restoreWatch) check(ctx context.Context) {
 			w.log.Error("restore: the state was restored; restart k9w to use it")
 			return
 		}
+		w.mu.Lock()
+		if w.holds > 0 {
+			w.deferred = RestoreReason
+			w.stale.Store(true)
+			w.mu.Unlock()
+			w.log.Warn("restore: the state was restored; reloading when the restore's request ends")
+			return
+		}
+		w.mu.Unlock()
 		w.log.Warn("restore: the state was restored; reloading")
 		w.reload(RestoreReason)
 	}
@@ -139,8 +158,37 @@ func (w *restoreWatch) setPaused(locked bool, err error) {
 	}
 }
 
-// Paused reports whether a restore holds the lock.
-func (w *restoreWatch) Paused() bool { return w != nil && w.paused.Load() }
+// hold keeps the server from reloading until the returned release is called
+// (once): a restore made by this server waits for its own request. Nil w
+// holds nothing.
+func (w *restoreWatch) hold() func() {
+	if w == nil {
+		return func() {}
+	}
+	w.mu.Lock()
+	w.holds++
+	w.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			w.mu.Lock()
+			w.holds--
+			reason := ""
+			if w.holds == 0 {
+				reason, w.deferred = w.deferred, ""
+			}
+			w.mu.Unlock()
+			if reason != "" && w.reload != nil {
+				w.log.Warn("restore: the state was restored; reloading")
+				w.reload(reason)
+			}
+		})
+	}
+}
+
+// Paused reports whether a restore holds the lock, or the state was restored
+// and the reload waits for this server's own restore request to end.
+func (w *restoreWatch) Paused() bool { return w != nil && (w.paused.Load() || w.stale.Load()) }
 
 // allowWrite reads the keys now and refuses a write while a restore holds the
 // lock, after a restore (the ID changed: this generation's keys are the

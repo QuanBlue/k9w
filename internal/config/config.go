@@ -135,6 +135,10 @@ type Config struct {
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
 
+	// ObjectBackup schedules backups to S3-compatible object storage
+	// (--backup-*); off without a bucket.
+	ObjectBackup ObjectBackup
+
 	Features Features
 	// PortForwardOrigin is --port-forward-origin: "" or the origin
 	// ("https://pf.example.com") port forwards are served on, apart from the
@@ -302,6 +306,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 	f := DefaultFeatures()
 	var err error
+	ob, err := objectBackupFlags(fs, getenv)
+	if err != nil {
+		return nil, err
+	}
 	vs, err := volumeStatsFlags(fs, getenv)
 	if err != nil {
 		return nil, err
@@ -387,6 +395,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		ExecIdleTimeout:  execIdle,
 		Features:         f,
 		VolumeStats:      *vs,
+		ObjectBackup:     *ob,
 		MaxSubscriptions: 12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:  2,
 		IgnoreSettings:   *ignoreSettings,
@@ -555,6 +564,9 @@ func (c *Config) Validate() error {
 	// file is optional; dev mode has no admin console.
 	if c.Features.AI && c.AIConfig == "" && c.Dev {
 		return errors.New("--feature-ai requires --ai-config in dev mode")
+	}
+	if err := c.ObjectBackup.validate(c.Mode); err != nil {
+		return err
 	}
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err

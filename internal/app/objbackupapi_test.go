@@ -1,0 +1,331 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/backup"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/objstore"
+	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/rest"
+)
+
+// bucketMem is a bucket in memory.
+type bucketMem struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	putErr  error
+}
+
+func (m *bucketMem) Bucket() string { return "bkt" }
+func (m *bucketMem) Put(_ context.Context, key string, body []byte, o objstore.PutOptions) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.putErr != nil {
+		return m.putErr
+	}
+	if _, ok := m.objects[key]; ok && o.IfNoneMatch {
+		return &objstore.Error{Op: "put", Key: key, Status: 412, Code: "PreconditionFailed"}
+	}
+	m.objects[key] = slices.Clone(body)
+	return nil
+}
+func (m *bucketMem) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.objects[key]
+	if !ok {
+		return nil, 0, &objstore.Error{Op: "get", Key: key, Status: 404, Code: "NoSuchKey", Message: "The specified key does not exist."}
+	}
+	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
+}
+func (m *bucketMem) Head(_ context.Context, key string) (objstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return objstore.Object{Key: key, Size: int64(len(m.objects[key])), Meta: map[string]string{"k9w-version": "v0.0.0-test"}}, nil
+}
+func (m *bucketMem) List(_ context.Context, prefix string) ([]objstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []objstore.Object
+	for k, b := range m.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, objstore.Object{Key: k, Size: int64(len(b)), LastModified: time.Now()})
+		}
+	}
+	return out, nil
+}
+func (m *bucketMem) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objects, key)
+	return nil
+}
+func (m *bucketMem) keys() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for k := range m.objects {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// seededInstallation is a valid local installation in memory.
+func seededInstallation(t *testing.T) *backup.Env {
+	t.Helper()
+	env := backup.MemoryEnv(backup.ModeLocal, "")
+	ctx := context.Background()
+	kb := env.Backends[backup.PartKeys]
+	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := store.NewUserStoreWithKeys(env.Backends[backup.PartUsers], keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := us.FinishIntegrityMigration(ctx, kb); err != nil {
+		t.Fatal(err)
+	}
+	if err := us.Create(ctx, store.User{Username: "someone", PasswordHash: "h", Groups: []string{"k9w:admin"}}); err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+type bucketEnv struct {
+	*env
+	bucket *bucketMem
+	inst   *backup.Env
+	id     *backup.X25519Identity
+}
+
+// newBucketEnv is newEnv with scheduled backups to a bucket in memory. The
+// schedule (1 January, 1 minute of catch-up) does not fire in a test.
+func newBucketEnv(t *testing.T, enabled bool) *bucketEnv {
+	t.Helper()
+	id, err := backup.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	addr := srv.Listener.Addr().String()
+	origin := "http://" + addr
+	args := []string{"--session-idle-timeout=30m", "--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin, "--listen", addr}
+	if enabled {
+		args = append(args, "--backup-s3-endpoint=https://s3.example", "--backup-s3-bucket=bkt", "--backup-s3-credentials-dir=/unused",
+			"--backup-recipients="+id.Recipient().String(), "--backup-schedule=0 0 1 1 *", "--backup-catchup=1m")
+	}
+	cfg, err := config.Load(args, func(string) string { return "" }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fk := newFakeKube(t)
+	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: fk.srv.URL}, "test", cfg.Groups, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ub := store.NewMemoryBackend()
+	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
+	ab := &syncBuffer{}
+	bk := &bucketMem{objects: map[string][]byte{}}
+	inst := seededInstallation(t)
+	a, err := New(context.Background(), cfg, Deps{
+		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), ClusterTest: fakeClusterTest,
+		Audit: ab, Now: clk.Now, PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
+		ClusterRateLimit:   envClusterLimit,
+		ObjectBackupBucket: bk, ObjectBackupState: store.NewMemoryBackend(), ObjectBackupSettle: 10 * time.Millisecond,
+		ObjectBackupEnv: func() (*backup.Env, error) { return inst, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	srv.Config.Handler = a.Server.Handler()
+	srv.Start()
+	t.Cleanup(srv.Close)
+	e := &env{t: t, srv: srv, origin: origin, app: a, clock: clk, audit: ab, users: signedUsers(t, a, ub), kube: fk}
+	return &bucketEnv{env: e, bucket: bk, inst: inst, id: id}
+}
+
+func TestBucketAPIOff(t *testing.T) {
+	e := newBucketEnv(t, false)
+	c := adminClient(t, e.env)
+	r := c.do(http.MethodGet, "/api/admin/backup/bucket", "")
+	if r.status != 200 || r.json()["enabled"] != false {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	expect(t, c.post("/api/admin/backup/bucket/run", ""), 409, "backup_bucket_off")
+	expect(t, c.do(http.MethodGet, "/api/admin/backup/bucket/objects", ""), 409, "backup_bucket_off")
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for range 200 {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestBucketAPI(t *testing.T) {
+	e := newBucketEnv(t, true)
+	// Not an admin.
+	e.addUser("eve", "k9w:editor")
+	eve := e.client()
+	eve.enroll("eve")
+	expect(t, eve.do(http.MethodGet, "/api/admin/backup/bucket", ""), 403, "admin_required")
+	expect(t, eve.post("/api/admin/backup/bucket/run", ""), 403, "admin_required")
+
+	c := adminClient(t, e.env)
+	r := c.do(http.MethodGet, "/api/admin/backup/bucket", "")
+	st := r.json()
+	if r.status != 200 || st["enabled"] != true || st["bucket"] != "bkt" || st["prefix"] != "k9w/" || st["schedule"] != "0 0 1 1 *" || st["keep"] != float64(14) {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if rs, _ := st["recipients"].([]any); len(rs) != 1 || rs[0] != e.id.Recipient().String() {
+		t.Fatalf("recipients %v", st["recipients"])
+	}
+
+	// Run now: a write (Origin and CSRF), then in the background.
+	expect(t, c.post("/api/admin/backup/bucket/run", "", "X-CSRF-Token", ""), 403, "csrf_failed")
+	r = c.post("/api/admin/backup/bucket/run", "")
+	if r.status != 202 || r.json()["trigger"] != "manual" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	waitFor(t, "the upload", func() bool { return len(e.bucket.keys()) == 1 })
+	key := e.bucket.keys()[0]
+	waitFor(t, "the result", func() bool {
+		last, _ := c.do(http.MethodGet, "/api/admin/backup/bucket", "").json()["last"].(map[string]any)
+		return last != nil && last["ok"] == true
+	})
+	r = c.do(http.MethodGet, "/api/admin/backup/bucket/objects", "")
+	var list struct {
+		Objects []struct {
+			Key, Kind, Version string
+		}
+	}
+	if err := json.Unmarshal(r.body, &list); err != nil || len(list.Objects) != 1 || list.Objects[0].Key != key || list.Objects[0].Kind != "scheduled" || list.Objects[0].Version != "v0.0.0-test" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if !strings.Contains(e.audit.String(), `"action":"backup_upload"`) || !strings.Contains(e.audit.String(), `"user":"root"`) {
+		t.Fatalf("audit %s", e.audit.String())
+	}
+
+	// Preview: the identity must open it.
+	other, _ := backup.GenerateIdentity()
+	body := func(k string, id *backup.X25519Identity, extra string) string {
+		b, _ := json.Marshal(map[string]string{"key": k, "identity": "# a comment\n" + id.String() + "\n"})
+		return strings.TrimSuffix(string(b), "}") + extra + "}"
+	}
+	expect(t, c.post("/api/admin/backup/bucket/preview", body(key, other, "")), 400, "wrong_identity")
+	expect(t, c.post("/api/admin/backup/bucket/preview", body("elsewhere/x.k9wb", e.id, "")), 400, "bad_key")
+	expect(t, c.post("/api/admin/backup/bucket/preview", body("k9w/none.k9wb", e.id, "")), 404, "not_found")
+	expect(t, c.post("/api/admin/backup/bucket/preview", `{"key":"`+key+`","identity":"AGE-SECRET-KEY-1NOTAKEY"}`), 400, "bad_identity")
+	r = c.post("/api/admin/backup/bucket/preview", body(key, e.id, ""))
+	pv := r.json()
+	sha, _ := pv["sha256"].(string)
+	if r.status != 200 || len(sha) != 64 || pv["preview"].(map[string]any)["confirm"] != "restore" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+
+	// Restore: the file the preview showed, the confirmation word.
+	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+strings.Repeat("0", 64)+`","confirm":"restore"`)), 409, "backup_changed")
+	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+sha+`","confirm":"yes"`)), 400, "confirm_mismatch")
+	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, other, `,"sha256":"`+sha+`","confirm":"restore"`)), 400, "wrong_identity")
+	r = c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+sha+`","confirm":"restore"`))
+	res := r.json()
+	if r.status != 200 || !slices.Contains(toStrings(res["written"]), "keys") || res["lockReleased"] != true {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	safety, _ := res["safety"].(string)
+	if !strings.HasPrefix(safety, "s3://bkt/k9w/safety/k9w-safety-") {
+		t.Fatalf("safety %q", safety)
+	}
+	// The safety backup opens with the key that opened the backup.
+	data, err := e.bucket.objects[strings.TrimPrefix(safety, "s3://bkt/")], error(nil)
+	if _, err = backup.OpenSafety(bytes.NewReader(data), e.id); err != nil {
+		t.Fatalf("safety: %v", err)
+	}
+	log := e.audit.String()
+	for _, want := range []string{`"action":"backup_bucket_preview"`, `"action":"backup_restore"`, `source=s3`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("audit lacks %s", want)
+		}
+	}
+	if strings.Contains(log, "AGE-SECRET-KEY") || strings.Contains(log, strings.ToLower(e.id.String()[15:40])) {
+		t.Fatal("the identity is in the audit log")
+	}
+
+	// The step-up lapses after 5 minutes.
+	e.clock.Advance(3 * time.Minute)
+	c.me()
+	e.clock.Advance(3 * time.Minute)
+	c.me()
+	expect(t, c.post("/api/admin/backup/bucket/preview", body(key, e.id, "")), 401, "stepup_required")
+	expect(t, c.post("/api/admin/backup/bucket/run", ""), 401, "stepup_required")
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, x := range v.([]any) {
+		out = append(out, fmt.Sprint(x))
+	}
+	return out
+}
+
+// A failed upload is a warning of the header's diagnostic, for
+// administrators only.
+func TestBucketFailureInDiagnostic(t *testing.T) {
+	e := newBucketEnv(t, true)
+	e.bucket.putErr = &objstore.Error{Op: "put", Status: 404, Code: "NoSuchBucket", Message: "The specified bucket does not exist"}
+	c := adminClient(t, e.env)
+	if r := c.post("/api/admin/backup/bucket/run", ""); r.status != 202 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	waitFor(t, "the failure", func() bool {
+		last, _ := c.do(http.MethodGet, "/api/admin/backup/bucket", "").json()["last"].(map[string]any)
+		return last != nil && last["ok"] == false
+	})
+	st := c.do(http.MethodGet, "/api/admin/backup/bucket", "").json()
+	if w, _ := st["warning"].(string); !strings.Contains(w, "NoSuchBucket") {
+		t.Fatalf("status %v", st)
+	}
+	if !strings.Contains(e.audit.String(), `"detail":"trigger=manual error=NoSuchBucket"`) {
+		t.Fatalf("audit %s", e.audit.String())
+	}
+	r := c.do(http.MethodGet, "/api/diag", "")
+	var rep struct {
+		Severity string `json:"severity"`
+		K9W      *struct {
+			Severity string `json:"severity"`
+			Findings []struct{ Kind, Message string }
+		} `json:"k9w"`
+	}
+	if err := json.Unmarshal(r.body, &rep); err != nil || r.status != 200 || rep.K9W == nil || rep.K9W.Severity != "warn" || rep.K9W.Findings[0].Kind != "BackupFailed" || rep.Severity == "ok" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	e.addUser("eve", "k9w:editor")
+	eve := e.client()
+	eve.enroll("eve")
+	r = eve.do(http.MethodGet, "/api/diag", "")
+	if r.status != 200 || strings.Contains(string(r.body), "BackupFailed") || strings.Contains(string(r.body), `"k9w"`) {
+		t.Fatalf("a viewer sees it: %d %s", r.status, r.body)
+	}
+}

@@ -148,6 +148,28 @@ func appendDocs(docs []map[string]any, v any, depth int) []map[string]any {
 	return docs
 }
 
+const (
+	rootKey    = "runs as root (runAsUser 0 or runAsNonRoot false)"
+	nonRootKey = "runAsNonRoot: true" // a marker, never a risk by itself
+)
+
+func numVal(v any) (float64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	case float64:
+		return x, true
+	case int:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	}
+	return 0, false
+}
+
 // truthy is a boolean true (the API takes no other form of it).
 func truthy(v any) bool {
 	switch x := v.(type) {
@@ -167,6 +189,11 @@ func shapeRisks(v any, out map[string]int) {
 	case map[string]any:
 		for k, val := range x {
 			lk := strings.ToLower(k)
+			if sv, ok := val.(string); ok && strings.EqualFold(strings.TrimSpace(sv), "unconfined") &&
+				(lk == "seccomp.security.alpha.kubernetes.io/pod" || strings.HasPrefix(lk, "container.seccomp.security.alpha.kubernetes.io/") ||
+					strings.HasPrefix(lk, "container.apparmor.security.beta.kubernetes.io/")) {
+				out["an unconfined seccomp or AppArmor annotation"]++
+			}
 			switch lk {
 			case "privileged":
 				if truthy(val) {
@@ -187,6 +214,38 @@ func shapeRisks(v any, out map[string]int) {
 			case "hostpath":
 				if m, ok := val.(map[string]any); ok && m != nil {
 					out["a hostPath volume"]++
+				}
+			case "seccompprofile", "apparmorprofile":
+				if m, ok := val.(map[string]any); ok {
+					for mk, mv := range m {
+						if t, _ := mv.(string); strings.EqualFold(mk, "type") && strings.EqualFold(t, "Unconfined") {
+							out["an Unconfined "+k]++
+						}
+					}
+				}
+			case "shareprocessnamespace":
+				if truthy(val) {
+					out["shareProcessNamespace: true"]++
+				}
+			case "hostport":
+				if n, ok := numVal(val); ok && n != 0 {
+					out["a hostPort"]++
+				}
+			case "runasuser":
+				if n, ok := numVal(val); ok && n == 0 {
+					out[rootKey]++
+				}
+			case "runasnonroot":
+				if b, ok := val.(bool); ok {
+					if b {
+						out[nonRootKey]++
+					} else {
+						out[rootKey]++
+					}
+				}
+			case "sysctls":
+				if l, ok := val.([]any); ok && len(l) > 0 {
+					out["sysctls"] += len(l)
 				}
 			case "procmount":
 				if s, _ := val.(string); strings.EqualFold(s, "Unmasked") {
@@ -226,6 +285,13 @@ func shapeRisks(v any, out map[string]int) {
 func newRisk(proposed, live map[string]int) string {
 	var keys []string
 	for k, n := range proposed {
+		if k == nonRootKey {
+			continue
+		}
+		// Running as root only counts against a live object that had runAsNonRoot.
+		if k == rootKey && live[nonRootKey] == 0 {
+			continue
+		}
 		if n > live[k] {
 			keys = append(keys, k)
 		}

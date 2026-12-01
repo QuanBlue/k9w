@@ -271,3 +271,38 @@ func flip(c byte) byte {
 	}
 	return 'A'
 }
+
+func TestLowOrderRecipientRefused(t *testing.T) {
+	// The all-zero point and the point of order 8 with u = 1.
+	for _, u := range [][]byte{make([]byte, 32), append([]byte{1}, make([]byte, 31)...)} {
+		s, err := bech32Encode(recipientHRP, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseRecipient(s); err == nil || !strings.Contains(err.Error(), "low order") {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+}
+
+func TestTrackedNamesTheOpener(t *testing.T) {
+	a, _ := GenerateIdentity()
+	b, _ := GenerateIdentity()
+	c, _ := GenerateIdentity()
+	var buf bytes.Buffer
+	w, err := Encrypt(&buf, b.Recipient(), c.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("x"))
+	_ = w.Close()
+	tr := Track(Identities{a, c})
+	r, err := Decrypt(bytes.NewReader(buf.Bytes()), tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(r)
+	if tr.Used() != c {
+		t.Fatal("the opener is not c")
+	}
+}

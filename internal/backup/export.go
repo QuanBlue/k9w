@@ -78,6 +78,10 @@ type ExportOptions struct {
 	// Audit records backup_export with By as the user, if set.
 	Audit audit.Auditor
 	By    string
+	// RefuseLocked: refuse to export while the keys hold a restore lock
+	// (ErrLocked), instead of leaving the lock out of the file. A scheduled
+	// backup must not catch a state that a restore is writing.
+	RefuseLocked bool
 	// chunk overrides ChunkSize (tests).
 	chunk int
 }
@@ -130,6 +134,9 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 			data = map[string][]byte{}
 		}
 		if name == PartKeys {
+			if _, locked := data[store.KeyRestoreLock]; locked && opts.RefuseLocked {
+				return nil, fmt.Errorf("%w (the keys hold its lock; 'k9w restore --unlock' removes one left behind)", ErrLocked)
+			}
 			delete(data, store.KeyRestoreLock)
 			delete(data, store.KeyRestoreID)
 		}

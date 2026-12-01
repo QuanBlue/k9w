@@ -84,6 +84,10 @@ type Options struct {
 	Replica string
 	// Paused reports a restore holding the lock: no run starts meanwhile.
 	Paused func() bool
+	// Slot takes the process's one backup slot (shared with the admin
+	// console's export, import and restores), waiting for it until ctx ends;
+	// the export and the upload run inside it. nil: no slot.
+	Slot func(ctx context.Context) (release func(), err error)
 	// Tick, ClaimTTL and RetryDelay replace the defaults (tests).
 	Tick, ClaimTTL, RetryDelay time.Duration
 }
@@ -97,8 +101,11 @@ type Scheduler struct {
 	cached   State
 	cachedOK bool
 	running  bool
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	// root is the context of every run of this process, scheduled or manual:
+	// Stop cancels it, so a run cannot hold up a shutdown or a reload.
+	root   context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 }
 
 // New checks o.
@@ -142,16 +149,14 @@ func New(o Options) (*Scheduler, error) {
 	if o.RetryDelay <= 0 {
 		o.RetryDelay = RetryDelay
 	}
-	return &Scheduler{o: o}, nil
+	root, cancel := context.WithCancel(context.Background())
+	return &Scheduler{o: o, root: root, cancel: cancel}, nil
 }
 
 // Start runs the schedule until Stop: a first check at once (a slot missed
 // while no replica ran is caught up), then every tick.
 func (s *Scheduler) Start() {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.mu.Lock()
-	s.cancel = cancel
-	s.mu.Unlock()
+	ctx := s.root
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -168,14 +173,10 @@ func (s *Scheduler) Start() {
 	}()
 }
 
-// Stop ends the schedule and waits for a run of this process to end.
+// Stop ends the schedule, cancels a run of this process (scheduled or
+// manual: its upload is abandoned and recorded as failed) and waits for it.
 func (s *Scheduler) Stop() {
-	s.mu.Lock()
-	c := s.cancel
-	s.mu.Unlock()
-	if c != nil {
-		c()
-	}
+	s.cancel()
 	s.wg.Wait()
 }
 
@@ -257,6 +258,9 @@ func (s *Scheduler) end() {
 // RunNow starts a backup at once, in the background, unless one runs (on any
 // replica): ErrBusy. by names who asked, for the audit log.
 func (s *Scheduler) RunNow(ctx context.Context, by string) (*Claim, error) {
+	if s.root.Err() != nil {
+		return nil, ErrBusy
+	}
 	if s.o.Paused() {
 		return nil, ErrBusy
 	}
@@ -278,20 +282,11 @@ func (s *Scheduler) RunNow(ctx context.Context, by string) (*Claim, error) {
 		return nil, err
 	}
 	s.remember(st)
-	s.mu.Lock()
-	base := context.Background()
-	if s.cancel == nil {
-		// Not started (CLI, tests): the run still ends with Stop.
-		var c context.CancelFunc
-		base, c = context.WithCancel(base)
-		s.cancel = c
-	}
-	s.mu.Unlock()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer s.end()
-		s.run(base, claim, by)
+		s.run(s.root, claim, by)
 	}()
 	return claim, nil
 }
@@ -300,10 +295,10 @@ func (s *Scheduler) RunNow(ctx context.Context, by string) (*Claim, error) {
 // result. Old backups are removed only after the upload succeeded.
 func (s *Scheduler) run(ctx context.Context, c *Claim, by string) Result {
 	r := Result{ID: c.ID, Trigger: c.Trigger, Slot: c.Slot, By: c.By, Started: s.o.Now().UTC()}
-	err := s.upload(ctx, &r)
+	inst, err := s.upload(ctx, &r)
 	if err == nil {
 		r.OK = true
-		r.Deleted, err = s.prune(ctx, r.Key)
+		r.Deleted, err = s.prune(ctx, r.Key, inst)
 		if err != nil {
 			r.PruneError = short(err.Error(), 300)
 			s.o.Log.Warn("backup schedule: the backup was uploaded, but old ones could not be removed", "key", r.Key, "err", err)
@@ -329,63 +324,104 @@ func (s *Scheduler) run(ctx context.Context, c *Claim, by string) Result {
 	return r
 }
 
-func (s *Scheduler) upload(ctx context.Context, r *Result) error {
+// slotWait bounds how long a run waits for the process's backup slot (an
+// export or a restore of the admin console holds it for seconds to minutes).
+const slotWait = 10 * time.Minute
+
+// nameTries: a backup named after a second that already has one (a manual
+// run in the same second as a scheduled one) takes the next second.
+const nameTries = 3
+
+func (s *Scheduler) upload(ctx context.Context, r *Result) (string, error) {
+	if s.o.Slot != nil {
+		wctx, cancel := context.WithTimeout(ctx, slotWait)
+		release, err := s.o.Slot(wctx)
+		cancel()
+		if err != nil {
+			return "", fmt.Errorf("another backup or restore of this server is in progress: %w", err)
+		}
+		defer release()
+	}
+	// A restore may have started while the run waited: it is not backed up
+	// half written (the export also refuses a restore lock it finds).
+	if s.o.Paused() {
+		return "", errors.New("a restore is in progress")
+	}
 	env, err := s.o.Env()
 	if err != nil {
-		return fmt.Errorf("opening the installation: %w", err)
+		return "", fmt.Errorf("opening the installation: %w", err)
 	}
 	var buf bytes.Buffer
-	res, err := backup.Export(ctx, env, &buf, backup.ExportOptions{NoConversations: s.o.NoConversations, Version: s.o.Version, Now: s.o.Now}, backup.MultiRecipient(s.o.Recipients))
+	res, err := backup.Export(ctx, env, &buf, backup.ExportOptions{NoConversations: s.o.NoConversations, Version: s.o.Version, Now: s.o.Now, RefuseLocked: true}, backup.MultiRecipient(s.o.Recipients))
 	if err != nil {
-		return fmt.Errorf("making the backup: %w", err)
+		return "", fmt.Errorf("making the backup: %w", err)
 	}
-	key := s.o.Prefix + backup.FileName(r.Started)
-	r.Key = key // also when the upload fails: the status and the audit name it
+	inst := res.Manifest.Installation
 	meta := map[string]string{"k9w-version": metaValue(s.o.Version), "k9w-sha256": res.SHA256}
-	if id := res.Manifest.Installation; id != "" {
-		meta["k9w-installation"] = metaValue(id)
+	if inst != "" {
+		meta["k9w-installation"] = metaValue(inst)
 	}
-	if err := s.o.Bucket.Put(ctx, key, buf.Bytes(), objstore.PutOptions{Meta: meta, IfNoneMatch: true}); err != nil {
-		return err
+	for i := range nameTries {
+		key := s.o.Prefix + backup.FileName(r.Started.Add(time.Duration(i)*time.Second))
+		r.Key = key // also when the upload fails: the status and the audit name it
+		err = s.o.Bucket.Put(ctx, key, buf.Bytes(), objstore.PutOptions{Meta: meta, IfNoneMatch: true})
+		if !objstore.IsExists(err) {
+			break
+		}
+	}
+	if objstore.IsExists(err) {
+		return "", fmt.Errorf("%s and the next seconds already have a backup: %w", r.Key, err)
+	}
+	if err != nil {
+		return "", err
 	}
 	r.Bytes, r.SHA256 = res.Bytes, res.SHA256
-	return nil
+	return metaValue(inst), nil
 }
 
 // backupName matches the scheduled backups directly under the prefix.
 var backupName = regexp.MustCompile(`^k9w-backup-\d{8}-\d{6}\.k9wb$`)
 
-// prune removes the scheduled backups beyond the newest Keep. The names
-// carry their UTC time, so they sort by age; keep is never the reason the
-// backup just uploaded goes (a replica whose clock is behind names it older).
-func (s *Scheduler) prune(ctx context.Context, keep string) (int, error) {
+// prune removes this installation's scheduled backups beyond the newest
+// Keep. The names carry their UTC time, so they sort by age; keep (the
+// backup just uploaded) is never removed, even when a replica whose clock is
+// behind named it older. Only objects whose k9w-installation metadata is
+// inst are counted and removed: another installation sharing the bucket and
+// prefix keeps its backups, and an object without the metadata (written by
+// hand, or by another tool) is never removed. With no installation ID (a
+// state without one) nothing is removed.
+func (s *Scheduler) prune(ctx context.Context, keep, inst string) (int, error) {
+	if inst == "" {
+		return 0, nil
+	}
 	objs, err := s.o.Bucket.List(ctx, s.o.Prefix)
 	if err != nil {
 		return 0, err
 	}
 	var names []string
 	for _, o := range objs {
-		if rest, ok := strings.CutPrefix(o.Key, s.o.Prefix); ok && backupName.MatchString(rest) {
+		if rest, ok := strings.CutPrefix(o.Key, s.o.Prefix); ok && backupName.MatchString(rest) && o.Key != keep {
 			names = append(names, o.Key)
 		}
 	}
 	slices.Sort(names)
 	slices.Reverse(names)
-	kept := map[string]bool{keep: true}
-	n := 1
-	for _, k := range names {
-		if n >= s.o.Keep {
-			break
-		}
-		if !kept[k] {
-			kept[k] = true
-			n++
-		}
-	}
+	n := 1 // keep
 	deleted := 0
 	var errs []error
 	for _, k := range names {
-		if kept[k] {
+		h, err := s.o.Bucket.Head(ctx, k)
+		if err != nil {
+			if !objstore.IsNotFound(err) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if h.Meta["k9w-installation"] != inst {
+			continue
+		}
+		if n < s.o.Keep {
+			n++
 			continue
 		}
 		if err := s.o.Bucket.Delete(ctx, k); err != nil {
@@ -510,8 +546,9 @@ func (s *Scheduler) warning(st State, now time.Time) string {
 	if st.Last != nil && !st.Last.OK {
 		return fmt.Sprintf("the last backup to object storage failed (%s): %s", st.Last.Finished.UTC().Format(time.RFC3339), st.Last.Error)
 	}
-	if st.LastOK != nil {
-		prev := s.o.Cron.Prev(now)
+	// No previous slot in the search window (a clock far behind): no
+	// period to measure against, no warning.
+	if prev := s.o.Cron.Prev(now); st.LastOK != nil && !prev.IsZero() {
 		period := s.o.Cron.Next(prev).Sub(prev)
 		if now.Sub(st.LastOK.Finished) > 2*period+s.o.Catchup {
 			return fmt.Sprintf("no backup to object storage since %s", st.LastOK.Finished.UTC().Format(time.RFC3339))

@@ -238,6 +238,16 @@ export async function api(page, method, path, body) {
 /** The server's output so far (run.sh sets E2E_SERVER_LOG). */
 export const serverLog = () => readFileSync(process.env.E2E_SERVER_LOG ?? "/dev/null", "utf8");
 
+/**
+ * Restarts the server with the same flags and data (hack/e2e/restart.sh): a graceful shutdown,
+ * as in a rollout, then a new process. Sessions are sealed cookies, so the page stays signed in.
+ */
+export function restartServer() {
+  const script = process.env.E2E_RESTART;
+  if (!script) throw new Error("E2E_RESTART is not set; run hack/e2e/run.sh");
+  execFileSync("bash", [script], { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+}
+
 export const editorText = (page) => page.locator(".editor-host .cm-content");
 
 /** The editor's vim mode line: "-- NORMAL --", "-- INSERT --"... */

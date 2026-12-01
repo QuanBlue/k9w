@@ -26,6 +26,7 @@ const (
 	MaxTextRunes   = 10500 // 8000 of the person plus up to 3 quotes of 2000 (web/src/ai/cite.ts)
 	MaxDetailRunes = 500
 	MaxGoalRunes   = 300
+	MaxMentions    = 5
 )
 
 // ClientTurn is the payload of the WebSocket op "ai" (field "ai" of the
@@ -41,6 +42,10 @@ type ClientTurn struct {
 	Text string `json:"text"`
 	// Context is what the person is looking at; only read with Kind ask.
 	Context *ViewContext `json:"context,omitempty"`
+	// Mentions are the resources the person named with @ in the question (at
+	// most MaxMentions); only read with Kind ask. Like Context a hint for the
+	// model: the reads still run with the person's own permissions.
+	Mentions []Mention `json:"mentions,omitempty"`
 	// Question and Choice answer a Question: Choice indexes its options; a
 	// typed answer leaves Choice nil.
 	Question string `json:"question,omitempty"`
@@ -66,6 +71,15 @@ type ViewContext struct {
 	Name      string `json:"name"`
 	// View is "table", "describe", "yaml", "logs", ...
 	View string `json:"view"`
+}
+
+// Mention is one resource the person pointed at with @: a hint for the model
+// to look at it, passed in the user message. It grants nothing and carries no
+// data: the model reads the object with its tools, as the person.
+type Mention struct {
+	GVR       string `json:"gvr"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name"`
 }
 
 // Event names.

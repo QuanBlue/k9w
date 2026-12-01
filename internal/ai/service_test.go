@@ -200,7 +200,7 @@ func objKey(g kube.GVR, ns, name string) string { return g.String() + "|" + ns +
 
 func newEnv(t *testing.T, mods ...func(*Config, *Options)) *env {
 	t.Helper()
-	e := &env{t: t, rd: &fakeReader{}, aud: &audit.Recorder{}, clk: newClock(), objs: map[string]kube.Object{}}
+	e := &env{t: t, rd: &fakeReader{helmGet: plainRelease}, aud: &audit.Recorder{}, clk: newClock(), objs: map[string]kube.Object{}}
 	e.cfg = &Config{
 		Providers: []ProviderConfig{
 			{ID: "fake", Type: "anthropic", key: "test-key", Models: []ModelConfig{{ID: "m1", Label: "M1", Effort: "high", MaxTokens: 1000}, {ID: "m2", Label: "M2"}}},

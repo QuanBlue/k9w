@@ -4,6 +4,8 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { chipText, pickSelection, splitCite, type Picked } from "./cite";
 import { visible } from "./safe";
+import { pieces } from "./mention";
+import type { Registry } from "../resources";
 
 /**
  * The button that appears next to text selected inside `root()`. The mouse is not allowed to take
@@ -67,7 +69,7 @@ export function CiteChips(props: { quotes: () => readonly string[]; onDrop: (i: 
 }
 
 /** A message of the person: the quote it carries dimmed above the question. */
-export function CitedText(props: { text: string }): JSX.Element {
+export function CitedText(props: { text: string; reg?: Registry | null }): JSX.Element {
   const parts = () => splitCite(props.text);
   return (
     <>
@@ -76,7 +78,7 @@ export function CitedText(props: { text: string }): JSX.Element {
           <span aria-hidden="true">❝</span> {visible(parts().quote)}
         </div>
       </Show>
-      {visible(parts().rest)}
+      <For each={pieces(visible(parts().rest), props.reg)}>{(p) => (p.chip ? <span class="ai-mention ai-mention-sent">{p.text}</span> : p.text)}</For>
     </>
   );
 }

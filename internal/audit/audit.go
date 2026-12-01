@@ -138,6 +138,12 @@ var (
 	// Raw PromQL is not subject to Kubernetes RBAC, so every attempt is logged;
 	// Outcome is denied when the person is not in k9w:admin.
 	AIMetricsRaw = Action{"ai_metrics_raw"}
+	// AIPolicyRefused is a proposal of the assistant that k9w's own policy
+	// refused before any card was shown (RBAC, credentials, nodes, admission
+	// webhooks, privileged pod shapes; also for k9w:admin). Resource is the
+	// resource type, Namespace and Name the target, Detail "via=ai
+	// action=apply reason=<the reason>"; the object body is never logged.
+	AIPolicyRefused = Action{"ai_policy_refused"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -148,7 +154,7 @@ func Actions() []string {
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
-		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw}
+		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

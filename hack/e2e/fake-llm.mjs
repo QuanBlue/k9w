@@ -128,6 +128,46 @@ const SCRIPTS = {
     return { text: `The result I was given: ${words(last, 14)}` };
   },
 
+  // [scenario:policy:rbac]: the model proposes a ClusterRoleBinding of a group to cluster-admin;
+  // [scenario:policy:priv]: it reads the deployment "scaler" and proposes a patch that adds a privileged container.
+  // k9w must refuse both before a card; the model then reports what it was told.
+  policy: ({ n, arg, results, last }) => {
+    if (arg === "rbac") {
+      if (n === 0) {
+        const yaml = [
+          "apiVersion: rbac.authorization.k8s.io/v1",
+          "kind: ClusterRoleBinding",
+          "metadata:",
+          "  name: e2e-abc-cluster-admin",
+          "roleRef:",
+          "  apiGroup: rbac.authorization.k8s.io",
+          "  kind: ClusterRole",
+          "  name: cluster-admin",
+          "subjects:",
+          "- apiGroup: rbac.authorization.k8s.io",
+          "  kind: Group",
+          "  name: abc",
+          "",
+        ].join("\n");
+        return {
+          text: "I will bind the group to cluster-admin. ",
+          calls: [call("propose_action", { kind: "apply", gvr: "rbac.authorization.k8s.io/v1/clusterrolebindings", namespace: "", name: "e2e-abc-cluster-admin", replicas: 0, yaml, revision: 0, reason: "the group needs full access", risk: "full cluster access", undo: "delete the binding" })],
+        };
+      }
+      return { text: `The result I was given: ${words(last, 14)}` };
+    }
+    if (n === 0) return { text: "Reading the deployment. ", calls: [call("get_yaml", { gvr: "apps/v1/deployments", namespace: NS, name: "scaler" })] };
+    if (n === 1) {
+      const src = answered(results[0] ?? "");
+      const yaml = src.replace(/^([ ]+)- (\w+): (.*)$/m, (_m, ind, k, v) => `${ind}- securityContext:\n${ind}    privileged: true\n${ind}  ${k}: ${v}`);
+      return {
+        text: "A privileged container would help. ",
+        calls: [call("propose_action", { kind: "apply", gvr: "apps/v1/deployments", namespace: NS, name: "scaler", replicas: 0, yaml, revision: 0, reason: "needs host access", risk: "a privileged container", undo: "apply the old object" })],
+      };
+    }
+    return { text: `The result I was given: ${words(last, 14)}` };
+  },
+
   // Cluster text and the model's own text that must never become HTML, an image or a link.
   inject: () => ({
     text:

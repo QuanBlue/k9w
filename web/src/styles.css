@@ -213,11 +213,49 @@ body {
   flex-direction: column;
   gap: var(--sp-gap);
 }
+/* The assistant beside it never takes the view below 30 columns (Splitter keeps the same). */
+.split-panel > .view-slot {
+  min-width: 30ch;
+}
 .view-slot.view-hidden {
   display: none;
 }
+/* The draggable divider (components/Splitter.tsx): a thin line in the gap, a wider grip to
+   catch; it lights up on hover, while dragging and on keyboard focus. */
+.splitter {
+  flex: none;
+  width: 9px;
+  margin: 0 calc(var(--sp-gap) / -2 - 4.5px);
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  position: relative;
+  z-index: 1;
+  /* Idle: a dotted line in the border colour; hover, drag and focus make it solid. */
+  background: repeating-linear-gradient(to bottom, var(--border) 0 2px, transparent 2px 6px) center / 1px 100% no-repeat;
+}
+.splitter:hover,
+.splitter.dragging,
+.splitter:focus-visible {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 3px 100% no-repeat;
+}
+/* While a divider is dragged: no text selection, and nothing under the pointer (the terminal,
+   frames) takes the events away from the handle. */
+body.splitting {
+  cursor: col-resize;
+  user-select: none;
+}
+body.splitting .view-slot,
+body.splitting .ai-dock,
+body.splitting .admin-side,
+body.splitting .admin-main {
+  pointer-events: none;
+}
 /* A narrow window gives the whole page to the panel. */
 @media (max-width: 900px) {
+  .splitter {
+    display: none;
+  }
   .split-panel > .view-slot {
     display: none;
   }
@@ -620,12 +658,13 @@ body {
   --dl: var(--dim);
 }
 .dialog-confirm:has(.diag) {
-  width: min(900px, 100%);
+  width: min(1400px, 92vw);
 }
 .diag {
   outline: none;
   margin-top: 6px;
   min-width: 0;
+  overflow-x: hidden;
 }
 .diag-head {
   display: flex;
@@ -637,46 +676,77 @@ body {
   color: var(--dl);
   font-weight: bold;
 }
-.diag-sec {
-  margin: 8px 0;
-}
-.diag-sec-title {
-  margin: 0;
-  font-size: inherit;
-  font-weight: bold;
-  color: var(--info-label);
-}
-.diag-sec-title .diag-dim {
-  font-weight: normal;
-}
-.diag-sev {
-  color: var(--dl);
-}
-.diag-open {
-  margin-left: 2ch;
-  font-weight: normal;
-}
-.diag-msg {
-  margin: 0 0 0 2ch;
-}
-.diag-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 2ch;
-}
-.diag-item {
-  display: flex;
-  gap: 1ch;
+/* The two tables of the panel: grid rows like the lists, the cursor bar in the colour of the row. */
+.dg {
   min-width: 0;
+  margin-bottom: 8px;
 }
-.diag-kind {
-  flex: none;
-  color: var(--dl);
+.dg-body {
+  max-height: calc(var(--row-h) * 12);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.dg-tr {
+  --rc: var(--std);
+  display: grid;
+  grid-template-columns: var(--cols);
+  height: var(--row-h);
+  line-height: var(--row-h);
+  color: var(--rc);
+  cursor: default;
+}
+.dg-tr.dg-th {
+  color: var(--text);
+  font-weight: bold;
+  user-select: none;
+}
+.dg-tr.diag-warn {
+  --rc: var(--pending);
+}
+.dg-tr.diag-crit {
+  --rc: var(--error);
+}
+.dg-tr.diag-na,
+.dg-tr.diag-info {
+  --rc: var(--dim);
+}
+.dg-tr.sel {
+  background: var(--rc);
+  color: var(--cursor-fg);
+}
+.dg-td {
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dg-icon {
   font-weight: bold;
 }
-.diag-what {
-  min-width: 0;
+.dg-tr.diag-ok:not(.sel) .dg-icon {
+  color: var(--on);
+}
+.dg-obj {
+  all: unset;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+}
+.dg-obj:hover {
+  text-decoration-color: currentColor;
+}
+.dg-detail {
+  min-height: calc(var(--row-h) * 2);
+  line-height: var(--row-h);
+  padding: 0 2px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
   overflow-wrap: anywhere;
+}
+.diag-none {
+  margin: 0 2px;
 }
 .diag-foot {
   margin-top: 8px;
@@ -2431,12 +2501,15 @@ button.link:hover {
 }
 .admin-side {
   flex: none;
-  width: 26ch;
+  width: var(--side-w, 26ch);
+  /* The longest item (arrow, number, "Statistics", arrow, spaces) and "Tab ⇄ content" fit at this
+     width: the Splitter's minimum for the sidebar is the same 22 columns. */
+  min-width: 22ch;
   flex-direction: column;
 }
 .admin-main {
   flex: 1;
-  min-width: 0;
+  min-width: 30ch;
   display: flex;
   flex-direction: column;
 }
@@ -2457,15 +2530,24 @@ button.link:hover {
 .side-item:hover {
   background: color-mix(in srgb, var(--menu-key) 18%, transparent);
 }
+.side-item {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .side-mark {
+  flex: none;
   visibility: hidden;
   color: var(--title);
 }
 .side-num {
+  flex: none;
   color: var(--menu-num);
 }
 .side-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .side-item.active {
   font-weight: bold;
@@ -2484,6 +2566,9 @@ button.link:hover {
   color: var(--cursor-fg);
 }
 .side-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: auto 0 0;
   padding: 0 1ch;
   color: var(--dim);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, askText, listRoute, objectRoute, problemParts, scopeOf, summaryLine, type DiagReport, type DiagSection, type Sev } from "./diag";
+import { ago, askText, columnWidths, findingRows, listRoute, objectRoute, problemParts, scopeOf, summaryLine, summaryRows, type DiagReport, type DiagSection, type Sev } from "./diag";
 import type { ApiResource } from "./api";
 import { Registry } from "./resources";
 
@@ -160,5 +160,71 @@ describe("askText", () => {
   });
   it("a healthy report asks for a look, not a diagnosis", () => {
     expect(askText(report())).toContain("Healthy");
+  });
+});
+
+describe("summaryRows", () => {
+  it("has a row per check with its level, icon and result", () => {
+    const rows = summaryRows(
+      report({
+        nodes: sec("ok", { total: 1, notReady: 0, pressure: 0, cordoned: 0 }),
+        pods: sec("warn", { total: 41, failing: 2 }),
+        events: sec("crit", { total: 5, reasons: 3 }),
+        api: denied(),
+      }),
+    );
+    expect(rows.map((r) => [r.label, r.level, r.icon, r.result, r.canOpen])).toEqual([
+      ["Nodes", "ok", "●", "1 total, 0 NotReady, 0 under pressure, 0 cordoned", true],
+      ["Pods", "warn", "▲", "41 read, 2 failing", true],
+      ["Events (15m)", "crit", "✖", "5 warnings, 3 reasons", true],
+      ["Control plane & API", "na", "○", "no access", false],
+    ]);
+  });
+
+  it("counts the checks that pass; the control plane has no list to open", () => {
+    const api = summaryRows(report({ api: ok({ checks: 35, failed: 0 }) }))[3]!;
+    expect(api.result).toBe("35/35 checks pass");
+    expect(api.canOpen).toBe(false);
+  });
+});
+
+describe("findingRows", () => {
+  const pod = { kind: "Pod", namespace: "k9w-e2e", name: "crashy" };
+  it("lists every finding, critical first, then warnings, then by check", () => {
+    const rows = findingRows(
+      report({
+        nodes: sec("warn", {}, [{ severity: "info", kind: "Cordoned", message: "cordoned", object: { kind: "Node", name: "n1" } }]),
+        pods: sec("warn", {}, [{ severity: "warn", kind: "CrashLoopBackOff", message: "restarted 4 times", object: pod }]),
+        events: sec("warn", {}, [
+          { severity: "warn", kind: "BackOff", count: 2, message: "Pod/crashy: Back-off restarting", object: pod },
+          { severity: "crit", kind: "Failed", message: "Pod/x: boom", object: { kind: "Pod", namespace: "a", name: "x" } },
+        ]),
+        api: sec("warn", {}, [{ severity: "warn", kind: "APILatency", message: "slow" }]),
+      }),
+    );
+    expect(rows.map((r) => r.reason)).toEqual(["Failed", "CrashLoopBackOff", "BackOff", "APILatency", "Cordoned"]);
+    const crash = rows[1]!;
+    expect([crash.checkLabel, crash.namespace, crash.name, crash.count, crash.icon]).toEqual(["Pods", "k9w-e2e", "crashy", "", "▲"]);
+    expect(rows[0]!.icon).toBe("✖");
+    // The event's "Kind/name: " prefix is in the columns already; the count shows as ×N.
+    expect(rows[2]!.message).toBe("Back-off restarting");
+    expect(rows[2]!.count).toBe("×2");
+    expect(rows[3]!.name).toBe("");
+  });
+
+  it("leaves out sections that could not be read and findings that are fine", () => {
+    expect(findingRows(report({ nodes: denied(), pods: sec("ok", {}, [{ severity: "ok", kind: "Fine", message: "ok" }]) }))).toEqual([]);
+  });
+
+  it("keys differ for findings with the same reason and object", () => {
+    const f = { severity: "warn" as Sev, kind: "BackOff", message: "m", object: pod };
+    const keys = findingRows(report({ events: sec("warn", {}, [f, f]) })).map((r) => r.key);
+    expect(new Set(keys).size).toBe(2);
+  });
+});
+
+describe("columnWidths", () => {
+  it("is the longest of header and cells plus the gap, up to the cap", () => {
+    expect(columnWidths(["A", "NAME", "X"], [["abc", "n", ""], ["", "a-very-long-name", "yy"]], [5, 8, 0])).toEqual([5, 10, 2]);
   });
 });

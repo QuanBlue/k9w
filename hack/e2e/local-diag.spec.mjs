@@ -73,7 +73,7 @@ test("a user who may read nothing sees no access, not an error, and a calm line"
   await expect(panel().locator('[data-cat="nodes"]')).toContainText("no access");
   await expect(panel().locator('[data-cat="pods"]')).toContainText("no access");
   await expect(panel().locator('[data-cat="events"]')).toContainText("no access");
-  await expect(panel().locator('[data-cat="api"]')).toContainText("Control plane and API");
+  await expect(panel().locator('[data-cat="api"]')).toContainText("Control plane & API");
   await xshot(page, "diag-noaccess");
   await page.keyboard.press("Escape");
   await expect(panel()).toHaveCount(0);
@@ -98,7 +98,7 @@ test("a viewer sees the failing pod and the nodes, read with the viewer's own pe
   await page.reload();
   await expect(line()).toContainText(/CrashLoop/, { timeout: 20_000 });
   await line().click();
-  await expect(panel().locator('[data-cat="pods"] .diag-obj', { hasText: "crashy" })).toBeVisible();
+  await expect(panel().locator('[data-diag-table="findings"] .dg-obj', { hasText: "crashy" }).first()).toBeVisible();
   await expect(panel().locator('[data-cat="nodes"]')).toContainText(/\d+ total/);
   await page.keyboard.press("Escape");
   await expectClean(page, w, [/Failed to load resource/]);

@@ -105,6 +105,14 @@ func (s *Service) helmCard(ctx context.Context, r Reader, act Action, card *Card
 	case act.Revision == cur:
 		return fmt.Sprintf("revision %d is already the current revision", cur)
 	}
+	curRel, err1 := r.HelmGet(ctx, act.Namespace, act.Name, cur)
+	tgtRel, err2 := r.HelmGet(ctx, act.Namespace, act.Name, act.Revision)
+	if err1 != nil || err2 != nil || curRel == nil || tgtRel == nil {
+		return "the manifests of the two revisions could not be read to check the rollback; try again"
+	}
+	if why := policyHelmDelta(curRel.Manifest, tgtRel.Manifest); why != "" {
+		return refusal(why)
+	}
 	card.RevisionFrom, card.RevisionTo = cur, act.Revision
 	card.Impact = fmt.Sprintf("rolls the release back from revision %d to revision %d", cur, act.Revision)
 	return ""
@@ -117,6 +125,14 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 	}
 	if gvr.Group == kube.HelmGroup {
 		return "Helm releases are changed with kind helm_rollback"
+	}
+	if why := policyGVR(gvr); why != "" {
+		return refusal(why)
+	}
+	if act.Kind == ActionApply {
+		if why := policyApplyKind(act.YAML); why != "" {
+			return refusal(why)
+		}
 	}
 	res, found, err := r.Lookup(ctx, gvr)
 	switch {
@@ -133,6 +149,15 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 	}
 	card.GVR, card.Namespace = gvr.String(), ns
 	live, err := r.GetObject(ctx, gvr, ns, act.Name)
+	if act.Kind == ActionApply {
+		var cur kube.Object
+		if err == nil {
+			cur = live
+		}
+		if why := policyApplyShape(act.YAML, cur); why != "" {
+			return refusal(why)
+		}
+	}
 	if err != nil {
 		card.Blocked = readBlock(err)
 		return ""

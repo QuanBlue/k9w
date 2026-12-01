@@ -126,10 +126,10 @@ func TestAutoCompactionAndReuse(t *testing.T) {
 		stepText(summary), stepText("a3"), // the third question passes 75% of the window
 		stepText("a4"),
 	)
-	evs := e.ask(idAlice, "", longQ("ALPHA", 3200))
+	evs := e.ask(idAlice, "", longQ("ALPHA", 2200))
 	c := convOf(evs)
-	e.ask(idAlice, c, longQ("BETA", 3200))
-	evs = e.ask(idAlice, c, longQ("GAMMA", 3200))
+	e.ask(idAlice, c, longQ("BETA", 2200))
+	evs = e.ask(idAlice, c, longQ("GAMMA", 2200))
 	wantShape(t, evs, "conv sys text done:answer")
 	if !strings.HasPrefix(evs[1].Text, "context compacted: ~") || !strings.Contains(evs[1].Text, " → ~") {
 		t.Errorf("sys: %q", evs[1].Text)

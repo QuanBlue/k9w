@@ -9,6 +9,14 @@ export interface ViewContext {
   view: string;
 }
 
+/** A resource the person pointed at with @ (docs/api.md F.1): a hint for the model, it grants nothing. */
+export interface Mention {
+  gvr: string;
+  /** "" for a cluster-scoped resource. */
+  namespace: string;
+  name: string;
+}
+
 /** "compact": summarise the older turns now (/compact). */
 export type TurnKind = "ask" | "answer" | "result" | "compact";
 export type Outcome = "done" | "failed" | "rejected";
@@ -20,6 +28,8 @@ export interface ClientTurn {
   kind: TurnKind;
   text: string;
   context?: ViewContext;
+  /** The resources @-mentioned in `text` (ask only; at most 5). */
+  mentions?: Mention[];
   question?: string;
   choice?: number;
   proposal?: string;

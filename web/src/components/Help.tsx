@@ -4,6 +4,7 @@
 import { For, onMount, type JSX } from "solid-js";
 import { COMMANDS as SLASH } from "../ai/slash";
 import { displayKey, type Binding, type HelpGroup } from "../keys";
+import { DialogBox, Hint } from "./MenuBox";
 
 const GROUPS: [HelpGroup, string][] = [
   ["resource", "RESOURCE"],
@@ -61,12 +62,28 @@ export function Help(props: HelpProps): JSX.Element {
       aria-labelledby="help-title"
       tabindex="-1"
       ref={el}
-      onClick={(e) => e.target === el && props.onClose()}
+      onMouseDown={(e) => {
+        if (e.target === el) {
+          e.preventDefault();
+          props.onClose();
+        }
+      }}
     >
-      <div class="dialog dialog-help">
-        <div class="dialog-title" id="help-title">
-          Help({props.title})
-        </div>
+      <DialogBox
+        title={`Help(${props.title})`}
+        titleId="help-title"
+        class="dialog-help"
+        foot={
+          <>
+            <button type="button" class="link" onClick={() => props.onGuide?.()}>
+              <Hint k="g">user guide</Hint>
+            </button>
+            <button type="button" class="link" onClick={() => props.onClose()}>
+              <Hint k="esc">close</Hint>
+            </button>
+          </>
+        }
+      >
         <div class="help-cols">
           <For each={GROUPS}>
             {([g, name]) => (
@@ -106,15 +123,7 @@ export function Help(props: HelpProps): JSX.Element {
             </table>
           </section>
         </div>
-        <div class="dialog-foot">
-          <button type="button" class="link" onClick={() => props.onGuide?.()}>
-            &lt;g&gt; user guide
-          </button>
-          <button type="button" class="link" onClick={() => props.onClose()}>
-            &lt;esc&gt; close
-          </button>
-        </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }

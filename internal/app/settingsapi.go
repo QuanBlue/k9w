@@ -98,6 +98,8 @@ type settingRow struct {
 	Confirm bool   `json:"confirm"`
 	Kind    string `json:"kind"`
 	Help    string `json:"help"`
+	// Options are the only values the setting accepts (a dropdown); absent for free text.
+	Options []string `json:"options,omitempty"`
 }
 
 type pendingView struct {
@@ -126,7 +128,7 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 		}
 		rows = append(rows, settingRow{
 			Key: k.Name, Group: k.Group, Value: val, Default: k.Default,
-			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name],
+			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name], Options: k.Options,
 		})
 	}
 	return rows

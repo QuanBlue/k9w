@@ -135,7 +135,6 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
       titleId="theme-title"
       modal
       overlay
-      clear
       class="picker theme-picker"
       onClose={cancel}
       foot={<Hints items={[["j/k", "preview"], ["/", "filter"], ["enter", "keep"], ["a", "use for auto"], ["esc", "cancel"]]} />}

@@ -2,7 +2,8 @@
 // Loaded on first use (App imports it lazily), so it costs nothing until opened.
 
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { GUIDE, guideLang, inline, LANGS, saveGuideLang, type Block, type Lang } from "./content";
+import { DialogBox } from "../components/MenuBox";
+import { GUIDE, guideLang, inline, saveGuideLang, type Block, type Lang } from "./content";
 import { parts } from "./style";
 
 type HintId = "scroll" | "section" | "tab" | "jump" | "lang" | "keys" | "close";
@@ -251,27 +252,41 @@ export function Guide(props: GuideProps): JSX.Element {
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
   return (
-    <div class="overlay menu-backdrop menu-page" role="dialog" aria-modal="true" aria-labelledby="guide-title" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="dialog dialog-help dialog-guide" lang={lang()}>
-        <div class="dialog-title guide-title" id="guide-title">
-          {ui().title}
-          <span class="guide-langs">
-            <For each={LANGS}>
-              {(l) => (
-                <button
-                  type="button"
-                  class="link"
-                  classList={{ "guide-lang-on": l.id === lang() }}
-                  aria-pressed={l.id === lang()}
-                  tabindex="-1"
-                  onClick={() => l.id !== lang() && toggleLang()}
-                >
-                  [{l.name}]
-                </button>
-              )}
-            </For>
-          </span>
-        </div>
+    <div
+      class="overlay menu-backdrop menu-page"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="guide-title"
+      lang={lang()}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          props.onClose();
+        }
+      }}
+    >
+      <DialogBox
+        title={ui().title}
+        titleId="guide-title"
+        class="dialog-help dialog-guide"
+        foot={
+          <For each={HINT_ORDER}>
+            {(id) => (
+              <button
+                type="button"
+                class="guide-hint"
+                tabindex="-1"
+                disabled={!hintAct[id]}
+                // Keep the focus on the guide, so the keyboard goes on working after a click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => hintAct[id]?.()}
+              >
+                <span class="mk">&lt;{ui().hints[id][0]}&gt;</span> <span class="ml">{ui().hints[id][1]}</span>
+              </button>
+            )}
+          </For>
+        }
+      >
         <div class="guide-cols">
           <nav class="guide-toc guide-pane" classList={{ focus: pane() === "toc" }} aria-label={ui().contents}>
             <h2 class="help-h">{ui().contents}</h2>
@@ -337,24 +352,7 @@ export function Guide(props: GuideProps): JSX.Element {
             </For>
           </div>
         </div>
-        <div class="dialog-foot guide-foot">
-          <For each={HINT_ORDER}>
-            {(id) => (
-              <button
-                type="button"
-                class="guide-hint"
-                tabindex="-1"
-                disabled={!hintAct[id]}
-                // Keep the focus on the guide, so the keyboard goes on working after a click.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => hintAct[id]?.()}
-              >
-                <span class="mk">&lt;{ui().hints[id][0]}&gt;</span> <span class="ml">{ui().hints[id][1]}</span>
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }

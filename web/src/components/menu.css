@@ -1,28 +1,21 @@
 /* Pop-up menus (MenuBox.tsx): dimmed backdrop, centred framed box, title in the border, footer rule.
    Only theme variables. The doubled class keeps these rules above .overlay and .dialog. */
+.menu-backdrop.menu-backdrop,
+.prompt-scrim.prompt-scrim {
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(1.5px);
+  backdrop-filter: blur(1.5px);
+}
 .menu-backdrop.menu-backdrop {
   display: flex;
   align-items: center;
   justify-content: center;
   padding: calc(var(--row-h) * 1.5) 2ch;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
-  -webkit-backdrop-filter: blur(1.5px);
-  backdrop-filter: blur(1.5px);
   z-index: 10;
 }
 .menu-page.menu-backdrop {
   position: fixed;
   inset: 0;
-}
-.menu-pane.menu-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-}
-.menu-clear.menu-backdrop {
-  background: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 .menu-box {
   position: relative;
@@ -218,13 +211,13 @@
   margin-top: 14px;
 }
 
-/* The ":" and "/" prompt: the view behind it is dimmed a little; the prompt sits above. */
+/* The ":" and "/" prompt: the view behind it is dimmed like behind a menu (the colour is set at
+   the top of this file); the prompt sits above. */
 .prompt-scrim {
   position: fixed;
   inset: 0;
   z-index: 9;
-  pointer-events: none; /* only a dim: a click still reaches what is under it, and blurs the prompt */
-  background: color-mix(in srgb, var(--bg) 35%, transparent);
+  pointer-events: none; /* only a dim: a click still reaches what is under it, and blurs the prompt (closing it) */
 }
 .prompt-scrim + .prompt {
   position: relative;

@@ -31,7 +31,7 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
-      onClick={(e) => e.target === el && props.onCancel()}
+      onMouseDown={(e) => e.target === el && (e.preventDefault(), props.onCancel())}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();

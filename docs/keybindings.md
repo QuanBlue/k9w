@@ -8,7 +8,7 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 
 ## Focus rule
 
-Keys do not fire while focus is in a text input, a `select`, the terminal or the YAML editor (which keeps only `Ctrl-s` and `Esc`, and is vim, see [Editor](#editor)). Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by k9w while a view has focus, which hides the browser's own shortcut for that key.
+Keys do not fire while focus is in a text input, a `select`, the terminal or the YAML editor (which keeps only `Ctrl-s`, and is vim, see [Editor](#editor)). Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by k9w while a view has focus, which hides the browser's own shortcut for that key.
 
 Keys are read on the whole page, so a mouse click (on a row, the header, the breadcrumbs or empty space) never leaves them dead. Clicking away from the command bar closes it; clicking away from the filter box closes it and keeps the filter.
 
@@ -327,7 +327,7 @@ Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds
 
 ### Security and Server (`:settings`, sections 3 and 4)
 
-One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `log-level`). The `kubeconfig` and `context` settings are the primary cluster's connection and are edited in Admin > Clusters (`e` on the `default` row). Edited rows are highlighted. The bar at the bottom shows the settings file and the number of edits, with `<s> Save` and `<d> Discard` buttons on the right (the same bar as on the AI page); a dim `? keys` at the top right lists the other keys (Edit, Undo, Remove web value), which have no buttons.
+One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `log-level`). The `kubeconfig` and `context` settings are the primary cluster's connection and are edited in Admin > Clusters (`e` on the `default` row). A setting with a fixed set of values (`log-level`: debug, info, warn, error) is a dropdown: `Enter` or `Space` opens a pop-up menu (the same look as the other menus), `j`/`k` or the arrows move, `Enter` or `Space` picks, `Esc` or a click outside closes. Edited rows are highlighted. The bar at the bottom shows the settings file and the number of edits, with `<s> Save` and `<d> Discard` buttons on the right (the same bar as on the AI page); a dim `? keys` at the top right lists the other keys (Edit, Undo, Remove web value), which have no buttons.
 
 | Key | Action |
 |---|---|
@@ -418,7 +418,7 @@ The editor is vim, always on (there is no switch). It opens in **normal mode**: 
 | `:wq`, `:x` | Apply, then go back when it worked |
 | `:q` | Back; with changes that were not applied it asks first (see [Unsaved changes](#unsaved-changes)) |
 | `Ctrl-s` (`Cmd-s` on macOS) | Apply, then go back (in any mode) |
-| `Esc` | In insert, visual or replace mode, or half way through a command (`d`, `3`...): vim's, back to normal mode. In plain normal mode: back, as `:q` |
+| `Esc` | Vim's alone: from insert, visual or replace mode back to normal mode, or cancels a half-typed command (`d`, `3`...). In plain normal mode it does nothing, once or twice: only `:q` leaves |
 | Everything else | vim's normal, insert and visual keys, `/` search, `u` undo, `Ctrl-r` redo, `.` repeat. `q` records a macro (it does not leave) |
 
 The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[modified]` after a change. If another field manager owns a field you changed, the conflict dialog lists the fields and offers `<Force apply>`; it is never forced without that confirmation. YAML that still holds masked values (`********`) is refused: open a Secret with `e`, which reveals the real values first (and asks for `Enter` when you arrive by a link).

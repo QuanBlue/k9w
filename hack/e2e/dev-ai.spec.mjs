@@ -610,10 +610,14 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await expect(backdrop).toBeVisible();
   expect(await backdrop.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
   await expect(list.locator(".menu-title")).toContainText("Models");
+  // The dim covers the whole window, like every menu, and the box is centred in it.
   const centred = async () => {
-    const [lb, pb] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().toJSON()), page.locator(".ai-root").evaluate((el) => el.getBoundingClientRect().toJSON())]);
-    return Math.abs(lb.x + lb.width / 2 - (pb.x + pb.width / 2));
+    const [lb, vw] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().toJSON()), page.evaluate(() => window.innerWidth)]);
+    return Math.abs(lb.x + lb.width / 2 - vw / 2);
   };
+  const cover = await backdrop.evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect(cover.width).toBe(await page.evaluate(() => window.innerWidth));
+  expect(cover.height).toBe(await page.evaluate(() => window.innerHeight));
   expect(await centred()).toBeLessThanOrEqual(4);
   // Esc and a click on the backdrop close it; ctrl-o opens it again.
   await page.keyboard.press("Escape");
@@ -625,7 +629,7 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await page.keyboard.press("Control+o");
   await expect(list).toBeVisible();
   expect(await centred()).toBeLessThanOrEqual(4);
-  const [lw, bw] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().width), page.locator(".ai-body").evaluate((el) => el.getBoundingClientRect().width)]);
+  const [lw, bw] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().width), page.evaluate(() => window.innerWidth)]);
   expect(lw).toBeLessThan(bw);
   await xshot(page, "ai-models");
   await page.keyboard.press("2");
@@ -1146,6 +1150,15 @@ test("menus and the guide in a dark and a light theme: centred, dimmed, titled (
     await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
     await page.reload();
     await loaded(page);
+    // Help and the ":" prompt: the same dim and frame as the menus.
+    await page.keyboard.press("?");
+    await expect(page.locator(".dialog-help")).toBeVisible();
+    await xshot(page, `menu-help-${theme}`);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press(":");
+    await expect(page.locator(".prompt-cmd")).toBeVisible();
+    await xshot(page, `menu-prompt-${theme}`);
+    await page.keyboard.press("Escape");
     // The guide: two sections, key chips and coloured words.
     await command(page, "guide");
     await expect(page.locator(".dialog-guide")).toBeVisible();
@@ -1154,7 +1167,7 @@ test("menus and the guide in a dark and a light theme: centred, dimmed, titled (
     await page.keyboard.press("4");
     await xshot(page, `guide-4-${theme}`);
     await page.keyboard.press("Escape");
-    // An app-wide picker: the theme list is centred over a dimmed (clear: previewing) window.
+    // An app-wide picker: the theme list is centred over a dimmed window (the preview shows through).
     await command(page, "theme");
     await expect(page.locator(".menu-box.theme-picker .menu-title")).toContainText("Themes");
     await xshot(page, `menu-theme-${theme}`);
@@ -1207,23 +1220,51 @@ test("menus and the guide in a dark and a light theme: centred, dimmed, titled (
 
 test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Esc", async () => {
   await gotoList(page, "deployments", "scaler");
-  const dim = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const look = (sel) => page.locator(sel).first().evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, blur: getComputedStyle(el).backdropFilter }));
   const clear = "rgba(0, 0, 0, 0)";
-  // [name, how to open, the popup, its backdrop, dimmed?]
+  // [name, how to open, the popup, its backdrop]
   const menus = [
-    ["help", () => page.keyboard.press("?"), ".dialog-help", ".overlay", true],
-    ["guide", () => command(page, "guide"), ".dialog-guide", ".overlay", true],
-    ["scale", () => page.keyboard.press("s"), ".dialog-confirm", "[data-modal]", true],
-    ["delete", () => page.keyboard.press("Control+d"), ".dialog-confirm", "[data-modal]", true],
-    ["theme", () => command(page, "theme"), ".theme-picker", ".menu-backdrop", false], // previews themes: not dimmed
-    ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd", ".prompt-scrim", true],
+    ["help", () => page.keyboard.press("?"), ".dialog-help", ".overlay"],
+    ["guide", () => command(page, "guide"), ".dialog-guide", ".overlay"],
+    ["scale", () => page.keyboard.press("s"), ".dialog-confirm", "[data-modal]"],
+    ["delete", () => page.keyboard.press("Control+d"), ".dialog-confirm", "[data-modal]"],
+    ["theme", () => command(page, "theme"), ".theme-picker", ".menu-backdrop"],
+    ["cluster picker", () => command(page, "ctx"), ".menu-box", ".menu-backdrop"],
+    ["diagnostic", () => page.keyboard.press("!"), "[data-modal] .diag", "[data-modal]"],
+    ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd", ".prompt-scrim"],
+    ["filter prompt", () => page.keyboard.press("/"), ".prompt-filter", ".prompt-scrim"],
   ];
-  for (const [name, open, popup, backdrop, dimmed] of menus) {
+  let ref = null;
+  const check = async (name, backdrop) => {
+    await expect(page.locator(backdrop).first(), name).toBeVisible();
+    const l = await look(backdrop);
+    expect(l.bg, `${name}: dimmed`).not.toBe(clear);
+    expect(l.blur, `${name}: blurred`).not.toBe("none");
+    ref ??= l;
+    expect(l, `${name}: the same dim as the others`).toEqual(ref); // the same colour, opacity and blur
+  };
+  for (const [name, open, popup, backdrop] of menus) {
+    await open();
+    await expect(page.locator(popup).first(), name).toBeVisible();
+    await check(name, backdrop);
+    await page.mouse.click(3, 400); // outside the popup: on the backdrop
+    await expect(page.locator(popup), `${name}: click outside`).toHaveCount(0);
+    await open();
+    await expect(page.locator(popup).first(), name).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(popup), `${name}: Esc`).toHaveCount(0);
+  }
+  // The assistant's pickers dim the whole window, the same way.
+  await openPanel();
+  const ai = [
+    ["models", () => page.keyboard.press("Control+o"), ".ai-models:not(.ai-hist)"],
+    ["history", async () => (await U.input.fill("/history"), await page.keyboard.press("Enter")), ".ai-hist"],
+  ];
+  for (const [name, open, popup] of ai) {
     await open();
     await expect(page.locator(popup), name).toBeVisible();
-    await expect(page.locator(backdrop).first(), name).toBeVisible();
-    if (dimmed) expect(await dim(backdrop), name).not.toBe(clear);
-    await page.mouse.click(3, 400); // outside the popup: on the backdrop
+    await check(`assistant ${name}`, ".ai-root .menu-backdrop");
+    await page.mouse.click(3, 400);
     await expect(page.locator(popup), `${name}: click outside`).toHaveCount(0);
     await open();
     await expect(page.locator(popup), name).toBeVisible();

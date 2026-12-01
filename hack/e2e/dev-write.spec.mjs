@@ -186,9 +186,14 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   await expect(d).toHaveCount(0);
   await expect(title(page)).toContainText("[modified]");
   expect(getJson("-n", NS, "get", "cm", "k9w-edit").data.mode).toBe("original");
-  // Esc with changes asks; Esc again keeps editing.
+  // Esc is vim's: in normal mode it does nothing, once or twice. :q with changes asks; Esc keeps editing.
   await editorText(page).click();
   await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(d).toHaveCount(0);
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.keyboard.type(":q");
+  await page.keyboard.press("Enter");
   await expect(d).toContainText("Unsaved changes in");
   await page.keyboard.press("Escape");
   await expect(d).toHaveCount(0);
@@ -202,7 +207,7 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   expect(getJson("-n", NS, "get", "cm", "k9w-edit").data.mode).toBe("forced-by-k9w");
 });
 
-test("Esc on a changed editor, then Discard, goes back without applying", async () => {
+test(":q on a changed editor, then Discard, goes back without applying; Esc never leaves", async () => {
   const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
   const before = puts();
   await openEditor("configmaps", "k9w-edit");
@@ -211,7 +216,13 @@ test("Esc on a changed editor, then Discard, goes back without applying", async 
   await page.keyboard.press("Escape"); // insert mode: back to normal mode, nothing leaves
   await expect(vimMode(page)).toContainText("NORMAL");
   await expect(page).toHaveURL(/\/edit$/);
-  await page.keyboard.press("Escape"); // normal mode: back, asking first
+  await page.keyboard.press("Escape"); // normal mode: nothing happens, no question either
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toContainText("NORMAL");
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(dialog()).toHaveCount(0);
+  await page.keyboard.type(":q"); // :q is the way out; with changes it asks first
+  await page.keyboard.press("Enter");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
   expect(puts()).toBe(before);
@@ -228,6 +239,14 @@ test("the editor is vim: opens in NORMAL, i types, Esc returns, :w applies and s
   await page.keyboard.press("Escape");
   await expect(vimMode(page)).toHaveText("-- NORMAL --");
   await expect(page).toHaveURL(/\/edit$/); // Esc in insert mode did not leave
+  // Esc in plain normal mode, once or twice, does not leave either; the header names :q, :w, :wq, ctrl-s.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toHaveText("-- NORMAL --");
+  await expect(page).toHaveURL(/\/edit$/);
+  const hint = await page.locator(".menu .mk").allInnerTexts();
+  for (const k of ["<:q>", "<:w>", "<:wq>", "<ctrl-s>"]) expect(hint, k).toContain(k);
+  expect(hint).not.toContain("<esc>");
   // A long line wraps; the editor never scrolls sideways.
   await page.keyboard.type("ggO");
   await expect(vimMode(page)).toHaveText("-- INSERT --");
@@ -442,8 +461,9 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   await page.keyboard.press("Control+s");
   await expect(dialog()).toContainText("Apply conflict");
   await xshot(page, "conflict-light");
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // the dialog
+  await page.keyboard.type(":q");
+  await page.keyboard.press("Enter");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
 
   kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-delete-me, namespace: ${NS}}\ndata: {a: b}\n`);

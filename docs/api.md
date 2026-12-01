@@ -318,7 +318,7 @@ Editable keys (anything else is `400 unknown_setting`):
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/admin/settings` | | `{settings: [{key, group, value, default, source, confirm, kind, help}], pending, file, restartedAt}` |
+| GET | `/api/admin/settings` | | `{settings: [{key, group, value, default, source, confirm, kind, help, options?}], pending, file, restartedAt}` (`options` lists the only accepted values of a setting with a fixed set: today `log-level`: `debug`, `info`, `warn`, `error`; the console shows a dropdown. The server refuses any other value with `400 invalid_setting`) |
 | PUT | `/api/admin/settings` | `{values: {key: "value" or null}}` | `202 {restarting: true, confirmBy: RFC3339 or null, url}` |
 | POST | `/api/admin/settings/confirm` | none | `200 {}` |
 

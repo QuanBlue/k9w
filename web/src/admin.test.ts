@@ -241,6 +241,11 @@ describe("settings edits", () => {
     expect(valueProblem(all[1]!, "1h30m")).toBe("");
     expect(valueProblem(all[1]!, "soon")).not.toBe("");
     expect(valueProblem(all[3]!, "anything")).toBe("");
+    // A setting with a fixed set of values: anything outside it is a problem, and so is a blank.
+    const level = set({ key: "log-level", kind: "string", value: "info", options: ["debug", "info", "warn", "error"] });
+    expect(valueProblem(level, "debug")).toBe("");
+    expect(valueProblem(level, "loud")).toBe("one of debug, info, warn, error");
+    expect(valueProblem(level, "")).not.toBe("");
     expect(secondsUntil(10_500, 9_000)).toBe(2);
     expect(secondsUntil(1000, 9_000)).toBe(0);
     expect(movedTo("https://k9w.example.com/", "https://k9w.example.com")).toBe(false);

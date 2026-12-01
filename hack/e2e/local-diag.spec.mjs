@@ -20,23 +20,26 @@ const pw = () => `e2e-${Math.random().toString(36).slice(2)}${Date.now()}`;
 const limited = { name: "e2e-diag-limited", group: "k9w:editor", pw: pw(), secret: "", recovery: [] };
 const reader = { name: "e2e-diag-reader", group: "k9w:viewer", pw: pw(), secret: "", recovery: [] };
 const accounts = [limited, reader];
+const addAccount = (u) => execFileSync(BIN, ["user", "add", u.name, "--group", u.group, "--users-file", USERS], { input: `${u.pw}\n`, stdio: ["pipe", "pipe", "pipe"] });
 
 /** @type {import("@playwright/test").Page} */
 let page;
 let w;
 
 test.beforeAll(async ({ browser }) => {
-  execFileSync(BIN, ["user", "add", limited.name, "--group", "k9w:editor", "--users-file", USERS], { input: `${limited.pw}\n`, stdio: ["pipe", "pipe", "pipe"] });
+  addAccount(limited);
   page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
   w = watch(page);
   await trackCsp(page);
 });
 test.afterAll(async () => {
   // The Users section of the other specs counts the accounts: leave none behind.
-  try {
-    execFileSync(BIN, ["user", "delete", limited.name, "--users-file", USERS], { input: "y\n", stdio: ["pipe", "pipe", "pipe"] });
-  } catch (e) {
-    console.error("could not delete", limited.name, String(e.stderr ?? e));
+  for (const u of accounts) {
+    try {
+      execFileSync(BIN, ["user", "delete", u.name, "--users-file", USERS], { input: "y\n", stdio: ["pipe", "pipe", "pipe"] });
+    } catch (e) {
+      console.error("could not delete", u.name, String(e.stderr ?? e));
+    }
   }
   await page?.close();
 });
@@ -78,6 +81,8 @@ test("a user who may read nothing sees no access, not an error, and a calm line"
 });
 
 test("a viewer sees the failing pod and the nodes, read with the viewer's own permissions", async ({ browser }) => {
+  // Made now, after the first account was used and the server wrote the users file.
+  addAccount(reader);
   // A fresh page: no form state left from the first account.
   await page.close();
   page = await browser.newPage({ viewport: { width: 1400, height: 820 } });

@@ -703,6 +703,7 @@ One message is one turn of a conversation. Client to server:
 | `kind` | `ask` (a question or follow-up), `answer` (the answer to a `question` event), `result` (the decision on a proposal) or `compact` (summarise the older turns now, `/compact`; needs `conv`, no text, and nothing may be waiting for an answer or a decision) |
 | `text` | the question (`ask`) or a typed answer (`answer`). The web UI puts text the person selected in the transcript at the top as a Markdown blockquote (`> quoted line`, a blank line, then the question; at most 3 quotes, 2000 characters together); to the server it is plain text, screened like the rest |
 | `context` | `{namespace, gvr, name, view}`: what the person is looking at; read with `ask` only; a hint for the model, it grants nothing |
+| `mentions` | `[{gvr, namespace, name}]`: the resources the person named with `@` in the question (`@deployment/ns/name`; the web UI turns each token into one entry); read with `ask` only, at most 5 (more is `bad_request`), a repeated one counts once. `gvr` is a valid gvr, `namespace` empty or a valid namespace name (empty for a cluster-scoped kind), `name` 1 to 253 of letters, digits, `.`, `_`, `:` and `-`; anything else refuses the message. Like `context` a hint, not data: the server only tells the model which resources were mentioned and asks it to read them with its tools, so the reads run with the person's own permissions and Secret values stay out of reach as for any other read |
 | `ns`, `goal` | with `ask`: the namespace the conversation is scoped to (a valid namespace name) and a pinned goal (one line, cut to 300 characters); an empty value clears them. Guidance for the model only: the reads still run with the person's own permissions, and a read that names no namespace looks in `ns` |
 | `question`, `choice` | with `answer`: the question id, and the index (number) of the chosen option; a typed answer leaves `choice` out |
 | `proposal`, `outcome`, `detail` | with `result`: the proposal id, `done`, `failed` or `rejected`, and the reason or error text. The server trusts `rejected` only; whether a write happened is what the write endpoint recorded |
@@ -730,7 +731,10 @@ in order:
   of kind `sys`: the server compacted the context (F.8) or has nothing to compact.
 - `done.ctx` is how full the model's context window is: `used` is the server's estimate (four
   bytes a token) of the next request, `max` the window of the model (`contextTokens`, default
-  128000). A reloaded conversation has the same `ctx` in its snapshot.
+  128000). A reloaded conversation has the same `ctx` in its snapshot. `done.usage` is another
+  number: the tokens the provider billed, added up over every model call of the conversation
+  (each call carries the history again), so it can exceed `ctx.max`. The web UI shows them as
+  `context 9% · 11.7k / 128k` (`ctx`) and `used 86.9k in / 13k out` (`usage`).
 - `tool` events never carry the data that was read. `state` is `start`, `ok` or `error`.
 - `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
   decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the

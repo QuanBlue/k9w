@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -199,6 +200,14 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 		return ClientTurn{}, badTurn("the kind of the message is not valid")
 	}
 	ct.Context = validContext(ct.Context)
+	ms, err := validMentions(ct.Mentions)
+	if err != nil {
+		return ClientTurn{}, err
+	}
+	if ct.Kind != TurnAsk {
+		ms = nil
+	}
+	ct.Mentions = ms
 	return ct, nil
 }
 
@@ -215,6 +224,38 @@ func cleanGoal(s string) string {
 		s = string([]rune(s)[:MaxGoalRunes])
 	}
 	return s
+}
+
+// mentionNameRe is what an object name may look like in a mention: wider than
+// a DNS name (RBAC objects are "system:..."), narrower than kube.ValidName, so
+// nothing in it can end the bracket of the note it is written into.
+var mentionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$`)
+
+// validMentions checks the resources a message names: at most MaxMentions, each
+// with a valid gvr, namespace and name. A repeated one is kept once; any invalid
+// one refuses the message.
+func validMentions(in []Mention) ([]Mention, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > MaxMentions {
+		return nil, badTurn(fmt.Sprintf("at most %d resources can be mentioned", MaxMentions))
+	}
+	out := make([]Mention, 0, len(in))
+	seen := map[Mention]bool{}
+	for _, m := range in {
+		g, err := kube.ParseGVR(m.GVR)
+		if err != nil || !kube.ValidNamespace(m.Namespace) || !mentionNameRe.MatchString(m.Name) {
+			return nil, badTurn("a mentioned resource is not valid")
+		}
+		m.GVR = g.String()
+		if seen[m] {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 // validContext keeps the fields of c that are valid and blanks the others.

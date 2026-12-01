@@ -33,11 +33,167 @@
   --panel-bg: color-mix(in srgb, var(--text) 15%, var(--bg));
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  outline: none;
+  position: relative;
+}
+/* The conversation column: the whole width of the panel (a little padding), in full screen about
+   three quarters of what the history leaves, centred, with room at the sides. */
+.ai-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+}
+.ai-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 0 1ch;
+}
+.ai-root-full .ai-main {
+  flex: 0 1 max(75%, min(100%, 80ch));
+  max-width: 150ch;
+  padding: 0 3ch;
+}
+
+/* The history of the full-screen view */
+.ai-side {
+  flex: none;
+  width: 30ch;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1ch 0 1ch;
+  border-right: 1px solid var(--sep);
   outline: none;
+}
+.ai-side-h {
+  flex: none;
+  font-weight: bold;
+  color: var(--title);
+  border-bottom: 1px solid var(--sep);
+  padding-bottom: 2px;
+}
+.ai-side-focus .ai-side-h {
+  color: var(--title-hl);
+}
+.ai-side-filter {
+  flex: none;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-focus);
+  outline: none;
+  padding: 0;
+}
+.ai-side-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.ai-side-row {
+  display: flex;
+  flex-direction: column;
+  padding: 1px 1ch;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+.ai-side-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-side-ago {
+  color: var(--dim);
+  font-size: 0.85em;
+  line-height: 1.2;
+}
+.ai-side-new {
+  color: var(--menu-num);
+  margin-bottom: 4px;
+}
+.ai-side-row.cur {
+  border-left-color: var(--filter);
+  background: color-mix(in srgb, var(--text) 8%, var(--bg));
+}
+.ai-side-row.cur .ai-side-t {
+  font-weight: bold;
+}
+.ai-side-row:not(.sel):hover {
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+.ai-side-row.sel {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.ai-side-row.sel .ai-side-ago {
+  color: var(--cursor-fg);
+}
+.ai-side-empty {
+  padding: 0 1ch;
+}
+.ai-usage::before {
+  content: "\00b7  ";
+}
+.ai-side-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5ch;
+  border-top: 1px solid var(--sep);
+  padding-top: 2px;
+  font-size: 0.85em;
+}
+.ai-side-foot b {
+  color: var(--menu-key);
+  font-weight: normal;
+}
+@media (max-width: 900px) {
+  .ai-side {
+    display: none;
+  }
+}
+
+/* @ mentions: a token is a chip in the input (drawn by a mirror under the transparent text), the transcript and the list */
+.ai-inwrap {
   position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.ai-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  pointer-events: none;
+  color: var(--text);
+  line-height: var(--row-h);
+}
+.ai-mention {
+  color: var(--filter);
+  background: color-mix(in srgb, var(--filter) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--filter) 55%, transparent);
+  border-radius: 3px;
+}
+.ai-mention-sent {
+  padding: 0 0.3ch;
+}
+.ai-slash-empty {
+  cursor: default;
+}
+.ai-mention-list .ai-slash-row {
+  grid-template-columns: minmax(16ch, 34ch) 16ch 1fr;
 }
 
 .ai-status {
@@ -946,12 +1102,17 @@
   border: 0;
   outline: none;
   background: none;
-  color: var(--text);
   font: inherit;
+  display: block;
   line-height: var(--row-h);
   padding: 0;
   overflow-y: auto;
   max-height: 160px;
+  /* the text is drawn by .ai-mirror (mention chips); only the caret and the selection are the textarea's */
+  position: relative;
+  width: 100%;
+  color: transparent;
+  caret-color: var(--text);
 }
 .ai-input::placeholder {
   color: var(--dim);

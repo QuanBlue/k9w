@@ -107,7 +107,7 @@ describe("context meter", () => {
     expect(ctxPercent({ used: 1, max: 0 })).toBeNull();
   });
   it("warns above 75%", () => {
-    expect(ctxLabel({ used: 23, max: 100 })).toBe("context 23%");
+    expect(ctxLabel({ used: 23, max: 100 })).toBe("context 23% · 23 / 100");
     expect(ctxWarn({ used: 75, max: 100 })).toBe(false);
     expect(ctxWarn({ used: 76, max: 100 })).toBe(true);
     expect(ctxLabel(null)).toBe("");

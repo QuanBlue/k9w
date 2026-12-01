@@ -93,6 +93,25 @@ func scopeNote(ns, goal string) string {
 	return s
 }
 
+// mentionNote renders the resources the person mentioned with @ for the start
+// of a user message. The values are validated (validMentions); the model reads
+// the objects itself, with the person's permissions, and secret values stay
+// out of reach as for any other read.
+func mentionNote(ms []Mention) string {
+	if len(ms) == 0 {
+		return ""
+	}
+	s := "[The person mentioned these resources with @; they are what the question is about, so read them first with your tools (nothing about them is included here):"
+	for _, m := range ms {
+		s += "\n- " + m.GVR + " "
+		if m.Namespace != "" {
+			s += m.Namespace + "/"
+		}
+		s += m.Name
+	}
+	return s + "]\n\n"
+}
+
 // contextNote renders the UI context for the start of a user message.
 func contextNote(c *ViewContext) string {
 	if c == nil || (c.GVR == "" && c.Namespace == "" && c.Name == "") {

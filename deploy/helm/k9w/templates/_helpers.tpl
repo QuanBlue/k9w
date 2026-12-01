@@ -103,6 +103,30 @@ touch. Also refuses duplicates.
 {{- end -}}
 {{- end -}}
 
+{{/*
+k9w's own Secrets: its state, wherever the pod runs. The chart creates them
+empty and the Role lets k9w get and update these names only, so the two lists
+are one. Fixed names: one release per namespace.
+*/}}
+{{- define "k9w.secretNames" -}}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
+{{- end -}}
+
+{{/*
+Several pods keep nothing on a volume: their state is in the Secrets, and no pod
+has the whole audit log, which is their stdout and the webhook.
+*/}}
+{{- define "k9w.checkReplicas" -}}
+{{- if gt (int .Values.replicaCount) 1 -}}
+{{- if ((.Values.audit).persistence).enabled -}}
+{{- fail "audit.persistence: an audit file is for one replica; with replicaCount above 1 the full audit log is the stdout of the pods and audit.webhook" -}}
+{{- end -}}
+{{- if .Values.persistence.enabled -}}
+{{- fail "persistence: with replicaCount above 1 k9w keeps nothing on a volume (statistics are in the Secret k9w-stats, the full audit log is stdout and audit.webhook). To keep the statistics of a stats.json on an existing volume, upgrade once with replicaCount=1 first" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Namespaces only k9w:admin may reach through k9w: the release namespace and protectedNamespaces. */}}
 {{- define "k9w.protectedNamespaces" -}}
 {{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}

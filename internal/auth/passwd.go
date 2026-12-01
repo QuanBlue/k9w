@@ -30,11 +30,11 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 	if _, err := s.pending(r, stageChangePw, now); err != nil {
 		return err
 	}
-	release, err := s.allowUser(p.User, now)
+	try, err := s.allowUser(p.User, now)
 	if err != nil {
 		return err
 	}
-	defer release(true)
+	defer try.release(true)
 	if err := CheckPasswordPolicy(req.New); err != nil {
 		return invalid("weak_password", err.Error())
 	}
@@ -43,7 +43,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	if !ok || !p.matches(u) {
-		s.failed(p.User, true, ip, audit.PasswordChange, now)
+		s.failed(try, p.User, true, ip, audit.PasswordChange, now)
 		return ErrInvalidCredentials
 	}
 	if req.New == req.Current {
@@ -72,7 +72,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		err = errStale
 	}
 	if err != nil {
-		return s.codeError(w, err, p.User, ip, audit.PasswordChange, now)
+		return s.codeError(w, try, err, p.User, ip, audit.PasswordChange, now)
 	}
 	s.invalidate(p.User)
 	if err := s.groups.Validate(u.Groups); err != nil {
@@ -125,17 +125,17 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := s.allowIP(ip, now); err != nil {
 		return err
 	}
-	release, err := s.allowUser(sess.Username, now)
+	try, err := s.allowUser(sess.Username, now)
 	if err != nil {
 		return err
 	}
-	defer release(true)
+	defer try.release(true)
 	u, _, ok, err := s.checkPassword(r.Context(), sess.Username, req.Current)
 	if err != nil {
 		return err
 	}
 	if !ok || !sess.p.matches(u) {
-		s.failed(sess.Username, true, ip, audit.PasswordChange, now)
+		s.failed(try, sess.Username, true, ip, audit.PasswordChange, now)
 		return ErrInvalidCredentials
 	}
 	if req.New == req.Current {
@@ -168,7 +168,7 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 		s.record(sess.Username, ip, audit.PasswordChange, audit.Failure)
 		return ErrUnavailable
 	}
-	s.userLim.success(sess.Username)
+	try.succeed()
 	s.record(sess.Username, ip, audit.PasswordChange, audit.Success)
 	s.clearCookie(w)
 	writeJSON(w, http.StatusOK, struct{}{})

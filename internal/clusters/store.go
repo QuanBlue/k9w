@@ -205,6 +205,11 @@ func (s *Store) Load(ctx context.Context) ([]Stored, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.parse(snap), nil
+}
+
+// parse reads the clusters of one snapshot, as Load does.
+func (s *Store) parse(snap store.Snapshot) []Stored {
 	var out []Stored
 	legacyOK := len(snap.Data[migratedKey]) == 0
 	for name, raw := range snap.Data {
@@ -218,7 +223,7 @@ func (s *Store) Load(ctx context.Context) ([]Stored, error) {
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out
 }
 
 func (s *Store) mutate(ctx context.Context, fn func(data map[string][]byte) error) error {
@@ -309,6 +314,28 @@ func (s *Store) Replace(ctx context.Context, c Stored) error {
 	})
 }
 
+// replaceIf is Replace for a store several processes write: it overwrites the
+// cluster only while unchanged accepts what is stored, else
+// store.ErrConflict.
+func (s *Store) replaceIf(ctx context.Context, c Stored, unchanged func(Stored) bool) error {
+	raw, err := s.encode(c)
+	if err != nil {
+		return err
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		cur, ok := data[entryPrefix+c.ID]
+		if !ok {
+			return ErrUnknown
+		}
+		now, _, err := s.decode(entryPrefix+c.ID, cur, len(data[migratedKey]) == 0)
+		if err != nil || !unchanged(now) {
+			return store.ErrConflict
+		}
+		data[entryPrefix+c.ID] = raw
+		return nil
+	})
+}
+
 // Delete removes a stored cluster; ErrUnknown if there is none.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.mutate(ctx, func(data map[string][]byte) error {
@@ -360,6 +387,10 @@ func (s *Store) LoadPrimaryAccess(ctx context.Context) (entries []AccessEntry, a
 	if err != nil {
 		return nil, "", false, err
 	}
+	return s.parsePrimary(snap)
+}
+
+func (s *Store) parsePrimary(snap store.Snapshot) (entries []AccessEntry, applied string, found bool, err error) {
 	raw, ok := snap.Data[primaryAccessKey]
 	if !ok {
 		return nil, "", false, nil
@@ -376,16 +407,61 @@ func (s *Store) LoadPrimaryAccess(ctx context.Context) (entries []AccessEntry, a
 
 // SavePrimaryAccess stores the access table of the primary cluster.
 func (s *Store) SavePrimaryAccess(ctx context.Context, entries []AccessEntry, applied string, now time.Time) error {
-	r := accessRecord{V: 1, Access: normalAccess(entries), RBACApplied: applied, UpdatedAt: now.UTC()}
-	var err error
-	if r.Sealed, err = store.Seal(s.key, aadAccess(r), []byte("k9w-access")); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(r)
+	raw, err := s.encodePrimary(entries, applied, now)
 	if err != nil {
 		return err
 	}
 	return s.mutate(ctx, func(data map[string][]byte) error {
+		data[primaryAccessKey] = raw
+		return nil
+	})
+}
+
+func (s *Store) encodePrimary(entries []AccessEntry, applied string, now time.Time) ([]byte, error) {
+	r := accessRecord{V: 1, Access: normalAccess(entries), RBACApplied: applied, UpdatedAt: now.UTC()}
+	var err error
+	if r.Sealed, err = store.Seal(s.key, aadAccess(r), []byte("k9w-access")); err != nil {
+		return nil, err
+	}
+	return json.Marshal(r)
+}
+
+var errSeeded = errors.New("clusters store: the table exists")
+
+// seedPrimaryAccess saves a first table, unless one exists: of several
+// processes starting together, none may overwrite what another (or an
+// administrator, meanwhile) saved. written is false when one exists.
+func (s *Store) seedPrimaryAccess(ctx context.Context, entries []AccessEntry, applied string, now time.Time) (written bool, err error) {
+	raw, err := s.encodePrimary(entries, applied, now)
+	if err != nil {
+		return false, err
+	}
+	err = s.mutate(ctx, func(data map[string][]byte) error {
+		if _, ok := data[primaryAccessKey]; ok {
+			return errSeeded
+		}
+		data[primaryAccessKey] = raw
+		return nil
+	})
+	if errors.Is(err, errSeeded) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// savePrimaryAccessIf is SavePrimaryAccess for a store several processes
+// write: while a readable table is stored it must be one unchanged accepts,
+// else store.ErrConflict. A missing or refused table is replaced.
+func (s *Store) savePrimaryAccessIf(ctx context.Context, entries []AccessEntry, applied string, now time.Time, unchanged func([]AccessEntry, string) bool) error {
+	raw, err := s.encodePrimary(entries, applied, now)
+	if err != nil {
+		return err
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		cur, curApplied, found, err := s.parsePrimary(store.Snapshot{Data: data})
+		if err == nil && found && !unchanged(cur, curApplied) {
+			return store.ErrConflict
+		}
 		data[primaryAccessKey] = raw
 		return nil
 	})

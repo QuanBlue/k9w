@@ -292,8 +292,24 @@ type challenge struct {
 	expires time.Time
 }
 
-// challengeStore holds the challenges waiting for an answer, in memory: a
-// restart only means starting again. A challenge is answered at most once.
+// answers reports whether c can be answered now by the login of p.
+func (c challenge) answers(p payload, now time.Time) bool {
+	return now.Before(c.expires) && c.user == p.User && c.uid == p.UID && c.epoch == p.Epoch
+}
+
+// challengeKeeper holds the challenges waiting for an answer: in memory
+// (challengeStore) or, with Options.Shared, where every replica reads them
+// (sharedChallengeStore). A challenge is answered at most once.
+type challengeKeeper interface {
+	// put stores c, replacing the challenge of the same session and purpose.
+	put(ctx context.Context, k challengeKey, c challenge, now time.Time) error
+	// take removes and returns the challenge for k and the account of p.
+	// Whatever the answer, it cannot be asked for again.
+	take(ctx context.Context, k challengeKey, p payload, now time.Time) (challenge, bool, error)
+}
+
+// challengeStore holds the challenges in memory: a restart only means starting
+// again.
 type challengeStore struct {
 	mu  sync.Mutex
 	max int
@@ -304,9 +320,9 @@ func newChallengeStore(max int) *challengeStore {
 	return &challengeStore{max: max, m: map[challengeKey]challenge{}}
 }
 
-// put stores c, replacing the challenge of the same session and purpose. When
-// full it drops the expired ones, then the one that expires soonest.
-func (cs *challengeStore) put(k challengeKey, c challenge, now time.Time) {
+// put drops the expired challenges when full, then the one that expires
+// soonest.
+func (cs *challengeStore) put(_ context.Context, k challengeKey, c challenge, now time.Time) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if _, ok := cs.m[k]; !ok && len(cs.m) >= cs.max {
@@ -324,19 +340,18 @@ func (cs *challengeStore) put(k challengeKey, c challenge, now time.Time) {
 		}
 	}
 	cs.m[k] = c
+	return nil
 }
 
-// take removes and returns the challenge for k and the account of p. Whatever
-// the answer, it cannot be asked for again.
-func (cs *challengeStore) take(k challengeKey, p payload, now time.Time) (challenge, bool) {
+func (cs *challengeStore) take(_ context.Context, k challengeKey, p payload, now time.Time) (challenge, bool, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	c, ok := cs.m[k]
 	delete(cs.m, k)
-	if !ok || !now.Before(c.expires) || c.user != p.User || c.uid != p.UID || c.epoch != p.Epoch {
-		return challenge{}, false
+	if !ok || !c.answers(p, now) {
+		return challenge{}, false, nil
 	}
-	return c, true
+	return c, true, nil
 }
 
 // --- verification ---------------------------------------------------------
@@ -348,7 +363,7 @@ var (
 
 // beginAssertion makes the options for navigator.credentials.get and remembers
 // the challenge.
-func (s *Service) beginAssertion(u store.User, p payload, purpose ceremony, now time.Time) (protocol.PublicKeyCredentialRequestOptions, error) {
+func (s *Service) beginAssertion(ctx context.Context, u store.User, p payload, purpose ceremony, now time.Time) (protocol.PublicKeyCredentialRequestOptions, error) {
 	keys := s.usablePasskeys(u)
 	if len(keys) == 0 {
 		return protocol.PublicKeyCredentialRequestOptions{}, errNoPasskey
@@ -358,7 +373,9 @@ func (s *Service) beginAssertion(u store.User, p payload, purpose ceremony, now 
 		return protocol.PublicKeyCredentialRequestOptions{}, err
 	}
 	opts.Response.Timeout = int(passkeyChallengeTTL / time.Millisecond)
-	s.challenges.put(challengeKey{p.SID, purpose}, challenge{data: *data, user: p.User, uid: p.UID, epoch: p.Epoch, expires: now.Add(passkeyChallengeTTL)}, now)
+	if err := s.challenges.put(ctx, challengeKey{p.SID, purpose}, challenge{data: *data, user: p.User, uid: p.UID, epoch: p.Epoch, expires: now.Add(passkeyChallengeTTL)}, now); err != nil {
+		return protocol.PublicKeyCredentialRequestOptions{}, err
+	}
 	return opts.Response, nil
 }
 
@@ -433,7 +450,7 @@ func credentialAlgorithms() []protocol.CredentialParameter {
 
 // beginRegistration makes the options for navigator.credentials.create and
 // remembers the challenge.
-func (s *Service) beginRegistration(u store.User, p payload, now time.Time) (protocol.PublicKeyCredentialCreationOptions, error) {
+func (s *Service) beginRegistration(ctx context.Context, u store.User, p payload, now time.Time) (protocol.PublicKeyCredentialCreationOptions, error) {
 	keys := s.usablePasskeys(u)
 	user := newWAUser(u, keys)
 	exclude := make([]protocol.CredentialDescriptor, len(user.creds))
@@ -454,7 +471,9 @@ func (s *Service) beginRegistration(u store.User, p payload, now time.Time) (pro
 		return protocol.PublicKeyCredentialCreationOptions{}, err
 	}
 	opts.Response.Timeout = int(passkeyChallengeTTL / time.Millisecond)
-	s.challenges.put(challengeKey{p.SID, ceremonyRegister}, challenge{data: *data, user: p.User, uid: p.UID, epoch: p.Epoch, expires: now.Add(passkeyChallengeTTL)}, now)
+	if err := s.challenges.put(ctx, challengeKey{p.SID, ceremonyRegister}, challenge{data: *data, user: p.User, uid: p.UID, epoch: p.Epoch, expires: now.Add(passkeyChallengeTTL)}, now); err != nil {
+		return protocol.PublicKeyCredentialCreationOptions{}, err
+	}
 	return opts.Response, nil
 }
 

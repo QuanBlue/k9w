@@ -290,4 +290,21 @@ describe("audit source note", () => {
     expect(note).toContain("kubectl -n <namespace> logs deploy/k9w");
     expect(auditSourceNote({ source: "memory" })).toContain("since this pod started:");
   });
+
+  it("names the audit file of a cluster, and where the whole log goes", () => {
+    const one = auditSourceNote({ source: "file", cluster: true });
+    expect(one).toContain("Read from the audit file on k9w's volume");
+    expect(one).toContain("The full log is the pod's stdout (kubectl -n <namespace> logs deploy/k9w).");
+    const hooked = auditSourceNote({ source: "file", cluster: true, webhook: "logs.example.com:8443" });
+    expect(hooked).toContain("goes to the webhook at logs.example.com:8443 and to the pod's stdout");
+  });
+
+  it("says it shows one replica's recent events when there are several", () => {
+    const memory = auditSourceNote({ source: "memory", cluster: true, replica: "k9w-b", replicas: 2, since: "2026-01-02T03:04:05Z" });
+    expect(memory).toContain("Recent events of this replica only (k9w-b, 1 of 2)");
+    expect(memory).toContain("kept in memory");
+    expect(memory).toContain("logs -l app.kubernetes.io/name=k9w --prefix");
+    const hooked = auditSourceNote({ source: "memory", cluster: true, replica: "k9w-a", replicas: 3, webhook: "collector:9000" });
+    expect(hooked).toContain("goes to the webhook at collector:9000 and to the stdout of the pods");
+  });
 });

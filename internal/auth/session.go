@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
@@ -314,20 +315,50 @@ func (t *sessionTable) entryLocked(sid string, now time.Time) *sessionEntry {
 	return e
 }
 
-// active counts the sessions that were used within idle and have not ended.
-func (t *sessionTable) active(now time.Time, idle time.Duration) int {
+// active returns the IDs of the sessions that were used within idle and have
+// not ended.
+func (t *sessionTable) active(now time.Time, idle time.Duration) map[string]bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	n := 0
-	for _, e := range t.m {
+	ids := map[string]bool{}
+	for id, e := range t.m {
 		if !e.revoked && !e.rotated && now.Before(e.expires) && !e.seen.IsZero() && now.Sub(e.seen) < idle {
-			n++
+			ids[id] = true
 		}
 	}
-	return n
+	return ids
 }
 
 // ActiveSessions is the number of sessions in use now: not logged out or
-// expired, and active within the idle timeout. It counts what this process saw
-// since it started (a session of before a restart counts at its first request).
-func (s *Service) ActiveSessions() int { return s.table.active(s.now(), s.idle) }
+// expired, and active within the idle timeout. Without shared state it counts
+// what this process saw since it started (a session of before a restart counts
+// at its first request). With it, it counts those of every replica, as they
+// published them: a new one within about a second, the end of an idle one up to
+// about a minute and a half off.
+func (s *Service) ActiveSessions() int {
+	now := s.now()
+	ids := s.table.active(now, s.idle)
+	if s.activity == nil {
+		return len(ids)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), revocationReadTimeout)
+	defer cancel()
+	if s.remote != nil {
+		// Best effort: with an old copy a session just ended may count once more.
+		_ = s.remote.ensure(ctx, revocationFresh)
+	}
+	for _, id := range s.activity.live(ctx, now, s.idle) {
+		if _, revoked := s.table.get(id); !revoked {
+			ids[id] = true
+		}
+	}
+	if s.remote != nil {
+		// Ended on another replica, whether or not this one served it too.
+		for id := range ids {
+			if _, ended := s.remote.lookup(id); ended {
+				delete(ids, id)
+			}
+		}
+	}
+	return len(ids)
+}

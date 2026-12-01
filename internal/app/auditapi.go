@@ -2,12 +2,14 @@ package app
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
 )
 
 func badAuditParam(msg string) *auth.Error {
@@ -20,24 +22,45 @@ func writeAuditJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// auditList serves GET /api/admin/audit from the audit file at path (local
-// mode): "source" is "file".
-func auditList(path string) func(http.ResponseWriter, *http.Request, auth.Session) error {
-	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) { return audit.Read(path, q) },
-		map[string]any{"source": "file"})
-}
+// auditRead answers a query.
+type auditRead func(q audit.Query) (events []audit.Entry, more bool, err error)
 
-// auditRingList serves GET /api/admin/audit from the events the pod kept in
-// memory (a cluster has no audit file): "source" is "memory" and "since" is
-// when the pod started collecting. The full log is the pod's stdout.
-func auditRingList(r *audit.Ring) func(http.ResponseWriter, *http.Request, auth.Session) error {
+// auditRoute serves GET /api/admin/audit from what the sinks keep; nil: there
+// is nothing to read. "source" says what is read: "file" or "memory". In a
+// cluster the answer says so ("cluster"), and names the host the log is also
+// posted to ("webhook"). With several replicas it names the one that gave it
+// ("replica") and their number ("replicas").
+func auditRoute(cfg *config.Config, s *auditSinks) func(http.ResponseWriter, *http.Request, auth.Session) error {
+	meta := map[string]any{}
+	if cfg.Mode == config.ModeInCluster {
+		meta["cluster"] = true
+		// The host only: a path may hold a token.
+		if u, err := config.ParseWebhookURL(cfg.AuditWebhook.URL); err == nil {
+			meta["webhook"] = u.Host
+		}
+	}
+	if cfg.Shared() {
+		meta["replica"], meta["replicas"] = cfg.ReplicaName, cfg.Replicas
+	}
+	switch {
+	case s.ring != nil:
+		// A cluster without an audit file: the events this pod kept in memory,
+		// "since" it started collecting.
+		meta["source"], meta["since"] = "memory", s.ring.Since().UTC().Format(time.RFC3339)
+		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
+			events, more := s.ring.Query(q)
+			return events, more, nil
+		}, meta)
+	case s.path == "":
+		return nil
+	}
+	meta["source"] = "file"
 	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
-		events, more := r.Query(q)
-		return events, more, nil
-	}, map[string]any{"source": "memory", "since": r.Since().UTC().Format(time.RFC3339)})
+		return audit.Read(s.path, q)
+	}, meta)
 }
 
-func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
+func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	return func(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 		v := r.URL.Query()
 		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), Q: v.Get("q")}
@@ -63,9 +86,7 @@ func auditHandler(read func(audit.Query) ([]audit.Entry, bool, error), meta map[
 			events = []audit.Entry{}
 		}
 		out := map[string]any{"events": events, "more": more}
-		for k, x := range meta {
-			out[k] = x
-		}
+		maps.Copy(out, meta)
 		writeAuditJSON(w, out)
 		return nil
 	}

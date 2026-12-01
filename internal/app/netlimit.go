@@ -7,9 +7,9 @@ import (
 
 // netLimiter limits how often one admin may make k9w connect to a cluster
 // (test, add, update): each of those calls out to a network address the admin
-// typed. It is a sliding window, in memory, like the other rate limits (the
-// Deployment runs one replica). internal/auth's limiters are made for login
-// attempts per address and per username, with lockouts, and do not fit.
+// typed. It is a sliding window in memory: each replica has its own.
+// internal/auth's limiters are made for login attempts per address and per
+// username, with lockouts, and do not fit.
 type netLimiter struct {
 	mu     sync.Mutex
 	limit  int

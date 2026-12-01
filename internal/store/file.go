@@ -44,6 +44,12 @@ func DefaultAIFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "ai.json")
 }
 
+// DefaultAIUsageFile returns the store of the assistant's usage counters that
+// goes with a users file: "ai-usage.json" in the same directory.
+func DefaultAIUsageFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "ai-usage.json")
+}
+
 // DefaultClustersFile returns the clusters store that goes with a users file:
 // "clusters.json" in the same directory.
 func DefaultClustersFile(usersFile string) string {

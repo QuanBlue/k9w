@@ -30,7 +30,10 @@ const slotWait = 10 * time.Second
 // idleConnTimeout closes a connection to the pod that no request uses.
 const idleConnTimeout = 30 * time.Second
 
-const goneText = "This port forward does not exist or has ended. Start it again from k9w.\n"
+const (
+	goneText      = "This port forward does not exist or has ended. Start it again from k9w.\n"
+	uncheckedText = "k9w cannot check right now that this port forward is still allowed. Try again.\n"
+)
 
 type requestKey struct{}
 
@@ -149,7 +152,12 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, rest, slash := strings.Cut(rest, "/")
-	f := m.lookup(token)
+	f, err := m.lookup(r.Context(), token)
+	if err != nil {
+		m.o.Logger.Warn("port forward check failed", "err", err)
+		answer(w, http.StatusServiceUnavailable, uncheckedText)
+		return
+	}
 	if f == nil {
 		answer(w, http.StatusNotFound, goneText)
 		return
@@ -161,7 +169,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.o.Logger.Warn("port forward check failed", "id", f.id, "err", err)
-		answer(w, http.StatusServiceUnavailable, "k9w cannot check right now that this port forward is still allowed. Try again.\n")
+		answer(w, http.StatusServiceUnavailable, uncheckedText)
 		return
 	}
 	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {

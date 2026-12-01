@@ -17,4 +17,6 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0009](0009-more-write-actions.md) | More write actions: nodes, rollouts, images, CronJobs | Accepted |
 | [0010](0010-port-forward.md) | Port forwarding as a sandboxed HTTP proxy (supersedes item 6 of 0005) | Accepted |
 | [0011](0011-aggregated-logs.md) | Logs of all pods of a workload, and room for their streams | Accepted |
+| [0012](0012-replicas-and-audit-sink.md) | Several replicas and a persistent audit log | Accepted |
 | [0013](0013-webauthn.md) | Passkeys (WebAuthn) as a second factor | Accepted |
+| [0015](0015-central-state.md) | One central state for all replicas (supersedes parts of 0010, 0012, 0013) | Accepted |

@@ -50,6 +50,10 @@ export interface StatsView {
   totals: StatPoint & { errorRate: number; activeSessions: number };
   top: { users: TopRow[]; models: TopRow[]; tools: TopCount[]; actions: TopCount[]; refused: TopCount[]; proposals: TopCount[] };
   persisted: boolean;
+  /** Where the totals are: "secret" (the whole deployment), "file" or "memory". */
+  store: string;
+  /** The central totals could not be read just now. */
+  stale: boolean;
   since: number;
   priced: boolean;
   unpricedTokens: number;
@@ -105,11 +109,23 @@ export function normalizeStats(raw: unknown, range: Range): StatsView {
     totals: { ...point(tot), errorRate: num(tot.errorRate), activeSessions: num(tot.activeSessions) },
     top: { users: arr(top.users, topRow), models: arr(top.models, topRow), tools: arr(top.tools, topCount), actions: arr(top.actions, topCount), refused: arr(top.refused, topCount), proposals: arr(top.proposals, topCount) },
     persisted: o.persisted === true,
+    store: str(o.store),
+    stale: o.stale === true,
     since: num(o.since),
     priced: o.priced === true,
     unpricedTokens: num(o.unpricedTokens),
     ai: o.ai === true,
   };
+}
+
+/** What the numbers cover and where they are kept; since is a formatted time. */
+export function storeNote(v: Pick<StatsView, "persisted" | "store" | "stale">, since: string): string {
+  const note = !v.persisted
+    ? "Counts and durations only. There is no data directory here, so these numbers are kept in memory and are lost when k9w restarts."
+    : v.store === "secret"
+      ? `Counts and durations only: one total for all of k9w, kept for 90 days in the Secret k9w-stats (since ${since}). Another pod's last half minute may not be in yet.`
+      : `Counts and durations only, kept for 90 days in stats.json (since ${since} on this server).`;
+  return v.stale ? `${note} The stored totals cannot be read just now, so these may be out of date.` : note;
 }
 
 export const statsPath = (range: Range) => `/api/admin/stats?range=${encodeURIComponent(range)}`;

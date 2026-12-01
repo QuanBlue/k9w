@@ -1,7 +1,13 @@
 // Package stats keeps the usage statistics of the admin console: counts and
 // durations of assistant turns, tool calls, proposal decisions, logins, audited
-// actions and refused requests, aggregated in memory into hourly buckets and
-// persisted to a small file (stats.json) in the data dir.
+// actions and refused requests, aggregated into hourly buckets.
+//
+// There is one set of totals for the whole deployment, the central document:
+// Secret k9w-stats in a cluster, stats.json in the data dir in local mode,
+// memory only without either. A process counts what happens to it in memory and
+// adds that to the central document every FlushEvery and when it closes; a
+// query shows the central totals plus what this process has not written yet
+// (central.go, docs/decisions/0015-central-state.md).
 //
 // Nothing here stores content: no message, prompt, object name or secret. The
 // only strings are user names (already in the audit log), model references
@@ -9,27 +15,27 @@
 // Max constants; the surplus is counted as "other").
 //
 // Retention is 90 days: hourly buckets for the last 48 hours, daily buckets
-// (the hours merged) before that. A collector without a directory keeps
-// everything in memory only.
+// (the hours merged) before that.
 //
-// Size bound of stats.json: 48 hourly + 90 daily buckets, each at most about
+// Size bound of the document: 48 hourly + 90 daily buckets, each at most about
 // MaxPairs user/model entries plus a few small maps; in the worst case about
-// 6 MiB, a typical installation stays under 100 KiB.
+// 6 MiB of JSON, a typical installation stays under 100 KiB. In a Secret it is
+// stored compressed and never above MaxStored: past that the oldest buckets are
+// merged.
 package stats
 
 import (
-	"encoding/json"
-	"errors"
+	"cmp"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Bounds. A name beyond a bound is counted under Other.
@@ -47,8 +53,9 @@ const (
 	MaxName   = 96
 	Other     = "other"
 
-	// FlushEvery is how often the file is written and the sessions sampled.
-	FlushEvery  = time.Minute
+	// FlushEvery is how often a process adds its counts to the central document
+	// and samples the sessions: about what a process that is killed loses.
+	FlushEvery  = 30 * time.Second
 	fileVersion = 1
 )
 
@@ -94,104 +101,45 @@ type Bucket struct {
 	SessMax   int            `json:"s,omitempty"`
 }
 
-type fileDoc struct {
-	Version int       `json:"version"`
-	Hours   []*Bucket `json:"hours"`
-	Days    []*Bucket `json:"days"`
-}
-
 // Collector aggregates the events. All methods are safe for concurrent use and
 // a nil *Collector ignores every event.
 type Collector struct {
-	now  func() time.Time
-	path string
-	log  *slog.Logger
+	now func() time.Time
+	log *slog.Logger
+	// b holds the central document; kind says what b is.
+	b    store.Backend
+	kind string
+	// limit is the largest compressed document b takes; 0: plain JSON, no cap.
+	limit int
+	// writer names this process in the central document, so that a batch whose
+	// write failed in an unclear way is never added twice.
+	writer string
 
-	mu      sync.Mutex
-	hours   map[int64]*Bucket
-	days    map[int64]*Bucket
-	users   map[string]struct{}
-	models  map[string]struct{}
-	tools   map[string]struct{}
-	dirty   bool
+	mu sync.Mutex
+	// hours and days hold what is counted here and not yet in a batch; users,
+	// models and tools are the names in them.
+	hours  map[int64]*Bucket
+	days   map[int64]*Bucket
+	users  map[string]struct{}
+	models map[string]struct{}
+	tools  map[string]struct{}
+	// pending is the batch being written. It never changes and stays until a
+	// write of it is confirmed.
+	pending *batch
+	seq     uint64
+	// base is the last central document seen, never changed once set; gen
+	// counts how often it was replaced.
+	base    *document
+	baseAt  time.Time
+	gen     uint64
 	started time.Time
+
+	// writing serialises the flushes, reading the reads for queries.
+	writing sync.Mutex
+	reading sync.Mutex
 
 	stop chan struct{}
 	done chan struct{}
-}
-
-// New returns a collector that persists to dir/stats.json; an empty dir keeps
-// the data in memory only. An unreadable or damaged file is moved aside
-// (stats.json.bad) and reported in the returned error, with a usable empty
-// collector.
-func New(dir string, now func() time.Time, log *slog.Logger) (*Collector, error) {
-	if now == nil {
-		now = time.Now
-	}
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	c := &Collector{now: now, log: log, hours: map[int64]*Bucket{}, days: map[int64]*Bucket{},
-		users: map[string]struct{}{}, models: map[string]struct{}{}, tools: map[string]struct{}{}, started: now()}
-	if dir == "" {
-		return c, nil
-	}
-	c.path = filepath.Join(dir, FileName)
-	if err := c.load(); err != nil {
-		return c, err
-	}
-	return c, nil
-}
-
-// Persisted reports whether the data is written to a file.
-func (c *Collector) Persisted() bool { return c != nil && c.path != "" }
-
-func (c *Collector) load() error {
-	b, err := os.ReadFile(c.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		var d fileDoc
-		if err = json.Unmarshal(b, &d); err == nil && d.Version != fileVersion {
-			err = errors.New("unknown version")
-		}
-		if err == nil {
-			for _, h := range d.Hours {
-				if h != nil {
-					c.hours[h.T] = h
-				}
-			}
-			for _, h := range d.Days {
-				if h != nil {
-					c.days[h.T] = h
-				}
-			}
-			c.rollupLocked(c.now())
-			c.reindexLocked()
-			return nil
-		}
-	}
-	_ = os.Rename(c.path, c.path+".bad")
-	return errors.New("stats: " + FileName + " was unreadable and was moved aside: " + err.Error())
-}
-
-// reindexLocked rebuilds the sets of known names from the buckets.
-func (c *Collector) reindexLocked() {
-	c.users, c.models, c.tools = map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
-	for _, m := range []map[int64]*Bucket{c.hours, c.days} {
-		for _, b := range m {
-			for _, p := range b.Pairs {
-				c.users[p.U], c.models[p.M] = struct{}{}, struct{}{}
-			}
-			for t := range b.Tools {
-				c.tools[t] = struct{}{}
-			}
-		}
-	}
-	delete(c.users, Other)
-	delete(c.models, Other)
-	delete(c.tools, Other)
 }
 
 func hourOf(t time.Time) int64 { return t.UTC().Truncate(time.Hour).Unix() }
@@ -225,7 +173,7 @@ func clean(s string) string {
 // fold returns name if it is known or fits in the set, else Other.
 func fold(set map[string]struct{}, limit int, name string) string {
 	name = clean(name)
-	if _, ok := set[name]; ok {
+	if _, ok := set[name]; ok || name == Other {
 		return name
 	}
 	if len(set) < limit {
@@ -240,11 +188,9 @@ func (c *Collector) hourLocked() *Bucket {
 	t := hourOf(now)
 	b := c.hours[t]
 	if b == nil {
-		c.rollupLocked(now)
-		b = &Bucket{T: t}
-		c.hours[t] = b
+		rollup(c.hours, c.days, now)
+		b = bucketOf(c.hours, t)
 	}
-	c.dirty = true
 	return b
 }
 
@@ -442,7 +388,7 @@ func mergeMap(dst *map[string]int, src map[string]int) {
 	}
 }
 
-// merge adds src into dst.
+// merge adds src into dst. dst shares nothing with src afterwards.
 func merge(dst, src *Bucket) {
 	for _, p := range src.Pairs {
 		q := dst.pair(p.U, p.M)
@@ -463,101 +409,45 @@ func merge(dst, src *Bucket) {
 			dst.Dur[i] += src.Dur[i]
 		}
 	}
+	// Every process samples the sessions of the whole deployment, so the
+	// peaks do not add up.
 	dst.SessMax = max(dst.SessMax, src.SessMax)
 }
 
-// rollupLocked merges hours older than HourlyKeep into days and drops days
-// older than Retention.
-func (c *Collector) rollupLocked(now time.Time) {
-	cut := hourOf(now.Add(-HourlyKeep))
-	for t, b := range c.hours {
-		if t >= cut {
-			continue
-		}
-		d := dayOf(t)
-		db := c.days[d]
-		if db == nil {
-			db = &Bucket{T: d}
-			c.days[d] = db
-		}
-		merge(db, b)
-		delete(c.hours, t)
-		c.dirty = true
+// bucketOf returns the bucket of m that starts at t, added when it is missing.
+func bucketOf(m map[int64]*Bucket, t int64) *Bucket {
+	b := m[t]
+	if b == nil {
+		b = &Bucket{T: t}
+		m[t] = b
 	}
-	old := now.Add(-Retention).Unix()
-	for t := range c.days {
-		if t+86400 <= old {
-			delete(c.days, t)
-			c.dirty = true
-		}
-	}
+	return b
 }
 
-// ---- persistence ----
-
-// Flush writes the file when something changed. It does nothing without a dir.
-func (c *Collector) Flush() error {
-	if c == nil || c.path == "" {
-		return nil
+// rollup merges the hours older than HourlyKeep into days and drops the days
+// older than Retention.
+func rollup(hours, days map[int64]*Bucket, now time.Time) {
+	cut := hourOf(now.Add(-HourlyKeep))
+	for _, t := range slices.Sorted(maps.Keys(hours)) {
+		if t >= cut {
+			break
+		}
+		merge(bucketOf(days, dayOf(t)), hours[t])
+		delete(hours, t)
 	}
-	c.mu.Lock()
-	c.rollupLocked(c.now())
-	if !c.dirty {
-		c.mu.Unlock()
-		return nil
-	}
-	doc := fileDoc{Version: fileVersion, Hours: sortedBuckets(c.hours), Days: sortedBuckets(c.days)}
-	b, err := json.Marshal(doc)
-	c.dirty = false
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	err = writeAtomic(c.path, b)
-	if err != nil {
-		c.mu.Lock()
-		c.dirty = true
-		c.mu.Unlock()
-	}
-	return err
+	old := now.Add(-Retention).Unix()
+	maps.DeleteFunc(days, func(t int64, _ *Bucket) bool { return t+86400 <= old })
 }
 
 func sortedBuckets(m map[int64]*Bucket) []*Bucket {
-	out := make([]*Bucket, 0, len(m))
-	for _, b := range m {
-		out = append(out, b)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].T < out[j].T })
-	return out
+	return slices.SortedFunc(maps.Values(m), func(a, b *Bucket) int { return cmp.Compare(a.T, b.T) })
 }
 
-func writeAtomic(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".stats-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	_, err = tmp.Write(b)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(name, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(name, path)
-	}
-	if err != nil {
-		_ = os.Remove(name)
-	}
-	return err
-}
+// ---- loop ----
 
-// Start runs the minute loop: it samples the active sessions with sessions (may
-// be nil) and writes the file. Close stops it and writes a last time.
+// Start runs the loop: every FlushEvery it samples the active sessions with
+// sessions (may be nil) and writes what was counted. Close stops it and writes
+// a last time.
 func (c *Collector) Start(sessions func() int) {
 	if c == nil {
 		return
@@ -574,12 +464,17 @@ func (c *Collector) Start(sessions func() int) {
 		defer close(done)
 		t := time.NewTicker(FlushEvery)
 		defer t.Stop()
+		var told time.Time
 		for {
 			if sessions != nil {
 				c.Sample(sessions())
 			}
-			if err := c.Flush(); err != nil {
-				c.log.Warn("stats: cannot write "+FileName, "err", err)
+			switch err := c.Flush(); {
+			case err == nil:
+				told = time.Time{}
+			case time.Since(told) >= 10*time.Minute:
+				told = time.Now()
+				c.log.Warn("stats: cannot write the statistics; they are kept in memory and tried again", "store", c.kind, "err", err)
 			}
 			select {
 			case <-stop:
@@ -590,7 +485,7 @@ func (c *Collector) Start(sessions func() int) {
 	}()
 }
 
-// Close stops the loop and writes the file.
+// Close stops the loop and writes what is not written yet.
 func (c *Collector) Close() error {
 	if c == nil {
 		return nil
@@ -603,5 +498,9 @@ func (c *Collector) Close() error {
 		close(stop)
 		<-done
 	}
-	return c.Flush()
+	err := c.Flush()
+	if err != nil {
+		c.log.Warn("stats: the last counts of this process could not be written and are lost", "store", c.kind, "err", err)
+	}
+	return err
 }

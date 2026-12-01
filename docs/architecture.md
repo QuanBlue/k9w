@@ -9,7 +9,7 @@ Browser (SolidJS)
    |  HTTP(S): <base>/api/*   (JSON, cookie session, CSRF header)
    |  WS(S):   <base>/ws      (one multiplexed socket per tab)
    v
-k9w (single Go binary, 1 replica)
+k9w (single Go binary, 1 or more replicas)
    |  dev mode:      kubeconfig identity, no login
    |  local/cluster: impersonates user=k9w:<name>, groups=[k9w:<role>...]
    v
@@ -19,7 +19,7 @@ kube-apiserver  -- Kubernetes RBAC decides everything
 k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to Kubernetes API servers (the primary one and the remote clusters an admin added) and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration. It keeps no cache of the cluster. Accounts and keys live in two files (local mode) or two Secrets (in-cluster mode). The assistant's web settings and encrypted API keys are in `ai.json` or the Secret `k9w-ai`, and the remote clusters in `clusters.json` or the Secret `k9w-clusters`.
+k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to Kubernetes API servers (the primary one and the remote clusters an admin added) and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration. It keeps no cache of the cluster. Accounts and keys live in two files (local mode) or two Secrets (in-cluster mode). The assistant's web settings and encrypted API keys are in `ai.json` or the Secret `k9w-ai`, and the remote clusters in `clusters.json` or the Secret `k9w-clusters`. In a cluster, sign-in limits, session activity, statistics, the assistant's usage counters, port forwards and passkey challenges are in six more Secrets ([where state lives](#where-state-lives)).
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
@@ -117,7 +117,7 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 
 **Built.** Off unless the server runs with `--feature-port-forward`. The decision record is [ADR 0010](decisions/0010-port-forward.md), the contract [api.md](api.md) appendix I, the threats [security.md](security.md#port-forwarding).
 
-`internal/server/portforward.go` runs the gates of a write and the Kubernetes checks as the user, and routes `<base>/_pf/` ahead of the session and CSRF checks. `internal/portforward` keeps the forwards (in memory, by the hash of their token), ends them, and proxies each request with `httputil.ReverseProxy`. `internal/kube/portforward.go` opens one port-forward stream per connection to the pod, over WebSocket with SPDY as the fallback; ordinary requests reuse idle connections. Bodies are streamed both ways, so memory does not grow with the size of a download. The web dialog and the `:pf` view are lazy chunks.
+`internal/server/portforward.go` runs the gates of a write and the Kubernetes checks as the user, and routes `<base>/_pf/` ahead of the session and CSRF checks. `internal/portforward` keeps the forwards (by the hash of their token; in a cluster as records in the Secret `k9w-portforwards`, from which any replica takes a forward over and opens its own stream), ends them, and proxies each request with `httputil.ReverseProxy`. `internal/kube/portforward.go` opens one port-forward stream per connection to the pod, over WebSocket with SPDY as the fallback; ordinary requests reuse idle connections. Bodies are streamed both ways, so memory does not grow with the size of a download. The web dialog and the `:pf` view are lazy chunks.
 
 ## AI assistant
 
@@ -156,7 +156,7 @@ Conversations are in process memory only: at most 3 per identity, 100 per proces
 
 The configuration in effect (`state` in `internal/ai`) is swapped as a whole, atomically, when an admin saves, resets or sets a key, so no restart is needed. It is built from the `--ai-config` file, the stored `config` document (which replaces the file, source `web`) and the keys: personal (`ukey.<user>.<provider>`), shared (`key.<provider>`) and the file's key for a provider with the same id. Keys are sealed with AES-256-GCM under `ai-key` of the keys blob, with additional data naming the provider (and user), and live in the store `ai.json` (local mode, created at the first save) or in the Secret `k9w-ai` (in-cluster, created by the Helm chart; the server never creates it). A store that is missing or unreadable does not stop the start: the assistant runs on the file configuration and writes answer `501 ai_unavailable`. Accounts deleted with the CLI have their keys removed at the next start.
 
-Limits are resolved per turn: `ownKeyLimits` for a turn on a personal key; else `userLimits[user]`; else the most permissive of the user's `groupLimits`; else `limits` (`0` = unlimited). Usage counters are per username, in memory, and start again at zero with the process.
+Limits are resolved per turn: `ownKeyLimits` for a turn on a personal key; else `userLimits[user]`; else the most permissive of the user's `groupLimits`; else `limits` (`0` = unlimited). Usage counters are per username. A process adds what it counted to one document (Secret `k9w-ai-usage`, or `ai-usage.json` in local mode) every 10 seconds with a compare-and-swap, and checks a turn against that count plus its own unwritten one; in dev mode they are in memory (`internal/ai/ledger.go`).
 
 Idle memory does not grow when nobody uses the assistant. The service starts with empty maps. A provider adapter is built the first time a model is used. There is no timer or background goroutine: expired conversations are swept when the service is next called, not on a schedule. A log read is taken from the API server with a byte limit and cut to 64 KiB, so a big log is never held whole. The cost of the feature is the code in the binary (two HTTP adapters, no provider SDK, no new module) and the conversations that exist.
 
@@ -175,7 +175,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 One socket per tab, bound to one cluster, with JSON text frames and binary frames for terminal data. Each client message carries an `id` and the server echoes it on every frame of that stream. The exact frames are in [api.md](api.md).
 
 - The upgrade is rejected unless the `Origin` header exactly equals the external URL and a session is valid. See [security.md](security.md).
-- The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended.
+- The session is re-checked every 60 seconds; the socket is closed with status 1008 when it has ended. A new subscription or log stream also checks it unless it passed a check in the last 5 seconds (1 second with several replicas); a new shell always does.
 - A ping goes out every 30 seconds. At most 12 subscriptions (the Pulses dashboard uses nine with the header's stats), log streams counting too and allowed 20 past that for the logs of a workload's pods ([ADR 0011](decisions/0011-aggregated-logs.md)), and 2 shells per connection, 16 connections per user and 256 in total; `sub` messages are rate limited (burst 50, then 10 per second). One assistant turn at a time per connection; it counts against neither the subscription nor the shell limit.
 - Log and shell output of a connection is queued by one stream at a time, so many log streams cannot fill the send queue together.
 - If the connection drops, the client reconnects with a back-off and resubscribes. A log stream resumes from the time of the last line received. A shell does not resume; it ends with a message.
@@ -189,14 +189,15 @@ internal/
                          conversations in memory, proposals, secret filter
   app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
   auth/                  login, sessions, TOTP, passkeys, recovery codes, step-up, rate limits, user CLI
-  audit/                 audit log writer with a closed vocabulary, and the rotated audit file
+  audit/                 audit log writer with a closed vocabulary; its sinks: rotated files
+                         and the webhook
   clusters/              remote clusters: validation, sealed store, connection test, health
   config/                flags, environment, validation
   integrity/             HMAC over stored records
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
                          objects, writes, describe, logs, exec and port-forward streams, metrics, Helm releases,
                          the read-only client
-  portforward/           port forwards in memory and the sandboxed HTTP proxy under /_pf/
+  portforward/           port forwards, their shared records, and the sandboxed HTTP proxy under /_pf/
   protect/               protected namespaces
   server/                HTTP router, middleware, security headers, static files, /api/ai
   settings/              the settings saved in the admin console (local mode)
@@ -208,6 +209,7 @@ hack/
                          assistant included (with a scripted model server)
   kind-install-e2e.sh    install with Helm and Kustomize on kind behind Envoy Gateway
   helm-lint.sh           chart and overlay checks
+  replicas-it.sh         integration test of the state replicas share, on a test cluster
   metrics-server.sh      install metrics-server on kind, or scale it down and up
 site/                    landing page (GitHub Pages)
 docs/                    api.md, architecture.md, deploy.md, keybindings.md, local-mode.md, security.md,
@@ -229,10 +231,14 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 | Last accepted TOTP step, passkeys (sealed with the TOTP key), recovery codes, session epoch | In the account record | Yes |
 | Settings changed in the admin console (local mode) | File `settings.json` | Yes |
 | Remote clusters, credentials encrypted | File `clusters.json` or Secret `k9w-clusters`; encrypted with the TOTP key | Yes |
-| Audit log | Standard output; in local mode (or with the chart's `persistence.enabled`) also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
-| Rate limits, lockouts, passkey challenges, logged-out and replaced session ids, per-session activity | Process memory | No |
+| Audit log | Standard output; in local mode, or with a volume in a cluster of one replica, also `audit.jsonl` (rotated above 10 MiB); optionally a webhook | The file: yes |
+| Logged-out and replaced session ids | In the keys file or Secret `k9w-keys` | Yes |
+| Rate limits, lockouts, per-session activity, passkey challenges | Process memory; in a cluster, Secrets `k9w-logins`, `k9w-activity` and `k9w-challenges` | In a cluster: yes |
+| Statistics of the admin console | File `stats.json` or Secret `k9w-stats`; memory in dev mode without a data dir | Yes, in local mode and in a cluster |
+| Assistant token counters, cooldowns | File `ai-usage.json` or Secret `k9w-ai-usage`; memory in dev mode | Yes, in local mode and in a cluster |
+| Port forwards | Process memory; in a cluster, records in Secret `k9w-portforwards` | In a cluster: yes |
 | Watches, clients per identity | Process memory | No |
-| Assistant conversations, proposals waiting, token counters | Process memory | No |
+| Assistant conversations, proposals waiting | Process memory | No |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |
 
-This split is why k9w runs as one replica. See [security.md](security.md).
+In a cluster the shared state is in Secrets of k9w's namespace, with one replica as with several ([ADR 0012](decisions/0012-replicas-and-audit-sink.md), [ADR 0015](decisions/0015-central-state.md)). The chart creates them all; k9w only gets and updates them, through `store.Backend` with the object's version as the precondition. `internal/auth` writes each attempt to `k9w-logins` before and after checking it and keeps passkey challenges in `k9w-challenges`. Counters (`internal/stats`, `internal/ai`) are kept in memory and added to their document as batches that are applied once. With several replicas, `internal/auth` also reads the revocation list again when its copy is 2 seconds old, and `internal/app` reads the cluster and assistant stores every 4 seconds. There is no leader, and replicas do not talk to each other. Watches, WebSockets and assistant conversations stay per replica. The guarantees are in [security.md](security.md#replicas).

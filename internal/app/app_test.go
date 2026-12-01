@@ -204,6 +204,8 @@ type client struct {
 	e      *env
 	cookie string
 	csrf   string
+	// totp is the secret enroll made for this client.
+	totp string
 }
 
 func (e *env) client() *client { return &client{e: e} }
@@ -322,6 +324,7 @@ func (c *client) enroll(name string) (string, []string) {
 	if r := c.me(); r.status != 200 {
 		t.Fatalf("me: %d %s", r.status, r.body)
 	}
+	c.totp = secret
 	return secret, conf.RecoveryCodes
 }
 
@@ -871,7 +874,7 @@ func TestInClusterMissingSecrets(t *testing.T) {
 	}
 	// Outside a pod the Secret store cannot be reached at all.
 	_, err = New(context.Background(), cfg, Deps{Factory: f, Audit: io.Discard})
-	if err == nil || !strings.Contains(err.Error(), "in-cluster user store") {
+	if err == nil || !strings.Contains(err.Error(), "unable to load in-cluster configuration") {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -1,7 +1,11 @@
 package stats
 
 import (
+	"context"
 	"fmt"
+	"iter"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 )
@@ -83,9 +87,12 @@ type Result struct {
 	Points []Point `json:"points"`
 	Totals Totals  `json:"totals"`
 	Top    Top     `json:"top"`
-	// Persisted: the data is written to a file; false means it is lost at a restart.
-	Persisted bool  `json:"persisted"`
-	Since     int64 `json:"since"` // the collector started (unix seconds)
+	// Persisted: the totals survive a restart. Store says where they are
+	// ("secret", "file" or "memory"); Stale that they could not be read just now.
+	Persisted bool   `json:"persisted"`
+	Store     string `json:"store"`
+	Stale     bool   `json:"stale,omitempty"`
+	Since     int64  `json:"since"` // counting started (unix seconds)
 	// Priced is true when at least one model with usage has a price; UnpricedTokens
 	// are the tokens of models without one, which the cost leaves out.
 	Priced         bool  `json:"priced"`
@@ -96,8 +103,9 @@ type Result struct {
 func ParseRange(r string) bool { _, ok := ranges[r]; return ok }
 
 // Snapshot builds the result for range rng ("24h", "7d", "30d"). prices may be
-// nil; active is the number of sessions now.
-func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, error) {
+// nil; active is the number of sessions now. ctx bounds the read of the central
+// totals.
+func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, active int) (Result, error) {
 	spec, ok := ranges[rng]
 	if !ok {
 		return Result{}, fmt.Errorf("range: want 24h, 7d or 30d")
@@ -117,18 +125,36 @@ func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, 
 		acc[i] = &Bucket{T: first + int64(i)*stepSec}
 	}
 	res := Result{Range: rng, Step: spec.name, From: first, To: end + stepSec, Now: now.Unix(), Points: make([]Point, spec.n)}
-	if c != nil {
-		c.mu.Lock()
-		res.Persisted, res.Since = c.path != "", c.started.Unix()
-		for _, m := range []map[int64]*Bucket{c.hours, c.days} {
-			for t, b := range m {
-				pt := t - ((t%stepSec)+stepSec)%stepSec
-				if pt < first || pt > end {
-					continue
-				}
-				merge(acc[(pt-first)/stepSec], b)
+	// add merges the buckets that are inside the range into their points.
+	add := func(into []*Bucket, buckets iter.Seq[*Bucket]) {
+		for b := range buckets {
+			pt := b.T - ((b.T%stepSec)+stepSec)%stepSec
+			if pt < first || pt > end {
+				continue
 			}
+			merge(into[(pt-first)/stepSec], b)
 		}
+	}
+	if c != nil {
+		// The central totals, plus what this process has not written yet.
+		res.Stale = c.refresh(ctx)
+		c.mu.Lock()
+		res.Persisted, res.Store, res.Since = c.kind != KindMemory, c.kind, c.started.Unix()
+		written := uint64(0)
+		if d := c.base; d != nil {
+			add(acc, slices.Values(d.Hours))
+			add(acc, slices.Values(d.Days))
+			if d.Since != 0 {
+				res.Since = d.Since
+			}
+			written = d.Applied[c.writer].Seq
+		}
+		if b := c.pending; b != nil && b.seq > written {
+			add(acc, maps.Values(b.hours))
+			add(acc, maps.Values(b.days))
+		}
+		add(acc, maps.Values(c.hours))
+		add(acc, maps.Values(c.days))
 		c.mu.Unlock()
 	}
 	total := &Bucket{}

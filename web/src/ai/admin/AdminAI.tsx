@@ -1319,7 +1319,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
           <section class="set-group aia-section aia-usage-sec" aria-label="Usage">
             <h3 class="set-group-title">Usage</h3>
-            <Show when={usageLines(v()!).length > 0} fallback={<p class="aia-dim aia-note">Nobody has used the assistant since the start.</p>}>
+            <Show when={usageLines(v()!).length > 0} fallback={<p class="aia-dim aia-note">Nobody has used the assistant today.</p>}>
               <table class="aia-usage">
                 <thead>
                   <tr>
@@ -1343,7 +1343,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 </tbody>
               </table>
             </Show>
-            <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince)}</p>
+            <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince, v()!.usageStore)}</p>
           </section>
         </div>
       </Show>

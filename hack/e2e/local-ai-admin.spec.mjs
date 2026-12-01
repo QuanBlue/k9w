@@ -411,7 +411,7 @@ test("d: limits: a per-user limit of one request per minute refuses the second t
   await expect(urowU.locator("td").nth(3)).toHaveText("0");
   const ed1row = page.locator(".aia-usage tbody tr", { hasText: ed1.u.name });
   await expect(ed1row.locator("td").nth(3)).toHaveText("1,050"); // the turn made with the personal key
-  await expect(page.locator(".aia-usage-note")).toContainText("kept in memory");
+  await expect(page.locator(".aia-usage-note")).toContainText("kept in ai-usage.json"); // local mode
   // Screenshots of the page as the admin sees it: providers, limits, usage.
   await page.locator(".aia-prov").first().scrollIntoViewIfNeeded();
   await xshot(page, "ai-admin-providers");

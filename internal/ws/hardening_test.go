@@ -326,6 +326,44 @@ func expectClosed(t *testing.T, c *websocket.Conn) {
 	}
 }
 
+// RecheckFresh bounds how long a passed check covers the next log stream:
+// several replicas shorten it.
+func TestRecheckFresh(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fresh  time.Duration
+		checks int32
+	}{
+		"default": {0, 1},
+		"short":   {time.Nanosecond, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var checks, started atomic.Int32
+			var revoked atomic.Bool
+			fs := &fakeStreamer{logs: func(context.Context, string, string, kube.LogOptions) (io.ReadCloser, error) {
+				started.Add(1)
+				return io.NopCloser(strings.NewReader("a")), nil
+			}}
+			srv, _ := revokableServer(t, fs, &revoked, func(h *Handler) {
+				h.RecheckFresh = tc.fresh
+				h.Recheck = func(*http.Request) error { checks.Add(1); return nil }
+			})
+			c := dialCluster(t, srv, "prod")
+			for i, id := range []string{"a", "b"} {
+				write(t, c, `{"op":"logs","id":"`+id+`","ns":"default","pod":"p","container":"app"}`)
+				// The stream is opened after the check.
+				for deadline := time.Now().Add(3 * time.Second); started.Load() <= int32(i); time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("log stream %s did not start", id)
+					}
+				}
+			}
+			if n := checks.Load(); n != tc.checks {
+				t.Fatalf("%d checks, want %d", n, tc.checks)
+			}
+		})
+	}
+}
+
 // A shell or log stream is not started on a session that no longer passes the
 // re-check, although the periodic one has not run yet; the socket closes.
 func TestStreamStartRechecksSession(t *testing.T) {

@@ -84,8 +84,30 @@ good rbac-cluster-wide "${url[@]}" --set rbac.editorClusterWide=true
 good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
 good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
 bad persistence-bad-size "size" "${url[@]}" --set persistence.enabled=true --set persistence.size=lots
-# The chart runs exactly one pod (a ReadWriteOnce volume cannot be shared): there is no replicaCount to raise.
-bad persistence-replicas "replicaCount" "${url[@]}" --set persistence.enabled=true --set replicaCount=2
+# Several pods keep nothing on a volume, whatever its access mode.
+bad persistence-replicas "k9w keeps nothing on a volume" "${url[@]}" --set persistence.enabled=true --set replicaCount=2
+bad persistence-replicas-rwx "k9w keeps nothing on a volume" "${url[@]}" --set replicaCount=2 --set persistence.enabled=true --set 'persistence.accessModes={ReadWriteMany}'
+bad audit-replicas "an audit file is for one replica" "${url[@]}" --set audit.persistence.enabled=true --set replicaCount=2
+bad audit-replicas-existing "an audit file is for one replica" "${url[@]}" --set replicaCount=2 --set audit.persistence.enabled=true --set audit.persistence.existingClaim=my-audit
+good replicas "${url[@]}" --set replicaCount=3
+good replicas-affinity "${url[@]}" --set replicaCount=2 --set 'affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=zone' \
+  --set 'affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=Exists'
+good audit-volume "${url[@]}" --set audit.persistence.enabled=true --set audit.persistence.size=2Gi
+good audit-webhook "${url[@]}" --set audit.webhook.url=https://logs.example.com:8443/k9w --set audit.webhook.tokenSecret.name=hook \
+  --set audit.webhook.tokenSecret.key=bearer --set audit.webhook.caConfigMap=hook-ca --set networkPolicy.audit.enabled=true \
+  --set 'networkPolicy.audit.to[0].ipBlock.cidr=203.0.113.0/24' --set 'networkPolicy.audit.ports={8443}'
+good audit-webhook-loopback "${url[@]}" --set audit.webhook.url=http://127.0.0.1:9000/in
+bad audit-webhook-http "url" "${url[@]}" --set audit.webhook.url=http://logs.example.com/in
+bad audit-webhook-query "url" "${url[@]}" --set 'audit.webhook.url=https://logs.example.com/in?token=x'
+bad audit-webhook-userinfo "url" "${url[@]}" --set audit.webhook.url=https://user:pw@logs.example.com/in
+bad audit-webhook-strict "networkPolicy.audit.to is empty" "${url[@]}" --set audit.webhook.url=https://logs.example.com --set networkPolicy.audit.enabled=true \
+  --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+bad audit-unknown-key "additional properties" "${url[@]}" --set audit.webhook.token=x
+# `helm upgrade --reuse-values` from a chart that had none of these keys.
+good older-values "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=null
+good older-values-replicas "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=3
+bad replicas-zero "replicaCount" "${url[@]}" --set replicaCount=0
+bad replicas-too-many "replicaCount" "${url[@]}" --set replicaCount=11
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic'
   --set 'ai.config.providers[0].apiKeyFile=/etc/k9w/ai/keys/anthropic'
@@ -132,6 +154,71 @@ grep -q 'type: Recreate' "$out/persistence.yaml" || { echo "FAIL  persistence: s
 grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: claim not mounted"; fail=1; }
 ! grep -q 'kind: PersistentVolumeClaim' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: a PVC was created"; fail=1; }
 ! grep -q 'K9W_DATA_DIR' "$out/defaults.yaml" || { echo "FAIL  defaults: a data dir without persistence"; fail=1; }
+
+# k9w's own Secrets: every one is created, empty, and named in the only rule that grants
+# Secrets, with get and update, however many replicas run.
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges)
+names="$(printf '%s, ' "${state[@]}")"
+names="resourceNames: [${names%, }]"
+for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
+  f="$out/$r.yaml"
+  [ "$r" = kustomize-base ] && f="$root/deploy/kustomize/base/install.yaml"
+  for s in "${state[@]}"; do
+    grep -q "^  name: $s$" "$f" || { echo "FAIL  $r: Secret $s missing"; fail=1; }
+  done
+  [ "$(grep -c '^kind: Secret$' "$f")" = "${#state[@]}" ] || { echo "FAIL  $r: not exactly ${#state[@]} Secrets"; fail=1; }
+  grep -qF -- "$names" "$f" || { echo "FAIL  $r: the Role does not name exactly k9w's own Secrets"; fail=1; }
+  [ "$(grep -cE 'resources: .*secrets' "$f")" = 1 ] || { echo "FAIL  $r: a second rule grants Secrets"; fail=1; }
+  grep -A1 -F -- "$names" "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  $r: the Secrets Role is not get, update"; fail=1; }
+  ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
+done
+
+# One replica: nothing of the several-replica set-up is rendered.
+for pat in 'K9W_REPLICAS' 'PodDisruptionBudget' 'sessionAffinity' 'podAntiAffinity' 'RollingUpdate' 'K9W_AUDIT'; do
+  if grep -v '^ *#' "$out/defaults.yaml" | grep -q "$pat"; then
+    echo "FAIL  defaults: '$pat' was rendered"
+    fail=1
+  fi
+done
+grep -q 'type: Recreate' "$out/defaults.yaml" || { echo "FAIL  defaults: strategy is not Recreate"; fail=1; }
+grep -q 'replicas: 1$' "$out/defaults.yaml" || { echo "FAIL  defaults: not one replica"; fail=1; }
+
+# Several replicas: rolled one by one, told how many they are, kept apart, protected from
+# drains, a client kept on one pod, and nothing on a volume.
+f="$out/replicas.yaml"
+grep -q 'replicas: 3$' "$f" || { echo "FAIL  replicas: not three"; fail=1; }
+grep -q 'type: RollingUpdate' "$f" && ! grep -q 'type: Recreate' "$f" || { echo "FAIL  replicas: strategy is not RollingUpdate"; fail=1; }
+grep -A1 'name: K9W_REPLICAS' "$f" | grep -q 'value: "3"' || { echo "FAIL  replicas: K9W_REPLICAS is not 3"; fail=1; }
+grep -A3 'name: POD_NAME$' "$f" | grep -q 'fieldPath: metadata.name' || { echo "FAIL  replicas: POD_NAME is not the pod name"; fail=1; }
+grep -A4 'kind: PodDisruptionBudget' "$f" >/dev/null && grep -q 'minAvailable: 1' "$f" || { echo "FAIL  replicas: no PodDisruptionBudget"; fail=1; }
+grep -q 'preferredDuringSchedulingIgnoredDuringExecution' "$f" || { echo "FAIL  replicas: no anti-affinity"; fail=1; }
+grep -q 'sessionAffinity: ClientIP' "$f" || { echo "FAIL  replicas: no sessionAffinity"; fail=1; }
+! grep -v '^ *#' "$f" | grep -qE 'PersistentVolumeClaim|K9W_DATA_DIR|K9W_AUDIT_FILE' || { echo "FAIL  replicas: something is kept on a volume"; fail=1; }
+# The two renders differ in no permission.
+if [ "$(grep -cE '^ +(- apiGroups|resources|verbs):' "$f")" != "$(grep -cE '^ +(- apiGroups|resources|verbs):' "$out/defaults.yaml")" ]; then
+  echo "FAIL  replicas: more permissions than the default renders"
+  fail=1
+fi
+! grep -q 'podAntiAffinity' "$out/replicas-affinity.yaml" || { echo "FAIL  replicas-affinity: the default affinity replaced the given one"; fail=1; }
+grep -q 'nodeAffinity' "$out/replicas-affinity.yaml" || { echo "FAIL  replicas-affinity: the given affinity is missing"; fail=1; }
+
+# The audit volume: its own PVC and mount, writable, and the file k9w writes.
+f="$out/audit-volume.yaml"
+grep -A1 'name: K9W_AUDIT_FILE' "$f" | grep -q 'value: /var/lib/k9w-audit/audit.jsonl' || { echo "FAIL  audit-volume: K9W_AUDIT_FILE"; fail=1; }
+grep -q 'name: k9w-audit$' "$f" && grep -q 'mountPath: /var/lib/k9w-audit' "$f" || { echo "FAIL  audit-volume: no volume"; fail=1; }
+grep -q 'fsGroup: 65532' "$f" || { echo "FAIL  audit-volume: no fsGroup"; fail=1; }
+grep -q 'type: Recreate' "$f" || { echo "FAIL  audit-volume: strategy is not Recreate"; fail=1; }
+! grep -q 'K9W_DATA_DIR' "$f" || { echo "FAIL  audit-volume: a data dir appeared"; fail=1; }
+
+# The audit webhook: URL, token and CA as files, egress.
+f="$out/audit-webhook.yaml"
+grep -A1 'name: K9W_AUDIT_WEBHOOK_URL' "$f" | grep -q 'value: "https://logs.example.com:8443/k9w"' || { echo "FAIL  audit-webhook: URL"; fail=1; }
+grep -A1 'name: K9W_AUDIT_WEBHOOK_TOKEN_FILE' "$f" | grep -q 'value: /etc/k9w/audit/token/token' || { echo "FAIL  audit-webhook: token file"; fail=1; }
+grep -A1 'name: K9W_AUDIT_WEBHOOK_CA_FILE' "$f" | grep -q 'value: /etc/k9w/audit/ca/ca.crt' || { echo "FAIL  audit-webhook: CA file"; fail=1; }
+grep -q 'secretName: hook$' "$f" && grep -q 'key: bearer' "$f" || { echo "FAIL  audit-webhook: the token Secret is not mounted"; fail=1; }
+grep -q 'name: hook-ca' "$f" || { echo "FAIL  audit-webhook: the CA ConfigMap is not mounted"; fail=1; }
+grep -B6 -A4 'cidr: 203.0.113.0/24' "$f" | grep -q 'port: 8443' || { echo "FAIL  audit-webhook: no egress rule"; fail=1; }
+! grep -q 'K9W_AUDIT_WEBHOOK_TOKEN_FILE' "$out/audit-webhook-loopback.yaml" || { echo "FAIL  audit-webhook-loopback: a token without a Secret"; fail=1; }
 
 # Rendered facts the e2e relies on.
 grep -q 'path: /a/k9w$' "$out/ingress-subpath.yaml" || { echo "FAIL  ingress-subpath: path /a/k9w missing"; fail=1; }
@@ -211,15 +298,6 @@ if grep -q 'K9W_FEATURE_AI' "$out/defaults.yaml"; then
   echo "FAIL  defaults: the assistant is on"
   fail=1
 fi
-# The settings Secret k9w-ai is always created and granted by name: get and update, no create.
-for f in defaults ai ai-web-only; do
-  grep -q '^  name: k9w-ai$' "$out/$f.yaml" || { echo "FAIL  $f: Secret k9w-ai missing"; fail=1; }
-  grep -q 'resourceNames: \[k9w-users, k9w-keys, k9w-ai, k9w-clusters\]' "$out/$f.yaml" || { echo "FAIL  $f: Role does not name k9w-ai and k9w-clusters"; fail=1; }
-  if grep -A3 'resourceNames: \[k9w-users' "$out/$f.yaml" | grep -q 'create'; then
-    echo "FAIL  $f: the Secrets Role grants create"
-    fail=1
-  fi
-done
 # With ai.config: the file is mounted and passed. Without it: neither, and no ConfigMap.
 grep -q 'K9W_AI_CONFIG' "$out/ai.yaml" || { echo "FAIL  ai: K9W_AI_CONFIG missing"; fail=1; }
 grep -q 'K9W_FEATURE_AI' "$out/ai-web-only.yaml" || { echo "FAIL  ai-web-only: the assistant is off"; fail=1; }

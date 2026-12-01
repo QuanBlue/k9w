@@ -379,17 +379,24 @@ Editable keys (anything else is `400 unknown_setting`):
 
 ### B.8 Audit log
 
-Local and in-cluster mode, admin group, read only. In local mode the log is also kept in
-`audit.jsonl` next to the users file (rotated to `audit.jsonl.1` above 10 MiB) and the
-routes read it: `"source":"file"`. A pod has no file: the routes serve the latest 5000
-events kept in memory since the pod started, with `"source":"memory"` and `"since"` (RFC 3339,
-when the pod started collecting). Same filters and paging; a restart clears the list and
-each replica has its own; the full log is the pod's standard output. With `persistence.enabled`
-in the chart (a data dir) a pod has the file too and answers like local mode.
+Local and in-cluster mode, admin group, read only. `source` says what the routes read.
+
+- **Local mode:** `audit.jsonl` next to the users file (rotated to `audit.jsonl.1` above
+  10 MiB): `"source":"file"`.
+- **In a cluster without an audit file:** the latest 5000 events the pod kept in memory:
+  `"source":"memory"` with `"since"` (RFC 3339, when the pod started collecting). A restart
+  clears them; the full log is the pods' standard output, and the webhook.
+- **In a cluster with a file** (one replica; `--audit-file`, or a data dir): `"source":"file"`.
+
+In a cluster every answer also has `"cluster": true`, and `"webhook"`, the host (with port) of
+`--audit-webhook-url`, when one is set; never its path. With several replicas (`--replicas`)
+there is no audit file (`--audit-file` is refused): every answer has `"replica"` (the pod that
+answered) and `"replicas"`, and holds that pod's recent events only. Filters and paging are the
+same in all cases.
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, cluster?, webhook?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
 ### B.8a Statistics
@@ -427,8 +434,10 @@ not audited. It works in local mode and in a cluster.
     "tools": [{"name": "get_resource", "count": 9}], "actions": [{"name": "scale", "count": 2}],
     "refused": [{"name": "forbidden", "count": 1}], "proposals": [{"name": "done", "count": 1}]
   },
-  "persisted": true,                     // false: in memory only, lost at a restart (no data dir)
-  "since": 1794000000,                   // when this process started collecting
+  "persisted": true,                     // false: in memory only, lost at a restart
+  "store": "secret",                     // "secret" (cluster), "file" (local mode) or "memory"
+  "stale": true,                         // only when the stored totals could not be read just now
+  "since": 1794000000,                   // when counting started
   "priced": true, "unpricedTokens": 0,   // cost covers the models with a price; the rest is left out
   "ai": true                             // the assistant is on
 }
@@ -442,8 +451,12 @@ and the console's own changes), and refused requests (`forbidden`, `protected`, 
 `feature_disabled`). Never collected: message text, prompts, object names, secrets. Bounds: 200 users, 50
 models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M
 input and output tokens the admin set per model (`priceIn`, `priceOut` of `AIConfigDoc`).
-Buckets are hourly for the last 48 hours and daily before, for 90 days, in `stats.json` next to
-`audit.jsonl` (local mode, or the volume of `persistence.enabled`).
+Buckets are hourly for the last 48 hours and daily before, for 90 days. In a cluster they are in
+the Secret `k9w-stats`, one set of totals for all replicas; in local mode in `stats.json` next
+to the users file; else in memory. The answer is the stored totals (read at most 2 seconds
+before) plus what the answering process has not written yet; another replica's counts arrive
+within about 30 seconds ([ADR 0015](decisions/0015-central-state.md)). `activeSessions` counts
+the sessions of every replica.
 
 ### B.9 Groups
 
@@ -540,7 +553,9 @@ All answers are `Cache-Control: no-store`.
   step-up within 5 minutes to begin, 15 to finish. A sign-in that only passed the password
   gets `409 already_enrolled`.
 - **Challenges** are single use, valid 2 minutes and bound to the session and the purpose. A
-  second `begin` replaces the first.
+  second `begin` replaces the first. In a cluster they are in the Secret `k9w-challenges`, so
+  `begin` and `finish` may reach different replicas; at most 8 wait per account, and
+  `503 auth_unavailable` means the Secret cannot be used just now.
 - `id` is a hash of the credential ID, not the ID. `label` is 1 to 64 printable characters.
   An account has at most 10 passkeys; a credential ID over 1023 bytes or a public key over
   2 KiB is refused. `usable` is false for a passkey made for another host
@@ -919,7 +934,10 @@ in order:
   the subscription limit nor the exec limit. The `id` of a finished turn may be used again.
 - Without the feature: `{"t":"err","code":403,"reason":"feature_disabled","message":"the assistant is not enabled on this server"}`.
   A user who may not use the assistant gets a `done` with `end:"error"`, `code:"forbidden"`.
-- Conversations live in server memory only and end with the session (F.5).
+- Conversations live in server memory only and end with the session (F.5). With several
+  replicas each has its own: an `ask` naming a conversation the replica does not hold ends with
+  `end:"error"`, `code:"not_found"`, and the page drops it, so that the next question starts a
+  new one.
 
 ### F.2 Endpoints
 
@@ -993,7 +1011,8 @@ Prompts, answers and tool results are never logged.
 
 A successful `POST /api/auth/logout` or `/api/auth/logout-all` ends the user's
 conversations and stops their turns. The server also drops idle conversations and keeps a
-bounded number in total.
+bounded number in total. With several replicas this happens on the replica that handles the
+logout; the others keep theirs, out of reach without a session, until they are idle.
 
 ### F.6 AI settings (admin)
 
@@ -1087,7 +1106,8 @@ x", "why can't I exec, is RBAC blocking me?"). `"strict"` also blocks messages t
 topic (poems, jokes, weather, homework) when they mention nothing about Kubernetes; `"off"`
 switches the check off (the instructions to the model and the answer check stay). A person with 5
 blocked messages within 10 minutes gets no answer for 15 minutes (`ai_blocked`, category
-`repeat_offender`, then `cooldown` for each refused request); the state is in memory. Independent
+`repeat_offender`, then `cooldown` for each refused request); this is kept with the usage
+counters (`usageStore` in F.6), so in a cluster the pause holds on every replica. Independent
 of the mode, an answer that contains the assistant's own instructions is replaced by a refusal and
 audited as `ai_leak_blocked`.
 
@@ -1110,9 +1130,12 @@ audited as `ai_leak_blocked`.
 ```
 
 `enabled: false` means the feature is off: `GET` still answers (so the page can say how to
-turn it on) and every write answers `409 ai_disabled`. `usage` is kept in memory, sorted by
-`tokensToday` descending, at most 200 rows; it starts again at zero when the server
-restarts (`usageSince`). No answer ever contains a key or part of one.
+turn it on) and every write answers `409 ai_disabled`. `usage` is sorted by `tokensToday`
+descending, at most 200 rows. `usageStore` says where the counters are: `"secret"` (the Secret
+`k9w-ai-usage`: one count for all replicas, kept over restarts), `"file"` (`ai-usage.json` in
+local mode) or `"memory"` (they start again at zero when the server restarts); `usageSince` is
+when counting started. A turn refused because the central count cannot be read, with a daily
+limit set, ends with `code:"busy"`. No answer ever contains a key or part of one.
 
 The settings are kept in a store of their own: the file `ai.json` next to the users file
 (local mode, created at the first save) or the Secret `k9w-ai` (in-cluster). The server
@@ -1575,23 +1598,23 @@ Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx
 | 403 | `csrf_failed`, `feature_disabled`, `namespace_protected`, `forbidden` | `forbidden`: Kubernetes refuses `create pods/portforward`, or a read that is needed |
 | 404 | `not_found`, `unknown_cluster` | No such pod or Service |
 | 409 | `pod_not_running`, `no_ready_pod` | |
-| 429 | `too_many_port_forwards` | 5 per user, 50 per server |
-| 503 | `unavailable` | The server is shutting down |
+| 429 | `too_many_port_forwards` | 5 per user, 50 in all (counted over all replicas) |
+| 503 | `unavailable` | The server is shutting down, or the shared list of forwards cannot be reached |
 
 ### I.2 List: `GET /api/portforward`
 
-`{"forwards":[...],"limit":5,"idleTimeoutSeconds":900}`: the caller's own live forwards on every cluster, as above **without** `url`. `403 feature_disabled` when off. With `X-K9w-Background: 1` it does not count as user activity.
+`{"forwards":[...],"limit":5,"idleTimeoutSeconds":900}`: the caller's own live forwards on every cluster, as above **without** `url`. `403 feature_disabled` when off; `503 unavailable` when the shared list cannot be reached. With `X-K9w-Background: 1` it does not count as user activity. In a cluster the forwards of every replica are listed, with byte counts and last activity up to about 15 seconds old for those another replica serves.
 
 ### I.3 Stop: `DELETE /api/portforward/{id}`
 
-CSRF, no step-up. `204`; `404 not_found` for an unknown id or another user's. Open requests and WebSockets of the forward are cut.
+CSRF, no step-up. `204`; `404 not_found` for an unknown id or another user's; `503 unavailable` when the shared list cannot be reached. Open requests and WebSockets of the forward are cut, on other replicas within a few seconds.
 
 ### I.4 The proxy: `<base>/_pf/<token>/...`
 
 No session, cookie, CSRF or `Origin` check: the token is the credential. Any method but `CONNECT` and `TRACE` (`405`) goes to the pod's port as plain HTTP, WebSocket upgrades included, with `Host: localhost:<port>` and the path after the token. Headers are allowlisted in both directions, every answer carries the sandbox headers, and a `Location` on the pod's own server is moved below the link. A CORS preflight from `Origin: null` is answered by k9w. With `--port-forward-origin`, `/_pf/` answers on that host only and the host serves nothing else but `/healthz` and `/readyz`.
 
-Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `404` unknown or ended forward (also: feature off, as the JSON error); `502` nothing usable on the port; `503` the checks could not be made, or 64 requests are already open (`Retry-After: 5`).
+Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `404` unknown or ended forward (also: feature off, as the JSON error); `502` nothing usable on the port; `503` the checks could not be made, or 64 requests are already open on this replica (`Retry-After: 5`). In a cluster any replica serves a link, and it goes on working after a restart ([ADR 0015](decisions/0015-central-state.md)).
 
 ### I.5 Audit
 
-Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown`. A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.

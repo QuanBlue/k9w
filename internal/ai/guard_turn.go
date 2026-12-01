@@ -5,6 +5,7 @@ package ai
 // results and the check of the answer for the assistant's own instructions.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -41,7 +42,7 @@ func (t *turn) blockEvent(now time.Time, cat, text string) audit.Event {
 // screen applies the input guard to a turn that is about to start. It returns
 // the refusal, or nil to go on. Nothing reaches the provider on a refusal and
 // no conversation is created or changed.
-func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
+func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *rejection {
 	s := t.s
 	if ct.Kind == TurnCompact {
 		return nil // nothing the person wrote
@@ -62,6 +63,7 @@ func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
 		defer s.mu.Unlock()
 		return s.lim.coolWait(user, now)
 	}()
+	wait = max(wait, s.usage.coolWait(user, now))
 	if wait > 0 {
 		s.record(t.blockEvent(now, catCooldown, text))
 		return &rejection{CodeBlocked, CooldownNote(humanWait(wait), t.vi)}
@@ -86,6 +88,19 @@ func (t *turn) screen(ct ClientTurn, now time.Time) *rejection {
 		defer s.mu.Unlock()
 		return s.lim.noteBlock(user, now)
 	}()
+	// The same count over all replicas. When it cannot be written, the one of
+	// this replica still holds.
+	everywhere, err := s.usage.block(ctx, user, now)
+	if err != nil {
+		s.log.Warn("ai: cannot count a blocked message in the central store", "err", err)
+	}
+	if everywhere && !started {
+		started = true
+		s.mu.Lock()
+		s.lim.cool[user] = now.Add(blockCooldown)
+		delete(s.lim.blocks, user)
+		s.mu.Unlock()
+	}
 	s.record(t.blockEvent(now, v.Category, text))
 	note := Refusal(v.Category, v.Vietnamese)
 	if started {

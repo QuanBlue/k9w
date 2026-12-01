@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isEmpty, normalizeStats, statsPath } from "./api";
+import { isEmpty, normalizeStats, statsPath, storeNote } from "./api";
 
 describe("normalizeStats", () => {
   it("fills everything from nothing", () => {
@@ -48,6 +48,15 @@ describe("normalizeStats", () => {
   it("keeps the asked range when the server sends an unknown one", () => {
     expect(normalizeStats({ range: "1y" }, "30d").range).toBe("30d");
     expect(normalizeStats({ step: "week" }, "30d").step).toBe("day");
+  });
+  it("says where the numbers are kept", () => {
+    const note = (o: object) => storeNote(normalizeStats(o, "7d"), "29 Nov 05:00");
+    expect(note({ persisted: true, store: "secret" })).toContain("one total for all of k9w");
+    expect(note({ persisted: true, store: "secret" })).toContain("Secret k9w-stats (since 29 Nov 05:00)");
+    expect(note({ persisted: true, store: "file" })).toContain("stats.json (since 29 Nov 05:00 on this server)");
+    expect(note({ persisted: false, store: "memory" })).toContain("lost when k9w restarts");
+    expect(note({ persisted: true, store: "secret", stale: true })).toContain("may be out of date");
+    expect(note({ persisted: true, store: "secret" })).not.toContain("out of date");
   });
   it("builds the path", () => {
     expect(statsPath("24h")).toBe("/api/admin/stats?range=24h");

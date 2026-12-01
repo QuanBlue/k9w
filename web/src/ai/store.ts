@@ -9,7 +9,7 @@ import type { StreamHandle, WsClient } from "../ws/client";
 import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
-import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
+import { emptyConv, GONE, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
 import type { AiInfo, ClientTurn, Mention, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
@@ -100,7 +100,10 @@ function create(ws: WsClient): Store {
     if (f.t === "ai") {
       dispatch({ type: "event", ev: f });
       if (f.ev === "conv" && f.conv) remember(f.conv);
-      if (f.ev === "done") handle = undefined;
+      if (f.ev === "done") {
+        handle = undefined;
+        if (f.code === GONE) remember(""); // a reload must not ask for it again
+      }
     } else if (f.t === "err") {
       handle = undefined;
       dispatch({ type: "failed", note: f.reason === "disconnected" ? "connection lost: the answer was cut off" : f.message || `error ${f.code}` });

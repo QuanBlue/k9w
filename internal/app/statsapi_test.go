@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 func TestStatsAPIAdminOnly(t *testing.T) {
@@ -15,7 +17,7 @@ func TestStatsAPIAdminOnly(t *testing.T) {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 	m := r.json()
-	if m["range"] != "7d" || m["step"] != "day" || m["persisted"] != false {
+	if m["range"] != "7d" || m["step"] != "day" || m["persisted"] != true || m["store"] != "secret" {
 		t.Fatalf("defaults: %s", r.body)
 	}
 	if pts, _ := m["points"].([]any); len(pts) != 7 {
@@ -40,8 +42,18 @@ func TestStatsAPIAdminOnly(t *testing.T) {
 	}
 }
 
-func TestClusterDataDirKeepsAuditAndStats(t *testing.T) {
+// The statistics of a cluster are in the central Secret; the file an earlier
+// version kept on the data volume is added to it once.
+func TestClusterDataDirKeepsAuditAndImportsStats(t *testing.T) {
 	dir := t.TempDir()
+	old, err := stats.New(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Turn(stats.TurnRec{User: "ann", Model: "p/m", Ask: true, Outcome: stats.OutDone})
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
 	e := newClusterEnvDir(t, dir)
 	c := adminClient(t, e)
 	r := c.do(http.MethodGet, "/api/admin/audit", "")
@@ -51,11 +63,18 @@ func TestClusterDataDirKeepsAuditAndStats(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(dir, "audit.jsonl")); err != nil || st.Size() == 0 {
 		t.Fatalf("audit.jsonl: %v", err)
 	}
-	if r = c.do(http.MethodGet, "/api/admin/stats", ""); r.status != 200 || r.json()["persisted"] != true {
+	r = c.do(http.MethodGet, "/api/admin/stats", "")
+	if r.status != 200 || r.json()["persisted"] != true || r.json()["store"] != "secret" {
 		t.Fatalf("stats: %d %s", r.status, r.body)
 	}
+	if q := r.json()["totals"].(map[string]any)["questions"]; q != float64(1) {
+		t.Fatalf("the imported question: %v", q)
+	}
 	_ = e.app.stats.Close()
-	if st, err := os.Stat(filepath.Join(dir, "stats.json")); err != nil || st.Size() == 0 {
-		t.Fatalf("stats.json is written at shutdown: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "stats.json.imported")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stats.json")); !os.IsNotExist(err) {
+		t.Fatalf("a cluster writes no statistics file: %v", err)
 	}
 }

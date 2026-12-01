@@ -88,6 +88,8 @@ export interface AdminAIView {
   groups: string[];
   usage: UsageRow[];
   usageSince: string;
+  /** Where the usage is counted: for the whole deployment, in a file or in memory. */
+  usageStore?: "secret" | "file" | "memory";
   file: string;
   /** False when changes cannot be stored (see storeProblem): the page is read-only. */
   writable: boolean;
@@ -636,10 +638,16 @@ export const usageLines = (v: AdminAIView): UsageLine[] =>
   (v.usage ?? []).map((u) => ({ user: u.user, requests: String(u.requestsLastMinute), tokens: limitText(u.tokensToday, "0"), ownTokens: limitText(u.ownKeyTokensToday, "0") }));
 
 /** "since 2026-11-29 05:00, kept in memory, reset at restart" (local time of the browser). */
-export function usageNote(since: string): string {
+export function usageNote(since: string, store?: AdminAIView["usageStore"]): string {
   const t = Date.parse(since);
   const when = Number.isNaN(t) ? since : new Date(t).toLocaleString("sv-SE", { hour12: false }).slice(0, 16);
-  return `since ${when || "the start"}, kept in memory, reset at restart`;
+  const kept =
+    store === "secret"
+      ? "one count for all of k9w (Secret k9w-ai-usage), tokens kept for two days"
+      : store === "file"
+        ? "kept in ai-usage.json, tokens for two days"
+        : "kept in memory, reset at restart";
+  return `since ${when || "the start"}, ${kept}`;
 }
 
 /** The shared key of a provider as the row says it. */
@@ -659,6 +667,7 @@ export function normalizeView(v: Partial<AdminAIView>): AdminAIView {
     groups: v.groups ?? [],
     usage: v.usage ?? [],
     usageSince: v.usageSince ?? "",
+    usageStore: v.usageStore ?? "memory",
     file: v.file ?? "",
     writable: v.writable !== false,
     storeProblem: v.storeProblem ?? "",

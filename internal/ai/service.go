@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/stats"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Options for NewService.
@@ -50,6 +51,13 @@ type Options struct {
 	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.
 	NewProvider func(*ProviderConfig) (Provider, error)
+	// Usage holds the daily token counts and cooldowns of the whole
+	// deployment (UsageKind: UsageSecret or UsageFile); nil keeps them in
+	// memory. Replicas is how many replicas serve: each holds its share of the
+	// requests per minute.
+	Usage     store.Backend
+	UsageKind string
+	Replicas  int
 }
 
 // Service is the assistant: conversations in memory, the agent loop, the
@@ -60,12 +68,11 @@ type Options struct {
 // existing write handler carries it out (BeginProposal checks that request
 // against the proposal).
 type Service struct {
-	opt     Options
-	aud     audit.Auditor
-	log     *slog.Logger
-	now     func() time.Time
-	sleep   func(context.Context, time.Duration) error
-	started time.Time
+	opt   Options
+	aud   audit.Auditor
+	log   *slog.Logger
+	now   func() time.Time
+	sleep func(context.Context, time.Duration) error
 
 	// st is the effective configuration and keys (see setState).
 	st atomic.Pointer[state]
@@ -75,6 +82,9 @@ type Service struct {
 	convs   map[string]*conv
 	running map[string]*conv // by identity key: the conversation with a running turn
 	lim     *limiter
+	// usage counts tokens and cooldowns, for the whole deployment when it has
+	// a store.
+	usage *ledger
 
 	// pmu guards gen and providers: the adapters built for state gen, by
 	// provider, key kind and (for an own key) username.
@@ -114,8 +124,9 @@ func NewService(o Options) (*Service, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
-	s.started = s.now()
 	s.setState(fileState(o.Config))
+	s.usage = newLedger(o.Usage, o.UsageKind, s.now, s.log)
+	s.usage.start()
 	return s, nil
 }
 
@@ -133,16 +144,26 @@ func (s *Service) setState(st *state) {
 
 func (s *Service) state() *state { return s.st.Load() }
 
-// Usage is the usage of every person since UsageSince, most tokens first, at
-// most 200 rows. The counters live in memory only.
+// Usage is the usage of every person today, most tokens first, at most 200
+// rows: the central counts plus what this process has not written yet.
 func (s *Service) Usage() []UsageRow {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lim.rows(s.now())
+	s.usage.refresh(context.Background())
+	return s.usage.rows(s.now())
 }
 
-// UsageSince is when the usage counters started (the service was built).
-func (s *Service) UsageSince() time.Time { return s.started }
+// UsageSince is when counting started, and UsageStore where the counts are
+// (UsageSecret, UsageFile or UsageMemory).
+func (s *Service) UsageSince() time.Time { return s.usage.since() }
+
+// UsageStore says where the usage counts are kept.
+func (s *Service) UsageStore() string { return s.usage.kind }
+
+// FlushUsage writes what this process counted to the central store now.
+func (s *Service) FlushUsage() {
+	if err := s.usage.flush(); err != nil {
+		s.log.Warn("ai: cannot write the usage counters", "err", err)
+	}
+}
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -217,16 +238,25 @@ func (s *Service) ModelPrice(ref string) (in, out float64, ok bool) {
 
 // Close stops running turns and drops every conversation.
 func (s *Service) Close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.closed = true
-	for _, c := range s.convs {
-		s.dropLocked(c)
-	}
-	for _, c := range s.running {
-		if c.cancel != nil {
-			c.cancel()
+	closed := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return true
 		}
+		s.closed = true
+		for _, c := range s.convs {
+			s.dropLocked(c)
+		}
+		for _, c := range s.running {
+			if c.cancel != nil {
+				c.cancel()
+			}
+		}
+		return false
+	}()
+	if !closed {
+		s.usage.close()
 	}
 }
 
@@ -443,7 +473,9 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		t.reject("bad_request", err.Error())
 		return false
 	}
-	if rej := t.screen(ct, now); rej != nil {
+	// The counts and the cooldown of the other replicas, before they decide.
+	s.usage.refresh(parent)
+	if rej := t.screen(parent, ct, now); rej != nil {
 		t.reject(rej.code, rej.note)
 		return false
 	}
@@ -521,13 +553,17 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	t.ukey = usageKey(t.id.Username, own)
 
 	lim := t.st.cfg.limitsFor(t.id.Username, t.id.AccountGroups(), own)
-	if lim.TokensPerDay > 0 && s.lim.tokensToday(t.ukey, now) >= int64(lim.TokensPerDay) {
+	if lim.TokensPerDay > 0 && !s.usage.usable(now) {
+		return &rejection{"busy", "The count of today's tokens cannot be read just now. Try again in a moment."}, nil, nil
+	}
+	if lim.TokensPerDay > 0 && s.usage.tokensToday(t.ukey, now) >= int64(lim.TokensPerDay) {
 		return &rejection{"rate_limited", fmt.Sprintf(
 			"The daily limit of %d tokens is used up. It resets at 00:00 UTC; try again in about %s.",
 			lim.TokensPerDay, humanWait(untilMidnight(now)))}, nil, nil
 	}
+	t.tokenLimit = lim.TokensPerDay
 	if lim.RequestsPerMinute > 0 {
-		if w := s.lim.requestWait(t.ukey, now, lim.RequestsPerMinute); w > 0 {
+		if w := s.lim.requestWait(t.ukey, now, replicaShare(lim.RequestsPerMinute, s.opt.Replicas)); w > 0 {
 			return &rejection{"rate_limited", fmt.Sprintf(
 				"The limit of %d requests per minute is reached; try again in about %s.",
 				lim.RequestsPerMinute, humanWait(w))}, nil, nil
@@ -538,6 +574,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	}
 	// Counted with or without a limit: the admin console shows the usage.
 	s.lim.noteRequest(t.ukey, now)
+	s.usage.addRequest(t.ukey, now)
 
 	// What the message does to the history.
 	var (

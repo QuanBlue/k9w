@@ -89,6 +89,9 @@ type Options struct {
 	RateLimits   RateLimits
 	// Issuer is the label shown in authenticator apps (default "k9w").
 	Issuer string
+	// Shared keeps the sign-in state outside the process, shared by the
+	// replicas; nil keeps it in memory. Call Close at shutdown.
+	Shared *Shared
 }
 
 // Service implements local-account authentication. It is safe for
@@ -114,15 +117,21 @@ type Service struct {
 	hashes     *hashLimiter
 	dummyHash  string
 	ipLim      *ipLimiter
-	userLim    *userLimiter
-	table      *sessionTable
-	revoked    *store.Revocations
-	cache      *userCache
-	issuer     string
+	// userLim limits and locks out per username: in memory, or shared.
+	userLim userGate
+	table   *sessionTable
+	revoked *store.Revocations
+	// remote is what this replica knows of the others' sign-outs, nil unless
+	// there are several; activity is the shared session activity, nil without
+	// shared state.
+	remote   *revocationView
+	activity *activitySync
+	cache    *userCache
+	issuer   string
 	// rp is the WebAuthn relying party (webauthn.go); challenges are the
 	// passkey requests waiting for an answer.
 	rp         relyingParty
-	challenges *challengeStore
+	challenges challengeKeeper
 	// groupsMu serialises every change that depends on the group allowlist
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
@@ -270,35 +279,57 @@ func New(o Options) (*Service, error) {
 		return nil, err
 	}
 	rl := o.RateLimits.withDefaults()
+	ipRL := rl
+	if o.Shared != nil {
+		if err := o.Shared.validate(o.Revocations); err != nil {
+			return nil, err
+		}
+		ipRL = rl.perReplica(o.Shared.Replicas)
+		if o.Shared.Replicas > 1 {
+			o.UserCacheTTL = min(o.UserCacheTTL, sharedUserCacheTTL)
+		}
+	}
 	table := newSessionTable(maxSessions)
+	var first map[string]store.Revocation
+	loadedAt := o.Now()
 	if o.Revocations != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		revoked, err := o.Revocations.Load(ctx, o.Now())
+		first, err = o.Revocations.Load(ctx, loadedAt)
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("auth: loading revoked sessions: %w", err)
 		}
-		table.load(revoked)
+		table.load(first)
 	}
 	svc := &Service{
 		users: o.Users, keys: o.Keys, codec: c, origin: origin, cookieName: name, cookiePath: cpath,
 		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: true,
 		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
 		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
-		dummyHash: dummy, ipLim: newIPLimiter(rl), userLim: newUserLimiter(rl),
+		dummyHash: dummy, ipLim: newIPLimiter(ipRL), userLim: localGate{newUserLimiter(rl)},
 		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
 	}
 	if svc.rp.reason != "" {
 		svc.log.Info("auth: passkeys are not available", "reason", svc.rp.reason)
 	}
+	if sh := o.Shared; sh != nil {
+		svc.challenges = &sharedChallengeStore{b: sh.Challenges, log: svc.log, seal: svc.SealShared, open: svc.OpenShared}
+		gate := newSharedGate(sh.Logins, rl, o.Keys.CSRF, sh.LoginGap, o.Now, o.Logger)
+		gate.reset = svc.integrityReset("logins", "the shared sign-in limits are damaged and were reset: earlier lockouts are forgotten.")
+		gate.locked = func() { svc.record("", netip.Addr{}, audit.Lockout, audit.Denied) }
+		svc.userLim = gate
+		// Alone there is nobody whose sign-outs to learn of: the list was
+		// read at start and this process writes every change itself.
+		if sh.Replicas > 1 {
+			svc.remote = newRevocationView(o.Revocations, first, loadedAt, o.Now, o.Logger)
+		}
+		svc.activity = newActivitySync(sh.Activity, svc.idle, o.Now, o.Logger)
+	}
 	if o.Revocations != nil {
 		// A damaged list is replaced so that logouts keep working, but every
 		// earlier revocation is lost: say so where an operator looks.
-		o.Revocations.OnReset = func(err error) {
-			svc.log.Error("auth: the revoked-sessions list in the keys blob is damaged and was reset; sessions logged out earlier stay valid until they expire. Someone may have written to the blob: rotate the keys if in doubt", "err", err)
-			svc.audit.Record(audit.Event{Time: svc.now(), Action: audit.IntegrityViolation, Resource: "revocations", Outcome: audit.Denied})
-		}
+		o.Revocations.OnReset = svc.integrityReset("revocations", "the revoked-sessions list in the keys blob is damaged and was reset; sessions logged out earlier stay valid until they expire.")
 	}
 	return svc, nil
 }
@@ -401,16 +432,56 @@ func (s *Service) checkTimes(p payload, now time.Time) error {
 }
 
 // persistRevoked writes a revoked session ID to the revocation list, if there
-// is one. On an error the caller ends the account's sessions by epoch.
+// is one. On an error the caller ends the account's sessions by epoch, except
+// store.ErrAlreadyRevoked: with several replicas a step-up claims the ID it
+// replaces, and another replica ended or replaced it first.
 func (s *Service) persistRevoked(ctx context.Context, user, sid string, expires time.Time, rotated bool, now time.Time) error {
 	if s.revoked == nil {
 		return nil
 	}
-	err := s.revoked.Revoke(ctx, sid, store.Revocation{Expires: expires, Rotated: rotated, User: user}, now)
-	if err != nil && !errors.Is(err, store.ErrRevocationsFull) {
+	rev := store.Revocation{Expires: expires, Rotated: rotated, User: user}
+	write := s.revoked.Revoke
+	if rotated && s.remote != nil {
+		write = s.revoked.Claim
+	}
+	err := write(ctx, sid, rev, now)
+	switch {
+	case err == nil:
+		if s.remote != nil {
+			s.remote.add(sid, rev)
+		}
+	case !errors.Is(err, store.ErrRevocationsFull) && !errors.Is(err, store.ErrAlreadyRevoked):
 		s.log.Error("auth: persisting a revoked session", "err", err)
 	}
 	return err
+}
+
+// sharedRevocation refuses a session ID another replica logged out or
+// replaced, reading the shared list if this replica's copy is old.
+func (s *Service) sharedRevocation(ctx context.Context, sid string) error {
+	if s.remote == nil {
+		return nil
+	}
+	if err := s.remote.ensure(ctx, revocationFresh); err != nil {
+		return err
+	}
+	if _, ok := s.remote.lookup(sid); ok {
+		return ErrUnauthenticated
+	}
+	return nil
+}
+
+// rotated reports whether a step-up, here or on another replica as far as this
+// one knows, replaced sid.
+func (s *Service) rotated(sid string) bool {
+	if s.table.rotated(sid) {
+		return true
+	}
+	if s.remote == nil {
+		return false
+	}
+	r, ok := s.remote.lookup(sid)
+	return ok && r.Rotated
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -523,6 +594,9 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 	if p.Stage != stageFull {
 		return Session{}, ErrUnauthenticated
 	}
+	if err := s.sharedRevocation(ctx, p.SID); err != nil {
+		return Session{}, err
+	}
 	if touch {
 		if !s.table.touch(p.SID, now, s.expiry(p)) {
 			return Session{}, ErrUnauthenticated
@@ -557,6 +631,9 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrEnrollRequired
 	}
 	end := s.expiry(p)
+	if touch && s.activity != nil {
+		s.activity.note(p.SID, now, end)
+	}
 	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p,
 		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idle), end)}
 	if sess.Groups == nil {
@@ -596,13 +673,13 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			if err := s.setCookie(w, p, now); err != nil {
 				s.log.Error("auth: refreshing session cookie", "err", err)
 			}
-			rw := &refreshWriter{ResponseWriter: w, s: s, sid: p.SID}
+			rw := &refreshWriter{ResponseWriter: w, s: s, sid: p.SID, started: now}
 			defer rw.guard()
 			w = rw
 		case errors.Is(err, ErrUnauthenticated):
 			// A request still carrying the ID that a step-up replaced must not
 			// clear the new cookie the browser may already have.
-			if p, perr := s.readCookie(r); perr != nil || !s.table.rotated(p.SID) {
+			if p, perr := s.readCookie(r); perr != nil || !s.rotated(p.SID) {
 				s.clearCookie(w)
 			}
 		}
@@ -624,15 +701,28 @@ type refreshWriter struct {
 	http.ResponseWriter
 	s       *Service
 	sid     string
+	started time.Time
 	checked bool
 }
+
+// slowRequest is how long a request runs before the answer is checked against
+// a new read of the shared revocation list.
+const slowRequest = time.Second
 
 func (w *refreshWriter) guard() {
 	if w.checked {
 		return
 	}
 	w.checked = true
-	if w.s.table.rotated(w.sid) {
+	// A step-up on another replica during a slow request: look again. When
+	// the list cannot be read, withholding the refresh is the safe side.
+	stale := false
+	if w.s.remote != nil && w.s.now().Sub(w.started) >= slowRequest {
+		ctx, cancel := context.WithTimeout(context.Background(), revocationReadTimeout)
+		defer cancel()
+		stale = w.s.remote.ensure(ctx, slowRequest/2) != nil
+	}
+	if stale || w.s.rotated(w.sid) {
 		dropSetCookie(w.ResponseWriter, w.s.cookieName)
 	}
 }
@@ -683,6 +773,9 @@ func (s *Service) CheckStepUp(sess Session) error {
 	if _, revoked := s.table.get(sess.p.SID); revoked {
 		return ErrUnauthenticated
 	}
+	if err := s.sharedRevocation(context.Background(), sess.p.SID); err != nil {
+		return err
+	}
 	t := unixTime(sess.p.StepUp)
 	if t.IsZero() || !s.now().Before(t.Add(StepUpWindow)) {
 		return ErrStepUpRequired
@@ -718,6 +811,12 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 	}
 	if !seen.IsZero() && seen.Unix() > p.Seen {
 		p.Seen = seen.Unix()
+	}
+	// Before ending a session as idle, look for activity on other replicas.
+	if s.activity != nil && now.Sub(time.Unix(p.Seen, 0)) >= s.idle {
+		if t, ok := s.activity.lookup(ctx, p.SID); ok && t.Unix() > p.Seen {
+			p.Seen = min(t.Unix(), now.Unix())
+		}
 	}
 	if err := s.checkTimes(p, now); err != nil {
 		return Session{}, err

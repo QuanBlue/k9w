@@ -2,6 +2,9 @@ package clusters
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -102,6 +105,11 @@ type Options struct {
 	// NoBackgroundChecks stops listing clusters from starting health checks
 	// (the CLI, which does not wait for them).
 	NoBackgroundChecks bool
+	// MaxStale is set when several replicas share the store (reload.go): call
+	// Reload regularly; while the store was not read for this long only
+	// administrators have access. Changes read the store first and fail with
+	// store.ErrConflict when it changes under them.
+	MaxStale time.Duration
 }
 
 type entry struct {
@@ -166,6 +174,13 @@ type Registry struct {
 
 	mu      sync.RWMutex
 	entries map[string]*entry
+
+	// With a shared store: the version of the snapshot applied last, when the
+	// store was last read, and whether it has held a table of the primary
+	// cluster (guarded by wmu).
+	version      atomic.Pointer[string]
+	synced       atomic.Pointer[time.Time]
+	primarySaved bool
 }
 
 // StaticGroups is a fixed GroupSource.
@@ -246,6 +261,12 @@ func (r *Registry) Load(ctx context.Context) error {
 	if r.store == nil {
 		return nil
 	}
+	if r.opt.MaxStale > 0 {
+		// One snapshot, and nothing counts as read unless all of it was.
+		r.wmu.Lock()
+		defer r.wmu.Unlock()
+		return r.syncLocked(ctx)
+	}
 	list, err := r.store.Load(ctx)
 	if err != nil {
 		return err
@@ -260,15 +281,13 @@ func (r *Registry) Load(ctx context.Context) error {
 			continue
 		}
 		// A custom entry of a group that left the allowlist grants nothing: it is dropped.
-		c.Access = slices.DeleteFunc(slices.Clone(c.Access), func(e AccessEntry) bool {
-			return e.Role == RoleCustom && !slices.Contains(r.groupSource().Allowed(), e.Name)
-		})
+		c.Access = r.allowedOnly(c.Access)
 		next[c.ID] = newEntry(c, f)
 	}
 	r.mu.Lock()
 	r.entries = next
 	r.mu.Unlock()
-	r.loadPrimaryAccess(ctx)
+	_ = r.loadPrimaryAccess(ctx) // logged there; the default table applies
 	return nil
 }
 
@@ -344,6 +363,10 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	if member == nil {
 		member = id.Groups
 	}
+	if r.stale() && !slices.Contains(member, AdminGroup) {
+		// Access may have been taken away on another replica: refuse.
+		return Resolved{}, ErrNoAccess
+	}
 	g := Compute(r.accessOf(e).entries, id.Username, member, r.groupSource().Allowed())
 	if g.None() {
 		return Resolved{}, ErrNoAccess
@@ -357,6 +380,22 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	info := hideServer(r.info(e, false), out.Member)
 	info.Role, info.All, info.Namespaces = g.Role, g.All, slices.Clone(g.Namespaces)
 	return Resolved{Factory: e.factory, Info: info, Identity: out, Grant: g}, nil
+}
+
+// CredentialsID tells the connection data a cluster is served with from any
+// other without giving it away; "" for the primary cluster and unknown ones.
+// Keep it where the credentials may be: it is a plain hash of them.
+func (r *Registry) CredentialsID(clusterID string) string {
+	e := r.lookup(clusterID)
+	if e == nil || e.primary {
+		return ""
+	}
+	b, err := json.Marshal(e.stored.Creds)
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // FactoryFor returns the factory of the cluster id.Cluster names ("" or
@@ -592,6 +631,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
 	if r.lookup(spec.ID) != nil {
 		return AdminInfo{}, ErrExists
 	}
@@ -626,6 +668,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
 	old := r.lookup(id)
 	if old == nil || old.primary {
 		return AdminInfo{}, ErrUnknown
@@ -667,7 +712,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if err != nil {
 		return AdminInfo{}, invalid("server", "%v", err)
 	}
-	if err := r.store.Replace(ctx, st); err != nil {
+	if err := r.replace(ctx, old, st); err != nil {
 		return AdminInfo{}, err
 	}
 	e := newEntry(st, f)
@@ -693,6 +738,9 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
 	if e := r.lookup(id); e == nil || e.primary {
 		return ErrUnknown
 	}

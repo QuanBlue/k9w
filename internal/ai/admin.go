@@ -154,6 +154,25 @@ func (a *Admin) reloadLocked(ctx context.Context) error {
 	return err
 }
 
+// Reload applies what another process (a replica) saved, if the store changed
+// since it was read last. When the store cannot be read the configuration in
+// effect stays.
+func (a *Admin) Reload(ctx context.Context) error {
+	if a.store == nil {
+		return nil
+	}
+	v, err := a.store.version(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if v == a.cur.version {
+		return nil
+	}
+	return a.reloadLocked(ctx)
+}
+
 // adoptLocked records the endpoint of the stored keys that have none (see
 // Store.adoptBindings). A failure only means they are tried again next time.
 func (a *Admin) adoptLocked(ctx context.Context) {
@@ -383,7 +402,10 @@ type AdminView struct {
 	MetricsSecret string     `json:"metricsSecret"`
 	Usage         []UsageRow `json:"usage"`
 	UsageSince    string     `json:"usageSince"`
-	File          string     `json:"file"`
+	// UsageStore is where the usage is counted: UsageSecret, UsageFile or
+	// UsageMemory.
+	UsageStore string `json:"usageStore"`
+	File       string `json:"file"`
 	// Writable is false when changes cannot be stored (see StoreProblem).
 	Writable     bool   `json:"writable"`
 	StoreProblem string `json:"storeProblem,omitempty"`
@@ -438,9 +460,11 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		}
 	}
 	since := a.created
+	v.UsageStore = UsageMemory
 	if a.svc != nil {
 		v.Usage = a.svc.Usage()
 		since = a.svc.UsageSince()
+		v.UsageStore = a.svc.UsageStore()
 	}
 	v.UsageSince = since.UTC().Format(time.RFC3339)
 	return v

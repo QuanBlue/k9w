@@ -185,8 +185,12 @@ func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, 
 	// Poll the clusters (health, nodes, CPU and memory) while this generation runs.
 	a.StartMonitor(ctx)
 	return &built{
-		srv:   hs,
-		stop:  func(c context.Context) error { return a.Server.Shutdown(c, hs) },
+		srv: hs,
+		stop: func(c context.Context) error {
+			// The counts go out while the requests drain.
+			go a.Flush()
+			return a.Server.Shutdown(c, hs)
+		},
 		close: a.Close,
 		audit: a.Audit,
 		announce: func(addr net.Addr) {

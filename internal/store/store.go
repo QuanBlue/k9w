@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // Errors returned by the store. Compare with errors.Is.
@@ -261,7 +262,10 @@ func (s *UserStore) Create(ctx context.Context, u User) error {
 	}
 	u.ID = rand.Text()
 	if s.in != nil {
-		u.Ver = 1
+		// The version starts at the creation time, not at 1: an account that
+		// is deleted and created again must stay above the versions other
+		// processes (replicas) have seen of the old one.
+		u.Ver = uint64(time.Now().UnixMilli())
 	}
 	raw, err := s.encodeUser(u)
 	if err != nil {

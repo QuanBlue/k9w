@@ -19,6 +19,26 @@ change flags, chart values or the API.
 - Passkeys (WebAuthn) as a second factor equal to TOTP, for sign-in and step-up (`:passkeys`).
 - Label (`/-l app=web`) and fuzzy (`/-f`) filters; logs of all pods of a workload or Service
   (`l`); bookmarks of views (`Shift-b`, `:bm`).
+- Several replicas in a cluster (Helm `replicaCount`, up to 10), without a database: sign-outs,
+  lockouts, settings, statistics, the assistant's daily token limits, port forwards and passkey
+  requests hold on every replica. Assistant conversations stay on one replica.
+- Audit sinks: a webhook (`--audit-webhook-url`) and, with one replica, a file on a volume
+  (`--audit-file`, Helm `audit.persistence`).
+
+### Changed
+
+- In a cluster the statistics, assistant usage counters, lockouts, session activity, port
+  forwards and passkey challenges are kept in Secrets, with one replica too: they survive
+  restarts and upgrades, and the admin console shows one set of totals. A port forward now goes
+  on working after a restart.
+- The chart creates six more Secrets (`k9w-logins`, `k9w-activity`, `k9w-stats`,
+  `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`) and its Role grants `get` and `update`
+  on them. A `stats.json` on a data volume is added to `k9w-stats` once. With the Kustomize
+  base or your own manifests, create them before the new version starts.
+- Local mode keeps the assistant's usage counters in `ai-usage.json`, so a daily token limit
+  holds over a restart.
+- With several replicas the chart refuses data and audit volumes, and the Audit page shows the
+  recent events of one replica and where the full log goes.
 
 ### Fixed
 

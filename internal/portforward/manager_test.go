@@ -56,6 +56,23 @@ func newTestManager(t *testing.T, o Options) *Manager {
 	return m
 }
 
+// find, list and stop are lookup, List and Stop of a Manager that does not
+// share its forwards, where they cannot fail.
+func find(m *Manager, token string) *forward {
+	f, _ := m.lookup(context.Background(), token)
+	return f
+}
+
+func list(m *Manager, user string) []Info {
+	l, _ := m.List(context.Background(), user)
+	return l
+}
+
+func stop(m *Manager, user, id string) bool {
+	ok, _ := m.Stop(context.Background(), user, id)
+	return ok
+}
+
 func noDial(context.Context) (net.Conn, error) { return nil, errors.New("no pod in this test") }
 
 func spec(user, pod string) Spec {
@@ -64,7 +81,7 @@ func spec(user, pod string) Spec {
 
 func create(t *testing.T, m *Manager, s Spec) (Info, string) {
 	t.Helper()
-	info, token, err := m.Create(s)
+	info, token, err := m.Create(context.Background(), s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +107,7 @@ func TestTokens(t *testing.T) {
 		if strings.Contains(fmt.Sprintf("%+v", info), token) {
 			t.Fatal("Info holds the token")
 		}
-		f := m.lookup(token)
+		f := find(m, token)
 		if f == nil || f.id != info.ID {
 			t.Fatalf("lookup %v", f)
 		}
@@ -99,7 +116,7 @@ func TestTokens(t *testing.T) {
 			t.Fatal("the token itself is kept")
 		}
 		for _, bad := range []string{"", token[:tokenLen-1], token + "x", strings.Repeat("A", tokenLen)} {
-			if m.lookup(bad) != nil {
+			if find(m, bad) != nil {
 				t.Fatalf("lookup accepted %q", bad)
 			}
 		}
@@ -119,7 +136,7 @@ func TestCreateRefusesAndCapsLifetime(t *testing.T) {
 	} {
 		s := spec("alice", "web")
 		change(&s)
-		if _, token, err := m.Create(s); err == nil || token != "" {
+		if _, token, err := m.Create(context.Background(), s); err == nil || token != "" {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -140,20 +157,20 @@ func TestLimits(t *testing.T) {
 	}
 	first, _ := create(t, m, spec("alice", "a"))
 	create(t, m, spec("alice", "b"))
-	if err := m.Room("alice"); !errors.Is(err, ErrUserLimit) {
+	if err := m.Room(context.Background(), "alice"); !errors.Is(err, ErrUserLimit) {
 		t.Fatalf("room: %v", err)
 	}
-	if _, _, err := m.Create(spec("alice", "c")); !errors.Is(err, ErrUserLimit) {
+	if _, _, err := m.Create(context.Background(), spec("alice", "c")); !errors.Is(err, ErrUserLimit) {
 		t.Fatalf("third of one user: %v", err)
 	}
 	create(t, m, spec("bob", "d"))
-	if _, _, err := m.Create(spec("carol", "e")); !errors.Is(err, ErrServerLimit) {
+	if _, _, err := m.Create(context.Background(), spec("carol", "e")); !errors.Is(err, ErrServerLimit) {
 		t.Fatalf("fourth of the server: %v", err)
 	}
-	if !m.Stop("alice", first.ID) {
+	if !stop(m, "alice", first.ID) {
 		t.Fatal("stop")
 	}
-	if err := m.Room("carol"); err != nil {
+	if err := m.Room(context.Background(), "carol"); err != nil {
 		t.Fatalf("room after a stop: %v", err)
 	}
 }
@@ -166,14 +183,14 @@ func TestLimitsHoldUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := m.Create(spec("alice", "web")); err == nil {
+			if _, _, err := m.Create(context.Background(), spec("alice", "web")); err == nil {
 				ok.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
-	if ok.Load() != 5 || len(m.List("alice")) != 5 {
-		t.Fatalf("%d accepted, %d listed", ok.Load(), len(m.List("alice")))
+	if ok.Load() != 5 || len(list(m, "alice")) != 5 {
+		t.Fatalf("%d accepted, %d listed", ok.Load(), len(list(m, "alice")))
 	}
 }
 
@@ -181,10 +198,10 @@ func TestStop(t *testing.T) {
 	var s stops
 	m := newTestManager(t, Options{OnStop: s.add})
 	info, token := create(t, m, spec("alice", "web"))
-	if m.Stop("bob", info.ID) || m.lookup(token) == nil {
+	if stop(m, "bob", info.ID) || find(m, token) == nil {
 		t.Fatal("another user stopped it")
 	}
-	if !m.Stop("alice", info.ID) || m.Stop("alice", info.ID) || m.lookup(token) != nil {
+	if !stop(m, "alice", info.ID) || stop(m, "alice", info.ID) || find(m, token) != nil {
 		t.Fatal("stop did not work exactly once")
 	}
 	if got := s.all(); !slices.Equal(got, []string{"alice web stopped"}) {
@@ -218,7 +235,7 @@ func TestStopBySessionUserAndCluster(t *testing.T) {
 	if got := s.all(); !slices.Equal(got, want) {
 		t.Fatalf("stops %q", got)
 	}
-	if len(m.List("carol")) != 1 {
+	if len(list(m, "carol")) != 1 {
 		t.Fatal("the forward on the primary cluster went too")
 	}
 }
@@ -232,10 +249,10 @@ func TestListIsPerUserOldestFirst(t *testing.T) {
 	}
 	create(t, m, spec("bob", "b"))
 	var pods []string
-	for _, i := range m.List("alice") {
+	for _, i := range list(m, "alice") {
 		pods = append(pods, i.Target.Pod)
 	}
-	if !slices.Equal(pods, []string{"z", "a", "m"}) || len(m.List("nobody")) != 0 {
+	if !slices.Equal(pods, []string{"z", "a", "m"}) || len(list(m, "nobody")) != 0 {
 		t.Fatalf("list %q", pods)
 	}
 }
@@ -252,14 +269,14 @@ func TestIdleAndExpiry(t *testing.T) {
 	// "busy" carries something every ten minutes, "idle" nothing.
 	for range 3 {
 		c.advance(10 * time.Minute)
-		m.lookup(used).touch()
+		find(m, used).touch()
 		m.Sweep(context.Background())
 	}
-	if m.lookup(idle) != nil || m.lookup(used) == nil {
+	if find(m, idle) != nil || find(m, used) == nil {
 		t.Fatalf("after 30 minutes: %q", s.all())
 	}
 	c.advance(10 * time.Minute)
-	m.lookup(used).touch()
+	find(m, used).touch()
 	m.Sweep(context.Background())
 	if got := s.all(); !slices.Equal(got, []string{"alice busy expired", "alice idle idle"}) {
 		t.Fatalf("stops %q", got)
@@ -271,12 +288,12 @@ func TestIdleBoundary(t *testing.T) {
 	m := newTestManager(t, Options{Now: c.Now})
 	_, token := create(t, m, spec("alice", "web"))
 	c.advance(DefaultIdle - time.Second)
-	if err := m.admit(context.Background(), m.lookup(token)); err != nil {
+	if err := m.admit(context.Background(), find(m, token)); err != nil {
 		t.Fatal(err)
 	}
 	c.advance(time.Second)
 	var ended *Ended
-	if err := m.admit(context.Background(), m.lookup(token)); !errors.As(err, &ended) || ended.Reason != ReasonIdle {
+	if err := m.admit(context.Background(), find(m, token)); !errors.As(err, &ended) || ended.Reason != ReasonIdle {
 		t.Fatalf("at the idle timeout: %v", err)
 	}
 }
@@ -291,7 +308,7 @@ func TestCheckAndVerify(t *testing.T) {
 	x.Check = func(context.Context) error { checks++; return checkErr }
 	x.Verify = func(context.Context) error { verifies++; return verifyErr }
 	_, token := create(t, m, x)
-	admit := func() error { return m.admit(context.Background(), m.lookup(token)) }
+	admit := func() error { return m.admit(context.Background(), find(m, token)) }
 
 	// Creating it has just verified it; Check runs every time.
 	for range 3 {
@@ -316,7 +333,7 @@ func TestCheckAndVerify(t *testing.T) {
 	// verification is asked again.
 	c.advance(time.Minute)
 	verifyErr = errors.New("API server unreachable")
-	if err := admit(); err == nil || m.lookup(token) == nil {
+	if err := admit(); err == nil || find(m, token) == nil {
 		t.Fatalf("transient verification error: %v", err)
 	}
 	if err := admit(); err == nil || verifies != 3 {
@@ -324,12 +341,12 @@ func TestCheckAndVerify(t *testing.T) {
 	}
 	verifyErr = nil
 	checkErr = errors.New("user store busy")
-	if err := admit(); err == nil || m.lookup(token) == nil {
+	if err := admit(); err == nil || find(m, token) == nil {
 		t.Fatalf("transient check error: %v", err)
 	}
 
 	checkErr = fmt.Errorf("wrapped: %w", &Ended{ReasonSession})
-	if err := admit(); err == nil || m.lookup(token) != nil {
+	if err := admit(); err == nil || find(m, token) != nil {
 		t.Fatalf("end by check: %v", err)
 	}
 	if got := s.all(); !slices.Equal(got, []string{"alice web session-ended"}) {
@@ -346,7 +363,7 @@ func TestVerifyEndsForward(t *testing.T) {
 	_, token := create(t, m, x)
 	c.advance(DefaultVerifyEvery)
 	m.Sweep(context.Background())
-	if m.lookup(token) != nil || !slices.Equal(s.all(), []string{"alice web pod-gone"}) {
+	if find(m, token) != nil || !slices.Equal(s.all(), []string{"alice web pod-gone"}) {
 		t.Fatalf("stops %q", s.all())
 	}
 }
@@ -389,13 +406,13 @@ func TestClose(t *testing.T) {
 	if got := s.all(); !slices.Equal(got, []string{"alice a shutdown", "bob b shutdown"}) {
 		t.Fatalf("stops %q", got)
 	}
-	if m.lookup(token) != nil {
+	if find(m, token) != nil {
 		t.Fatal("the token still works")
 	}
-	if _, _, err := m.Create(spec("alice", "c")); !errors.Is(err, ErrClosed) {
+	if _, _, err := m.Create(context.Background(), spec("alice", "c")); !errors.Is(err, ErrClosed) {
 		t.Fatalf("create after close: %v", err)
 	}
-	if err := m.Room("alice"); !errors.Is(err, ErrClosed) {
+	if err := m.Room(context.Background(), "alice"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("room after close: %v", err)
 	}
 }
@@ -410,7 +427,7 @@ func TestEndClosesConnections(t *testing.T) {
 		return near, nil
 	}
 	info, token := create(t, m, x)
-	f := m.lookup(token)
+	f := find(m, token)
 	conn, err := f.dial(context.Background(), "tcp", "ignored:80")
 	if err != nil {
 		t.Fatal(err)
@@ -432,10 +449,10 @@ func TestEndClosesConnections(t *testing.T) {
 		}
 		got += n
 	}
-	if l := m.List("alice"); len(l) != 1 || l[0].BytesIn != 4 || l[0].BytesOut != 5 {
+	if l := list(m, "alice"); len(l) != 1 || l[0].BytesIn != 4 || l[0].BytesOut != 5 {
 		t.Fatalf("counted %+v", l)
 	}
-	m.Stop("alice", info.ID)
+	stop(m, "alice", info.ID)
 	if _, err := conn.Read(buf); err == nil {
 		t.Fatal("the connection to the pod survived the forward")
 	}
@@ -456,13 +473,13 @@ func TestEndCancelsDial(t *testing.T) {
 	}
 	info, token := create(t, m, x)
 	done := make(chan error, 1)
-	f := m.lookup(token)
+	f := find(m, token)
 	go func() {
 		_, err := f.dial(context.Background(), "tcp", "x:1")
 		done <- err
 	}()
 	<-dialling
-	m.Stop("alice", info.ID)
+	stop(m, "alice", info.ID)
 	select {
 	case err := <-done:
 		if err == nil {

@@ -270,6 +270,8 @@ describe("view model", () => {
     expect(usageLines(view())).toEqual([{ user: "alice", requests: "1", tokens: "18,230", ownTokens: "0" }]);
     expect(usageNote("2026-11-29T05:00:00Z")).toMatch(/^since .+, kept in memory, reset at restart$/);
     expect(usageNote("garbage")).toBe("since garbage, kept in memory, reset at restart");
+    expect(usageNote("garbage", "secret")).toBe("since garbage, one count for all of k9w (Secret k9w-ai-usage), tokens kept for two days");
+    expect(usageNote("", "file")).toBe("since the start, kept in ai-usage.json, tokens for two days");
   });
   it("is read-only, with the reason, when the server cannot store changes", () => {
     const v = normalizeView({ enabled: true, writable: false, storeProblem: "Secret k9w-ai does not exist" });

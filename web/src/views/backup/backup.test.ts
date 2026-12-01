@@ -1,0 +1,331 @@
+// The Backup section and its dialogs, mounted with the DOM-less renderer (src/test/renderer.ts),
+// and the pure helpers of its API module.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
+import type { Binding } from "../../keys";
+import { EnvCtx, type Env, type ViewHandle } from "../env";
+
+const h = vi.hoisted(() => ({
+  exports: [] as { pass: string; conv: boolean }[],
+  previews: [] as { file: { name: string; size: number }; pass: string }[],
+  saved: [] as string[],
+  previewError: undefined as Error | undefined,
+}));
+
+vi.mock("./api", async (orig) => {
+  const real = await orig<typeof import("./api")>();
+  return {
+    ...real,
+    getBackupInfo: async () => ({ mode: "local", dir: "/data", externalURL: "http://localhost:9114/", confirm: "restore", maxUpload: 64 << 20, previewTTL: 600, minPassphrase: 16, safetyOnDisk: true }),
+    exportBackup: async (pass: string, conv: boolean) => {
+      h.exports.push({ pass, conv });
+      return { blob: new Blob(["x"]), name: "k9w-backup-20261202-101010.k9wb" };
+    },
+    previewBackup: async (file: { name: string; size: number }, pass: string) => {
+      h.previews.push({ file, pass });
+      if (h.previewError) throw h.previewError;
+      return answer();
+    },
+    cancelPreview: async () => ({}),
+    saveBlob: (_b: Blob, name: string) => void h.saved.push(name),
+    sha256Hex: async () => "ab".repeat(32),
+  };
+});
+
+import { ApiError } from "../../api";
+import BackupSection, { ConfirmRestoreDialog, ExportDialog, ImportDialog, originOf, partsText, PreviewDialog, sortWarnings } from "./BackupSection";
+import { dispositionName, readRestore, strength, type PreviewAnswer } from "./api";
+
+function answer(): PreviewAnswer {
+  const s = { mode: "local", dir: "/data", users: 1, admins: 1, clusters: 0, conversations: 0, aiKeys: 0, aiProviders: [], settings: false };
+  return {
+    token: "tok",
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    file: { name: "k9w-backup.k9wb", size: 2048, sha256: "cd".repeat(32) },
+    safetyDir: "/data",
+    preview: {
+      backup: { ...s, version: "v1", installation: "inst-backup-0001" },
+      current: { ...s, users: 2, version: "v1", installation: "inst-here-0002" },
+      parts: [{ name: "users", action: "replace" }],
+      warnings: ["Every session ends: everyone signs in again.", "The external URL differs (backup a, here b): passkeys ...", "This backup comes from another installation. A restore installs every key."],
+      valuesDiff: [],
+      sameInstallation: false,
+      confirm: "restore",
+    },
+  };
+}
+
+const flush = () => vi.advanceTimersByTimeAsync(10);
+
+function byId(root: Node, id: string): Node {
+  const all = (n: Node): Node[] => [n, ...n.kids.flatMap(all)];
+  const hit = all(root).find((n) => n.props.id === id);
+  if (!hit) throw new Error(`no #${id}`);
+  return hit;
+}
+
+const overlay = (root: Node) => findAll(root, "div").find((n) => n.props["data-modal"] !== undefined)!;
+const form = (root: Node) => findAll(root, "form")[0]!;
+const submit = (root: Node) => form(root).props.onSubmit({ preventDefault() {} });
+const errText = (root: Node) => textOf(findAll(root, "div").find((n) => n.props.class === "auth-err")!);
+const key = (k: string) => ({ key: k, preventDefault() {}, stopPropagation() {}, target: {} });
+
+let view: ViewHandle | null = null;
+const env = { flash() {}, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
+
+function mount(c: (p: any) => unknown, props: Record<string, unknown> = {}): Node {
+  const root = createNode("root");
+  render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(c as any, props);
+        },
+      }) as any,
+    root,
+  );
+  return root;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.exports.length = 0;
+  h.previews.length = 0;
+  h.saved.length = 0;
+  h.previewError = undefined;
+  view = null;
+  vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("export dialog", () => {
+  it("asks the passphrase twice, at least 16 characters, and downloads the file", async () => {
+    const onClose = vi.fn();
+    const root = mount(ExportDialog, { onClose });
+    const pass = byId(root, "bk-pass") as Node & { value: string };
+    const again = byId(root, "bk-pass2") as Node & { value: string };
+    pass.value = "short";
+    again.value = "short";
+    await submit(root);
+    expect(errText(root)).toContain("at least 16 characters");
+    pass.value = "correct horse battery staple";
+    again.value = "correct horse battery stapler";
+    await submit(root);
+    expect(errText(root)).toContain("differ");
+    expect(again.value).toBe("");
+    expect(h.exports).toHaveLength(0);
+
+    // Conversations off, then a good passphrase.
+    byId(root, "bk-conv").props.onChange({ currentTarget: { checked: false } });
+    pass.value = again.value = "correct horse battery staple";
+    await submit(root);
+    await flush();
+    expect(h.exports).toEqual([{ pass: "correct horse battery staple", conv: false }]);
+    expect(h.saved).toEqual(["k9w-backup-20261202-101010.k9wb"]);
+    expect(textOf(root)).toContain("k9w-backup-20261202-101010.k9wb");
+    expect(textOf(root)).toContain("sha256 " + "ab".repeat(32));
+    // The fields are emptied.
+    expect(pass.value).toBe("");
+  });
+
+  it("shows a strength hint", () => {
+    const root = mount(ExportDialog, { onClose() {} });
+    expect(textOf(root)).toContain("at least 16 characters");
+    byId(root, "bk-pass").props.onInput({ currentTarget: { value: "aaaaaaaaaaaaaaaaaaaa" } });
+    expect(textOf(root)).toContain("weak");
+  });
+
+  it("closes on Esc and on a click outside, not on a click inside", () => {
+    const onClose = vi.fn();
+    const root = mount(ExportDialog, { onClose });
+    const ov = overlay(root);
+    ov.props.onMouseDown({ target: {}, preventDefault() {} });
+    expect(onClose).not.toHaveBeenCalled();
+    ov.props.onMouseDown({ target: ov, preventDefault() {} });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    ov.props.onKeyDown(key("Escape"));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("import dialog", () => {
+  it("needs a file within the limit and the passphrase, then shows the preview", async () => {
+    const onPreview = vi.fn();
+    const onCancel = vi.fn();
+    const root = mount(ImportDialog, { maxUpload: 1000, onPreview, onCancel });
+    const pass = byId(root, "bk-ipass") as Node & { value: string };
+    await submit(root);
+    expect(errText(root)).toContain("choose a backup file");
+    const fileIn = byId(root, "bk-file");
+    fileIn.props.onChange({ currentTarget: { files: [{ name: "big.k9wb", size: 5000 }] } });
+    await submit(root);
+    expect(errText(root)).toContain("larger than");
+    fileIn.props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    pass.value = "too short";
+    await submit(root);
+    expect(errText(root)).toContain("at least 16");
+    expect(h.previews).toHaveLength(0);
+
+    h.previewError = new ApiError(400, "wrong_passphrase", "wrong passphrase");
+    pass.value = "not the passphrase at all";
+    await submit(root);
+    await flush();
+    expect(errText(root)).toContain("wrong passphrase");
+    expect(pass.value).toBe("");
+
+    h.previewError = undefined;
+    pass.value = "correct horse battery staple";
+    await submit(root);
+    await flush();
+    expect(h.previews.at(-1)).toEqual({ file: { name: "b.k9wb", size: 500 }, pass: "correct horse battery staple" });
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    overlay(root).props.onKeyDown(key("Escape"));
+    expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("preview and confirmation", () => {
+  it("shows the origin first, then the comparison and the other warnings", () => {
+    const onGo = vi.fn();
+    const onCancel = vi.fn();
+    const root = mount(PreviewDialog, { a: answer(), onGo, onCancel });
+    const text = textOf(root);
+    expect(text).toContain("nothing written yet");
+    expect(text).toContain("BACKUP");
+    const origin = findAll(root, "div").find((n) => n.props["data-origin"] !== undefined)!;
+    expect(origin.props["data-origin"]).toBe("other");
+    expect(origin.props.role).toBe("alert");
+    expect(textOf(origin)).toContain("ANOTHER INSTALLATION");
+    const warn = findAll(root, "ul").find((n) => n.props.class === "bk-warn")!;
+    // The banner says it: not twice; the external URL goes first.
+    expect(warn.kids.length).toBe(2);
+    expect(textOf(warn.kids[0]!)).toContain("external URL");
+    expect(textOf(findAll(root, "tr").find((n) => n.props["data-row"] === "installation")!)).toBe("installationinst-backup-inst-here-00");
+    const users = findAll(root, "tr").find((n) => n.props["data-row"] === "users (admins)")!;
+    expect(textOf(users)).toBe("users (admins)1 (1)2 (1)");
+    findAll(root, "button")[0]!.props.onClick();
+    expect(onGo).toHaveBeenCalled();
+    overlay(root).props.onMouseDown({ target: overlay(root), preventDefault() {} });
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("tells a backup of this installation, of another, and of an unknown one apart", () => {
+    const a = answer();
+    expect(originOf(a.preview)).toBe("other");
+    expect(originOf({ ...a.preview, backup: { ...a.preview.backup, installation: undefined } })).toBe("unknown");
+    expect(originOf({ ...a.preview, sameInstallation: true })).toBe("same");
+    const same = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, sameInstallation: true, safety: true } }, onGo() {}, onCancel() {} });
+    const o = findAll(same, "div").find((n) => n.props["data-origin"] !== undefined)!;
+    expect(o.props["data-origin"]).toBe("same");
+    expect(o.props.role).toBeUndefined();
+    expect(textOf(o)).toContain("a safety backup");
+    const unknown = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, backup: { ...a.preview.backup, installation: "" } } }, onGo() {}, onCancel() {} });
+    expect(textOf(unknown)).toContain("UNKNOWN INSTALLATION");
+  });
+
+  it("never offers the restore of a damaged safety backup: that is the CLI's --force", () => {
+    const a = answer();
+    const root = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, safety: true, problems: ["users: a record does not verify"] } }, onGo() {}, onCancel() {} });
+    expect(textOf(root)).toContain("k9w restore --force");
+    expect(findAll(root, "button")[0]!.props.disabled).toBe(true);
+    expect(sortWarnings(["This safety backup does not pass the checks (x): ...", "y"])).toEqual(["y"]);
+  });
+
+  it("asks for the typed word before it goes ahead", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const root = mount(ConfirmRestoreDialog, { a: answer(), onConfirm, onCancel, onBack() {} });
+    expect(textOf(root)).toContain("Type restore to confirm");
+    submit(root);
+    expect(onConfirm).not.toHaveBeenCalled();
+    byId(root, "bk-word").props.onInput({ currentTarget: { value: "restor" } });
+    submit(root);
+    expect(onConfirm).not.toHaveBeenCalled();
+    byId(root, "bk-word").props.onInput({ currentTarget: { value: "restore" } });
+    submit(root);
+    expect(onConfirm).toHaveBeenCalledWith("restore");
+    overlay(root).props.onKeyDown(key("Escape"));
+    expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("the section", () => {
+  it("opens export with e and import with i, and Esc goes back", async () => {
+    const root = mount(BackupSection);
+    await flush();
+    expect(textOf(root)).toContain("data directory /data");
+    expect(textOf(root)).toContain("replaces everything");
+    const act = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
+    expect(view!.ctxs).toContain("backup");
+    act("backupExport");
+    expect(textOf(root)).toContain("Export backup");
+    overlay(root).props.onKeyDown(key("Escape"));
+    await flush();
+    expect(textOf(root)).not.toContain("Export backup");
+    act("backupImport");
+    expect(textOf(root)).toContain("Import backup");
+    // While a dialog is open the section's keys do nothing.
+    act("backupExport");
+    expect(textOf(root)).not.toContain("Export backup");
+    overlay(root).props.onKeyDown(key("Escape"));
+    act("escape");
+    expect(env.back).toHaveBeenCalled();
+  });
+});
+
+describe("helpers", () => {
+  it("rates passphrases", () => {
+    expect(strength("").level).toBe(0);
+    expect(strength("fifteen chars!!").level).toBe(0);
+    expect(strength("aaaaaaaaaaaaaaaaaaaa").level).toBe(1);
+    expect(strength("correct horse battery staple").level).toBeGreaterThanOrEqual(2);
+    expect(strength("Tr0ub4dor&3-xkcd-Zq9!vL2#mP").level).toBe(3);
+  });
+
+  it("names the parts of a restore with the conversation shards as one", () => {
+    expect(partsText(["users", "ai", "conv-0", "conv-1", "settings", "keys"])).toBe("users, ai, conversations (2 shards), settings, keys");
+    expect(partsText(["users", "keys"])).toBe("users, keys");
+  });
+
+  it("reads the file name of a download", () => {
+    expect(dispositionName('attachment; filename="k9w-backup-1.k9wb"', "x")).toBe("k9w-backup-1.k9wb");
+    expect(dispositionName(null, "x")).toBe("x");
+  });
+
+  it("reads a restore's stream: the safety backup and the result", async () => {
+    const b64 = (s: string) => Buffer.from(s).toString("base64");
+    const lines = [{ start: { name: "k9w-safety-1.k9wb", path: "/data/k9w-safety-1.k9wb" } }, { safety: b64("hello ") }, { safety: b64("world") }, { done: { written: ["users", "keys"], skipped: [], lockReleased: true, safetySHA256: "ff" } }];
+    const body = lines.map((l) => JSON.stringify(l) + "\n").join("");
+    // Split in odd places, as a network does.
+    const chunks = [body.slice(0, 7), body.slice(7, 60), body.slice(60)];
+    const stream = new ReadableStream({
+      start(c) {
+        for (const ch of chunks) c.enqueue(new TextEncoder().encode(ch));
+        c.close();
+      },
+    });
+    const seen: number[] = [];
+    const r = await readRestore(new Response(stream), (n) => seen.push(n));
+    expect(r.ok).toBe(true);
+    expect(r.written).toEqual(["users", "keys"]);
+    expect(r.safetyName).toBe("k9w-safety-1.k9wb");
+    expect(r.safetyPath).toBe("/data/k9w-safety-1.k9wb");
+    expect(await r.safety!.text()).toBe("hello world");
+    expect(seen).toEqual([6, 11]);
+  });
+
+  it("reports a failure part way and a cut connection", async () => {
+    const mk = (s: string) => new Response(s);
+    const failed = await readRestore(mk(JSON.stringify({ start: { name: "s.k9wb" } }) + "\n" + JSON.stringify({ failed: { message: "boom", part: "ai", written: ["users"], lockReleased: false } }) + "\n"), () => {});
+    expect(failed.ok).toBe(false);
+    expect(failed.part).toBe("ai");
+    expect(failed.written).toEqual(["users"]);
+    const cut = await readRestore(mk(JSON.stringify({ start: { name: "s.k9wb" } }) + "\n"), () => {});
+    expect(cut.ok).toBe(false);
+    expect(cut.unknown).toBe(true);
+  });
+});

@@ -125,9 +125,9 @@ second process in the pod. See [Memory](#memory).
 ## Admin console in a cluster
 
 Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**,
-**Clusters** and **Statistics** sections work: manage accounts, set up the assistant, add
-remote clusters (stored in the Secret `k9w-clusters`, with the credentials encrypted) and read
-the usage charts.
+**Clusters**, **Statistics** and **Backup** sections work: manage accounts, set up the
+assistant, add remote clusters (stored in the Secret `k9w-clusters`, with the credentials
+encrypted), read the usage charts, and export or restore the whole state ([Backup](#backup)).
 
 - **Audit log.** Without a volume there is no audit file in a pod, so the section shows the
   latest 5000 events the pod kept **in memory**, since the pod started (the section says so).
@@ -669,6 +669,19 @@ the installation the backup comes from and warns when it is another one.
 local mode to a cluster and back (`--users-file` selects local mode). Install the chart there
 first (it creates the empty Secrets), then restore; the pods pick the state up without a
 restart. Settings saved in a local-mode admin console are not used in a cluster.
+
+**In the admin console.** The **Backup** section (`:backup`, `k9w:admin` and a two-factor
+verification) does the same from the browser, through the pod's own ServiceAccount. **Export**
+(`e`) downloads the file. **Import** (`i`) uploads one (at most 64 MiB; a larger one, or a
+damaged safety backup (`--force`), needs the CLI), shows the same preview, with a red warning
+when the backup was not made by this installation, and restores after you type the namespace
+and verify again. The safety backup comes down to your browser before anything is written (a
+pod has no disk that survives); if it cannot be delivered, nothing is written. Then every pod
+answers `503` for a few seconds and reloads, everyone is signed out, and the page leads to the
+sign-in. A restore that fails part way names the parts written; restore the safety backup with
+the CLI. Upload and check happen in the pod's memory (argon2 takes up to 128 MiB): one at a
+time per pod, which fits the chart's 192 MiB memory limit; raise it if you also run large
+backups and heavy assistant use together.
 
 Store backups with the same care as cluster credentials: a backup and its passphrase give every
 key k9w has (sessions, TOTP secrets, API keys, cluster credentials, conversations).

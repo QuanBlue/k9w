@@ -461,6 +461,95 @@ before) plus what the answering process has not written yet; another replica's c
 within about 30 seconds ([ADR 0015](decisions/0015-central-state.md)). `activeSessions` counts
 the sessions of every replica.
 
+### B.8b Backup
+
+The Backup section of the admin console ([ADR 0016](decisions/0016-backup-restore.md), "The
+admin console"). Local and in-cluster mode. Every route needs `k9w:admin` (`403 admin_required`).
+Export, preview and restore also need the `Origin` (when sent), `X-CSRF-Token` and a step-up
+within the last **5 minutes** (`401 stepup_required`); the restore needs one made **after its
+preview**. The passphrase is never logged, stored or answered.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/admin/backup` | | `BackupInfo` (below); read only, no CSRF |
+| POST | `/api/admin/backup/export` | `{"passphrase": "...", "conversations": true}` (JSON, at most 16 KiB; `conversations` defaults to true) | `200`, `application/octet-stream`, `Content-Disposition: attachment; filename="k9w-backup-<YYYYMMDD-HHMMSS>.k9wb"`, streamed |
+| POST | `/api/admin/backup/preview` | `multipart/form-data`: field `passphrase` **first**, then field `file` | `PreviewAnswer`; nothing is written |
+| DELETE | `/api/admin/backup/preview/{token}` | | `204`; drops a checked backup (CSRF, no step-up) |
+| POST | `/api/admin/backup/restore` | `{"token": "...", "confirm": "<namespace or restore>"}` | `200`, `application/x-ndjson`: the restore's stream (below) |
+
+```jsonc
+// BackupInfo
+{
+  "mode": "local",                     // or "in-cluster"
+  "dir": "/home/me/.k9w",              // local mode; "namespace": "k9w" in a cluster
+  "externalURL": "https://k9w.example.com/",
+  "confirm": "restore",                // what a restore asks to type: the namespace in a cluster
+  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,
+  "safetyOnDisk": true,                // local mode also keeps the safety backup in dir
+  "restoreLock": {"by": "alice", "until": "2026-12-02T10:25:00Z"},  // only while a restore holds it
+  "pending": {"token": "...", "expiresAt": "..."}                    // a checked backup of this login
+}
+
+// PreviewAnswer
+{
+  "token": "...",                      // for the restore: this login only, once, 10 minutes
+  "expiresAt": "2026-12-02T10:25:00Z",
+  "file": {"name": "k9w-backup-20261202-101500.k9wb", "size": 33792, "sha256": "..."},
+  "preview": {                         // backup.Preview, as k9w restore --dry-run prints it
+    "backup":  {"mode": "local", "dir": "", "externalURL": "...", "version": "v0.2.0", "created": "...",
+                "installation": "...",   // the installation ID; absent from an older k9w's backup
+                "users": 3, "admins": 1, "clusters": 0, "conversations": 4, "aiKeys": 1,
+                "aiProviders": ["main (openai)"], "settings": true},
+    "current": { /* the same fields for this installation */ },
+    "parts": [{"name": "users", "action": "replace"}, {"name": "settings", "action": "clear", "note": "the backup has none"}],
+    "warnings": ["The external URL differs (...): passkeys ... will not work here; ...", "Every session ends: ..."],
+    "valuesDiff": ["server.readOnly: true -> false"],
+    "reach": [{"id": "prod", "name": "Prod", "ok": false, "error": "..."}],   // the backup's remote clusters, tested from this server
+    "sameInstallation": false,         // made by this installation; false: another one, or the ID is unknown
+    "safety": false,                   // a safety backup, written by an earlier restore
+    "confirm": "restore"
+  },
+  "safetyDir": "/home/me/.k9w"         // "" in a cluster: the safety backup is only downloaded
+}
+```
+
+**Preview.** The server reads the passphrase field (at most 4 KiB), then streams the file
+(at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
+decryption: the upload is never written to disk, and the decrypted backup is held in memory
+only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
+pass. At most 2 checked backups per server (`429 backup_busy`), one import step at a time per
+process, a decryption or a restore (`429 backup_busy`; argon2 alone takes up to 128 MiB), 5
+uploads a minute per admin (`429 rate_limited`). Refusals:
+`400 wrong_passphrase`, `not_a_backup`, `backup_damaged` (changed or cut), `backup_newer`
+(made by a newer k9w), `backup_invalid` (another check: the admin console opens a backup only
+when every check passes; a safety backup of a damaged state is restored with the CLI,
+`k9w restore --force`), `weak_passphrase`, `bad_request` (the
+fields in another order, or more than two); each is audited as `backup_preview` with
+`reason=<code>`, a success with `sha256=`.
+
+**Restore.** `404 preview_gone` when the token is unknown, used, expired or another login's
+(a step-up keeps the login: it is the same browser sign-in); `401 stepup_required` until a
+step-up made after the preview; `400 confirm_mismatch`; `429 backup_busy` (this process is
+checking or restoring another backup) or `409 restore_locked` (another restore holds the lock,
+also on another replica). The token is
+used once, whatever happens next. Then the answer is a stream of JSON lines:
+
+```jsonc
+{"start": {"name": "k9w-safety-20261202-101530.k9wb", "path": "/home/me/.k9w/k9w-safety-...k9wb"}}  // path: local mode
+{"safety": "<base64>"}               // the safety backup, piece by piece, before anything is written
+{"done": {"written": ["users", "ai", "...", "keys"], "skipped": [], "lockReleased": true, "safetySHA256": "...", "safetyPath": "..."}}
+// or
+{"failed": {"message": "...", "part": "ai", "written": ["users"], "lockReleased": false, "safetySHA256": "..."}}
+```
+
+The browser saves the safety backup (same passphrase) as it comes. If it cannot be delivered
+(the browser went away), the restore stops before writing anything. Once writing has begun, the
+restore runs to its end even if the browser leaves. `failed` with `written` empty changed
+nothing; otherwise the state is mixed, the lock stays until it expires (10 minutes), and the
+way back is `k9w restore --in <safety backup>` then `k9w restore --unlock`. After `done` every
+server answers `503 restore_in_progress` until the lock is gone (a few seconds) and then
+reloads; every session has ended. `backup_restore` is audited by the restore itself.
+
 ### B.9 Groups
 
 Local mode only (in a cluster all four routes answer `409 groups_managed`: the allowlist is

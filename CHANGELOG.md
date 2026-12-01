@@ -37,6 +37,12 @@ change flags, chart values or the API.
   restores with `--force`. The preview names the installation a backup comes from. Works in local mode, in the pod and from a kubeconfig,
   and across environments (local and cluster, another namespace or cluster). Audit actions
   `backup_export` and `backup_restore`.
+- Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
+  (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
+  when the backup comes from another installation, and restores after the typed namespace and
+  a new step-up; the safety backup downloads before anything is written, then everyone is
+  signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
+  sign-in and expires after 10 minutes. Audit action `backup_preview`.
 
 ### Changed
 

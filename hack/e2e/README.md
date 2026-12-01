@@ -13,6 +13,7 @@ kind cluster, in eleven server modes:
 | `dev-pf` | `serve --dev-kubeconfig --feature-port-forward --port-forward-origin=http://localhost:<port>` | `dev-pf.spec.mjs` |
 | `local-pf` | `serve --kubeconfig --users-file <tmp> --feature-port-forward --protected-namespaces k9w-e2e-pf-locked` | `local-pf.spec.mjs` |
 | `local-passkey` | `serve --kubeconfig --users-file <tmp> --feature-exec`, at `http://localhost:$E2E_PORT` | `local-passkey.spec.mjs` |
+| `local-backup` | `serve --kubeconfig --users-file <tmp>`, its own data directory (a restore replaces the whole state) | `local-backup.spec.mjs` |
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |

@@ -136,6 +136,13 @@ var envClusterLimit = 1000
 // newEnvBase serves under a base path ("" or "/a/k9w").
 func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	t.Helper()
+	return newEnvDeps(t, base, nil, extra...)
+}
+
+// newEnvDeps is newEnvBase with a change to the dependencies before the app
+// is built.
+func newEnvDeps(t *testing.T, base string, change func(*Deps), extra ...string) *env {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
@@ -153,11 +160,15 @@ func newEnvBase(t *testing.T, base string, extra ...string) *env {
 	ub := store.NewMemoryBackend()
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	ab := &syncBuffer{}
-	a, err := New(context.Background(), cfg, Deps{
+	deps := Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), ClusterTest: fakeClusterTest,
 		Audit: ab, Now: clk.Now, PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
 		ClusterRateLimit: envClusterLimit,
-	})
+	}
+	if change != nil {
+		change(&deps)
+	}
+	a, err := New(context.Background(), cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import "./legacy";
 import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, lastRequestAt, logout, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
+import { ApiError, errorText, getMe, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setRestoreRunningHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
@@ -13,7 +13,7 @@ import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/se
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
-import { BASE } from "./base";
+import { BASE, withBase } from "./base";
 import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
@@ -70,7 +70,9 @@ function Root(): JSX.Element {
       return "ok";
     } catch (e) {
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) {
-        dispatch({ e: "expired", code: e.code });
+        // A restore made from this page keeps it until its result was read.
+        if (sessionLossHeld()) reportSessionLost(e.code);
+        else dispatch({ e: "expired", code: e.code });
         return "stop";
       }
       if (isDenied(e)) {
@@ -87,6 +89,25 @@ function Root(): JSX.Element {
   setSessionLostHandler((code) => dispatch({ e: "expired", code }));
   ws.gate = () => checkSession(true); // reconnects happen without the user
   onCleanup(() => setSessionLostHandler(undefined));
+
+  // A restore of the state (another admin, another tab) answers 503 restore_in_progress: say so,
+  // wait until the server answers again, then load the page anew (a restore signs everyone out).
+  const [restoring, setRestoring] = createSignal(false);
+  setRestoreRunningHandler(() => {
+    if (restoring()) return;
+    setRestoring(true);
+    const poll = async () => {
+      try {
+        const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
+        if (res.status !== 503) return window.location.reload();
+      } catch {
+        // unreachable while the server reloads
+      }
+      setTimeout(() => void poll(), 3000);
+    };
+    setTimeout(() => void poll(), 3000);
+  });
+  onCleanup(() => setRestoreRunningHandler(undefined));
 
   // Back to where the user was: the address is kept while the sign-in screen shows because the
   // session ended or was missing, and restored after a full login.
@@ -219,6 +240,11 @@ function Root(): JSX.Element {
             </button>
           </div>
         )}
+      </Show>
+      <Show when={restoring()}>
+        <div class="session-warn" role="status" aria-live="polite" data-restore-wait>
+          <span>A restore of k9w's state is in progress; this page loads again when it ends (everyone signs in again).</span>
+        </div>
       </Show>
       <Show when={stepUpPending() && st().s === "app"}>
         <div data-stepup class="overlay-host">

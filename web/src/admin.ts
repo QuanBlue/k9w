@@ -1,4 +1,4 @@
-// The admin console (members of k9w:admin, local mode): its sections and its routes,
+// The admin console (members of k9w:admin): its sections and its routes,
 // /ns/_/admin/<section>. Pure, so the command bar and the route parsing share it.
 
 import { CLUSTER_NS, type Route } from "./router";
@@ -14,11 +14,12 @@ export const SECTIONS = [
   { id: "ai", title: "AI" },
   { id: "clusters", title: "Clusters" },
   { id: "stats", title: "Statistics" },
+  { id: "backup", title: "Backup" },
 ] as const;
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];
 
-const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai", statistics: "stats" };
+const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai", statistics: "stats", backups: "backup", restore: "backup" };
 
 /** A section by id or alias ("settings" is Security); null for anything else. */
 export function parseSection(s: string | undefined): AdminSection | null {

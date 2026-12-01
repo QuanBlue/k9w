@@ -294,11 +294,12 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:passkeys` `:passkey` | My passkeys (with login): the keys are listed under [My passkeys](#my-passkeys) |
-| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters` |
+| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
 | `:settings` | Admin console, Security section |
 | `:aiadmin` | Admin console, AI section (same as `:admin ai`) |
+| `:backup` `:backups` | Admin console, Backup section (same as `:admin backup`) |
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
@@ -308,13 +309,13 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 ### Admin console (`:admin`)
 
-The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`, `7 Statistics`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
+The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`, `7 Statistics`, `8 Backup`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
-In a cluster only **Users**, **AI**, **Clusters** and **Statistics** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
+In a cluster only **Users**, **AI**, **Clusters**, **Statistics** and **Backup** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4` `5` `6` `7` | Jump to a section |
+| `1` `2` `3` `4` `5` `6` `7` `8` | Jump to a section |
 | `Tab` `Shift-Tab` | Move the focus between the sidebar and the content |
 | `j` `k` `↓` `↑` `g` `G` | In the sidebar: previous or next section, first, last |
 | `Enter` | In the sidebar: open the section (the focus goes to the content) |
@@ -398,6 +399,21 @@ Charts of what the assistant, the logins and the audited actions did, for the la
 | `r` | Read the numbers again (they also refresh every 30 s) |
 | `j` `k` `Ctrl-f` `Ctrl-b` `g` `G` | Scroll |
 | `Esc` | Back |
+
+### Backup (`:backup`, section 8)
+
+Export the whole state of k9w into one encrypted file, and import such a file to restore it; the same as `k9w backup` and `k9w restore` ([deploy.md](deploy.md#backup), [api.md](api.md#b8b-backup)). Both need a two-factor verification.
+
+- **Export** (`e`): type a passphrase of at least 16 characters twice (a hint rates it; it is never stored), keep or untick the assistant conversations, `Enter`. The browser downloads `k9w-backup-<YYYYMMDD-HHMMSS>.k9wb`; the dialog shows its SHA-256.
+- **Import** (`i`): pick the file (at most 64 MiB; larger: the CLI) and type its passphrase. The server checks it and shows a **preview**; nothing is written yet. The preview says first whether the backup was made **by this installation**; for another installation, or a backup that does not say (an older k9w), a red warning: a restore installs every key in the file. Then backup and installation side by side, what each part does, warnings (a different external URL makes passkeys useless), the reference values that differ and whether the backup's remote clusters answer. The check waits 10 minutes, for you only.
+- **Restore** (`<Restore…>` in the preview): type the namespace (`restore` in local mode) and verify again. Before anything is written the current state downloads as a **safety backup** (same passphrase; in local mode also kept in the data directory). Then everyone is signed out: the dialog shows what was written and `<Sign in>`. If it fails part way, it names the parts written and the way back (`k9w restore --in <safety backup>`). A damaged safety backup is restored only with the CLI (`k9w restore --force`).
+
+| Key | Action |
+|---|---|
+| `e` | Export a backup |
+| `i` | Import a backup (preview, then restore) |
+| `Tab` `Shift-Tab` `Enter` | Move between the fields and buttons of a dialog, choose |
+| `Esc` | Close the dialog (a click outside too); in the section: back |
 
 ### Audit log (`:audit`, section 2)
 

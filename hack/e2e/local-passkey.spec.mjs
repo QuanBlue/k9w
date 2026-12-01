@@ -61,6 +61,26 @@ const topModal = () => page.locator("[data-modal]").last();
 const usePasskey = () => page.getByRole("button", { name: "<Use passkey>" });
 const authTitle = () => page.locator(".auth-title");
 
+/**
+ * Presses <Use passkey> on the sign-in page until it gets past the address rate limit: the
+ * suite makes many auth requests from one address, and how fast the bucket empties depends on
+ * the machine. The page says how long to wait ("try again in N s"); wait that long and retry.
+ */
+async function passkeySignIn() {
+  for (let i = 0; i < 4; i++) {
+    await usePasskey().click();
+    const limited = page.locator(".auth-err, [role=alert]").filter({ hasText: /too many attempts, try again in \d+ s/ });
+    const outcome = await Promise.race([
+      page.locator(".auth-title").waitFor({ state: "detached", timeout: 20_000 }).then(() => "in"),
+      limited.first().waitFor({ timeout: 20_000 }).then(() => "limited"),
+    ]);
+    if (outcome === "in") return;
+    const secs = Number((await limited.first().textContent()).match(/in (\d+) s/)[1]);
+    await page.waitForTimeout((secs + 1) * 1_000);
+  }
+  throw new Error("still rate limited after 4 tries");
+}
+
 async function openPasskeys() {
   await command(page, "passkeys");
   await expect(dialog()).toBeVisible();
@@ -318,7 +338,7 @@ test("the last second factor stays; a new device is added, then the old passkey 
   await page.keyboard.press("Escape");
   await signOut(page);
   await signIn(page, viewer);
-  await usePasskey().click();
+  await passkeySignIn();
   await loaded(page);
 });
 

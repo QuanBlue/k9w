@@ -11,6 +11,14 @@ export interface LogLine {
   text: string;
   /** Marker lines written by the UI (reconnect, end of stream). */
   info?: boolean;
+  /** The "pod/container" a line of the aggregated logs came from. */
+  tag?: LogTag;
+}
+
+/** One per stream, shared by its lines. */
+export interface LogTag {
+  text: string;
+  colour: number;
 }
 
 const TS = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) ?/;
@@ -31,6 +39,8 @@ export class LogBuffer {
   private fhead = 0;
   /** Lines dropped because the buffer was full. */
   dropped = 0;
+  /** The filter also reads the tags (while the prefix is shown). */
+  private tags = true;
 
   constructor(
     readonly cap = 10_000,
@@ -87,7 +97,9 @@ export class LogBuffer {
   }
 
   private test(l: LogLine): boolean {
-    return l.info === true || matches((l.ts + " " + l.text).toLowerCase(), this.filter);
+    if (l.info === true) return true;
+    const tag = this.tags && l.tag ? `${l.tag.text} ` : "";
+    return matches((tag + l.ts + " " + l.text).toLowerCase(), this.filter);
   }
 
   private add(l: LogLine) {
@@ -112,11 +124,11 @@ export class LogBuffer {
     }
   }
 
-  push(raw: readonly string[]) {
+  push(raw: readonly string[], tag?: LogTag) {
     for (const r of raw) {
       const { ts, text } = splitTimestamp(r);
       const t = text.length > this.maxLineLen ? `${text.slice(0, this.maxLineLen)}… [${text.length - this.maxLineLen} more chars]` : text;
-      this.add({ seq: this.nextSeq++, ts, text: t });
+      this.add({ seq: this.nextSeq++, ts, text: t, ...(tag ? { tag } : {}) });
     }
     this.trimFilter();
   }
@@ -135,8 +147,18 @@ export class LogBuffer {
     this.fhead = 0;
   }
 
+  /** Whether the filter reads the tags: what is not shown must not match. */
+  setMatchTags(on: boolean) {
+    this.tags = on;
+    this.reindex();
+  }
+
   setFilter(raw: string) {
     this.filter = parseFilter(raw);
+    this.reindex();
+  }
+
+  private reindex() {
     this.fidx = [];
     this.fhead = 0;
     if (!this.filter) return;

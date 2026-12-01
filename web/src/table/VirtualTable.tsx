@@ -2,6 +2,7 @@
 // (plus overscan) is in the DOM. Rows are keyed by UID.
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { fuzzyMatch, fuzzyRuns } from "../filter";
 import { AGE_COLS, liveAge } from "./age";
 import { formatCell, usedClass } from "./format";
 import { columnTemplate, fitWidths, isNumericCol } from "./layout";
@@ -67,6 +68,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     const t = columnTemplate(props.rowActions ? fitWidths(nat, avail, ch, reserve) : nat, Math.max(0, avail - reserve), ch);
     return t && reserve > 0 ? `${t} ${reserve}px` : t;
   });
+  /** A name with the characters a "-f" filter matched marked. */
+  const marked = (text: string, needle: string) =>
+    fuzzyRuns(text, fuzzyMatch(text, needle) ?? []).map((r) => (r.hit ? <mark class="fz">{r.text}</mark> : r.text));
   const cellExtra = (col: string, text: string) => [usedClass(col, text), props.cellClass?.(col, text)].filter(Boolean).join(" ");
   const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
@@ -206,7 +210,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                           class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text())}`.trimEnd()}
                           title={props.rowActions && text().length > 12 ? text() : undefined}
                         >
-                          {text()}
+                          {m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text()}
                         </div>
                       );
                     }}

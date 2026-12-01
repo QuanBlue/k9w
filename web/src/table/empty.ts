@@ -1,5 +1,7 @@
 // What an empty table says: a filter that hides every row, or nothing to list.
 
+import { parseTableFilter } from "../filter";
+
 export interface EmptyInput {
   /** Rows before the filter. */
   total: number;
@@ -21,7 +23,10 @@ export function emptyText(e: EmptyInput): EmptyText {
   if (e.filter && e.total > 0) {
     return { text: `No match for /${e.filter} (${e.total} ${e.total === 1 ? "row" : "rows"} hidden)`, hint: "<esc> clears the filter" };
   }
-  return { text: e.where ? `No ${e.what} in ${e.where}` : `No ${e.what}` };
+  const where = e.where ? ` in ${e.where}` : "";
+  // The server applied a label filter: no row arrived at all.
+  if (e.total === 0 && parseTableFilter(e.filter)?.kind === "label") return { text: `No ${e.what} match /${e.filter}${where}`, hint: "<esc> clears the filter" };
+  return { text: `No ${e.what}${where}` };
 }
 
 /** "where" for a list scope as the frame title shows it: "all", a namespace, or another scope. */

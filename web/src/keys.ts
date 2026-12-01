@@ -20,6 +20,7 @@ export type Action =
   | "describe"
   | "yaml"
   | "logs"
+  | "prefix"
   | "prevLogs"
   | "shell"
   | "sortName"
@@ -135,6 +136,8 @@ export type Action =
  * - res: describe / YAML (resource lists)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - pod: logs / previous logs / shell (pods and containers)
+ * - wlogs: logs of all the pods (workload and service lists)
+ * - mlogs: the extra keys of that aggregated log view
  * - text: search, wrap and sideways scroll in describe/YAML
  * - logs: log view toggles
  * - ended: a finished shell session
@@ -163,6 +166,8 @@ export type KeyCtx =
   | "res"
   | "nsKeys"
   | "pod"
+  | "wlogs"
+  | "mlogs"
   | "text"
   | "logs"
   | "ended"
@@ -238,6 +243,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  { keys: ["l"], action: "logs", help: "Logs (all pods)", ctx: "wlogs", group: "resource", hint: true },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },
   { keys: ["C-d"], action: "delete", help: "Delete", ctx: "delete", group: "resource", hint: true },
@@ -360,6 +366,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["f"], action: "fullScreen", help: "Toggle FullScreen", ctx: "logs", group: "resource", hint: true },
   { keys: ["t"], action: "timestamps", help: "Toggle Timestamp", ctx: "logs", group: "resource", hint: true },
   { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "logs", group: "resource", hint: true },
+  { keys: ["p"], action: "prefix", help: "Toggle Prefix", ctx: "mlogs", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Scroll left", ctx: "logs", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Scroll right", ctx: "logs", group: "navigation" },
   { keys: digits(0, 6), action: "tail", help: "Range: tail, head, 1m, 5m, 15m, 30m, 1h", ctx: "logs", group: "resource" },

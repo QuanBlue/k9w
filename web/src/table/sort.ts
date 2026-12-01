@@ -77,6 +77,17 @@ export function naturalCompare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0; // same value, different zero padding
 }
 
+/** The order as the address and a bookmark write it: "AGE", "-AGE" (descending), "" (default). */
+export function sortParam(s: SortSpec): string {
+  return s.col ? `${s.desc ? "-" : ""}${s.col}` : "";
+}
+
+export function parseSort(p: string): SortSpec {
+  const desc = p.startsWith("-");
+  const col = desc ? p.slice(1) : p;
+  return col ? { col, desc } : DEFAULT_SORT;
+}
+
 /** Pressing the key for the current column reverses it; a new column starts ascending. */
 export function toggleSort(cur: SortSpec, col: string): SortSpec {
   return cur.col === col ? { col, desc: !cur.desc } : { col, desc: false };

@@ -18,7 +18,7 @@ import { createDiag, scopeOf } from "./diag";
 import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
-import { drillsToPods, enterAction } from "./drill";
+import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
 import { favourites, setNamespaceLimit, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
 import { finishStepUp } from "./auth/stepup";
@@ -27,7 +27,8 @@ import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
-import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./router";
+import { ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
+import { parseTableFilter } from "./filter";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
 import { ThemePicker } from "./components/ThemePicker";
@@ -68,6 +69,13 @@ const KeysDialog = lazy(
   ),
 );
 type AiMode = "off" | "panel" | "full";
+// The aggregated logs of a workload's pods are their own chunk.
+const MultiLogsView = lazy(
+  orElse(
+    () => import("./views/MultiLogsView"),
+    (_: { route: Route; res: ResourceInfo }) => <ChunkFailedDialog what="the logs of all pods" onClose={() => history.back()} />,
+  ),
+);
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
 
@@ -88,6 +96,7 @@ type ViewSpec =
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
   | { kind: "logs" }
+  | { kind: "multilogs"; res: ResourceInfo }
   | { kind: "shell" };
 
 export interface AppProps {
@@ -319,7 +328,8 @@ export function App(props: AppProps): JSX.Element {
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
-        return isPod ? { kind: "logs" } : { kind: "error", message: "logs exist only for pods" };
+        if (isPod) return { kind: "logs" };
+        return aggregatesLogs(hit) ? { kind: "multilogs", res: hit } : { kind: "error", message: "logs exist only for pods, workloads and services" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
       case "edit":
@@ -542,8 +552,24 @@ export function App(props: AppProps): JSX.Element {
   function closePrompt(cancel: boolean) {
     const kind = prompt();
     if (!kind) return;
-    if (cancel && kind === "/") view()?.filter?.set("");
+    if (kind === "/") {
+      if (cancel) view()?.filter?.set("");
+      commitFilter();
+    }
     setPrompt(null);
+  }
+
+  /** The filter in the prompt is final. A list without label filters drops one and says so. */
+  function commitFilter() {
+    const v = view();
+    const f = v?.filter;
+    if (!v || !f) return;
+    const kind = parseTableFilter(f.value())?.kind;
+    if (!f.labels && v.ctxs.includes("table") && (kind === "label" || kind === "label-error")) {
+      f.set("");
+      setFlash("label filters (-l) work on lists of Kubernetes resources only", "warn");
+    }
+    f.commit?.(f.value());
   }
 
   // Closing the prompt moves the frame up; on a mouse click, wait for the button to be
@@ -665,6 +691,7 @@ export function App(props: AppProps): JSX.Element {
                 setPrompt(null);
                 focusView();
                 if (kind === ":") runCommand(v);
+                else commitFilter();
               }}
               onCancel={() => {
                 closePrompt(true);
@@ -677,7 +704,8 @@ export function App(props: AppProps): JSX.Element {
         <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
         <div class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
         {/* The admin console keeps its sidebar and focus when its section changes. */}
-        <Show when={spec().kind === "admin" ? "admin" : formatRoute(route()) + "|" + spec().kind} keyed>
+        {/* The filter and order of a list live in the address too, and do not rebuild it. */}
+        <Show when={spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind} keyed>
           {(_key) => (
             <Switch>
               <Match when={spec().kind === "loading"}>
@@ -716,6 +744,19 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "multilogs" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => (
+                  <Suspense
+                    fallback={
+                      <Frame title={{ name: "Logs" }}>
+                        <Banner level="info">Loading the logs view…</Banner>
+                      </Frame>
+                    }
+                  >
+                    <MultiLogsView route={untrack(route)} res={res()} />
+                  </Suspense>
+                )}
               </Match>
               <Match when={spec().kind === "shell"}>
                 <ShellView route={untrack(route)} />

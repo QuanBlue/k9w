@@ -11,7 +11,8 @@ import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import type { Binding } from "../keys";
 import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../logs/actions";
-import { LogBuffer } from "../logs/buffer";
+import { LogBuffer, type LogLine } from "../logs/buffer";
+import type { FeedSink, LogFeed } from "../logs/feed";
 import { formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
 import { cuesFor, sameCues } from "../text/edges";
@@ -30,8 +31,11 @@ const RANGE_HINTS = PRESETS.map((p, i) => ({ key: String(i), label: p.label, num
 
 type Phase = "resolving" | "pick" | "streaming" | "ended";
 
-export function LogsView(props: { route: Route }): JSX.Element {
+/** source: the aggregated logs of several pods, instead of the container the route names. */
+export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element {
   const env = useEnv();
+  const source = props.source;
+  const [prefix, setPrefix] = createSignal(true);
   let el!: HTMLDivElement;
   let probe!: HTMLSpanElement;
   let winEl!: HTMLDivElement;
@@ -65,20 +69,23 @@ export function LogsView(props: { route: Route }): JSX.Element {
   let raf = 0;
   let progTop = -1;
 
+  /** Characters a line takes with what is shown before its text. */
+  const lineChars = (l: Pick<LogLine, "ts" | "text" | "tag">, ts: boolean, tag: boolean) =>
+    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length;
+
   // ---- layout (heights per line in wrap mode) and the visible window ----
   const layout = createMemo(() => {
     ver();
     const n = buf.length;
     if (!wrap()) return { n, total: n * LH, prefix: null as Int32Array | null };
     const ts = showTs();
+    const tag = prefix();
     const per = Math.max(20, cpl());
-    const prefix = new Int32Array(n + 1);
+    const sums = new Int32Array(n + 1);
     for (let i = 0; i < n; i++) {
-      const l = buf.at(i)!;
-      const len = (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length;
-      prefix[i + 1] = prefix[i]! + Math.max(1, Math.ceil(len / per));
+      sums[i + 1] = sums[i]! + Math.max(1, Math.ceil(lineChars(buf.at(i)!, ts, tag) / per));
     }
-    return { n, total: prefix[n]! * LH, prefix };
+    return { n, total: sums[n]! * LH, prefix: sums };
   });
 
   const win = createMemo(() => {
@@ -105,12 +112,12 @@ export function LogsView(props: { route: Route }): JSX.Element {
       last = Math.min(L.n, find(top + height) + 1 + OVERSCAN);
     }
     const seqs: number[] = [];
-    const info = new Map<number, { rows: number; ts: string; text: string; info: boolean }>();
+    const info = new Map<number, { rows: number; ts: string; text: string; info: boolean; tag: LogLine["tag"] }>();
     for (let i = first; i < last; i++) {
       const l = buf.at(i);
       if (!l) break;
       seqs.push(l.seq);
-      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: l.text, info: !!l.info });
+      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: l.text, info: !!l.info, tag: l.tag });
     }
     return { top: (L.prefix ? L.prefix[first]! : first) * LH, seqs, info };
   });
@@ -121,10 +128,8 @@ export function LogsView(props: { route: Route }): JSX.Element {
       if (wrap()) return [];
       const w = win();
       const ts = showTs();
-      const boxes = w.seqs.map((seq, k) => {
-        const l = w.info.get(seq)!;
-        return { top: w.top + k * LH, height: LH, chars: (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length };
-      });
+      const tag = prefix();
+      const boxes = w.seqs.map((seq, k) => ({ top: w.top + k * LH, height: LH, chars: lineChars(w.info.get(seq)!, ts, tag) }));
       const h = hs();
       return cuesFor(boxes, { top: vp().top, height: vp().height, left: h.left, width: h.width, cw: cw() });
     },
@@ -241,12 +246,32 @@ export function LogsView(props: { route: Route }): JSX.Element {
     return m;
   }
 
+  const sink: FeedSink = {
+    buf,
+    draw: () => schedule(),
+    cut() {
+      setCut(true);
+      setPhase("ended");
+    },
+    error: (m) => env.flash(`logs: ${m}`, "err"),
+  };
+  /** What the feed says about itself, read again with every drawn frame. */
+  const feed = createMemo(() => {
+    ver();
+    return source?.info();
+  });
+
   function start() {
     handle?.close();
     buf.clear();
     setErr(null);
     setCut(false);
     setPhase("streaming");
+    if (source) {
+      source.start(PRESETS[preset()]!, sink);
+      schedule();
+      return;
+    }
     const head = !!PRESETS[preset()]!.head;
     let taken = 0;
     lastLineAt = Date.now();
@@ -301,7 +326,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
         let alive = true;
         onCleanup(() => (alive = false));
         setContainer(props.route.container ?? "");
-        if (props.route.container) {
+        if (source || props.route.container) {
           start();
           return;
         }
@@ -360,6 +385,11 @@ export function LogsView(props: { route: Route }): JSX.Element {
       case "wrap":
         setWrap(!wrap());
         return schedule();
+      case "prefix":
+        setPrefix(!prefix());
+        buf.setMatchTags(prefix());
+        env.flash(`Prefix ${prefix() ? "on" : "off"}`);
+        return schedule();
       case "left":
       case "right": {
         const cw = probe.getBoundingClientRect().width / 50 || 7.6;
@@ -378,7 +408,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
         buf.mark(markLine(new Date()));
         return schedule();
       case "copy": {
-        const text = linesText(buf, showTs());
+        const text = linesText(buf, showTs(), prefix());
         const n = buf.length;
         navigator.clipboard.writeText(text).then(
           () => env.flash(`copied ${n} line${n === 1 ? "" : "s"} to the clipboard`),
@@ -387,8 +417,8 @@ export function LogsView(props: { route: Route }): JSX.Element {
         return;
       }
       case "save": {
-        const name = saveName(pod(), container(), new Date());
-        const url = URL.createObjectURL(new Blob([linesText(buf, showTs())], { type: "text/plain" }));
+        const name = saveName(source?.fileName ?? pod(), container(), new Date());
+        const url = URL.createObjectURL(new Blob([linesText(buf, showTs(), prefix())], { type: "text/plain" }));
         const a = document.createElement("a");
         a.href = url;
         a.download = name;
@@ -420,6 +450,7 @@ export function LogsView(props: { route: Route }): JSX.Element {
     { label: "FullScreen", key: "f", action: "fullScreen", on: full },
     { label: "Timestamps", key: "t", action: "timestamps", on: showTs },
     { label: "Wrap", key: "w", action: "wrap", on: wrap },
+    ...(props.source ? ([{ label: "Prefix", key: "p", action: "prefix", on: prefix }] as const) : []),
   ] as const;
 
   function setFullScreen(on: boolean) {
@@ -440,13 +471,13 @@ export function LogsView(props: { route: Route }): JSX.Element {
       env.setView({ ctxs: ["global"], helpTitle: "Logs", act: () => {} });
       return;
     }
-    env.setView({ ctxs: ["global", "nav", "logs"], helpTitle: "Logs", act, numHints: RANGE_HINTS, filter: { value: filter, set: setLogFilter, label: "Filter" } });
+    env.setView({ ctxs: ["global", "nav", "logs", ...(source ? (["mlogs"] as const) : [])], helpTitle: "Logs", act, numHints: RANGE_HINTS, filter: { value: filter, set: setLogFilter, label: "Filter" } });
   });
   createEffect(() => {
     if (phase() === "streaming" || phase() === "ended") queueMicrotask(() => el?.focus({ preventScroll: true }));
   });
 
-  const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
+  const scope = () => (source ? `${source.kind} ${source.scope}` : `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`);
   const range = () => (previous() ? "previous" : PRESETS[preset()]!.label + (cut() ? ", cut" : ""));
   const onOff = (b: boolean) => (b ? "On" : "Off");
 
@@ -454,9 +485,10 @@ export function LogsView(props: { route: Route }): JSX.Element {
     <Frame
       title={{
         name: "Logs",
-        scope: `${ns() ? ns() + "/" : ""}${pod()}`,
-        strong: container() || undefined,
+        scope: source ? source.scope : `${ns() ? ns() + "/" : ""}${pod()}`,
+        strong: (source ? source.kind : container()) || undefined,
         count: range(),
+        extra: feed()?.extra || undefined,
         filter: filter() || undefined,
       }}
     >
@@ -478,8 +510,11 @@ export function LogsView(props: { route: Route }): JSX.Element {
           )}
         </For>
       </div>
-      <Show when={err()}>
-        <Banner level="err">{err()}</Banner>
+      <Show when={err() ?? feed()?.problem}>
+        <Banner level="err">{err() ?? feed()?.problem}</Banner>
+      </Show>
+      <Show when={feed()?.notice}>
+        <Banner level="info">{feed()?.notice}</Banner>
       </Show>
       <Show when={phase() === "pick"}>
         <Picker
@@ -510,6 +545,9 @@ export function LogsView(props: { route: Route }): JSX.Element {
                   const l = () => win().info.get(seq);
                   return (
                     <div class="ll" classList={{ "ll-info": !!l()?.info }} style={{ height: `${(l()?.rows ?? 1) * LH}px` }}>
+                      <Show when={prefix() && l()?.tag}>
+                        <span class={`ll-tag ll-tag-${l()!.tag!.colour}`}>{l()!.tag!.text} </span>
+                      </Show>
                       <Show when={showTs() && l()?.ts}>
                         <span class="ll-ts">{l()!.ts} </span>
                       </Show>

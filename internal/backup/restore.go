@@ -1,0 +1,431 @@
+package backup
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/stats"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// Defaults of a restore.
+const (
+	// DefaultLockFor is how long the write lock holds if the restore dies.
+	DefaultLockFor = 10 * time.Minute
+	// DefaultSettle is how long the restore waits after taking the lock, and
+	// again after writing the keys before it lets go: replicas read the keys
+	// every RestorePoll.
+	DefaultSettle = 3 * RestorePoll
+	// RestorePoll is how often a running server reads the keys for a lock or
+	// a finished restore (internal/app).
+	RestorePoll = 2 * time.Second
+)
+
+// ErrLocked: another restore holds the lock.
+var ErrLocked = errors.New("backup: another restore is running")
+
+// RestoreOptions are the inputs of a restore.
+type RestoreOptions struct {
+	// Recipient encrypts the safety backup: the same passphrase as the
+	// backup being restored.
+	Recipient Recipient
+	// Safety opens where the safety backup goes and names it.
+	Safety func() (io.WriteCloser, string, error)
+	// By names who restores, for the lock and the audit log ("" for the CLI).
+	By string
+	// Version is the release of this binary.
+	Version string
+	Audit   audit.Auditor
+	Now     func() time.Time
+	LockFor time.Duration
+	Settle  time.Duration
+	// Sleep waits (tests replace it).
+	Sleep func(context.Context, time.Duration) error
+}
+
+// Result is what a restore did.
+type Result struct {
+	RestoreID string
+	// Written lists the parts written, in order.
+	Written []string
+	// Skipped lists parts left alone, with why.
+	Skipped []string
+	// Safety is the name of the safety backup and SafetySHA256 its hash.
+	Safety, SafetySHA256 string
+	// LockReleased is false when the lock is left to expire.
+	LockReleased bool
+}
+
+// PartialError is a restore that stopped after writing some parts.
+type PartialError struct {
+	Part    string
+	Written []string
+	Safety  string
+	Err     error
+}
+
+func (e *PartialError) Error() string {
+	if len(e.Written) == 0 {
+		return fmt.Sprintf("restore failed writing %s; nothing was written: %v", e.Part, e.Err)
+	}
+	return fmt.Sprintf("restore failed writing %s after writing %s: %v; the state is mixed: restore the safety backup %s (k9w restore --in %s), then 'k9w restore --unlock' if the lock is still held",
+		e.Part, strings.Join(e.Written, ", "), e.Err, e.Safety, e.Safety)
+}
+
+func (e *PartialError) Unwrap() error { return e.Err }
+
+func (o *RestoreOptions) defaults() {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.LockFor == 0 {
+		o.LockFor = DefaultLockFor
+	}
+	if o.Settle == 0 {
+		o.Settle = DefaultSettle
+	}
+	if o.Sleep == nil {
+		o.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+	}
+	if o.Audit == nil {
+		o.Audit = audit.Nop{}
+	}
+}
+
+// Restore replaces the whole state of env with a bundle from Open (steps 4 to
+// 6 of the plan; steps 1 to 3 are Open, MakePreview and the confirmation):
+//
+//  1. take the write lock in the keys (replicas answer 503 meanwhile);
+//  2. write a safety backup of the current state with the same recipient;
+//  3. write every part with a compare-and-swap, the keys last; the user
+//     records get versions above the current ones (rollback check) and new
+//     session epochs (everyone signs in again), signed with the restored
+//     integrity key; parts the backup lacks are emptied;
+//  4. the keys carry a new restore ID: every server reloads;
+//  5. release the lock and audit backup_restore.
+//
+// A failure before any part is written releases the lock and changes nothing.
+// A failure after returns a *PartialError naming what was written; the lock
+// is left to expire.
+func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Result, error) {
+	opts.defaults()
+	if opts.Recipient == nil || opts.Safety == nil {
+		return nil, errors.New("backup: a restore needs a safety backup")
+	}
+	for _, p := range parts() {
+		if p.required && env.Backends[p.name] == nil {
+			return nil, fmt.Errorf("backup: the installation has no store for %s", p.name)
+		}
+	}
+	res := &Result{RestoreID: rand.Text()}
+	lock := store.RestoreLock{ID: res.RestoreID, Until: opts.Now().Add(opts.LockFor), By: opts.By}
+	keysB := env.Backends[PartKeys]
+	fail := func(part string, err error) (*Result, error) {
+		pe := &PartialError{Part: part, Written: res.Written, Safety: res.Safety, Err: err}
+		if len(res.Written) == 0 {
+			res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
+		}
+		opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Failure,
+			Detail: fmt.Sprintf("sha256=%s part=%s written=%d", b.FileSHA256, part, len(res.Written))})
+		return res, pe
+	}
+
+	if err := takeLock(ctx, keysB, lock, opts.Now()); err != nil {
+		return nil, err
+	}
+
+	// The safety backup: the state as it is now, whatever it holds.
+	cur, err := collectRaw(ctx, env, opts)
+	if err != nil {
+		return fail("safety backup", err)
+	}
+	if err := writeSafety(cur, opts, res); err != nil {
+		return fail("safety backup", err)
+	}
+
+	writes, skipped, err := prepare(b, cur, env, opts.Now())
+	if err != nil {
+		return fail("prepare", err)
+	}
+	res.Skipped = skipped
+
+	if err := opts.Sleep(ctx, opts.Settle); err != nil {
+		return fail("lock", err)
+	}
+
+	for _, w := range writes {
+		var err error
+		if w.name == PartKeys {
+			err = writeKeys(ctx, keysB, w.data, lock, opts.Now())
+		} else {
+			err = writePart(ctx, env.Backends[w.name], w.data)
+		}
+		if errors.Is(err, store.ErrNotFound) && !w.required {
+			res.Skipped = append(res.Skipped, w.name+": the Secret does not exist here (an older chart); upgrade the chart and restore again to include it")
+			continue
+		}
+		if err != nil {
+			return fail(w.name, err)
+		}
+		res.Written = append(res.Written, w.name)
+	}
+
+	// Servers reload when they see the new restore ID; give them the time to
+	// do it under the lock, then let go.
+	_ = opts.Sleep(ctx, opts.Settle)
+	res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
+	c := b.Manifest.Counts
+	opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Success,
+		Detail: fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s", b.FileSHA256, c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))})
+	return res, nil
+}
+
+func short(s string) string {
+	if len(s) > 16 {
+		return s[:16]
+	}
+	return s
+}
+
+// envName names an installation in the audit log.
+func envName(env *Env) string {
+	if env.Mode == ModeCluster {
+		return env.Namespace
+	}
+	return "local"
+}
+
+type partWrite struct {
+	name     string
+	required bool
+	data     map[string][]byte
+}
+
+// prepare computes what is written to every part, before anything is.
+func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []string, error) {
+	var out []partWrite
+	var skipped []string
+	for _, p := range parts() {
+		if env.Backends[p.name] == nil {
+			if _, ok := b.Parts[p.name]; ok {
+				skipped = append(skipped, p.name+": not used in "+env.Mode+" mode")
+			}
+			continue
+		}
+		data := maps.Clone(b.Parts[p.name])
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		switch p.name {
+		case PartUsers:
+			ik, _ := store.IntegrityKeyOf(b.Parts[PartKeys])
+			var err error
+			if data, err = store.RestampUsers(data, cur.Parts[PartUsers], ik, now); err != nil {
+				return nil, nil, fmt.Errorf("users: %w", err)
+			}
+		case PartStats:
+			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
+				// A stats.json of local mode is plain JSON of any size; a
+				// Secret keeps it compressed and bounded.
+				s, err := stats.ForSecret(raw)
+				if err != nil {
+					return nil, nil, fmt.Errorf("statistics: %w", err)
+				}
+				data[stats.DataKey] = s
+			}
+		case PartKeys:
+			delete(data, store.KeyRestoreLock)
+			delete(data, store.KeyRestoreID)
+		}
+		out = append(out, partWrite{name: p.name, required: p.required, data: data})
+	}
+	return out, skipped, nil
+}
+
+// collectRaw reads the current state for the safety backup, without the
+// checks of an export: a damaged state is what one restores over.
+func collectRaw(ctx context.Context, env *Env, opts RestoreOptions) (*Bundle, error) {
+	snaps, err := snapshot(ctx, env, func(string) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	b := &Bundle{Parts: map[string]map[string][]byte{}, Values: env.Values}
+	for name, s := range snaps {
+		data := maps.Clone(s.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		if name == PartKeys {
+			delete(data, store.KeyRestoreLock)
+			delete(data, store.KeyRestoreID)
+		}
+		b.Parts[name] = data
+	}
+	sm := summarize(b.Parts)
+	b.Manifest = Manifest{K9WVersion: opts.Version, Created: opts.Now().UTC(), Mode: env.Mode, Namespace: env.Namespace,
+		ExternalURL: env.ExternalURL, Conversations: true, Counts: sm.Counts}
+	return b, nil
+}
+
+func writeSafety(cur *Bundle, opts RestoreOptions, res *Result) error {
+	w, name, err := opts.Safety()
+	if err != nil {
+		return err
+	}
+	out, err := Write(w, cur, 0, opts.Recipient)
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	res.Safety, res.SafetySHA256 = name, out.SHA256
+	return nil
+}
+
+// writePart replaces the data of b, whatever a replica wrote meanwhile.
+func writePart(ctx context.Context, b store.Backend, data map[string][]byte) error {
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := b.Load(ctx)
+		if err != nil {
+			return err
+		}
+		err = b.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return store.ErrConflict
+}
+
+// writeKeys writes the restored keys with the new restore ID, keeping the
+// lock, if the lock is still this restore's.
+func writeKeys(ctx context.Context, b store.Backend, data map[string][]byte, lock store.RestoreLock, now time.Time) error {
+	lb, err := json.Marshal(lock)
+	if err != nil {
+		return err
+	}
+	data = maps.Clone(data)
+	data[store.KeyRestoreID] = []byte(lock.ID)
+	data[store.KeyRestoreLock] = lb
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := b.Load(ctx)
+		if err != nil {
+			return err
+		}
+		if l, ok := store.ActiveRestoreLock(snap.Data, now); !ok || l.ID != lock.ID {
+			return errors.New("the restore lock was lost (expired or removed) before the keys were written")
+		}
+		err = b.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return store.ErrConflict
+}
+
+// takeLock writes the lock into the keys, unless another restore holds one.
+func takeLock(ctx context.Context, b store.Backend, lock store.RestoreLock, now time.Time) error {
+	lb, err := json.Marshal(lock)
+	if err != nil {
+		return err
+	}
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := b.Load(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the keys: %w", err)
+		}
+		if l, ok := store.ActiveRestoreLock(snap.Data, now); ok {
+			by := l.By
+			if by == "" {
+				by = "the CLI"
+			}
+			return fmt.Errorf("%w (started by %s, the lock expires at %s; 'k9w restore --unlock' removes it)", ErrLocked, by, l.Until.UTC().Format(time.RFC3339))
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[store.KeyRestoreLock] = lb
+		err = b.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("taking the restore lock: %w", err)
+		}
+		return nil
+	}
+	return store.ErrConflict
+}
+
+// releaseLock removes the lock if it is id's ("" removes any lock).
+func releaseLock(ctx context.Context, b store.Backend, id string) error {
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := b.Load(ctx)
+		if err != nil {
+			return err
+		}
+		raw, ok := snap.Data[store.KeyRestoreLock]
+		if !ok {
+			return nil
+		}
+		var l store.RestoreLock
+		if id != "" && json.Unmarshal(raw, &l) == nil && l.ID != id {
+			return nil // someone else's
+		}
+		data := maps.Clone(snap.Data)
+		delete(data, store.KeyRestoreLock)
+		err = b.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return store.ErrConflict
+}
+
+// Unlock removes the restore lock of env, whoever holds it: the way out after
+// a restore that died. It reports whether there was one.
+func Unlock(ctx context.Context, env *Env) (bool, error) {
+	b := env.Backends[PartKeys]
+	snap, err := b.Load(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := snap.Data[store.KeyRestoreLock]; !ok {
+		return false, nil
+	}
+	return true, releaseLock(ctx, b, "")
+}

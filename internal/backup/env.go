@@ -1,0 +1,293 @@
+package backup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/settings"
+	"github.com/QuanBlue/k9w/internal/stats"
+	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/rest"
+)
+
+// Modes of an installation.
+const (
+	ModeLocal   = "local"
+	ModeCluster = "in-cluster"
+)
+
+// Names of the parts of a backup.
+const (
+	PartKeys     = "keys"
+	PartUsers    = "users"
+	PartAI       = "ai"
+	PartClusters = "clusters"
+	PartStats    = "stats"
+	PartAIUsage  = "ai-usage"
+	PartSettings = "settings"
+	// convPrefix + 0..15 are the conversation shards.
+	convPrefix = "conv-"
+)
+
+// part describes one part: whether a backup must have it, the version of its
+// format this build writes and reads, and where it lives.
+type part struct {
+	name     string
+	required bool
+	schema   int
+	secret   string // Secret in a cluster ("" for settings: local mode only)
+}
+
+// parts lists every part, in the order a restore writes them. The keys come
+// last: a replica reloads when it sees them change, and then everything else
+// must already be in place.
+func parts() []part {
+	out := []part{
+		{PartUsers, true, store.UserSchemaPasskeys, store.UsersSecretName},
+		{PartAI, true, ai.StoreSchema, store.AISecretName},
+		{PartClusters, true, clusters.StoreSchema, store.ClustersSecretName},
+		{PartStats, false, stats.Schema, store.StatsSecretName},
+		{PartAIUsage, false, ai.UsageSchema, store.AIUsageSecretName},
+	}
+	for i, n := range store.ConvSecretNames() {
+		out = append(out, part{convPrefix + strconv.Itoa(i), false, ai.ConvSchema, n})
+	}
+	out = append(out, part{PartSettings, false, settings.Version, ""}, part{PartKeys, true, keysSchema, store.KeysSecretName})
+	return out
+}
+
+// keysSchema is the format of the keys part: the data keys of k9w-keys.
+const keysSchema = 1
+
+func partByName(name string) (part, bool) {
+	for _, p := range parts() {
+		if p.name == name {
+			return p, true
+		}
+	}
+	return part{}, false
+}
+
+func isConv(name string) bool {
+	return len(name) > len(convPrefix) && name[:len(convPrefix)] == convPrefix
+}
+
+// Env is one k9w installation: where its state is kept, and what describes it
+// in a backup's manifest.
+type Env struct {
+	Mode string
+	// Namespace is the release namespace in a cluster ("" in local mode).
+	Namespace string
+	// ExternalURL is the URL browsers use, for the passkey warning.
+	ExternalURL string
+	// Dir is the data directory in local mode.
+	Dir string
+	// Backends holds a backend for every part the installation can keep;
+	// settings only in local mode.
+	Backends map[string]store.Backend
+	// Values is the reference values of the running configuration (YAML,
+	// without secrets), or nil.
+	Values []byte
+}
+
+// Label names the installation for messages: the namespace, or the data
+// directory.
+func (e *Env) Label() string {
+	if e.Mode == ModeCluster {
+		return "namespace " + e.Namespace
+	}
+	return "data directory " + e.Dir
+}
+
+// ConfirmWord is what an operator types to confirm a restore into e: the
+// namespace in a cluster, "restore" in local mode.
+func (e *Env) ConfirmWord() string {
+	if e.Mode == ModeCluster {
+		return e.Namespace
+	}
+	return "restore"
+}
+
+// LocalEnv is the installation of a local-mode users file: everything next to
+// it (users.keys.json, ai.json, clusters.json, ai-usage.json, stats.json,
+// settings.json, conversations/).
+func LocalEnv(usersFile string) (*Env, error) {
+	if usersFile == "" {
+		return nil, errors.New("backup: no users file")
+	}
+	dir := filepath.Dir(usersFile)
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("backup: %s is not a directory", dir)
+	}
+	keys := store.DefaultKeysFile(usersFile)
+	if keys == usersFile {
+		return nil, fmt.Errorf("backup: cannot derive a keys file from %s", usersFile)
+	}
+	b := map[string]store.Backend{
+		PartUsers:    store.NewFileBackend(usersFile),
+		PartKeys:     store.NewFileBackend(keys),
+		PartAI:       store.NewFileBackend(store.DefaultAIFile(usersFile)),
+		PartClusters: store.NewFileBackend(store.DefaultClustersFile(usersFile)),
+		PartAIUsage:  store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
+		PartStats:    &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
+		PartSettings: &rawFile{path: settings.Path(usersFile), key: settingsKey},
+	}
+	convDir := store.DefaultConvDir(usersFile)
+	for i := range store.ConvShards {
+		b[convPrefix+strconv.Itoa(i)] = &lazyDir{dir: convDir, b: store.NewFileBackend(filepath.Join(convDir, "conv-"+strconv.Itoa(i)+".json"))}
+	}
+	return &Env{Mode: ModeLocal, Dir: dir, Backends: b}, nil
+}
+
+// settingsKey is the data key of the settings part: the file's name.
+const settingsKey = settings.FileName
+
+// ClusterEnv is the installation in a namespace, reached with cfg (the pod's
+// ServiceAccount, or an operator's kubeconfig).
+func ClusterEnv(cfg *rest.Config, namespace string) (*Env, error) {
+	b := map[string]store.Backend{}
+	for _, p := range parts() {
+		if p.secret == "" {
+			continue
+		}
+		sb, err := store.NewSecretBackend(cfg, namespace, p.secret)
+		if err != nil {
+			return nil, err
+		}
+		b[p.name] = sb
+	}
+	return &Env{Mode: ModeCluster, Namespace: namespace, Backends: b}, nil
+}
+
+// MemoryEnv is an installation in memory, for tests.
+func MemoryEnv(mode, namespace string) *Env {
+	b := map[string]store.Backend{}
+	for _, p := range parts() {
+		if p.secret == "" && mode == ModeCluster {
+			continue
+		}
+		b[p.name] = store.NewMemoryBackend()
+	}
+	return &Env{Mode: mode, Namespace: namespace, Backends: b}
+}
+
+// rawFile keeps one file as one data key (stats.json, settings.json). Its
+// version is the hash of the content; an empty data map removes the file.
+type rawFile struct {
+	path string
+	key  string
+}
+
+func (f *rawFile) read() ([]byte, string, error) {
+	st, err := os.Lstat(f.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("backup: %s is not a regular file", f.path)
+	}
+	if st.Size() > 64<<20 {
+		return nil, "", fmt.Errorf("backup: %s is too large", f.path)
+	}
+	b, err := os.ReadFile(f.path)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(b)
+	return b, hex.EncodeToString(sum[:]), nil
+}
+
+// Load implements store.Backend.
+func (f *rawFile) Load(context.Context) (store.Snapshot, error) {
+	b, v, err := f.read()
+	if err != nil {
+		return store.Snapshot{}, err
+	}
+	data := map[string][]byte{}
+	if b != nil {
+		data[f.key] = b
+	}
+	return store.Snapshot{Data: data, Version: v}, nil
+}
+
+// Save implements store.Backend.
+func (f *rawFile) Save(_ context.Context, base store.Snapshot, data map[string][]byte) error {
+	_, v, err := f.read()
+	if err != nil {
+		return err
+	}
+	if v != base.Version {
+		return store.ErrConflict
+	}
+	b, ok := data[f.key]
+	if !ok {
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeFile0600(f.path, b)
+}
+
+// lazyDir is a conversation shard whose directory is made at the first write
+// (and read as empty while it does not exist).
+type lazyDir struct {
+	dir string
+	b   store.Backend
+}
+
+func (l *lazyDir) Load(ctx context.Context) (store.Snapshot, error) {
+	if _, err := os.Stat(l.dir); errors.Is(err, fs.ErrNotExist) {
+		return store.Snapshot{Data: map[string][]byte{}, Version: "0"}, nil
+	}
+	return l.b.Load(ctx)
+}
+
+func (l *lazyDir) Save(ctx context.Context, base store.Snapshot, data map[string][]byte) error {
+	if _, err := os.Stat(l.dir); errors.Is(err, fs.ErrNotExist) {
+		if len(data) == 0 {
+			return nil
+		}
+		if err := os.MkdirAll(l.dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return l.b.Save(ctx, base, data)
+}
+
+// writeFile0600 writes b to path through a temporary file and a rename.
+func writeFile0600(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if err = tmp.Chmod(0o600); err == nil {
+		if _, err = tmp.Write(b); err == nil {
+			err = tmp.Sync()
+		}
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
+	return err
+}

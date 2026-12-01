@@ -213,11 +213,49 @@ body {
   flex-direction: column;
   gap: var(--sp-gap);
 }
+/* The assistant beside it never takes the view below 30 columns (Splitter keeps the same). */
+.split-panel > .view-slot {
+  min-width: 30ch;
+}
 .view-slot.view-hidden {
   display: none;
 }
+/* The draggable divider (components/Splitter.tsx): a thin line in the gap, a wider grip to
+   catch; it lights up on hover, while dragging and on keyboard focus. */
+.splitter {
+  flex: none;
+  width: 9px;
+  margin: 0 calc(var(--sp-gap) / -2 - 4.5px);
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  position: relative;
+  z-index: 1;
+  /* Idle: a dotted line in the border colour; hover, drag and focus make it solid. */
+  background: repeating-linear-gradient(to bottom, var(--border) 0 2px, transparent 2px 6px) center / 1px 100% no-repeat;
+}
+.splitter:hover,
+.splitter.dragging,
+.splitter:focus-visible {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 3px 100% no-repeat;
+}
+/* While a divider is dragged: no text selection, and nothing under the pointer (the terminal,
+   frames) takes the events away from the handle. */
+body.splitting {
+  cursor: col-resize;
+  user-select: none;
+}
+body.splitting .view-slot,
+body.splitting .ai-dock,
+body.splitting .admin-side,
+body.splitting .admin-main {
+  pointer-events: none;
+}
 /* A narrow window gives the whole page to the panel. */
 @media (max-width: 900px) {
+  .splitter {
+    display: none;
+  }
   .split-panel > .view-slot {
     display: none;
   }
@@ -2463,12 +2501,15 @@ button.link:hover {
 }
 .admin-side {
   flex: none;
-  width: 26ch;
+  width: var(--side-w, 26ch);
+  /* The longest item (arrow, number, "Statistics", arrow, spaces) and "Tab ⇄ content" fit at this
+     width: the Splitter's minimum for the sidebar is the same 22 columns. */
+  min-width: 22ch;
   flex-direction: column;
 }
 .admin-main {
   flex: 1;
-  min-width: 0;
+  min-width: 30ch;
   display: flex;
   flex-direction: column;
 }
@@ -2489,15 +2530,24 @@ button.link:hover {
 .side-item:hover {
   background: color-mix(in srgb, var(--menu-key) 18%, transparent);
 }
+.side-item {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .side-mark {
+  flex: none;
   visibility: hidden;
   color: var(--title);
 }
 .side-num {
+  flex: none;
   color: var(--menu-num);
 }
 .side-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .side-item.active {
   font-weight: bold;
@@ -2516,6 +2566,9 @@ button.link:hover {
   color: var(--cursor-fg);
 }
 .side-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: auto 0 0;
   padding: 0 1ch;
   color: var(--dim);

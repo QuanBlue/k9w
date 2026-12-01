@@ -64,6 +64,22 @@ spec:
   selector: {app: web}
   ports: [{port: 80}]
 ---
+# Two pods that print a numbered line with their name every second (dev-browse: logs of all pods).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: chatter, namespace: k9w-e2e, labels: {app: chatter}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: chatter}}
+  template:
+    metadata: {labels: {app: chatter, tier: backend}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: main
+        image: busybox:1.36
+        command: ["sh", "-c", "i=0; while true; do i=$((i+1)); echo \"chatter $(hostname) line $i\"; sleep 1; done"]
+---
 # Two containers that print a numbered line every second.
 apiVersion: v1
 kind: Pod

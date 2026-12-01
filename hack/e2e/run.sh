@@ -49,6 +49,7 @@ fi
 kc -n k9w-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/web --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/scaler --timeout=180s >/dev/null
+kc -n k9w-e2e rollout status deploy/chatter --timeout=180s >/dev/null
 kc wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
 kc apply -f - >/dev/null <<'WIDGET'
 apiVersion: stable.example.com/v1

@@ -6,7 +6,7 @@ kind cluster, in eight server modes:
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
-| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs`, `dev-diag.spec.mjs` |
+| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs`, `dev-diag.spec.mjs`, `dev-browse.spec.mjs` (label and fuzzy filters, logs of all pods, bookmarks; uses the `chatter` deployment of `fixtures.yaml`) |
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`, `local-diag.spec.mjs` |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |

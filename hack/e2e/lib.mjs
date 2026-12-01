@@ -76,6 +76,8 @@ export async function command(page, text) {
 export async function filter(page, text) {
   await page.keyboard.press("/");
   await expect(page.locator(".prompt input")).toBeFocused();
+  // A list brings its filter back (the address keeps it): replace what the box starts with.
+  await page.keyboard.press("Control+a");
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
 }

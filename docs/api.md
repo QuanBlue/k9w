@@ -517,9 +517,10 @@ preview**. The passphrase is never logged, stored or answered.
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
 only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. At most 2 checked backups per server (`429 backup_busy`), one import step at a time per
-process, a decryption or a restore (`429 backup_busy`; argon2 alone takes up to 128 MiB), 5
-uploads a minute per admin (`429 rate_limited`). Refusals:
+pass. One backup step at a time per process, an export, a decryption or a restore, and one
+checked backup per process, the one being decrypted included: the room is reserved before the
+upload is read (`429 backup_busy` for both; argon2 alone takes up to 128 MiB). 5 exports and
+uploads a minute per admin (`429 rate_limited`; a `backup_busy` refusal spends none). Refusals:
 `400 wrong_passphrase`, `not_a_backup`, `backup_damaged` (changed or cut), `backup_newer`
 (made by a newer k9w), `backup_invalid` (another check: the admin console opens a backup only
 when every check passes; a safety backup of a damaged state is restored with the CLI,
@@ -537,18 +538,30 @@ used once, whatever happens next. Then the answer is a stream of JSON lines:
 ```jsonc
 {"start": {"name": "k9w-safety-20261202-101530.k9wb", "path": "/home/me/.k9w/k9w-safety-...k9wb"}}  // path: local mode
 {"safety": "<base64>"}               // the safety backup, piece by piece, before anything is written
+{"safetyDone": {"name": "k9w-safety-...k9wb", "size": 33792, "sha256": "..."}}  // complete: still nothing written
 {"done": {"written": ["users", "ai", "...", "keys"], "skipped": [], "lockReleased": true, "safetySHA256": "...", "safetyPath": "..."}}
 // or
 {"failed": {"message": "...", "part": "ai", "written": ["users"], "lockReleased": false, "safetySHA256": "..."}}
 ```
 
-The browser saves the safety backup (same passphrase) as it comes. If it cannot be delivered
-(the browser went away), the restore stops before writing anything. Once writing has begun, the
+The browser saves the safety backup (same passphrase) at `safetyDone`, before the server writes
+anything, and compares its SHA-256. If a line cannot be delivered (the browser went away), the
+restore stops before writing anything. Backup answers carry `Cache-Control: no-store` and
+`X-Accel-Buffering: no` (nginx passes the stream through unbuffered); a proxy that buffers
+anyway delays the safety backup until the end: use the CLI behind such a proxy. Export, preview
+and restore have 5-minute read and write deadlines. Once writing has begun, the
 restore runs to its end even if the browser leaves. `failed` with `written` empty changed
 nothing; otherwise the state is mixed, the lock stays until it expires (10 minutes), and the
 way back is `k9w restore --in <safety backup>` then `k9w restore --unlock`. After `done` every
 server answers `503 restore_in_progress` until the lock is gone (a few seconds) and then
-reloads; every session has ended. `backup_restore` is audited by the restore itself.
+reloads (the one that ran the restore also while its reload waits for this answer to end);
+every session has ended. `backup_restore` is audited by the restore itself.
+
+**Replicas.** A checked backup lives in the memory of the pod that checked it: with several
+replicas, the restore must reach the same pod (session affinity on the Service or Ingress),
+or it gets `404 preview_gone`; upload again. "A step-up made after the preview" compares the
+step-up time, from the pod that verified it, with the preview time of this pod: with node
+clocks synchronised (as replicas require anyway) that is exact to about a second.
 
 ### B.9 Groups
 

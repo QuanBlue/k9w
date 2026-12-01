@@ -676,12 +676,15 @@ verification) does the same from the browser, through the pod's own ServiceAccou
 damaged safety backup (`--force`), needs the CLI), shows the same preview, with a red warning
 when the backup was not made by this installation, and restores after you type the namespace
 and verify again. The safety backup comes down to your browser before anything is written (a
-pod has no disk that survives); if it cannot be delivered, nothing is written. Then every pod
+pod has no disk that survives); if it cannot be delivered, nothing is written. The answer asks
+proxies not to buffer it (`X-Accel-Buffering: no`, honoured by ingress-nginx); behind a proxy
+that buffers anyway, restore with the CLI. With several replicas the import's check lives in
+one pod: the confirmation needs session affinity, or it asks you to upload again. Then every pod
 answers `503` for a few seconds and reloads, everyone is signed out, and the page leads to the
 sign-in. A restore that fails part way names the parts written; restore the safety backup with
 the CLI. Upload and check happen in the pod's memory (argon2 takes up to 128 MiB): one at a
-time per pod, which fits the chart's 192 MiB memory limit; raise it if you also run large
-backups and heavy assistant use together.
+time per pod, and one checked backup per pod, which fits the chart's 192 MiB memory limit for
+usual states; raise it if your state nears the 64 MiB upload limit.
 
 Store backups with the same care as cluster credentials: a backup and its passphrase give every
 key k9w has (sessions, TOTP secrets, API keys, cluster credentials, conversations).

@@ -214,7 +214,8 @@ test("a recovery-code sign-in is no step-up: the shell asks, and a passkey answe
   await waitTerm(page, /^passkey-42$/m);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  // Back on the list, which gets its filter back (feat/w24-browse).
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods(\\?filter=[^&]*)?$`));
   await signOut(page);
 });
 

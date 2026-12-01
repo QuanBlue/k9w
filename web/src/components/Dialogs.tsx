@@ -4,8 +4,11 @@
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { closeAction } from "../dirty";
+import { DialogBox, Hints } from "./MenuBox";
 
-export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean }): JSX.Element {
+const HINT_ESC = [["tab", "next"], ["esc", "cancel"]] as const;
+
+export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean; foot?: JSX.Element }): JSX.Element {
   let el!: HTMLDivElement;
   const prev = document.activeElement as HTMLElement | null;
   onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));
@@ -23,7 +26,7 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
   return (
     <div
       ref={el}
-      class="overlay"
+      class="overlay menu-backdrop menu-page"
       data-modal=""
       role="dialog"
       aria-modal="true"
@@ -39,12 +42,9 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
         moveBetweenButtons(el, e);
       }}
     >
-      <div class="dialog dialog-confirm" classList={{ "dialog-danger": !!props.danger }}>
-        <div class="dialog-title" id="modal-title">
-          {props.title}
-        </div>
+      <DialogBox title={props.title} titleId="modal-title" class="dialog-confirm" danger={props.danger} foot={props.foot ?? <Hints items={HINT_ESC} />}>
         {props.children}
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -88,7 +88,7 @@ export function ConfirmDialog(props: ConfirmProps): JSX.Element {
   const match = () => props.typeName === undefined || typed() === props.typeName;
   onMount(() => (input ? input.focus() : props.danger ? cancel.focus() : ok.focus()));
   return (
-    <Modal title={props.title} onCancel={props.onCancel} danger={props.danger}>
+    <Modal title={props.title} onCancel={props.onCancel} danger={props.danger} foot={<Hints items={[["tab", "next"], ["enter", props.confirmLabel.toLowerCase()], ["esc", "cancel"]]} />}>
       <form
         class="auth-form"
         onSubmit={(e) => {
@@ -129,7 +129,7 @@ export function LeaveDialog(props: { title: string; message: JSX.Element; saveLa
   let save!: HTMLButtonElement;
   onMount(() => save.focus());
   return (
-    <Modal title={props.title} onCancel={props.onCancel}>
+    <Modal title={props.title} onCancel={props.onCancel} foot={<Hints items={[["←/→", "move"], ["enter", "choose"], ["esc", "cancel"]]} />}>
       <div class="confirm-msg">
         <p>{props.message}</p>
       </div>
@@ -153,7 +153,7 @@ export function DiscardDialog(props: { onDiscard: () => void; onKeep: () => void
   let keep!: HTMLButtonElement;
   onMount(() => keep.focus());
   return (
-    <Modal title="Discard the changes?" onCancel={props.onKeep}>
+    <Modal title="Discard the changes?" onCancel={props.onKeep} foot={<Hints items={[["←/→", "move"], ["enter", "choose"], ["esc", "keep editing"]]} />}>
       <div class="confirm-msg">
         <p>What you entered has not been saved.</p>
       </div>
@@ -218,36 +218,37 @@ export function ScaleDialog(props: { title: string; current: number | null | und
     input.select();
   });
   return (
-    <Modal title={props.title} onCancel={props.onCancel}>
+    <Modal title={props.title} onCancel={props.onCancel} foot={<Hints items={[["tab", "next"], ["enter", "ok"], ["esc", "cancel"]]} />}>
       <form
-        class="auth-form"
+        class="auth-form scale-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (valid()) props.onApply(Number(value()));
         }}
       >
-        <div class="confirm-msg">
-          Current replicas: <span class="confirm-name">{props.current === undefined ? "…" : props.current === null ? "n/a" : props.current}</span>
+        {/* Like the k9s form: one row, the label and a short field holding the current count. */}
+        <div class="scale-row">
+          <label for="scale-replicas">Replicas:</label>
+          <input
+            ref={input}
+            id="scale-replicas"
+            class="scale-input"
+            inputmode="numeric"
+            autocomplete="off"
+            value={value()}
+            onInput={(e) => {
+              // Read before setTouched: the value binding rewrites the input at once.
+              setV(e.currentTarget.value.trim());
+              setTouched(true);
+            }}
+          />
         </div>
-        <label for="scale-replicas">Replicas</label>
-        <input
-          ref={input}
-          id="scale-replicas"
-          inputmode="numeric"
-          autocomplete="off"
-          value={value()}
-          onInput={(e) => {
-            // Read before setTouched: the value binding rewrites the input at once.
-            setV(e.currentTarget.value.trim());
-            setTouched(true);
-          }}
-        />
         <div class="row">
           <button type="submit" class="btn" disabled={!valid()}>
-            &lt;Scale&gt;
+            OK
           </button>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
-            &lt;Cancel&gt;
+            Cancel
           </button>
         </div>
       </form>

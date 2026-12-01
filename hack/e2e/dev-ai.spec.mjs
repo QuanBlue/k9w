@@ -95,14 +95,32 @@ test("a opens the panel at once (no notice); the hint, where the data goes and t
   // No notice to accept: the input is ready at once; the status line says where the data goes.
   await expect(page.locator(".ai-notice")).toHaveCount(0);
   await expect(U.input).toBeFocused();
-  await expect(page.locator(".ai-status span[title]").first()).toHaveAttribute("title", /sends cluster data .* to fake/);
-  await expect(page.locator(".ai-status")).toContainText("data goes to: fake");
+  // The status line is simple: the model name (its tooltip says where the data goes), the secret filter.
+  await expect(page.locator(".ai-status .ai-model")).toHaveAttribute("title", /sends cluster data .* to fake/);
+  await expect(page.locator(".ai-status")).not.toContainText("data goes to");
   await expect(page.locator(".ai-status")).toContainText("secret filter: on");
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
   // A new conversation is a welcome screen: the logo, the model line above the input, the keys under it.
   await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
   await expect(page.locator(".ai-welcome-meta")).toContainText("Fake Small");
   await xshot(page, "ai-welcome");
+  // Starter questions from the context chip: a click fills the input and does not send it.
+  const sug = page.locator(".ai-sug-card");
+  await expect(sug).toHaveCount(3); // panel mode: fewer
+  await expect(sug.first()).toContainText("crashy");
+  await sug.first().click();
+  await expect(U.input).toHaveValue(/crashy/);
+  await expect(U.input).toBeFocused();
+  expect((await fake.requests()).length).toBe(0);
+  await U.input.fill("");
+  await page.keyboard.press("Alt+2"); // alt-1..6 fill a starter too
+  await expect(U.input).toHaveValue(/crashy/);
+  await U.input.fill("");
+  await page.keyboard.press("Control+e");
+  await expect(sug).toHaveCount(6);
+  await xshot(page, "ai-welcome-full");
+  await page.keyboard.press("Control+e");
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
   // ctrl-e switches panel / full screen while typing (z would just type a letter).
   await expect(page.locator(".ai-frame")).toContainText("<ctrl-e> Full screen");
   await page.keyboard.press("Control+e");
@@ -276,10 +294,10 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
   const lastRow = pop.locator(".ai-slash-row").last();
   await expect(lastRow).toHaveClass(/sel/);
   await expect(lastRow).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => pop.locator(".ai-slash-list").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.press("ArrowDown");
   await expect(pop.locator(".ai-slash-row").first()).toHaveClass(/sel/);
-  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => pop.locator(".ai-slash-list").evaluate((el) => el.scrollTop)).toBe(0);
   // Esc closes the list only; the panel stays.
   await page.keyboard.press("Escape");
   await expect(pop).toHaveCount(0);
@@ -317,6 +335,8 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
   await slash("/new");
   await expect(page.locator(".ai-goal")).toHaveCount(0);
   await expect(page.locator(".ai-ns")).toHaveCount(0);
+  // The welcome screen of the new conversation lists the one before it.
+  await expect(page.locator(".ai-rec").first()).toContainText("first question");
   await ask(page, "second question [scenario:plain]");
   await idle(page);
   await slash("/history");
@@ -326,6 +346,15 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
   await items.filter({ hasText: "first question" }).click();
   await expect(page.locator(".ai-user").first()).toContainText("first question");
   await expect(page.locator(".ai-goal")).toContainText("keep the pod healthy"); // restored with the conversation
+  // A click on a recent conversation of the welcome screen reopens it; back to the first one after.
+  await slash("/new");
+  const rec = page.locator(".ai-rec").filter({ hasText: "second question" });
+  await expect(rec).toBeVisible();
+  await rec.click();
+  await expect(page.locator(".ai-user").first()).toContainText("second question");
+  await slash("/history");
+  await page.locator(".ai-hist-item").filter({ hasText: "first question" }).click();
+  await expect(page.locator(".ai-user").first()).toContainText("first question");
   // /copy says what happened, /export downloads a Markdown file.
   await slash("/copy");
   await expect(page.locator(".ai-sysnote, .ai-note").filter({ hasText: /copied|could not copy/ })).toBeVisible();
@@ -575,8 +604,27 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await expect(list).toBeVisible();
   await expect(list.locator("[role=option]")).toHaveCount(2);
   await expect(list).toContainText("Fake Large");
-  // It floats over the welcome screen, which stays, and it is narrower than the pane.
+  // It floats over the welcome screen, which stays (dimmed), and it is narrower than the pane.
   await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
+  const backdrop = page.locator(".ai-root .menu-backdrop");
+  await expect(backdrop).toBeVisible();
+  expect(await backdrop.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(list.locator(".menu-title")).toContainText("Models");
+  const centred = async () => {
+    const [lb, pb] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().toJSON()), page.locator(".ai-root").evaluate((el) => el.getBoundingClientRect().toJSON())]);
+    return Math.abs(lb.x + lb.width / 2 - (pb.x + pb.width / 2));
+  };
+  expect(await centred()).toBeLessThanOrEqual(4);
+  // Esc and a click on the backdrop close it; ctrl-o opens it again.
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press("Control+o");
+  await expect(list).toBeVisible();
+  await backdrop.click({ position: { x: 4, y: 4 } });
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press("Control+o");
+  await expect(list).toBeVisible();
+  expect(await centred()).toBeLessThanOrEqual(4);
   const [lw, bw] = await Promise.all([list.evaluate((el) => el.getBoundingClientRect().width), page.locator(".ai-body").evaluate((el) => el.getBoundingClientRect().width)]);
   expect(lw).toBeLessThan(bw);
   await xshot(page, "ai-models");
@@ -1090,6 +1138,98 @@ test("the welcome screen, a read with its details, and a question are legible in
     await xshot(page, `ai-question-${theme}`);
   }
   await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+});
+
+test("menus and the guide in a dark and a light theme: centred, dimmed, titled (screenshots)", async () => {
+  await page.emulateMedia({ reducedMotion: "reduce" }); // no fade-in in the screenshots
+  for (const theme of ["k9s", "solarized-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await page.reload();
+    await loaded(page);
+    // The guide: two sections, key chips and coloured words.
+    await command(page, "guide");
+    await expect(page.locator(".dialog-guide")).toBeVisible();
+    await expect(page.locator(".dialog-guide .gk-key").first()).toBeVisible();
+    await xshot(page, `guide-1-${theme}`);
+    await page.keyboard.press("4");
+    await xshot(page, `guide-4-${theme}`);
+    await page.keyboard.press("Escape");
+    // An app-wide picker: the theme list is centred over a dimmed (clear: previewing) window.
+    await command(page, "theme");
+    await expect(page.locator(".menu-box.theme-picker .menu-title")).toContainText("Themes");
+    await xshot(page, `menu-theme-${theme}`);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".theme-picker")).toHaveCount(0);
+    // Action dialogs: Scale and Delete (typed name), framed like the menus.
+    await gotoList(page, "deployments", "scaler");
+    await page.keyboard.press("s");
+    const scale = page.locator(".dialog-confirm");
+    await expect(scale).toContainText(`Scale Deployment ${NS}/scaler`);
+    await expect(scale.locator(".menu-title")).toBeVisible();
+    await expect(page.locator("[data-modal].menu-backdrop")).toBeVisible();
+    await xshot(page, `dialog-scale-${theme}`);
+    await page.keyboard.press("Escape");
+    await expect(scale).toHaveCount(0);
+    await page.keyboard.press("Control+d");
+    await expect(scale).toBeVisible();
+    await xshot(page, `dialog-delete-${theme}`);
+    await page.keyboard.press("Escape");
+    await expect(scale).toHaveCount(0);
+    // The assistant's menus.
+    await openPanel();
+    await page.keyboard.press("Control+o");
+    await expect(page.locator(".ai-models .menu-title")).toContainText("Models");
+    await xshot(page, `menu-models-${theme}`);
+    await page.keyboard.press("Escape");
+    await U.input.fill("/");
+    await expect(page.locator(".ai-slash .menu-title")).toContainText("Commands");
+    await xshot(page, `menu-slash-${theme}`);
+    await U.input.fill("");
+    await page.keyboard.press("Escape");
+    await U.input.fill("/history");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".ai-hist .menu-title")).toContainText("Conversations");
+    await xshot(page, `menu-history-${theme}`);
+    await page.keyboard.press("Escape");
+    // The welcome screen in the panel and full screen, on a wide window.
+    await expect(page.locator(".ai-welcome .ai-logo")).toBeVisible();
+    await xshot(page, `welcome-panel-${theme}`);
+    await page.setViewportSize({ width: 1900, height: 1000 });
+    await page.keyboard.press("Control+e");
+    await expect(page.locator(".ai-dock-full")).toBeVisible();
+    await xshot(page, `welcome-full-${theme}`);
+    await page.keyboard.press("Control+e");
+    await page.setViewportSize({ width: 1400, height: 820 });
+  }
+  await page.emulateMedia({ reducedMotion: null });
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+});
+
+test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Esc", async () => {
+  await gotoList(page, "deployments", "scaler");
+  const dim = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const clear = "rgba(0, 0, 0, 0)";
+  // [name, how to open, the popup, its backdrop, dimmed?]
+  const menus = [
+    ["help", () => page.keyboard.press("?"), ".dialog-help", ".overlay", true],
+    ["guide", () => command(page, "guide"), ".dialog-guide", ".overlay", true],
+    ["scale", () => page.keyboard.press("s"), ".dialog-confirm", "[data-modal]", true],
+    ["delete", () => page.keyboard.press("Control+d"), ".dialog-confirm", "[data-modal]", true],
+    ["theme", () => command(page, "theme"), ".theme-picker", ".menu-backdrop", false], // previews themes: not dimmed
+    ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd", ".prompt-scrim", true],
+  ];
+  for (const [name, open, popup, backdrop, dimmed] of menus) {
+    await open();
+    await expect(page.locator(popup), name).toBeVisible();
+    await expect(page.locator(backdrop).first(), name).toBeVisible();
+    if (dimmed) expect(await dim(backdrop), name).not.toBe(clear);
+    await page.mouse.click(3, 400); // outside the popup: on the backdrop
+    await expect(page.locator(popup), `${name}: click outside`).toHaveCount(0);
+    await open();
+    await expect(page.locator(popup), name).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(popup), `${name}: Esc`).toHaveCount(0);
+  }
 });
 
 test("no console errors and no CSP violations", async () => {

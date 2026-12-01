@@ -5,6 +5,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ClusterInfo } from "../api";
 import { matchClusters, statusLabel } from "../clusters";
+import { Hints, MenuBox } from "./MenuBox";
 
 export function ClusterPicker(props: {
   /** null while the list is being read. */
@@ -73,11 +74,16 @@ export function ClusterPicker(props: {
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
   return (
-    <div class="overlay overlay-clear" role="dialog" aria-modal="true" aria-labelledby="cluster-title" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="dialog picker cluster-picker">
-        <div class="dialog-title" id="cluster-title">
-          Clusters
-        </div>
+    <MenuBox
+      title="Clusters"
+      count={rows().length}
+      titleId="cluster-title"
+      modal
+      overlay
+      class="picker cluster-picker"
+      onClose={props.onClose}
+      foot={<Hints items={[["j/k", "move"], ["/", "filter"], ["enter", "switch"], ["esc", "close"], ["click", "a row"]]} />}
+    >
         <input
           ref={filterInput}
           class="theme-filter"
@@ -131,8 +137,6 @@ export function ClusterPicker(props: {
             <div class="picker-note"> no cluster matches "{q()}"</div>
           </Show>
         </div>
-        <div class="dialog-foot">&lt;j/k&gt; move · &lt;/&gt; filter · &lt;enter&gt; switch · &lt;esc&gt; close · click a row</div>
-      </div>
-    </div>
+    </MenuBox>
   );
 }

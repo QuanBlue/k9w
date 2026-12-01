@@ -1140,13 +1140,8 @@ body {
 }
 
 /* ---- Pickers / dialogs ---- */
-.picker-wrap {
-  display: flex;
-  justify-content: center;
-  padding-top: 24px;
-}
 .picker {
-  min-width: 320px;
+  --menu-w: min(56ch, 100%);
 }
 .picker-list {
   outline: none;
@@ -1168,15 +1163,10 @@ body {
   color: var(--completed);
 }
 
-/* Theme picker: no scrim, so the preview shows on the whole app; centred both ways, and
-   short (about 16 rows), so most of the screen stays visible for the preview. */
-.overlay.overlay-clear {
-  background: none;
-  align-items: center;
-}
+/* Theme picker: no dimming (MenuBox clear), so the preview shows on the whole app; centred both
+   ways, and short (about 16 rows), so most of the screen stays visible for the preview. */
 .theme-picker {
-  min-width: 440px;
-  box-shadow: 0 0 0 1px var(--bg), 0 0 0 4px var(--sep);
+  --menu-w: min(60ch, 100%);
 }
 /* The list scrolls: dozens of themes must not push the picker off the screen. */
 .theme-list {
@@ -1394,6 +1384,7 @@ button.link.guide-lang-on {
 .guide-toc-item.here:not(.sel) {
   color: var(--title);
   font-weight: bold;
+  box-shadow: inset 2px 0 0 var(--title);
 }
 .guide-toc-child.cur {
   background: var(--cursor-bg);
@@ -1425,31 +1416,89 @@ button.link.guide-lang-on {
 }
 .guide-h {
   font-size: inherit;
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   color: var(--title);
+  font-weight: bold;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--sep);
 }
+/* A subsection: one step down, in the highlight colour, a dotted rule. */
 .guide-sub {
-  margin-top: 18px;
+  margin-top: 26px;
+  color: var(--title-hl);
+  border-bottom: 1px dotted var(--sep);
 }
 .guide-p,
 .guide-tip,
 .guide-list {
-  margin: 0 0 10px;
+  margin: 0 0 14px;
   max-width: 90ch;
-  line-height: 1.45;
+  line-height: 1.55;
+}
+.guide-p {
+  color: var(--text);
 }
 .guide-list {
   padding-left: 2ch;
+  list-style: none;
 }
-.guide-tip {
-  border-left: 2px solid var(--info-label);
-  padding-left: 1ch;
+.guide-list li {
+  position: relative;
+  margin-bottom: 4px;
   color: var(--text);
+}
+.guide-list li::before {
+  content: "•";
+  position: absolute;
+  left: -2ch;
+  color: var(--menu-num);
+}
+/* A tip or warning: its own box in the attention colour. */
+.guide-tip {
+  border-left: 3px solid var(--pending);
+  background: color-mix(in srgb, var(--pending) 9%, transparent);
+  padding: 4px 1ch;
+  color: var(--text);
+}
+.guide-tip::before {
+  content: "Tip  ";
+  color: var(--pending);
+  font-weight: bold;
+}
+.guide-body:lang(vi) .guide-tip::before {
+  content: "Mẹo  ";
 }
 .guide-code {
   font: inherit;
+  font-weight: normal;
+}
+/* What a word is: keys are keycaps, commands the menu colour, values and resources their own. */
+.gk {
+  font: inherit;
+}
+.gk-key {
+  display: inline-block;
+  padding: 0 0.7ch;
+  line-height: 1.35;
   color: var(--menu-key);
   font-weight: bold;
+  background: color-mix(in srgb, var(--text) 9%, var(--bg));
+  border: 1px solid var(--sep);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+.gk-cmd {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.gk-val {
+  color: var(--yaml-val);
+}
+.gk-res {
+  color: var(--title);
+}
+.gk-sep {
+  color: var(--dim);
 }
 /* The footer hints: key and label pairs like the header's, wrapping on narrow screens. */
 .guide-foot {
@@ -1478,14 +1527,30 @@ button.link.guide-lang-on {
   cursor: default;
 }
 .guide-keys {
-  margin: 0 0 10px;
+  margin: 0 0 16px;
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 100ch;
 }
 .guide-keys td {
   white-space: normal;
   vertical-align: top;
+  padding: 3px 2ch 3px 1ch;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
+  color: var(--text);
+  line-height: 1.5;
+}
+.guide-keys tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
 }
 .guide-keys td.help-keys {
-  white-space: pre;
+  width: 28ch;
+  white-space: normal;
+  font-weight: normal;
+  color: var(--text);
+}
+.guide-keys td.help-keys .gk-key {
+  margin-right: 0.4ch;
 }
 /* The bundled K9w Mono is a Latin subset without Vietnamese letters: use one system
    monospace font for the whole text rather than mixing two per word. */
@@ -2892,7 +2957,7 @@ button.link:hover {
   white-space: nowrap;
 }
 .cluster-picker {
-  width: min(960px, 100%);
+  --menu-w: min(112ch, 100%);
 }
 .cp-row {
   display: grid;

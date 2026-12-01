@@ -375,7 +375,6 @@ async function scaleTo(n, from) {
   await page.keyboard.press("s");
   const d = dialog();
   await expect(d).toContainText(`Scale Deployment ${NS}/scaler`);
-  await expect(d).toContainText(`Current replicas: ${from}`);
   await expect(page.locator("#scale-replicas")).toHaveValue(String(from));
   if (n === 3) await xshot(page, "scale");
   await page.fill("#scale-replicas", String(n));
@@ -459,7 +458,7 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   await goList("deployments");
   await selectRow(page, "scaler");
   await page.keyboard.press("s");
-  await expect(dialog()).toContainText("Current replicas: 1");
+  await expect(page.locator("#scale-replicas")).toHaveValue("1");
   await xshot(page, "scale-light");
   await page.keyboard.press("Escape");
 

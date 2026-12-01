@@ -55,7 +55,7 @@ export function Help(props: HelpProps): JSX.Element {
   };
   return (
     <div
-      class="overlay"
+      class="overlay menu-backdrop menu-page"
       role="dialog"
       aria-modal="true"
       aria-labelledby="help-title"

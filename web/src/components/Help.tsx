@@ -16,7 +16,7 @@ const COMMANDS: [string, string][] = [
   [":<resource> [ns]", "Open a resource (pods, svc, deploy, crd...)"],
   [":ns [name]", "Namespaces / switch namespace"],
   [":helm [ns]", "Helm releases (also :chart, :charts)"],
-  [":pulses", "Dashboard of the cluster's state (also :pulse, :pu)"],
+  [":pulses [ns|all]", "Dashboard of the cluster's state (also :pulse, :pu)"],
   [":rbac [role]", "Rules of a ClusterRole (:rbac <name>) or a Role (:rbac <ns>/<name>); no name lists ClusterRoles"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],

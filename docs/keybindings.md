@@ -54,6 +54,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `Ctrl-b` `PageUp` | Page up |
 | `:` | Open the command bar |
 | `?` | Help overlay |
+| `!` | Cluster diagnostic: the details behind the status line in the header (see [Cluster diagnostic](#cluster-diagnostic)) |
 | `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match |
 | `Esc` | Clear the filter if one is set, otherwise go back one level (see [What `Esc` does](#what-esc-does)) |
 | `Enter` | Drill down (see below) |
@@ -195,7 +196,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:<resource> <ns>` | Open it in namespace `<ns>`. `all`, `_all`, `-a` or `--all-namespaces` mean all namespaces. Refused for cluster-scoped resources |
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
-| `:pulses` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
+| `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
@@ -443,6 +444,7 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 |---|---|
 | `0`-`9` | Open the list of that tile (CPU and Memory open the nodes) |
 | `Enter` | Open the selected tile's list |
+| `n`, click on the `ns:` chip | Choose the namespace: a picker with `all` first, then the namespaces you may list (or your recent ones and a typed name when listing is forbidden); `/` filters, `j` `k` move, `Enter` picks, `Esc` or a click outside closes. Picking navigates to `/ns/<namespace>/pulses` (Back returns); `:pulses <namespace>` and `:pulses all` do the same |
 | `Tab` `Shift-Tab` | Next / previous tile |
 | `h` `j` `k` `l`, arrows | Move between tiles |
 | `g` `G` | First / last tile |
@@ -450,6 +452,20 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 | `Esc` | Back (from an opened list, back to the dashboard) |
 
 The grid has 2, 3 or 4 columns by the width of the frame and fills it without scrolling.
+
+## Cluster diagnostic
+
+The header shows a line under the CPU and memory charts: green `● Healthy` (with `checked 12s ago`), or orange / red `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms`. It follows the cluster being viewed and the namespace of the view (all namespaces in an all-namespaces or cluster-wide list), is read as you (a category you may not read says `no access`) and disappears where the charts do (narrow windows). Click it, or press `!` in any view, to open the panel.
+
+| Key | Action |
+|---|---|
+| `!` | Open the panel (from any view except a running shell) |
+| `a` | Ask the assistant: puts a question summarising the findings in its input (only when the assistant is on for you) |
+| `r` | Read the diagnostic again |
+| `Tab` `Shift-Tab` | Move between the object links; `Enter` opens one (a pod, a node...) |
+| `Esc` `q` `!` | Close |
+
+Nodes, pods, warning events of the last 15 minutes, and the API server (latency and errors of k9w's own requests, component health, metrics-server) are listed with each finding; objects link to their describe view and "open the list" to the pods, nodes or events list. See [the API](api.md#appendix-h-cluster-diagnostic) for what counts as a problem.
 
 ## Helm releases
 

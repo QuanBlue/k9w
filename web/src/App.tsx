@@ -13,6 +13,9 @@ import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
 import { About } from "./components/About";
 import { Banner, Frame } from "./components/Frame";
+import { DiagPanel } from "./components/Diag";
+import { createDiag, scopeOf } from "./diag";
+import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { drillsToPods, enterAction } from "./drill";
@@ -106,6 +109,7 @@ export function App(props: AppProps): JSX.Element {
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
+  const [diagOpen, setDiagOpen] = createSignal(false);
   // The clusters the user may use (GET /api/clusters): the header's status and the :ctx picker.
   const [clusters, setClusters] = createSignal<ClusterInfo[] | null>(null);
   const [clustersErr, setClustersErr] = createSignal<string | null>(null);
@@ -133,6 +137,15 @@ export function App(props: AppProps): JSX.Element {
   onCleanup(() => {
     if (aiLoaded) void import("./ai/store").then((m) => m.disposeAiStore());
   });
+  // The cluster diagnostic of the header, read for the namespace the view is scoped to.
+  const diag = createDiag(
+    () => scopeOf(route().ns),
+    () => route().cluster,
+  );
+  const openDiag = () => {
+    setDiagOpen(true);
+    diag.refresh();
+  };
   const [flash, setFlashSig] = createSignal<Flash | null>(null);
   const [nsNames, setNsNames] = createSignal<string[]>([]);
   const [lastNs, setLastNs] = createSignal(route().ns === CLUSTER_NS ? "default" : route().ns);
@@ -444,7 +457,7 @@ export function App(props: AppProps): JSX.Element {
         setHelpOpen(true);
         return;
       case "pulses":
-        router.navigate({ ns: lastNs(), resource: PULSES_RES });
+        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
         return;
       case "about":
         setAboutOpen(true);
@@ -587,6 +600,7 @@ export function App(props: AppProps): JSX.Element {
     if (b.action === "ai") return assistKey();
     if (b.action === "command") return openPrompt(":");
     if (b.action === "help") return setHelpOpen(true);
+    if (b.action === "diag") return openDiag();
     if (b.action === "filter" && v.filter) return openPrompt("/");
     v.act(b, e);
   }
@@ -621,7 +635,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -673,8 +687,9 @@ export function App(props: AppProps): JSX.Element {
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "admin" && (spec() as { section: AdminSection })}>{(s) => <AdminView section={s().section} />}</Match>
-              <Match when={spec().kind === "pulses"}>
-                <PulsesView route={untrack(route)} />
+              {/* Keyed by the namespace: choosing another one in the view starts the dashboard afresh. */}
+              <Match when={spec().kind === "pulses" && route().ns} keyed>
+                {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
@@ -852,6 +867,29 @@ export function App(props: AppProps): JSX.Element {
             onClose={() => {
               setHelpOpen(false);
               focusView();
+            }}
+          />
+        </Show>
+        <Show when={diagOpen()}>
+          <DiagPanel
+            report={diag.report()}
+            failed={diag.failed()}
+            reg={reg() ?? new Registry(FALLBACK)}
+            aiOn={aiOn()}
+            onClose={() => {
+              setDiagOpen(false);
+              focusView();
+            }}
+            onOpenRoute={(r) => {
+              setDiagOpen(false);
+              router.navigate(r, { child: true });
+            }}
+            onRefresh={diag.refresh}
+            onAsk={(text) => {
+              setDiagOpen(false);
+              prefillAssistant(text);
+              if (aiMode() === "off") openAi("panel");
+              else focusAi();
             }}
           />
         </Show>

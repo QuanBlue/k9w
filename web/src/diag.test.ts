@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { ago, askText, listRoute, objectRoute, problemParts, scopeOf, summaryLine, type DiagReport, type DiagSection, type Sev } from "./diag";
+import type { ApiResource } from "./api";
+import { Registry } from "./resources";
+
+const ok = (counts: Record<string, number> = {}): DiagSection => ({ status: "ok", severity: "ok", counts, findings: [] });
+const sec = (severity: Sev, counts: Record<string, number>, findings: DiagSection["findings"] = []): DiagSection => ({ status: "ok", severity, counts, findings });
+const denied = (): DiagSection => ({ status: "no_access", severity: "info", message: "you may not read this", findings: [] });
+
+function report(over: Partial<DiagReport> = {}): DiagReport {
+  return {
+    at: "2026-11-30T12:00:00Z",
+    namespace: "",
+    severity: "ok",
+    nodes: ok({ total: 3, notReady: 0, pressure: 0, cordoned: 0 }),
+    pods: ok({ total: 20, failing: 0 }),
+    events: ok({ total: 0, reasons: 0 }),
+    api: ok({ checks: 5, failed: 0, metrics: 1 }),
+    latency: { requests: 20, p50Ms: 30, p95Ms: 80, errorPct: 0 },
+    ...over,
+  };
+}
+
+describe("summaryLine", () => {
+  it("a healthy cluster is green and says nothing else", () => {
+    expect(summaryLine(report())).toEqual({ level: "ok", icon: "●", text: "Healthy", notes: [] });
+  });
+
+  it("information does not make the line a problem", () => {
+    const l = summaryLine(report({ severity: "info", nodes: sec("info", { total: 3, notReady: 0, pressure: 0, cordoned: 1 }) }));
+    expect(l.level).toBe("ok");
+  });
+
+  it("lists what is wrong, nodes first, as the spec shows it", () => {
+    const l = summaryLine(
+      report({
+        severity: "crit",
+        nodes: sec("crit", { total: 4, notReady: 2, pressure: 0, cordoned: 0 }),
+        pods: sec("warn", { total: 40, failing: 5, CrashLoopBackOff: 5 }),
+        events: sec("warn", { total: 12, reasons: 3 }),
+        api: sec("warn", { checks: 5 }, [{ severity: "warn", kind: "APILatency", message: "slow" }]),
+        latency: { requests: 30, p50Ms: 400, p95Ms: 850, errorPct: 0 },
+      }),
+    );
+    expect(l).toMatchObject({ level: "crit", icon: "▲", text: "2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms" });
+  });
+
+  it("uses singular for one and names each pod problem", () => {
+    const l = summaryLine(
+      report({
+        severity: "warn",
+        nodes: sec("warn", { total: 1, notReady: 0, pressure: 1 }),
+        pods: sec("warn", { total: 9, failing: 4, CrashLoopBackOff: 1, ImagePullBackOff: 1, OOMKilled: 1, Pending: 1, Evicted: 0 }),
+        events: sec("warn", { total: 1 }),
+      }),
+    );
+    expect(l.text).toBe("1 node under pressure · 1 pod CrashLoop · 1 pod ImagePull · 1 pod OOMKilled · 1 pod Pending · 1 warning/15m");
+    expect(l.level).toBe("warn");
+  });
+
+  it("events below the warning threshold stay out of the line", () => {
+    const l = summaryLine(report({ severity: "warn", pods: sec("warn", { total: 5, failing: 1, Pending: 1 }), events: sec("info", { total: 3, reasons: 1 }) }));
+    expect(l.text).toBe("1 pod Pending");
+  });
+
+  it("api problems: not ready, unreachable, errors", () => {
+    const f = (kind: string) => [{ severity: "crit" as Sev, kind, message: "" }];
+    expect(summaryLine(report({ severity: "crit", api: sec("crit", {}, f("ComponentFailed")) })).text).toBe("API not ready");
+    expect(summaryLine(report({ severity: "crit", api: sec("crit", {}, f("APIUnreachable")) })).text).toBe("API unreachable");
+    expect(summaryLine(report({ severity: "crit", api: sec("crit", {}, f("APIErrors")), latency: { requests: 20, p50Ms: 1, p95Ms: 2, errorPct: 30 } })).text).toBe("API errors 30%");
+    expect(problemParts(report({ api: { status: "timeout", severity: "warn", findings: [] } }))).toEqual(["API timed out"]);
+  });
+
+  it("a category the user cannot read is a note, not a problem, and not red", () => {
+    const l = summaryLine(report({ nodes: denied(), events: { status: "timeout", severity: "info", findings: [] } }));
+    expect(l.level).toBe("ok");
+    expect(l.notes).toEqual(["nodes: no access", "events: timed out"]);
+  });
+
+  it("a problem elsewhere still shows when nodes are not readable", () => {
+    const l = summaryLine(report({ severity: "warn", nodes: denied(), pods: sec("warn", { total: 3, failing: 1, CrashLoopBackOff: 1 }) }));
+    expect(l.text).toBe("1 pod CrashLoop");
+  });
+
+  it("nothing readable at all", () => {
+    const d = denied();
+    expect(summaryLine(report({ nodes: d, pods: d, events: d, api: d })).level).toBe("na");
+  });
+
+  it("a warning with no wording of its own still shows as a problem", () => {
+    expect(summaryLine(report({ severity: "warn", api: sec("warn", {}, [{ severity: "warn", kind: "HealthUnexpected", message: "" }]) }))).toMatchObject({ level: "warn", text: "see details" });
+  });
+});
+
+describe("ago and scope", () => {
+  const at = "2026-11-30T12:00:00Z";
+  const t = Date.parse(at);
+  it("formats the age", () => {
+    expect(ago(at, t + 12_000)).toBe("12s");
+    expect(ago(at, t + 3 * 60_000 + 5000)).toBe("3m");
+    expect(ago(at, t + 2 * 3600_000)).toBe("2h");
+    expect(ago(at, t - 5000)).toBe("0s");
+    expect(ago("garbage", t)).toBe("");
+  });
+  it("all-namespace and cluster-scoped views read all namespaces", () => {
+    expect(scopeOf("_all")).toBe("");
+    expect(scopeOf("_")).toBe("");
+    expect(scopeOf("kube-system")).toBe("kube-system");
+  });
+});
+
+describe("routes", () => {
+  const api: ApiResource[] = [
+    { group: "", version: "v1", resource: "pods", kind: "Pod", shortNames: ["po"], namespaced: true },
+    { group: "", version: "v1", resource: "nodes", kind: "Node", shortNames: ["no"], namespaced: false },
+    { group: "", version: "v1", resource: "events", kind: "Event", shortNames: ["ev"], namespaced: true },
+    { group: "apps", version: "v1", resource: "deployments", kind: "Deployment", shortNames: ["deploy"], namespaced: true },
+  ];
+  const reg = new Registry(api);
+  it("a pod opens its describe view, a node the cluster-scoped one", () => {
+    expect(objectRoute({ kind: "Pod", namespace: "app", name: "crashy" }, reg)).toEqual({ ns: "app", resource: "pods", name: "crashy", view: "describe" });
+    expect(objectRoute({ kind: "Node", name: "n1" }, reg)).toEqual({ ns: "_", resource: "nodes", name: "n1", view: "describe" });
+    expect(objectRoute({ kind: "Deployment", namespace: "app", name: "web" }, reg)).toEqual({ ns: "app", resource: "deployments", name: "web", view: "describe" });
+  });
+  it("what k9w has no view of gives no link", () => {
+    expect(objectRoute({ kind: "Gadget", namespace: "app", name: "x" }, reg)).toBeNull();
+    expect(objectRoute({ kind: "Pod", name: "no-namespace" }, reg)).toBeNull();
+    expect(objectRoute({ kind: "Service", namespace: "app", name: "svc" }, reg)).toBeNull(); // not served by this cluster
+  });
+  it("lists: pods and events of the scope, nodes cluster-wide", () => {
+    expect(listRoute("pods", "app", reg)).toEqual({ ns: "app", resource: "pods" });
+    expect(listRoute("events", "", reg)).toEqual({ ns: "_all", resource: "events" });
+    expect(listRoute("nodes", "app", reg)).toEqual({ ns: "_", resource: "nodes" });
+    expect(listRoute("api", "", reg)).toBeNull();
+  });
+});
+
+describe("askText", () => {
+  it("summarises the line and the findings for the assistant", () => {
+    const r = report({
+      severity: "crit",
+      namespace: "app",
+      nodes: sec("crit", { total: 3, notReady: 1 }, [{ severity: "crit", kind: "NotReady", message: "not ready: KubeletNotReady", object: { kind: "Node", name: "n2" } }]),
+      pods: sec("warn", { total: 5, failing: 1, CrashLoopBackOff: 1 }, [{ severity: "warn", kind: "CrashLoopBackOff", message: "container c restarts in a loop", object: { kind: "Pod", namespace: "app", name: "crashy" } }]),
+      events: denied(),
+    });
+    const t = askText(r);
+    expect(t).toContain("namespace app");
+    expect(t).toContain("1 node NotReady · 1 pod CrashLoop");
+    expect(t).toContain("- [crit] NotReady (Node n2): not ready: KubeletNotReady");
+    expect(t).toContain("- [warn] CrashLoopBackOff (Pod app/crashy)");
+    expect(t).toContain("Warning events (last 15 min): no access");
+    expect(t).toMatch(/what should I check first/);
+  });
+  it("caps the findings", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ severity: "warn" as Sev, kind: "Pending", message: "m", object: { kind: "Pod", namespace: "a", name: `p${i}` } }));
+    const t = askText(report({ severity: "warn", pods: sec("warn", { total: 30, failing: 30, Pending: 30 }, many) }), 5);
+    expect(t.split("\n").filter((l) => l.startsWith("- ")).length).toBe(6);
+    expect(t).toContain("and 25 more");
+  });
+  it("a healthy report asks for a look, not a diagnosis", () => {
+    expect(askText(report())).toContain("Healthy");
+  });
+});

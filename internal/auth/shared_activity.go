@@ -29,6 +29,9 @@ const (
 	// published times of one session; writes are collected for half of that.
 	maxActivityStep  = time.Minute
 	maxActivityEvery = 30 * time.Second
+	// newSessionEvery is how soon a session this replica sees for the first
+	// time is written, so that every replica counts it.
+	newSessionEvery = time.Second
 
 	activityTimeout = 10 * time.Second
 )
@@ -49,7 +52,9 @@ type activitySync struct {
 	pending map[string]activityRecord
 	// queued is the last time queued per session, to skip near repeats.
 	queued map[string]activityRecord
+	// timer runs the next write, due at due.
 	timer  *time.Timer
+	due    time.Time
 	closed bool
 	// writing serialises flushes.
 	writing sync.Mutex
@@ -68,7 +73,8 @@ func (a *activitySync) note(sid string, seen, expires time.Time) {
 	if a.closed {
 		return
 	}
-	if last, ok := a.queued[sid]; ok && seen.Sub(time.Unix(last.Seen, 0)) < a.step {
+	last, known := a.queued[sid]
+	if known && seen.Sub(time.Unix(last.Seen, 0)) < a.step {
 		return
 	}
 	if len(a.queued) >= 2*maxActivity {
@@ -80,13 +86,26 @@ func (a *activitySync) note(sid string, seen, expires time.Time) {
 	}
 	r := activityRecord{Seen: seen.Unix(), Expires: expires.Unix()}
 	a.queued[sid], a.pending[sid] = r, r
-	a.scheduleLocked()
+	if known {
+		a.scheduleLocked(a.every)
+	} else {
+		a.scheduleLocked(min(a.every, newSessionEvery))
+	}
 }
 
-func (a *activitySync) scheduleLocked() {
-	if a.timer == nil && !a.closed && len(a.pending) > 0 {
-		a.timer = time.AfterFunc(a.every, a.flush)
+// scheduleLocked makes sure what is pending is written within d.
+func (a *activitySync) scheduleLocked(d time.Duration) {
+	if a.closed || len(a.pending) == 0 {
+		return
 	}
+	due := time.Now().Add(d)
+	if a.timer != nil {
+		if !due.Before(a.due) {
+			return
+		}
+		a.timer.Stop()
+	}
+	a.timer, a.due = time.AfterFunc(d, a.flush), due
 }
 
 // flush writes the pending times. What cannot be written stays pending.
@@ -113,7 +132,7 @@ func (a *activitySync) flush() {
 			a.pending[sid] = r
 		}
 	}
-	a.scheduleLocked()
+	a.scheduleLocked(a.every)
 }
 
 func (a *activitySync) write(batch map[string]activityRecord) error {

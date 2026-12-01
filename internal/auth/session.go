@@ -333,7 +333,8 @@ func (t *sessionTable) active(now time.Time, idle time.Duration) map[string]bool
 // expired, and active within the idle timeout. Without shared state it counts
 // what this process saw since it started (a session of before a restart counts
 // at its first request). With it, it counts those of every replica, as they
-// published them: up to about a minute and a half late.
+// published them: a new one within about a second, the end of an idle one up to
+// about a minute and a half off.
 func (s *Service) ActiveSessions() int {
 	now := s.now()
 	ids := s.table.active(now, s.idle)
@@ -347,15 +348,17 @@ func (s *Service) ActiveSessions() int {
 		_ = s.remote.ensure(ctx, revocationFresh)
 	}
 	for _, id := range s.activity.live(ctx, now, s.idle) {
-		if _, revoked := s.table.get(id); revoked {
-			continue
+		if _, revoked := s.table.get(id); !revoked {
+			ids[id] = true
 		}
-		if s.remote != nil {
+	}
+	if s.remote != nil {
+		// Ended on another replica, whether or not this one served it too.
+		for id := range ids {
 			if _, ended := s.remote.lookup(id); ended {
-				continue
+				delete(ids, id)
 			}
 		}
-		ids[id] = true
 	}
 	return len(ids)
 }

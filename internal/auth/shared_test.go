@@ -626,3 +626,43 @@ func TestSharedActiveSessions(t *testing.T) {
 		t.Fatalf("idle sessions count: %d", x)
 	}
 }
+
+// A new session is counted by the other replica soon and without being asked
+// for, and one that ended there is no longer counted here, although this
+// replica served it itself.
+func TestSharedActiveSessionsAgree(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	br.status(t, r.a)
+	agree := func(want int, why string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * newSessionEvery)
+		for {
+			x, y := r.a.svc.ActiveSessions(), r.b.svc.ActiveSessions()
+			if x == want && y == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: active %d and %d, want %d", why, x, y, want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	agree(1, "a new session")
+	br.status(t, r.b)
+	// A step-up replaces the session: still one.
+	r.a.clock.Advance(time.Minute)
+	br.status(t, r.a)
+	ok(t, br.on(r.b).post("/api/auth/stepup", `{"code":"`+totpCode(t, secret, r.a.clock.Now())+`"}`))
+	br.status(t, r.b)
+	r.a.clock.Advance(revocationFresh)
+	br.status(t, r.a)
+	agree(1, "after a step-up on the other replica")
+	if rr := br.on(r.b).post("/api/auth/logout", "{}"); rr.Code >= 300 {
+		t.Fatalf("logout: %d %s", rr.Code, rr.Body)
+	}
+	r.a.clock.Advance(revocationFresh)
+	agree(0, "after a sign-out on the other replica")
+}

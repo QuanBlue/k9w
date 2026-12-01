@@ -699,6 +699,9 @@ test("admin console: the users table fits its pane, has no fold button, and a so
   await page.evaluate(() => (document.documentElement.dataset.theme = "solarized-light"));
   await xshot(page, "users-sorted-solarized-light");
   await page.evaluate(() => delete document.documentElement.dataset.theme);
+  // The address jumps above left the remembered namespace: the later tests list namespaced objects.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
 });
 
 test("admin console: the audit log lists earlier events newest first; search and the outcome filter narrow it", async () => {

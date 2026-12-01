@@ -23,7 +23,7 @@ import {
   snapshot,
   ui,
 } from "./ai-lib.mjs";
-import { api, BASE, command, expectClean, kubectl, kubectlApply, loaded, NS, SECRET_VALUE, serverLog, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, exerciseSplitter, expectClean, kubectl, kubectlApply, loaded, NS, SECRET_VALUE, serverLog, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -1271,6 +1271,23 @@ test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Es
     await page.keyboard.press("Escape");
     await expect(page.locator(popup), `${name}: Esc`).toHaveCount(0);
   }
+});
+
+test("the divider between the view and the panel: drag, reload, double click, keys; the width is kept", async () => {
+  test.setTimeout(180_000);
+  await page.evaluate(() => localStorage.removeItem("k9w.aiDockWidth"));
+  await openPanel();
+  await exerciseSplitter(page, {
+    handle: ".split > .splitter",
+    pane: ".ai-dock-panel",
+    key: "k9w.aiDockWidth",
+    grows: -1,
+    reopen: reopenPanel,
+    name: "ai",
+  });
+  // The view keeps its minimum width.
+  const view = await page.locator(".view-slot").boundingBox();
+  expect(view.width).toBeGreaterThan(250);
 });
 
 test("no console errors and no CSP violations", async () => {

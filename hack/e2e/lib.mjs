@@ -338,3 +338,86 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
   const w = await page.evaluate(() => window.__tabWatch);
   expect(w, `the sidebar of ${id} changed or navigated while Tab was pressed`).toEqual({ changes: 0, nav: 0, remounts: [] });
 }
+
+/**
+ * The draggable divider (web/src/components/Splitter.tsx): drag by +200px moves the sized pane by
+ * about 200px, a reload keeps it, a double click restores the default, the arrows, Home and End
+ * work, and the handle is seen idle and hovered in a dark and a light theme.
+ * `grows` is the sign of a +x drag on the pane (-1: a pane on the right gets narrower).
+ * `reopen` brings the page back to where the divider is after a reload.
+ */
+export async function exerciseSplitter(page, { handle, pane, key, grows, reopen, name }) {
+  const h = page.locator(handle);
+  const p = page.locator(pane);
+  const width = async () => Math.round((await p.boundingBox()).width);
+  const stored = () => page.evaluate((k) => localStorage.getItem(k), key);
+  await expect(h).toBeVisible();
+  await expect(h).toHaveAttribute("role", "separator");
+  await expect(h).toHaveAttribute("aria-orientation", "vertical");
+  expect(await stored()).toBeNull();
+  const w0 = await width();
+  expect(Math.abs(Number(await h.getAttribute("aria-valuenow")) - w0)).toBeLessThanOrEqual(2);
+
+  const drag = async (dx) => {
+    const b = await h.boundingBox();
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y, { steps: 5 });
+    await page.mouse.move(x + dx, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(200);
+  const w1 = await width();
+  expect(Math.abs(w1 - w0 - 200 * grows), `width ${w0} -> ${w1}`).toBeLessThanOrEqual(3);
+  expect(Math.abs(Number(await h.getAttribute("aria-valuenow")) - w1)).toBeLessThanOrEqual(2);
+  expect(Number(await stored())).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.body.classList.contains("splitting"))).toBe(false);
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+
+  // A reload keeps the width.
+  await reopen();
+  await expect(h).toBeVisible();
+  expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(3);
+
+  // The arrows move it (the handle has the focus after a click), Home and End go to the ends.
+  await h.click();
+  await expect(h).toBeFocused();
+  const w2 = await width();
+  await page.keyboard.press(grows > 0 ? "ArrowRight" : "ArrowLeft");
+  const w3 = await width();
+  expect(w3).toBeGreaterThan(w2);
+  await page.keyboard.press(grows > 0 ? "ArrowLeft" : "ArrowRight");
+  expect(Math.abs((await width()) - w2)).toBeLessThanOrEqual(2);
+  await page.keyboard.press("Home");
+  const min = Number(await h.getAttribute("aria-valuemin"));
+  expect(Math.abs((await width()) - min)).toBeLessThanOrEqual(2);
+  await page.keyboard.press("End");
+  const max = Number(await h.getAttribute("aria-valuemax"));
+  expect(Math.abs((await width()) - max)).toBeLessThanOrEqual(2);
+  expect(max).toBeGreaterThan(min);
+  // Drags and keys never take the other side below its minimum.
+  await drag(-3000 * grows);
+  expect(Math.abs((await width()) - min)).toBeLessThanOrEqual(2);
+
+  // The handle idle and hovered, in a dark and a light theme.
+  for (const theme of ["k9s", "solarized-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await reopen();
+    await page.mouse.move(5, 5);
+    await xshot(page, `${name}-splitter-${theme}-idle`);
+    const b = await h.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await xshot(page, `${name}-splitter-${theme}-hover`);
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+
+  // A double click restores the default.
+  await reopen();
+  await h.dblclick();
+  expect(Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
+  expect(await stored()).toBeNull();
+  await reopen();
+  expect(Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
+}

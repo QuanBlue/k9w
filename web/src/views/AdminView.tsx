@@ -19,6 +19,7 @@ import { StatsSection } from "./StatsView";
 import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
 import { createSettingsStore } from "./settingsStore";
 import { UsersView } from "./UsersView";
+import { Splitter } from "../components/Splitter";
 
 // The AI section (providers, keys, limits) is its own chunk, fetched when an admin opens it.
 const AdminAI = lazy(orElse(() => import("../ai/admin/AdminAI"), AiMissing));
@@ -162,6 +163,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
         </ul>
         <p class="side-hint">Tab ⇄ content</p>
       </aside>
+      <Splitter storeKey="k9w.adminSideWidth" edge="start" cssVar="--side-w" minSized={16} minOther={30} label="Sidebar width" />
       <div class="admin-main">
         <PendingBanner store={store} />
         <EnvCtx.Provider value={inner}>

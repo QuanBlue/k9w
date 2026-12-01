@@ -44,6 +44,7 @@ import { PulsesView } from "./views/PulsesView";
 import { PULSES_RES } from "./pulses";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
+import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
@@ -708,6 +709,9 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         </div>
         <Show when={aiMode() !== "off" && aiOn()}>
+          <Show when={aiMode() === "panel"}>
+            <Splitter storeKey="k9w.aiDockWidth" edge="end" cssVar="--ai-w" minSized={30} minOther={30} label="Assistant width" />
+          </Show>
           <ErrorBoundary
             fallback={(err, reset) => (
               <div class="ai-dock ai-dock-panel" role="alert">

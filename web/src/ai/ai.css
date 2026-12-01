@@ -6,10 +6,11 @@
   min-width: 0;
   min-height: 0;
 }
-/* Docked next to the view: about 40% of the width, never narrower than 44 columns. */
+/* Docked next to the view: 40% of the width unless the divider was dragged (--ai-w, set by
+   the Splitter), never narrower than 30 columns. */
 .ai-dock-panel {
-  flex: 0 0 40%;
-  min-width: 44ch;
+  flex: 0 0 var(--ai-w, 40%);
+  min-width: 30ch;
 }
 .ai-dock-full {
   flex: 1;

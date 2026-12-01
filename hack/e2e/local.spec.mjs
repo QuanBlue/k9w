@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -608,6 +608,30 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
   await command(page, "settings");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
+});
+
+test("admin console: the divider between the sidebar and the content drags, is kept after a reload, resets on a double click, and takes the arrows", async () => {
+  test.setTimeout(180_000);
+  await page.evaluate(() => localStorage.removeItem("k9w.adminSideWidth"));
+  const open = async () => {
+    await page.goto(`${BASE}/ns/_/admin/users`);
+    await loaded(page, 2);
+  };
+  await open();
+  await exerciseSplitter(page, {
+    handle: ".admin > .splitter",
+    pane: ".admin-side",
+    key: "k9w.adminSideWidth",
+    grows: 1,
+    reopen: async () => {
+      await page.reload();
+      await loaded(page, 2);
+    },
+    name: "admin",
+  });
+  // Tab still goes sidebar, content: the divider is not a stop.
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#admin-side")).toBeFocused();
 });
 
 test("admin console: Tab cycles sidebar and content in every section without changing the section or flickering", async () => {

@@ -409,6 +409,8 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(sp.locator(".banner.err, .flash").first()).toContainText(/403|forbidden/i, { timeout: 15_000 });
     await xshot(sp, "access-other-namespace");
     await command(sp, `pulses`);
+    // The dashboard is a chunk of its own: a key pressed before it is on the screen does nothing.
+    await expect(sp.locator("#main-grid.pulses-grid")).toBeFocused();
     await sp.keyboard.press("n");
     const picker = sp.locator("[data-modal], .menu-backdrop").last();
     await expect(picker).toContainText(NS);

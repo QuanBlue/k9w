@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { backoffDelay, WsClient, wsURL } from "./client";
+import { backoffDelay, RATE_RETRY_MS, WsClient, wsURL } from "./client";
 import { decodeBinary, encodeBinary, type TableFrame } from "./protocol";
 
 class FakeWS {
@@ -98,6 +98,67 @@ describe("WsClient", () => {
     vi.advanceTimersByTime(30_000);
     FakeWS.last!.open();
     expect(FakeWS.last!.sent).toEqual([]);
+  });
+
+  const limited = { id: "1", t: "err", code: 429, reason: "rate_limited", message: "too many subscription requests" };
+
+  it("asks again for a rate-limited sub, and the view never sees the refusal", () => {
+    const c = make();
+    const got: string[] = [];
+    c.subscribe("v1/pods", "x", (f) => got.push(f.t));
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.recv(limited);
+    expect(ws.sent).toHaveLength(1); // not at once
+    vi.advanceTimersByTime(RATE_RETRY_MS[0]!);
+    expect(ws.sent).toHaveLength(2);
+    expect(ws.sent[1]).toEqual(ws.sent[0]);
+    ws.recv({ id: "1", t: "cols", cols: [] });
+    expect(got).toEqual(["cols"]);
+    // An accepted frame starts the waits over.
+    ws.recv(limited);
+    vi.advanceTimersByTime(RATE_RETRY_MS[0]!);
+    expect(ws.sent).toHaveLength(3);
+  });
+
+  it("gives the view the rate limit error after the last try", () => {
+    const c = make();
+    const got: string[] = [];
+    c.subscribe("v1/pods", "x", (f) => got.push(f.t));
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    for (const wait of RATE_RETRY_MS) {
+      ws.recv(limited);
+      vi.advanceTimersByTime(wait);
+    }
+    expect(ws.sent).toHaveLength(1 + RATE_RETRY_MS.length);
+    expect(got).toEqual([]);
+    ws.recv(limited);
+    expect(got).toEqual(["err"]);
+    vi.advanceTimersByTime(60_000);
+    expect(ws.sent).toHaveLength(1 + RATE_RETRY_MS.length);
+  });
+
+  it("does not ask again after an unsubscribe, and asks once after a reconnect", () => {
+    const c = make();
+    const unsub = c.subscribe("v1/pods", "x", () => {});
+    c.subscribe("v1/pods", "y", () => {});
+    c.start();
+    const ws1 = FakeWS.last!;
+    ws1.open();
+    ws1.recv(limited);
+    ws1.recv({ ...limited, id: "2" });
+    unsub();
+    ws1.sent.length = 0;
+    ws1.close();
+    vi.advanceTimersByTime(600); // the reconnect, before the 1 s ask
+    const ws2 = FakeWS.last!;
+    expect(ws2).not.toBe(ws1);
+    ws2.open();
+    vi.advanceTimersByTime(60_000);
+    expect(ws2.sent).toEqual([{ op: "sub", id: "2", gvr: "v1/pods", ns: "y" }]);
   });
 
   it("sends unsub and records connection-level errors", () => {

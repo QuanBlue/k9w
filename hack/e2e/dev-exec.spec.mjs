@@ -395,6 +395,8 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
 
   // m: a mark line; c: copy; Ctrl-s: a file download instead of the browser's "save page".
   await page.keyboard.press("G"); // back to following: the mark is the newest line
+  // "0" above opened a new stream with an empty view: copy needs its lines, not the mark alone.
+  await expect(lines.first()).toHaveText(/^sidecar line \d+$/);
   await page.keyboard.press("m");
   await expect(page.locator(".log-view .ll-info").last()).toHaveText(/─ mark \d\d:\d\d:\d\d ─/);
   await page.keyboard.press("c");

@@ -31,7 +31,10 @@ hack/e2e/run.sh local                      # one mode, binary already built
 1. refuses a context not named `kind-*` (the fixtures bind `k9w:admin` to
    `cluster-admin`; `E2E_ALLOW_ANY_CLUSTER=1` overrides) and refuses if the
    port is taken;
-2. applies `fixtures.yaml` (idempotent) and waits for the pods; before each mode it
+2. applies `fixtures.yaml` (idempotent) and waits for the pods: the deployments rolled
+   out, `restarted` ready on its second run (it then has previous logs) and `crashy`
+   crashed at least once; it stops with an error when one does not get there. A `restarted`
+   pod that restarted more often (the node was restarted) is deleted first. Before each mode it
    (re)installs two Helm releases from the local chart `charts/hello` (`k9w-hello`
    with two revisions, `k9w-second`) with the `helm` CLI, which must be on the
    PATH; the Helm specs roll back and uninstall them and check the result with `helm`;
@@ -40,7 +43,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
 4. for `local` and `local-write`, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
    (`k9w:admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
    exit;
-5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, and a ServiceAccount with the minimal stats role); `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the hostPath one `n/a`;
+5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, a third volume without a claim, and a ServiceAccount with the minimal stats role) and waits until the volumes are bound (or available) and the kubelet reports statistics for the mounted claim; `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the other two volumes `n/a`;
 6. fails a mode whose server output (logs and audit lines) contains any of
    the fake Secret values or YAML markers the specs use, or the volume statistics token.
 
@@ -132,5 +135,12 @@ demand (not on pull requests): one job per mode, each with its own kind cluster 
 node image pinned), metrics-server, `make build`, `npx playwright install --with-deps
 chromium` and `run.sh <mode>`. A failed job uploads `test-results/` as the artifact
 `e2e-<mode>`: Playwright's traces and screenshots, and the server's output (`server.log`,
-which `run.sh` copies there for a failed mode, with the fake servers' logs in the AI modes).
+which `run.sh` copies there for a failed or interrupted mode, with the fake servers' logs in
+the AI modes). The job log of a failed job also lists the cluster's pods, volumes and last events.
 No second cluster is set up, so of the multi-cluster flow only the refusal is checked.
+
+A new cluster is faster and emptier than a long-used one, which is where specs break: they
+must not rely on objects that `run.sh` does not create, nor press a key before the view it is
+meant for is on the screen (most views are chunks loaded on first use). To try it locally:
+`kind create cluster --name k9w-repro --kubeconfig /tmp/k9w-repro.kubeconfig`, then run with
+`E2E_KUBECONFIG` set to that file, and delete the cluster afterwards.

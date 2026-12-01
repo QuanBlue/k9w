@@ -45,6 +45,10 @@ apply_fixtures() { # kubeconfig
   "${k[@]}" wait --for=condition=Established crd/crontabs.stable.example.com crd/widgets.stable.example.com --timeout=60s >/dev/null
   "${k[@]}" apply -f "$here/fixtures.yaml" >/dev/null
 }
+# A restart of the node restarts every container, and the previous logs of "restarted" are then
+# not those of its first run any more: delete it, so that the apply starts it over.
+n="$(kc -n k9w-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null || true)"
+[ "${n:-0}" -le 1 ] || kc -n k9w-e2e delete pod restarted >/dev/null
 apply_fixtures "$E2E_KUBECONFIG"
 if [ -n "${E2E_SECOND_KUBECONFIG:-}" ]; then
   # A second cluster for the multi-cluster flow (the primary cannot be added under an alias).
@@ -68,20 +72,34 @@ kc apply -f "$here/fixtures-volumes.yaml" -l 'k9w-e2e-phase!=use' >/dev/null
 kc -n k9w-e2e-vol wait --for=condition=Ready pod/volprep --timeout=180s >/dev/null
 kc apply -f "$here/fixtures-volumes.yaml" >/dev/null
 kc -n k9w-e2e-vol wait --for=condition=Ready pod/volpod --timeout=180s >/dev/null
-# The kubelet computes the statistics of a new volume within a minute; wait for the first ones (read here
-# through the API server's node proxy with the admin kubeconfig of the test; k9w itself never uses it).
+kc wait --for=jsonpath='{.status.phase}'=Bound pv/k9w-e2e-local pv/k9w-e2e-hostpath --timeout=60s >/dev/null
+kc wait --for=jsonpath='{.status.phase}'=Available pv/k9w-e2e-free --timeout=60s >/dev/null
+
+# wait_for <seconds> <what> <command...>: runs the command every 2 s until it succeeds.
+wait_for() {
+  local end=$((SECONDS + $1)) what="$2"
+  shift 2
+  until "$@"; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "error: timed out waiting for $what" >&2
+      return 1
+    fi
+    sleep 2
+  done
+}
+# The kubelet computes the statistics of a new volume within a minute (read here through the API server's
+# node proxy with the admin kubeconfig of the test; k9w itself never uses it).
 volnode="$(kc -n k9w-e2e-vol get pod volpod -o jsonpath='{.spec.nodeName}')"
-for _ in $(seq 60); do
-  kc get --raw "/api/v1/nodes/$volnode/proxy/stats/summary" 2>/dev/null | grep -q 'local-claim' && break
-  sleep 2
-done
-# restarted must be on its second run, crashy must have crashed once.
-for i in $(seq 90); do
+volume_stats() { kc get --raw "/api/v1/nodes/$volnode/proxy/stats/summary" 2>/dev/null | grep 'local-claim' >/dev/null; }
+wait_for 120 "the kubelet statistics of the volume fixtures" volume_stats
+# restarted must be on its second run (it has previous logs), crashy must have crashed once.
+crashed() {
+  local r c
   r="$(kc -n k9w-e2e get pod restarted -o jsonpath='{.status.containerStatuses[0].restartCount}/{.status.containerStatuses[0].ready}')"
   c="$(kc -n k9w-e2e get pod crashy -o jsonpath='{.status.containerStatuses[0].restartCount}')"
-  [[ "$r" == 1/true || "$r" == [2-9]*/true ]] && [ "${c:-0}" -ge 1 ] && break
-  sleep 2
-done
+  [ "$r" = 1/true ] && [ "${c:-0}" -ge 1 ]
+}
+wait_for 180 "the pods restarted (ready, restarted once) and crashy (crashed)" crashed
 
 # Helm releases for the Helm specs, from the local chart (no network): k9w-hello
 # has two revisions (the first has the fake password), k9w-second has one. The
@@ -119,7 +137,10 @@ stop_fake() {
     fakeprom=""
   fi
 }
+current="" # the mode that is running
 cleanup() {
+  # An interrupted run (a step timeout in CI, Ctrl-c) keeps the server output too.
+  [ -z "$current" ] || keep_logs "$current" 2>/dev/null || true
   stop_server
   stop_fake
   rm -rf "$work" # the users file, keys file, AI config and server logs

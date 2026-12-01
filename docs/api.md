@@ -78,8 +78,10 @@ Requirements:
   and 512 per process. The longest-idle lingering watch is closed to make room; when all
   are in use the `sub` gets an `err` frame with code 429 and reason `too_many_watches`. A
   watch released before its first list completes is closed at once.
-- Limit `sub` messages per connection to a burst of 50, then 10 per second: `err` frame
-  with code 429 and reason `rate_limited`.
+- Limit `sub` and `logs` messages per user, all their connections together, to a burst of
+  50, then 10 per second: `err` frame with code 429 and reason `rate_limited`. The web client
+  sends a refused table `sub` again after 1, 2, 4 and 8 s, and shows the error only when the
+  last one is refused too.
 
 ---
 

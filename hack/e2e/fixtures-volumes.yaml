@@ -3,6 +3,7 @@
 # k9w-e2e stay as they are. Two static volumes, each bound to a claim that a running pod mounts:
 #   local-claim    a `local` PV: the kubelet reports its used space (statfs of the node disk)
 #   hostpath-claim a `hostPath` PV: the kubelet reports nothing, so k9w shows n/a
+# and a third one, k9w-e2e-free, that nothing claims (it stays Available).
 # Objects labelled k9w-e2e-phase=use are applied after `volprep` runs: it creates the host
 # directories that the local volume needs before a pod may mount it.
 apiVersion: v1
@@ -70,6 +71,17 @@ spec:
   storageClassName: k9w-e2e-static
   volumeName: k9w-e2e-hostpath
   resources: {requests: {storage: 1Gi}}
+---
+# A volume without a claim (a class of its own, so that nothing binds it): no kubelet reports it.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: k9w-e2e-free}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: k9w-e2e-free
+  hostPath: {path: /var/k9w-e2e/free}
 ---
 apiVersion: v1
 kind: Pod

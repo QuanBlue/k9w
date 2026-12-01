@@ -153,3 +153,14 @@ export function bookmarkRows(list: readonly Bookmark[]): Row[] {
     return [{ uid: b.id, ns: "", name: b.name, cells: [b.name, d.cluster, d.ns, d.resource, d.filter, d.sort] }];
   });
 }
+
+/** The table diff that turns the rows of `before` into those of `after`. */
+export function rowChanges(before: readonly Row[], after: readonly Row[]): { add: Row[]; upd: Row[]; del: string[] } {
+  const old = new Map(before.map((r) => [r.uid, JSON.stringify(r.cells)]));
+  const kept = new Set(after.map((r) => r.uid));
+  return {
+    add: after.filter((r) => !old.has(r.uid)),
+    upd: after.filter((r) => old.has(r.uid) && old.get(r.uid) !== JSON.stringify(r.cells)),
+    del: before.filter((r) => !kept.has(r.uid)).map((r) => r.uid),
+  };
+}

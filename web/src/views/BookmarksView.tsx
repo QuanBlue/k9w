@@ -14,6 +14,7 @@ import {
   removeBookmark,
   renameBookmark,
   routeOf,
+  rowChanges,
   saveBookmarks,
   storageKey,
   type Bookmark,
@@ -24,6 +25,7 @@ import { Hints } from "../components/MenuBox";
 import type { Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
+import type { Row } from "../ws/protocol";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
@@ -121,12 +123,17 @@ export default function BookmarksView(): JSX.Element {
   const [dlg, setDlg] = createSignal<{ kind: "rename" | "delete"; mark: Bookmark } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
 
+  // The columns go in once: new ones in the same pass as the rows would leave the rows on screen
+  // with their old cells. Later changes are a diff.
+  m.apply({ id: "", t: "cols", cols: BOOKMARK_COLS });
+  let shown: Row[] | undefined;
   createEffect(
     on(list, (l) => {
       // The cursor stays on its bookmark; back from a view it opened, it goes where it was.
       const selected = m.selectedKey() ?? env.recallCursor("bookmarks")?.name;
-      m.apply({ id: "", t: "cols", cols: BOOKMARK_COLS });
-      m.apply({ id: "", t: "rows", rows: bookmarkRows(l) });
+      const rows = bookmarkRows(l);
+      m.apply(shown ? { id: "", t: "diff", ...rowChanges(shown, rows) } : { id: "", t: "rows", rows });
+      shown = rows;
       if (selected !== undefined) m.selectKeyWhere((r) => r.uid === selected);
     }),
   );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addBookmark,
+  BOOKMARK_COLS,
   bookmarkRows,
   cleanName,
   defaultName,
@@ -10,6 +11,7 @@ import {
   removeBookmark,
   renameBookmark,
   routeOf,
+  rowChanges,
   saveBookmarks,
   storageKey,
   type Bookmark,
@@ -19,6 +21,7 @@ import { crumbsFor } from "./crumbs";
 import { bindingsFor } from "./keys";
 import { FALLBACK, Registry } from "./resources";
 import { formatRoute } from "./router";
+import { createTableModel } from "./table/model";
 
 function memory(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -123,6 +126,36 @@ describe("what a bookmark shows", () => {
     expect(defaultName(routeOf(path)!)).toBe("pods all /-l app=web,tier!=db @lab");
     expect(defaultName({ ns: "_", resource: "nodes" })).toBe("nodes");
     expect(defaultName({ ns: "a", resource: "pods", filter: "x".repeat(200) }).length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("the list on screen", () => {
+  const marks = [
+    { id: "1", name: "b", path: "/ns/a/pods" },
+    { id: "2", name: "c", path: "/ns/b/pods" },
+  ];
+
+  it("gets only what changed", () => {
+    const before = bookmarkRows(marks);
+    const after = bookmarkRows([{ ...marks[0]!, name: "z" }, { id: "3", name: "a", path: "/ns/c/pods" }]);
+    const ch = rowChanges(before, after);
+    expect(ch.add.map((r) => r.uid)).toEqual(["3"]);
+    expect(ch.upd.map((r) => r.uid)).toEqual(["1"]);
+    expect(ch.del).toEqual(["2"]);
+    expect(rowChanges(before, bookmarkRows(marks))).toEqual({ add: [], upd: [], del: [] });
+  });
+
+  it("updates a row that is shown already when it is renamed", () => {
+    const m = createTableModel();
+    m.apply({ id: "", t: "cols", cols: BOOKMARK_COLS });
+    const before = bookmarkRows(marks);
+    m.apply({ id: "", t: "rows", rows: before });
+    const row = m.row("1"); // what a row on screen holds on to
+    expect(m.keys()).toEqual(["1", "2"]);
+    m.apply({ id: "", t: "diff", ...rowChanges(before, bookmarkRows([{ ...marks[0]!, name: "z" }, marks[1]!])) });
+    expect(row()!.cells[0]).toBe("z");
+    expect(m.keys()).toEqual(["2", "1"]);
+    m.dispose();
   });
 });
 

@@ -60,7 +60,14 @@ jobs:
         working-directory: hack/e2e
         run: |
           npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          # An Ubuntu mirror that times out should not fail the run: apt retries each
+          # download, and the whole install is tried three times.
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          for i in 1 2 3; do
+            npx playwright install --with-deps chromium && break
+            [ "$i" = 3 ] && exit 1
+            echo "::warning::Playwright install failed (try $i), retrying in 30 s"; sleep 30
+          done
       - name: Browser e2e (${{ matrix.mode }})
         # Shorter than the job's limit, so that a hung run fails this step and still uploads.
         timeout-minutes: 30

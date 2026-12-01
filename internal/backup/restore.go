@@ -236,11 +236,24 @@ func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
 		}
 		switch p.name {
 		case PartUsers:
-			ik, _ := store.IntegrityKeyOf(b.Parts[PartKeys])
-			var err error
-			if data, err = store.RestampUsers(data, cur.Parts[PartUsers], ik); err != nil {
+			ik, pending := store.IntegrityKeyOf(b.Parts[PartKeys])
+			// A safety backup restored with its problems: a record that does
+			// not verify is written as it is, so it stays refused; re-signing
+			// it would make a tampered record valid.
+			bad := map[string]bool{}
+			if b.unchecked {
+				bad = store.UnverifiedUsers(data, ik, pending)
+			}
+			good := maps.Clone(data)
+			maps.DeleteFunc(good, func(name string, _ []byte) bool { return bad[name] })
+			out, err := store.RestampUsers(good, cur.Parts[PartUsers], ik)
+			if err != nil {
 				return nil, nil, fmt.Errorf("users: %w", err)
 			}
+			for name := range bad {
+				out[name] = data[name]
+			}
+			data = out
 		case PartStats:
 			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				// A stats.json of local mode is plain JSON of any size; a
@@ -254,6 +267,12 @@ func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
 		case PartKeys:
 			delete(data, store.KeyRestoreLock)
 			delete(data, store.KeyRestoreID)
+			// The installation stays itself; without an ID, its next start
+			// makes one.
+			delete(data, store.KeyInstallation)
+			if id := cur.Parts[PartKeys][store.KeyInstallation]; len(id) > 0 {
+				data[store.KeyInstallation] = id
+			}
 		}
 		out = append(out, partWrite{name: p.name, required: p.required, data: data})
 	}
@@ -281,7 +300,8 @@ func collectRaw(ctx context.Context, env *Env, opts RestoreOptions) (*Bundle, er
 	}
 	sm := summarize(b.Parts)
 	b.Manifest = Manifest{K9WVersion: opts.Version, Created: opts.Now().UTC(), Mode: env.Mode, Namespace: env.Namespace,
-		ExternalURL: env.ExternalURL, Conversations: true, Counts: sm.Counts}
+		ExternalURL: env.ExternalURL, Conversations: true, Counts: sm.Counts,
+		Installation: store.InstallationID(b.Parts[PartKeys]), Safety: true}
 	return b, nil
 }
 

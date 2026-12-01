@@ -24,6 +24,48 @@ const (
 	KeyRestoreID = "restore-id"
 )
 
+// KeyInstallation names the installation in its keys blob: random, created
+// at the first start (LoadOrCreateKeys), recorded in the manifest of a backup
+// and kept by a restore (the target stays itself, with the keys of the
+// backup), so a preview can tell a backup of this installation from one of
+// another.
+const KeyInstallation = "installation-id"
+
+// InstallationID returns the installation ID of a keys blob ("" for one made
+// before k9w recorded it).
+func InstallationID(data map[string][]byte) string { return string(data[KeyInstallation]) }
+
+// UnverifiedUsers returns the names of the records of a users blob that a
+// signed store with key would refuse: unreadable, or a MAC that does not
+// verify (a missing one is accepted while pending). A nil key refuses signed
+// records.
+func UnverifiedUsers(data map[string][]byte, key []byte, pending bool) map[string]bool {
+	out := map[string]bool{}
+	s := NewUserStore(NewMemoryBackend())
+	if key != nil {
+		var err error
+		if s, err = NewSignedUserStore(NewMemoryBackend(), IntegrityOptions{Key: key, Migrating: pending}); err != nil {
+			for name := range data {
+				out[name] = true
+			}
+			return out
+		}
+	}
+	for name, raw := range data {
+		var rec struct {
+			MAC string `json:"mac"`
+		}
+		if ValidateUsername(name) != nil || json.Unmarshal(raw, &rec) != nil || (key == nil && rec.MAC != "") {
+			out[name] = true
+			continue
+		}
+		if _, bad, err := s.decode(name, raw); err != nil || bad {
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // ErrRestoring refuses a write of a server while a restore replaces the state,
 // or after it did (the server has not reloaded yet): the write would mix the
 // state the server started with into the restored one.

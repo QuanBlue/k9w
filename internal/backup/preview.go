@@ -24,6 +24,8 @@ type Summary struct {
 	ExternalURL string    `json:"externalURL,omitempty"`
 	Version     string    `json:"version,omitempty"`
 	Created     time.Time `json:"created,omitzero"`
+	// Installation is the installation ID ("" when unknown).
+	Installation string `json:"installation,omitempty"`
 	Counts
 	AIProviders []string `json:"aiProviders"`
 	Settings    bool     `json:"settings"`
@@ -50,6 +52,14 @@ type Preview struct {
 	// backup"). They are never applied.
 	ValuesDiff []string         `json:"valuesDiff"`
 	Reach      []clusters.Reach `json:"reach,omitempty"`
+	// SameInstallation: the backup was made by this installation (same
+	// installation ID). A backup of another one installs keys and
+	// credentials someone else chose: see the warning.
+	SameInstallation bool `json:"sameInstallation"`
+	// Safety: the file is a safety backup; Problems are what its checks
+	// found (OpenSafety).
+	Safety   bool     `json:"safety,omitempty"`
+	Problems []string `json:"problems,omitempty"`
 	// Confirm is what the operator types to go ahead.
 	Confirm string `json:"confirm"`
 }
@@ -91,6 +101,10 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	pv.Backup.Mode, pv.Backup.Namespace, pv.Backup.ExternalURL, pv.Backup.Version, pv.Backup.Created = m.Mode, m.Namespace, m.ExternalURL, m.K9WVersion, m.Created
 	pv.Backup.Counts = m.Counts
 	pv.Current.Mode, pv.Current.Namespace, pv.Current.ExternalURL, pv.Current.Version = env.Mode, env.Namespace, env.ExternalURL, opts.Version
+	pv.Backup.Installation = m.Installation
+	pv.Current.Installation = store.InstallationID(cur[PartKeys])
+	pv.SameInstallation = m.Installation != "" && m.Installation == pv.Current.Installation
+	pv.Safety, pv.Problems = m.Safety, b.Problems
 	if env.Mode == ModeLocal {
 		pv.Current.Dir = env.Dir
 	}
@@ -110,6 +124,16 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	}
 
 	w := &pv.Warnings
+	if len(b.Problems) > 0 {
+		*w = append(*w, "This safety backup does not pass the checks ("+strings.Join(b.Problems, "; ")+"): it is restored as it was; user records that do not verify stay refused.")
+	}
+	if !pv.SameInstallation {
+		from := "another installation"
+		if m.Installation == "" {
+			from = "an installation that did not record its ID (an older k9w), maybe another one"
+		}
+		*w = append(*w, "This backup comes from "+from+". A restore installs every key in the file (sessions, integrity, TOTP, assistant and conversation keys) and its cluster credentials: whoever made the file, or can change it and knows its passphrase, could then sign in here as anyone. Restore only a file you trust.")
+	}
 	if m.ExternalURL != "" && env.ExternalURL != "" && !sameOrigin(m.ExternalURL, env.ExternalURL) {
 		*w = append(*w, fmt.Sprintf("The external URL differs (backup %s, here %s): passkeys are bound to the old address and will not work here; those users sign in with their password and TOTP or a recovery code, then register a new passkey.", m.ExternalURL, env.ExternalURL))
 	}

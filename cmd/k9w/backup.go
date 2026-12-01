@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -11,10 +12,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/backup"
@@ -30,7 +34,7 @@ import (
 const backupUsage = `Usage:
   k9w backup  [--out FILE|-] [--passphrase-file FILE|-] [--no-conversations] [where]
   k9w restore --in FILE|- [--passphrase-file FILE|-] [--dry-run] [--yes-i-typed WORD]
-              [--safety-out FILE|-] [--no-cluster-check] [where]
+              [--safety-out FILE|-] [--no-cluster-check] [--force] [where]
   k9w restore --unlock [where]
 
 A backup holds every key, account, cluster credential, assistant setting and
@@ -45,6 +49,12 @@ Before it writes, it saves the current state as a safety backup with the same
 passphrase. --dry-run checks and shows, and writes nothing. The confirmation
 is the namespace in a cluster, "restore" in local mode (--yes-i-typed for
 scripts). --unlock removes the lock a restore that died left behind.
+--force restores a safety backup whose content fails the checks (it holds a
+damaged state as it was); user records that do not verify stay refused.
+
+A restore trusts the file completely: it installs the backup's keys and
+cluster credentials. Restore only files you made or trust; the preview says
+whether the file comes from this installation.
 
 Where (one of):
   --users-file FILE         local mode: the data directory of FILE (env K9W_USERS_FILE)
@@ -185,6 +195,9 @@ func readPassphrase(file string, in *bufio.Reader, stdin io.Reader, stderr io.Wr
 		if err != nil {
 			return nil, err
 		}
+		if st, err := os.Stat(file); err == nil && runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+			fmt.Fprintf(stderr, "k9w: warning: %s can be read by other users (mode %04o); keep a passphrase file at 0600\n", termSafe(file), st.Mode().Perm())
+		}
 		line, _, _ := strings.Cut(string(b), "\n")
 		p = strings.TrimRight(line, "\r")
 	default:
@@ -324,6 +337,7 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	safetyOut := fs.String("safety-out", "", "where the safety backup of the current state goes (- for standard output)")
 	noCheck := fs.Bool("no-cluster-check", false, "do not test the connection to the remote clusters of the backup")
 	unlock := fs.Bool("unlock", false, "remove the lock of a restore that died, and nothing else")
+	force := fs.Bool("force", false, "restore a safety backup even if its content fails the checks (it holds a damaged state as it was); the file is still authenticated")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -378,16 +392,23 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		defer f.Close()
 		src, label = f, *inPath
 	}
-	b, err := backup.Open(src, pass)
+	open := backup.Open
+	if *force {
+		open = backup.OpenSafety
+	}
+	b, err := open(src, pass)
 	if err != nil {
-		fmt.Fprintf(stderr, "k9w restore: %s: %v\nNothing was written.\n", label, err)
+		fmt.Fprintf(stderr, "k9w restore: %s: %s\nNothing was written.\n", termSafe(label), errText(err))
+		if !*force && contentError(err) {
+			fmt.Fprintln(stderr, "A safety backup (written by an earlier restore) of a damaged state can be restored as it was with --force.")
+		}
 		return 1
 	}
 
 	// Step 2: preview.
 	pv, err := backup.MakePreview(ctx, b, w.env, backup.PreviewOptions{CheckClusters: !*noCheck, UserAgent: "k9w/" + version, NetPolicy: w.np, Version: version})
 	if err != nil {
-		fmt.Fprintf(stderr, "k9w restore: %v\nNothing was written.\n", err)
+		fmt.Fprintf(stderr, "k9w restore: %s\nNothing was written.\n", errText(err))
 		return 1
 	}
 	printPreview(stderr, label, b, pv, w.env)
@@ -426,15 +447,15 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		fmt.Fprintf(stderr, "Safety backup of the state before the restore: %s (sha256 %s, same passphrase)\n", res.Safety, res.SafetySHA256)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "k9w restore: %v\n", err)
+		fmt.Fprintf(stderr, "k9w restore: %s\n", errText(err))
 		return 1
 	}
 	fmt.Fprintf(stderr, "Written: %s.\n", strings.Join(res.Written, ", "))
 	for _, s := range res.Skipped {
-		fmt.Fprintf(stderr, "  not restored: %s\n", s)
+		fmt.Fprintf(stderr, "  not restored: %s\n", termSafe(s))
 	}
 	if !res.LockReleased {
-		fmt.Fprintln(stderr, "  The lock could not be removed; it expires in 10 minutes ('k9w restore --unlock' removes it now).")
+		fmt.Fprintln(stderr, "  The lock could not be removed; the servers drop it 10 minutes after they saw it ('k9w restore --unlock' removes it now).")
 	}
 	fmt.Fprintln(stderr, "Running servers reload within a few seconds (they log \"restore: the state was restored; reloading\");")
 	fmt.Fprintln(stderr, "one that cannot start with the restored state exits, to be started again by Kubernetes or its service")
@@ -471,8 +492,67 @@ type writeNopCloser struct{ io.Writer }
 
 func (writeNopCloser) Close() error { return nil }
 
+// termSafe escapes the control characters of s but newlines and tabs, and
+// the Unicode controls that reorder text: what a backup names (URL,
+// namespace, cluster names, errors) cannot drive the terminal.
+func termSafe(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == utf8.RuneError:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// contentError: the file opened but its content failed a check (not a wrong
+// passphrase, a damaged file or a newer format).
+func contentError(err error) bool {
+	for _, e := range []error{backup.ErrNotBackup, backup.ErrNewFormat, backup.ErrPassphrase, backup.ErrNoMatch, backup.ErrTampered, backup.ErrTruncated, backup.ErrNewer} {
+		if errors.Is(err, e) {
+			return false
+		}
+	}
+	return true
+}
+
+// errText is an error message fit for the terminal.
+func errText(err error) string { return termSafe(err.Error()) }
+
 func printPreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Preview, env *backup.Env) {
-	fmt.Fprintf(out, "Backup %s\n  sha256 %s; checked: format, every part, integrity with its own keys.\n\n", label, b.FileSHA256)
+	var buf bytes.Buffer
+	writePreview(&buf, label, b, pv, env)
+	_, _ = io.WriteString(out, termSafe(buf.String()))
+}
+
+func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Preview, env *backup.Env) {
+	checked := "format, every part, integrity with its own keys"
+	if pv.Safety && len(pv.Problems) > 0 {
+		checked = "format and every part; NOT the content (a safety backup restored with --force)"
+	}
+	fmt.Fprintf(out, "Backup %s\n  sha256 %s; checked: %s.\n", label, b.FileSHA256, checked)
+	switch {
+	case pv.SameInstallation:
+		fmt.Fprintln(out, "  Made by this installation.")
+	case pv.Backup.Installation != "":
+		fmt.Fprintf(out, "  Made by ANOTHER installation (%s; this one is %s).\n", pv.Backup.Installation, dash(pv.Current.Installation))
+	}
+	if pv.Safety {
+		fmt.Fprintln(out, "  A safety backup (the state an earlier restore replaced).")
+	}
+	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	bk, cu := pv.Backup, pv.Current
 	where := func(s backup.Summary) string {
@@ -483,12 +563,6 @@ func printPreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 			return s.Mode + " (" + s.Dir + ")"
 		}
 		return s.Mode
-	}
-	dash := func(s string) string {
-		if s == "" {
-			return "-"
-		}
-		return s
 	}
 	list := func(s []string) string {
 		if len(s) == 0 {

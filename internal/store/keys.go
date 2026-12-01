@@ -88,6 +88,10 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 				return nil, fmt.Errorf("%w: key %q has %d bytes, want %d; refusing to replace it", ErrCorrupt, k, len(v), KeySize)
 			}
 		}
+		if len(data[KeyInstallation]) == 0 {
+			data[KeyInstallation] = []byte(rand.Text())
+			changed = true
+		}
 		if v, ok := data[keySessionPrevious]; ok && len(v) != KeySize && len(v) != 0 {
 			return nil, fmt.Errorf("%w: key %q has %d bytes, want %d", ErrCorrupt, keySessionPrevious, len(v), KeySize)
 		}

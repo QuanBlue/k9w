@@ -268,27 +268,35 @@ type Sub struct {
 	// released the subscription.
 	Ended func()
 	// Wait, when set, blocks until the subscriber can take more frames and
-	// returns false when it is gone. The snapshot of a cached table is replayed
-	// in chunks paced by it, so that a table larger than the send queue does not
-	// make the client "too slow". Nil replays the snapshot at once.
+	// returns false when it is gone. The snapshot of a cached table, and a
+	// change too large for one frame, are sent in chunks paced by it, so that a
+	// table larger than the send queue does not make the client "too slow". Nil
+	// sends them at once.
 	Wait func() bool
 
 	w  *watch     // guarded by Hub.mu
 	st *statsPoll // guarded by Hub.mu
 
-	// Snapshot replay; guarded by the watch's mu. While replaying, the frames
-	// the watch broadcasts are held back, so they follow the snapshot.
+	// Paced sending; guarded by the watch's mu. While replaying (a snapshot or
+	// a large change), the frames the watch broadcasts are held back, so they
+	// follow it.
 	replaying bool
-	backlog   [][]byte
-	backBytes int
+	backlog   [][]byte // frame bodies without the id, shared between subscribers
+	backFree  int      // leading frames of backlog that do not count against the limits
+	backBytes int      // bytes of the others
 }
 
-// Held-back frames of a subscriber that is still being replayed its snapshot
-// beyond which it is ended: it is not reading fast enough to catch up.
+// Held-back frames of a subscriber that is being sent a snapshot or a large
+// change beyond which it is ended: it is not reading fast enough to catch up.
 const (
 	maxBacklogFrames = 4096
 	maxBacklogBytes  = 16 << 20
 )
+
+// A diff frame holds at most kube.PageSize rows and about this many bytes, so
+// that a change of a whole table (a metrics poll updates nearly every pod)
+// does not become one frame larger than the send queue of a connection.
+const maxDiffBytes = 512 << 10
 
 // Subscribe attaches s to the watch for key, starting it if needed. The
 // subscriber receives cols and rows for the current table right away when
@@ -722,9 +730,9 @@ func (w *watch) apply(m msg) {
 	}
 }
 
-// flushLocked sends the coalesced events of this tick as one diff. The last
-// event per UID wins; whether it is an add or an update depends on whether
-// subscribers already have the row.
+// flushLocked sends the coalesced events of this tick as one diff (several
+// frames when it is large). The last event per UID wins; whether it is an add
+// or an update depends on whether subscribers already have the row.
 func (w *watch) flushLocked() {
 	if len(w.pending) == 0 {
 		return
@@ -749,9 +757,7 @@ func (w *watch) flushLocked() {
 	}
 	clear(w.pending)
 	w.syncRowsLocked()
-	if len(add)+len(upd)+len(del) > 0 {
-		w.broadcast(diffBody(add, upd, del))
-	}
+	w.broadcast(diffBodies(add, upd, del)...)
 }
 
 // snapshotLocked sends the current table to one subscriber.
@@ -786,7 +792,8 @@ func (w *watch) snapshotLocked(s *Sub) {
 	}
 }
 
-// replay sends the snapshot rows chunk by chunk, then the frames held back.
+// replay sends the snapshot rows chunk by chunk, then the frames held back
+// meanwhile.
 func (w *watch) replay(s *Sub, rows []entry, more bool) {
 	for i := 0; i < len(rows); i += kube.PageSize {
 		if !s.Wait() {
@@ -796,46 +803,95 @@ func (w *watch) replay(s *Sub, rows []entry, more bool) {
 		end := min(i+kube.PageSize, len(rows))
 		w.mu.Lock()
 		if _, ok := w.subs[s]; !ok {
-			s.replaying, s.backlog = false, nil
+			s.stopHolding()
 			w.mu.Unlock()
 			return
 		}
 		s.Send(withID(s.ID, rowsBody(rows[i:end], end < len(rows) || more)))
 		w.mu.Unlock()
 	}
+	w.drain(s)
+}
+
+// drain sends the frames held back for s, one each time it has room, until none
+// is left; then broadcasts reach it directly again.
+func (w *watch) drain(s *Sub) {
+	for w.holds(s) {
+		if !s.Wait() {
+			w.abortReplay(s)
+			return
+		}
+		w.sendHeld(s)
+	}
+}
+
+// holds reports whether frames wait for s. When there are none (or s is gone)
+// it ends the paced sending, in the same critical section.
+func (w *watch) holds(s *Sub) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, ok := w.subs[s]; !ok {
-		s.replaying, s.backlog = false, nil
+	if _, ok := w.subs[s]; ok && len(s.backlog) > 0 {
+		return true
+	}
+	s.stopHolding()
+	return false
+}
+
+// sendHeld sends the oldest frame held back for s.
+func (w *watch) sendHeld(s *Sub) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.subs[s]; !ok || len(s.backlog) == 0 {
 		return
 	}
-	s.replaying = false
-	for _, b := range s.backlog {
-		s.Send(b)
+	b := s.backlog[0]
+	s.backlog[0] = nil
+	s.backlog = s.backlog[1:]
+	if s.backFree > 0 {
+		s.backFree--
+	} else {
+		s.backBytes -= len(b)
 	}
-	s.backlog, s.backBytes = nil, 0
+	s.Send(withID(s.ID, b))
+}
+
+// stopHolding drops what is held back. The watch's mu is held.
+func (s *Sub) stopHolding() {
+	s.replaying, s.backlog, s.backFree, s.backBytes = false, nil, 0, 0
 }
 
 func (w *watch) abortReplay(s *Sub) {
 	w.mu.Lock()
-	s.replaying, s.backlog, s.backBytes = false, nil, 0
+	s.stopHolding()
 	w.mu.Unlock()
 }
 
-func (w *watch) broadcast(body []byte) {
+// broadcast sends the frames to every subscriber. Several frames at once are a
+// change too large for the send queue: each subscriber that can pace itself is
+// sent them as it has room.
+func (w *watch) broadcast(bodies ...[]byte) {
 	for s := range w.subs {
-		f := withID(s.ID, body)
-		if !s.replaying {
-			s.Send(f)
-			continue
-		}
-		s.backlog = append(s.backlog, f)
-		s.backBytes += len(f)
-		if len(s.backlog) > maxBacklogFrames || s.backBytes > maxBacklogBytes {
-			// Cannot catch up: end it, the client resubscribes.
-			s.replaying, s.backlog, s.backBytes = false, nil, 0
-			delete(w.subs, s)
-			go w.endSlow(s)
+		switch {
+		case s.replaying:
+			if s.backBytes > maxBacklogBytes || len(s.backlog)-s.backFree > maxBacklogFrames {
+				// Cannot catch up: end it, the client resubscribes.
+				s.stopHolding()
+				delete(w.subs, s)
+				go w.endSlow(s)
+				continue
+			}
+			for _, b := range bodies {
+				s.backlog = append(s.backlog, b)
+				s.backBytes += len(b)
+			}
+		case len(bodies) > 1 && s.Wait != nil:
+			// The change that starts the pacing is held whatever its size.
+			s.replaying, s.backlog, s.backFree = true, slices.Clone(bodies), len(bodies)
+			go w.drain(s)
+		default:
+			for _, b := range bodies {
+				s.Send(withID(s.ID, b))
+			}
 		}
 	}
 }

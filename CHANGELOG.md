@@ -7,6 +7,19 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live
+  progress; a node that runs pods of a protected namespace is drained by `k9w:admin` only.
+- Rollout history (`h`) and undo for Deployments, StatefulSets and DaemonSets; set image (`i`);
+  CronJob trigger (`t`) and suspend/resume (`s`). All behind `--read-only=false` and step-up.
+- Port forwarding (`--feature-port-forward`, `Shift-f`, `:pf`): an HTTP and WebSocket proxy to a
+  pod or Service port, served in a sandboxed opaque origin, optionally on its own host
+  (`--port-forward-origin`).
+- Passkeys (WebAuthn) as a second factor equal to TOTP, for sign-in and step-up (`:passkeys`).
+- Label (`/-l app=web`) and fuzzy (`/-f`) filters; logs of all pods of a workload or Service
+  (`l`); bookmarks of views (`Shift-b`, `:bm`).
+
 ### Fixed
 
 - A table or Pulses tile refused by the subscription rate limit (many view or namespace

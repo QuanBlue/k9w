@@ -175,6 +175,11 @@ export default function BackupSection(): JSX.Element {
   );
 }
 
+/** Focuses el after the focus restore of a dialog this one replaces (a microtask of its cleanup). */
+function focusSoon(el: { focus(o?: FocusOptions): void } | undefined) {
+  setTimeout(() => el?.focus({ preventScroll: true }), 0);
+}
+
 /** The strength hint under a passphrase field. */
 function StrengthHint(props: { value: string }): JSX.Element {
   const s = () => strength(props.value);
@@ -193,7 +198,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal<{ name: string; size: number; sha: string } | null>(null);
-  onMount(() => pass.focus());
+  onMount(() => focusSoon(pass));
   onCleanup(() => setTyped(""));
   async function submit(e: Event) {
     e.preventDefault();
@@ -230,10 +235,10 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
         fallback={
           <form class="auth-form acct-form bk-form" onSubmit={submit}>
             <label for="bk-pass">Passphrase</label>
-            <input ref={pass} id="bk-pass" type="password" autocomplete="new-password" onInput={(e) => setTyped(e.currentTarget.value)} />
+            <input ref={pass} id="bk-pass" type="password" autocomplete="new-password" onInput={(e) => (setTyped(e.currentTarget.value), setErr(""))} />
             <StrengthHint value={typed()} />
             <label for="bk-pass2">Passphrase again</label>
-            <input ref={again} id="bk-pass2" type="password" autocomplete="new-password" />
+            <input ref={again} id="bk-pass2" type="password" autocomplete="new-password" onInput={() => setErr("")} />
             <label class="bk-check">
               <input id="bk-conv" type="checkbox" checked={conv()} onChange={(e) => setConv(e.currentTarget.checked)} /> include the assistant's conversations
             </label>
@@ -262,7 +267,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
 
 function ExportDone(props: { s: { name: string; size: number; sha: string }; onClose: () => void }): JSX.Element {
   let ok!: HTMLButtonElement;
-  onMount(() => ok.focus());
+  onMount(() => focusSoon(ok));
   return (
     <div class="bk-done" role="status">
       <p>
@@ -287,7 +292,7 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
   const [file, setFile] = createSignal<File | null>(null);
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  onMount(() => fileEl.focus());
+  onMount(() => focusSoon(fileEl));
   async function submit(e: Event) {
     e.preventDefault();
     if (busy()) return;
@@ -350,6 +355,17 @@ function whereOf(s: Summary): string {
   return s.mode || "-";
 }
 
+/** The parts of a restore for people: the 16 conversation shards as one item. */
+export function partsText(parts: string[]): string {
+  const conv = parts.filter((p) => p.startsWith("conv-")).length;
+  const out: string[] = [];
+  for (const p of parts) {
+    if (!p.startsWith("conv-")) out.push(p);
+    else if (!out.some((x) => x.startsWith("conversations"))) out.push(`conversations (${conv} shard${conv === 1 ? "" : "s"})`);
+  }
+  return out.join(", ");
+}
+
 const list = (v: string[] | undefined) => (v && v.length ? v.join(", ") : "-");
 
 /** The warnings about where the backup comes from go first. */
@@ -360,7 +376,7 @@ function sortWarnings(w: string[]): string[] {
 
 export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; onGo: () => void }): JSX.Element {
   let go!: HTMLButtonElement;
-  onMount(() => go.focus());
+  onMount(() => focusSoon(go));
   const pv = () => props.a.preview;
   const b = () => pv().backup;
   const c = () => pv().current;
@@ -448,7 +464,7 @@ export function ConfirmRestoreDialog(props: { a: PreviewAnswer; onCancel: () => 
   const [typed, setTyped] = createSignal("");
   const word = () => props.a.preview.confirm;
   const match = () => typed() === word();
-  onMount(() => input.focus());
+  onMount(() => focusSoon(input));
   return (
     <Modal title="Restore: replace everything" onCancel={props.onCancel} danger foot={<Hints items={[["tab", "next"], ["enter", "restore"], ["esc", "cancel"]]} />}>
       <form
@@ -536,8 +552,10 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
     if (alive) setReady(true);
   }
 
+  // The result's main button takes the focus, again when it is enabled (the server is back).
   createEffect(() => {
-    if (phase().p !== "running") queueMicrotask(() => main?.focus());
+    ready();
+    if (phase().p !== "running") focusSoon(main);
   });
 
   function signIn() {
@@ -596,7 +614,7 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
                         </p>
                         <Show when={r().written.length} fallback={<p>Nothing was written; the state is as it was{r().lockReleased ? "" : " (the lock expires within 10 minutes)"}.</p>}>
                           <p>
-                            <b>Written: {r().written.join(", ")}.</b> The state is mixed and the lock stays until it expires (10 minutes), so the servers keep answering "restore in progress".
+                            <b>Written: {partsText(r().written)}.</b> The state is mixed and the lock stays until it expires (10 minutes), so the servers keep answering "restore in progress".
                           </p>
                           <p>
                             Roll back with the safety backup and the same passphrase: <code>k9w restore --in {r().safetyPath || r().safetyName}</code> (local mode: <code>--users-file</code>; a cluster: <code>--namespace</code> with a kubeconfig, or <code>kubectl exec</code>), then <code>k9w restore --unlock</code> if the lock is still held.
@@ -607,7 +625,7 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
                   }
                 >
                   <p role="status">
-                    <b>Restored</b>: {r().written.join(", ")}.
+                    <b>Restored</b>: {partsText(r().written)}.
                   </p>
                   <Show when={r().skipped?.length}>
                     <ul class="bk-list">

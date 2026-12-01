@@ -33,7 +33,7 @@ vi.mock("./api", async (orig) => {
 });
 
 import { ApiError } from "../../api";
-import BackupSection, { ConfirmRestoreDialog, ExportDialog, ImportDialog, PreviewDialog } from "./BackupSection";
+import BackupSection, { ConfirmRestoreDialog, ExportDialog, ImportDialog, partsText, PreviewDialog } from "./BackupSection";
 import { dispositionName, readRestore, strength, type PreviewAnswer } from "./api";
 
 function answer(): PreviewAnswer {
@@ -254,6 +254,11 @@ describe("helpers", () => {
     expect(strength("aaaaaaaaaaaaaaaaaaaa").level).toBe(1);
     expect(strength("correct horse battery staple").level).toBeGreaterThanOrEqual(2);
     expect(strength("Tr0ub4dor&3-xkcd-Zq9!vL2#mP").level).toBe(3);
+  });
+
+  it("names the parts of a restore with the conversation shards as one", () => {
+    expect(partsText(["users", "ai", "conv-0", "conv-1", "settings", "keys"])).toBe("users, ai, conversations (2 shards), settings, keys");
+    expect(partsText(["users", "keys"])).toBe("users, keys");
   });
 
   it("reads the file name of a download", () => {

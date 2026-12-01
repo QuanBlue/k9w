@@ -292,7 +292,7 @@ export async function signOut(page) {
   await expect(page.locator("#login-user")).toBeVisible();
 }
 
-export const ADMIN_SECTIONS = ["users", "audit", "security", "server", "ai", "clusters", "stats"];
+export const ADMIN_SECTIONS = ["users", "audit", "security", "server", "ai", "clusters", "stats", "backup"];
 
 /** Where the keyboard is in the admin console: the sidebar, the section, the assistant. */
 export const adminFocus = (page) =>

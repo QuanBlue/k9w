@@ -111,6 +111,19 @@ if ! command -v npm >/dev/null && [ -d "$HOME/.nvm/versions/node" ]; then
 fi
 export PATH
 
+# A kubeconfig written by kind under /tmp is gone after a reboot (WSL restart
+# wipes /tmp). If the file is named <cluster>-kind.kubeconfig and that kind
+# cluster still exists, write it again.
+if [ ! -f "$kubeconfig" ] && command -v kind >/dev/null; then
+  kcname="$(basename "$kubeconfig")"
+  for c in $(kind get clusters 2>/dev/null); do
+    case "$kcname" in "${c%-dev}-kind.kubeconfig" | "$c-kind.kubeconfig" | "$c.kubeconfig")
+      mkdir -p "$(dirname "$kubeconfig")"
+      kind get kubeconfig --name "$c" >"$kubeconfig" 2>/dev/null && echo "kubeconfig $kubeconfig was missing; rewrote it from kind cluster $c" && break
+      rm -f "$kubeconfig" ;;
+    esac
+  done
+fi
 [ -f "$kubeconfig" ] || die "kubeconfig $kubeconfig not found; pass --kubeconfig FILE"
 
 if [ "$build" = 1 ]; then

@@ -19,6 +19,7 @@ const COMMANDS: [string, string][] = [
   [":pulses [ns|all]", "Dashboard of the cluster's state (also :pulse, :pu)"],
   [":rbac [role]", "Rules of a ClusterRole (:rbac <name>) or a Role (:rbac <ns>/<name>); no name lists ClusterRoles"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
+  [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],
   [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],

@@ -19,6 +19,9 @@ export type Action =
   | "diag"
   | "describe"
   | "yaml"
+  | "bookmark"
+  | "bookmarkRename"
+  | "bookmarkDelete"
   | "logs"
   | "prefix"
   | "prevLogs"
@@ -133,7 +136,8 @@ export type Action =
  * - global: ":" and "?" (every view except a running shell)
  * - nav: cursor/scroll movement
  * - table: filter, select, back, wide, sort
- * - res: describe / YAML (resource lists)
+ * - res: describe / YAML and bookmark (resource lists)
+ * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - pod: logs / previous logs / shell (pods and containers)
  * - wlogs: logs of all the pods (workload and service lists)
@@ -164,6 +168,7 @@ export type KeyCtx =
   | "nav"
   | "table"
   | "res"
+  | "bookmarks"
   | "nsKeys"
   | "pod"
   | "wlogs"
@@ -227,7 +232,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
   { keys: ["!"], action: "diag", help: "Cluster diagnostic", ctx: "global", group: "general" },
   // tables
-  { keys: ["/"], action: "filter", help: "Filter (! inverts)", ctx: "table", group: "general" },
+  { keys: ["/"], action: "filter", help: "Filter (! inverts, -l labels, -f fuzzy)", ctx: "table", group: "general" },
   { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back / clear filter", ctx: "table", group: "general" },
   // k9s uses Ctrl-w, which browsers reserve for closing the tab.
@@ -239,6 +244,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
+  { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
+  { keys: ["r"], action: "bookmarkRename", help: "Rename", ctx: "bookmarks", group: "resource", hint: true },
+  { keys: ["C-d"], action: "bookmarkDelete", help: "Delete", ctx: "bookmarks", group: "resource", hint: true },
   { keys: digits(0, 9), action: "nsFav", help: "Namespace favourite (0 = all)", ctx: "nsKeys", group: "general" },
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },

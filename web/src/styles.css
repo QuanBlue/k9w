@@ -2384,6 +2384,11 @@ button.link:hover {
 .confirm-msg p {
   margin: 4px 0;
 }
+/* What a bookmark points to, under the title of its dialog. */
+.bm-target {
+  color: var(--completed);
+  overflow-wrap: anywhere;
+}
 .confirm-name {
   color: var(--title-hl);
   font-weight: bold;

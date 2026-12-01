@@ -7,7 +7,7 @@ import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
 import { ClusterPicker } from "./components/ClusterPicker";
 import { ChangePasswordDialog } from "./components/AccountDialogs";
-import { completions, parseCommand } from "./command";
+import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
@@ -76,6 +76,15 @@ const MultiLogsView = lazy(
     (_: { route: Route; res: ResourceInfo }) => <ChunkFailedDialog what="the logs of all pods" onClose={() => history.back()} />,
   ),
 );
+// Bookmarks (the :bm list and the name dialog of shift-b) are one chunk.
+const bookmarksFailed = () => <ChunkFailedDialog what="the bookmarks" onClose={() => history.back()} />;
+const BookmarksView = lazy(orElse(() => import("./views/BookmarksView"), bookmarksFailed));
+const BookmarkDialog = lazy(
+  orElse<{ route: Route; onDone: (message?: string) => void }>(
+    () => import("./views/BookmarksView").then((m) => ({ default: m.BookmarkDialog })),
+    (p: { route: Route; onDone: (message?: string) => void }) => <ChunkFailedDialog what="the bookmarks" onClose={() => p.onDone()} />,
+  ),
+);
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
 
@@ -95,6 +104,7 @@ type ViewSpec =
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
+  | { kind: "bookmarks" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
   | { kind: "shell" };
@@ -121,6 +131,8 @@ export function App(props: AppProps): JSX.Element {
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
+  // The view being bookmarked (shift-b), as it was when the key was pressed.
+  const [bookmarking, setBookmarking] = createSignal<Route | null>(null);
   // The clusters the user may use (GET /api/clusters): the header's status and the :ctx picker.
   const [clusters, setClusters] = createSignal<ClusterInfo[] | null>(null);
   const [clustersErr, setClustersErr] = createSignal<string | null>(null);
@@ -270,6 +282,10 @@ export function App(props: AppProps): JSX.Element {
     }
     if (adm?.kind === "error") return adm;
     if (adm) return adm;
+    // Neither are the bookmarks: /ns/_/k9w-bookmarks.
+    if (r.resource === BOOKMARKS_RES) {
+      return r.name === undefined ? { kind: "bookmarks" } : { kind: "error", message: "bookmarks have no object views; open them with :bm" };
+    }
     // The Pulses dashboard is not a Kubernetes resource either: /ns/<namespace>/pulses.
     if (r.resource === PULSES_RES) {
       if (r.name !== undefined) return { kind: "error", message: "Pulses has no object views; open it with :pulses" };
@@ -483,6 +499,9 @@ export function App(props: AppProps): JSX.Element {
       case "help":
         setHelpOpen(true);
         return;
+      case "bookmarks":
+        router.navigate({ ns: CLUSTER_NS, resource: BOOKMARKS_RES });
+        return;
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
         return;
@@ -644,6 +663,7 @@ export function App(props: AppProps): JSX.Element {
     if (b.action === "command") return openPrompt(":");
     if (b.action === "help") return setHelpOpen(true);
     if (b.action === "diag") return openDiag();
+    if (b.action === "bookmark") return setBookmarking(route());
     if (b.action === "filter" && v.filter) return openPrompt("/");
     v.act(b, e);
   }
@@ -735,6 +755,17 @@ export function App(props: AppProps): JSX.Element {
               {/* Keyed by the namespace: choosing another one in the view starts the dashboard afresh. */}
               <Match when={spec().kind === "pulses" && route().ns} keyed>
                 {(_ns) => <PulsesView route={untrack(route)} />}
+              </Match>
+              <Match when={spec().kind === "bookmarks"}>
+                <Suspense
+                  fallback={
+                    <Frame title={{ name: "Bookmarks" }}>
+                      <Banner level="info">Loading the bookmarks…</Banner>
+                    </Frame>
+                  }
+                >
+                  <BookmarksView />
+                </Suspense>
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
@@ -880,6 +911,20 @@ export function App(props: AppProps): JSX.Element {
               return null;
             }}
           />
+        </Show>
+        <Show when={bookmarking()} keyed>
+          {(r) => (
+            <Suspense>
+              <BookmarkDialog
+                route={r}
+                onDone={(message) => {
+                  setBookmarking(null);
+                  if (message) setFlash(message);
+                  focusView();
+                }}
+              />
+            </Suspense>
+          )}
         </Show>
         <Show when={keysOpen()}>
           <Suspense>

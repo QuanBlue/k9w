@@ -13,6 +13,8 @@ export type Command =
   | { kind: "help" }
   /** The Pulses dashboard (aliases pulse, pu); ns: a namespace name, or "" for all. */
   | { kind: "pulses"; ns?: string }
+  /** The bookmarks of this browser (aliases bm, bookmark). */
+  | { kind: "bookmarks" }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
   | { kind: "rbac"; name?: string; ns?: string }
   | { kind: "guide" }
@@ -34,7 +36,10 @@ export type Command =
   | { kind: "error"; message: string };
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu"];
+/** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
+export const BOOKMARKS_RES = "k9w-bookmarks";
+
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -87,6 +92,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     const a = nsArg(args[0]!);
     return "error" in a ? { kind: "error", message: a.error } : { kind: "pulses", ns: a.ns };
   }
+  if (cmd === "bm" || cmd === "bookmarks" || cmd === "bookmark") return args.length === 0 ? { kind: "bookmarks" } : { kind: "error", message: "usage: :bm (shift-b on a list adds a bookmark)" };
   if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
   if (cmd === "about" || cmd === "version") return { kind: "about" };
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };

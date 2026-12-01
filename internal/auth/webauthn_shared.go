@@ -4,8 +4,9 @@ package auth
 // so that a request begun on one replica can be finished on another. A record
 // is found by a hash of the session and the purpose it was made for, and is
 // sealed with the session keys, bound to that hash: whoever writes the Secret
-// without the keys cannot put a spent challenge back. Taking a challenge
-// removes it with a compare-and-swap, so it is answered at most once.
+// without the keys cannot make a challenge or move one to another session.
+// Taking a challenge removes it with a compare-and-swap, so it is answered at
+// most once.
 
 import (
 	"context"

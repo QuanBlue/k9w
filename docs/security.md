@@ -13,7 +13,7 @@ k9w can read Secrets and open shells in a cluster. The design rules are: safe de
 | In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
 | AI assistant (`--feature-ai`, `--ai-config` or the admin console) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
 
-Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model), a kind-tagged impersonation test, and for [several replicas](#replicas) two sign-in services on the Secrets of a real API server with the chart's Role (`hack/replicas-it.sh`). Nothing here has had an independent security review.
+Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model), a kind-tagged impersonation test, and for [several replicas](#replicas) two of each shared service (sign-in and passkeys, statistics, the assistant's token budget, port forward records) on the Secrets of a real API server with the chart's Role (`hack/replicas-it.sh`), and one manual run of two pods installed by the chart, before and after a rollout restart. Nothing here has had an independent security review.
 
 ## Threat model
 
@@ -154,7 +154,7 @@ WebAuthn, as a second factor after the password ([ADR 0013](decisions/0013-webau
 - **Shared hosts.** The ID has no path or port. Pages of the same origin (other paths) can ask the browser for a k9w passkey and could use the answer, which adds to the risks in [Sub path and a shared origin](#sub-path-and-a-shared-origin). Pages of other ports or subdomains that may use the ID get an answer that k9w refuses, because it names their origin.
 - **What is checked.** The challenge, the origin, the RP ID hash, the user-presence flag, the signature, that the credential is the account's, and that its backup eligibility has not changed. User verification (PIN, fingerprint) is asked for as `preferred` and not required: the password is the other factor. A security key without a PIN therefore proves possession only.
 - **Sign counter.** An answer whose counter is not above the stored one is refused as a possible copy, unless both are 0. The passkey is kept; the owner or an admin removes it.
-- **Challenges.** Kept in memory, single use, valid 2 minutes, at most 4096, bound to the session id, the purpose (sign-in, step-up, registration) and the account with its session epoch. Answering an unknown or expired one counts as a failed attempt.
+- **Challenges.** Single use, valid 2 minutes, bound to the session id, the purpose (sign-in, step-up, registration) and the account with its session epoch. Answering an unknown or expired one counts as a failed attempt. In dev and local mode they are kept in memory, at most 4096. In a cluster they are in the Secret `k9w-challenges`, sealed, so any [replica](#replicas) can finish what another began: at most 8 per account, 1024 and 512 KiB in all, those closest to expiry dropped first. A challenge is removed with a compare-and-swap before the answer is checked, so it is answered once. When the Secret cannot be used, passkey steps answer `503 auth_unavailable`.
 - **Registration.** ES256, EdDSA or RS256; attestation `none`; resident key `discouraged`; the account's existing credentials are excluded. A name of at most 64 printable characters, at most 10 per account, a credential ID of at most 1023 bytes and a public key of at most 2 KiB. The first factor of an account comes with recovery codes. A signed-in user who has a factor needs the CSRF token and a verification from the last 5 minutes to start and 15 to finish.
 - **Deleting.** Needs a verification from the last 5 minutes. It ends the account's other sessions and replaces this one. While a second factor is required, the last one that works at this address cannot be deleted.
 - **At rest.** The user record holds, per passkey, a hash of the credential ID and a value sealed with AES-256-GCM under the TOTP key: name, credential ID, public key, counter, AAGUID, transports, flags, RP ID and times. The seal is bound to the username, the account id and the credential, and the record's [integrity MAC](#3-integrity-mac-on-stored-records) covers the list. A record with a passkey carries a newer schema number: an older k9w fails its integrity check and disables that account, and this one refuses schemas it does not know. Before a downgrade, remove the passkeys (`k9w user reset-2fa`).
@@ -195,7 +195,7 @@ The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Stri
 
 ## Rate limiting and lockout
 
-With one replica all of this state is in memory and starts over at a restart. With [several replicas](#replicas) the limit per username and the lockout are shared through a Secret, and the limit per client address is divided between them.
+In dev and local mode all of this state is in memory and starts over at a restart. In a cluster the limit per username and the lockout are kept in a Secret: they survive restarts, and [several replicas](#replicas) hold one count. The limit per client address stays in the memory of each replica, divided between them.
 
 | Control | Default |
 |---|---|
@@ -204,7 +204,7 @@ With one replica all of this state is in memory and starts over at a restart. Wi
 | Lockout | After 5 failures a name is locked for 1 minute; each further failure doubles it, up to 15 minutes |
 | Forgetting failures | After 24 hours without a failure |
 | Reset | A complete login (password and second factor) clears the name's failures. A password alone does not, so a stolen password does not give unlimited second-factor guesses |
-| Table size | 10,000 client addresses, and 10,000 names that are not accounts. A full table never refuses a new name: it drops the unlocked entry with the fewest failures (least recently used first), or the lockout ending soonest |
+| Table size | 10,000 client addresses, and 10,000 names that are not accounts (1,000 in a cluster, see [Replicas](#replicas)). A full table never refuses a new name: it drops the unlocked entry with the fewest failures (least recently used first), or the lockout ending soonest |
 | Existing accounts | Their failures and lockouts are kept apart (one entry per account), so attempts on other names cannot remove them |
 | Parallel attempts | Attempts still being checked count toward the lockout: no more are admitted than the failures left before it, and one at a time after it |
 
@@ -277,7 +277,7 @@ Off by default (`--feature-port-forward`). A browser cannot listen on a port of 
 
 **Who may make one.** The gates of a write, in order: CSRF token and Origin check, the feature flag, a step-up outside dev mode, [protected namespaces](#1-protected-namespaces-enforced-in-k9w), then Kubernetes as the user: for a Service, `get` on it and `list` on EndpointSlices (only a ready pod of the Service's own namespace is chosen); a `SelfSubjectAccessReview` for `create` on `pods/portforward`; and `get` on the pod. Every connection to the pod is then opened as the user, so the API server authorizes it again. `--read-only` does not cover port forwarding: what the application lets a request change, it changes. In a Helm install the chart gives `pods/portforward` to editors (in `rbac.namespaces`) and admins, not to viewers.
 
-**The link is the credential.** The token is 256 random bits, of which k9w keeps only the SHA-256, in memory. It is bound to the login session, the user, the cluster, the namespace, the pod (by UID) and the port, none of which can change. Requests under `/_pf/` pass no session, CSRF or Origin check and no cookie is read: a sandboxed page cannot send k9w's cookie, so the token alone authorizes them. **Anyone who has the link can use that pod port, from any machine that reaches k9w, while the forward lives.** The link is given once, in the answer that creates the forward.
+**The link is the credential.** The token is 256 random bits, of which k9w keeps only the SHA-256 (in memory, and in a cluster in the record of the forward). It is bound to the login session, the user, the cluster, the namespace, the pod (by UID) and the port, none of which can change. Requests under `/_pf/` pass no session, CSRF or Origin check and no cookie is read: a sandboxed page cannot send k9w's cookie, so the token alone authorizes them. **Anyone who has the link can use that pod port, from any machine that reaches k9w, while the forward lives.** The link is given once, in the answer that creates the forward.
 
 **When it ends.** Ending a forward also cuts its open requests and WebSockets.
 
@@ -286,7 +286,9 @@ Off by default (`--feature-port-forward`). A browser cannot listen on a port of 
 - The session ends: logout, logout-all, a step-up (which replaces the session), the idle timeout, or a disabled, deleted or regrouped account. Traffic through a forward does not count as activity of the session. This is checked before every request and every 10 seconds.
 - The account's access to the cluster changes, a protected namespace is no longer open to it, or the cluster is removed or given other credentials.
 - The API server no longer allows it, or the pod is gone, replaced or finished. k9w asks at most every 30 seconds, so this takes up to about 40 seconds (a refused new connection ends it at once).
-- The server stops. Forwards are in memory.
+- Outside a cluster, the server stops: forwards are in memory. In a cluster a restart or a rollout does not end them.
+
+**In a cluster** each forward has a record in the Secret `k9w-portforwards` ([ADR 0015](decisions/0015-central-state.md)), so any [replica](#replicas) serves the link, and a new pod does after a restart. The record holds the user, the session ID, the target, times, byte counts and the SHA-256 of the token; what is needed to serve it is sealed with a key derived from the session sealing key and bound to the record. A replica that gets the first request of a forward checks the session, its revocation, the cluster, its credentials, the pod's UID and the RBAC permission again, and opens its own stream to the pod. Every end above reaches every replica: a stream elsewhere is cut within a few seconds (records are compared every 2 seconds). When the Secret cannot be read or written, no forward is made or taken over (`503`), and one already served goes on for 10 seconds on the last copy.
 
 **The page runs in a sandbox.** Every answer under `/_pf/`, errors included, carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads allow-modals`, without `allow-same-origin`. The page gets an opaque origin: no cookies and no storage, k9w's included, and its requests to the k9w API are cross-origin ones, without the session cookie, that the Origin check refuses. Windows it opens stay sandboxed. The answers also carry `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Cache-Control: no-store`. They replace k9w's own page policy (HSTS stays), and k9w installs no service worker.
 
@@ -303,7 +305,7 @@ To a browser such a page is cross-origin to its own files. So `Cross-Origin-Reso
 | CSRF into the application in the pod | No cookies pass in either direction, so there is no browser session to ride on; a request needs the unguessable token in its path | k9w adds no authentication of its own towards the application. One that trusts connections from localhost (admin or debug endpoints) treats every request through a forward as local, as with `kubectl port-forward` |
 | SSRF: the proxy is steered elsewhere | It connects only to the bound pod and port, through the API server's port-forward stream, whatever the request says; the URL is built anew with `Host: localhost:<port>`; redirects are not followed; `CONNECT` and `TRACE` are refused; dot segments are removed from redirects | Any port of the pod may be chosen, declared or not. A `hostNetwork` pod shares the node's network, so forwarding to it reaches the node's loopback ports, as Kubernetes allows. Withhold `pods/portforward` where that matters |
 | Access outliving its authorization | The checks of "When it ends" | Up to about 40 seconds after an RBAC change; up to 5 seconds after an account change made by the CLI |
-| Resource exhaustion | 5 forwards per user and 50 per server; 64 requests at once per forward, WebSockets included, 16 connections for ordinary requests; response headers of at most 64 KiB; nothing buffered | The server's body limit and read and write timeouts do not apply under `/_pf/`. Data volume is not limited, and ten users can take all 50 forwards of the server |
+| Resource exhaustion | 5 forwards per user and 50 in all, counted over all replicas; per replica 64 requests at once per forward, WebSockets included, and 16 connections for ordinary requests; response headers of at most 64 KiB; nothing buffered | The server's body limit and read and write timeouts do not apply under `/_pf/`. Data volume is not limited, and ten users can take all 50 forwards |
 
 Also: only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other TCP protocols. An application that needs cookies or local storage, as most with their own sign-in do, does not work. Neither does one that loads files or calls itself by absolute path (`/static/app.js`): such a request leaves the link and reaches k9w's own host, which does not forward it.
 
@@ -391,7 +393,7 @@ An administrator can configure providers, models, allowed groups and limits in t
 - **The server never creates the Secret.** The Helm chart creates the Secret `k9w-ai` empty and grants `get` and `update` on it by name (no `create`). If the Secret is missing or unreadable, k9w starts on the file configuration and the console and personal keys answer `501 ai_unavailable`, with the reason shown. In local mode a missing `ai.json` is not an error; the file is created at the first save.
 - **Who may change what.** Configuration and shared keys: the admin group, CSRF, and a two-factor step-up within 5 minutes. A check of a model with a key typed in the dialog needs no step-up; using the stored key (no key typed, a saved provider) does, because the request would otherwise let a session send the stored key to an address it names. A personal key (set or delete): the user's own session, CSRF and a two-factor step-up within the usual 15 minutes, so an account without a second factor cannot set one. Every change is audited (`ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete`) without the key.
 - **Which key a call uses**, the first that exists: the user's own key (if the provider allows it), the shared key stored on the web, the key the file gives to the provider with the same id, none. Without a key only a provider of type `openai` or `openai-compatible` (a local server) is usable; other models are shown as unavailable and a turn with one ends with `no_key`, before any rate limit is applied.
-- **Limits.** `0` means unlimited. A turn on a shared key uses the user's entry in `userLimits`, else the most permissive value among the user's groups in `groupLimits`, else `limits`. A turn on a personal key uses `ownKeyLimits`, counted apart. Counters are per username and held in memory: they restart at zero when k9w restarts.
+- **Limits.** `0` means unlimited. A turn on a shared key uses the user's entry in `userLimits`, else the most permissive value among the user's groups in `groupLimits`, else `limits`. A turn on a personal key uses `ownKeyLimits`, counted apart. Counters are per username. In a cluster they are kept in the Secret `k9w-ai-usage`, so they survive restarts and every [replica](#replicas) counts against one daily limit; local mode keeps them in `ai-usage.json` next to the users file; dev mode keeps them in memory, where a restart sets them to zero. A turn is checked against the central count plus what its own replica has not written yet, so turns running at the same time on several replicas can pass a daily limit by what they use in about 10 seconds. The limit of requests per minute is divided between the replicas (rounded up). When the central count cannot be read for a minute, turns with a daily limit are refused (`busy`).
 - **Keys are bound to their server.** A stored key (the shared key, a personal key) is only used with the type, base URL and `allowInsecure` it was entered for. Saving the configuration with one of them changed for a provider id deletes that provider's shared key and every personal key in the same write (audited as `ai_key_delete` with `reason=endpoint_changed`), so the key has to be entered again; resetting to the file does the same for a provider whose endpoint differs from the file's. A key the `--ai-config` file gives to a provider (`apiKeyFile`, `apiKeyEnv`, Helm) is used for the web configuration's provider of the same id only if that provider has the file's type, base URL and `allowInsecure`; otherwise it is ignored. Without this an administrator could re-save a provider id with another host and have the file key, which the console never shows, sent there. The same rule already holds for the probes (`models`, `check-draft`), which refuse the stored key for another type or base URL. The binding is enforced when the configuration is saved (the only place the endpoint changes, in the same write as the keys) and for the file key when the state is built; keys are not re-encrypted with their endpoint, so a key stored before this rule is kept while its endpoint is unchanged.
 - **Cleanup.** Deleting a provider from the configuration deletes its shared key and every personal key for it. Deleting an account in the console deletes its keys.
 
@@ -401,7 +403,7 @@ Known limits of this design:
 - An administrator can set a provider's `baseURL` to any https host and set its shared key, so the admin group can send cluster data to a host of its choosing. Admins are trusted with that; users cannot set URLs.
 - A personal key is sent to the endpoint the administrator configured for that provider. A user trusts the administrator's choice of endpoint with their key. Changing the endpoint of a provider deletes the personal keys stored for it, but an administrator can still delete the provider and add a new one, and a user who then enters a key sends it to that endpoint.
 - An account deleted with the CLI (`k9w user delete`) loses its keys only at the next server start, and an account created with the CLI under that name while the server runs could use the old keys until then. Delete accounts in the admin console to avoid the gap.
-- Usage numbers are not persisted; a restart resets them, and the daily token limit with them.
+- The usage counters are not signed: whoever can write the Secret `k9w-ai-usage` (or `ai-usage.json`) can reset them, and the daily token limits with them.
 - `internal/ai/store.go` writes the assistant's own settings (the Secret or file) through the store interface. It is the only write the assistant code can make. The agent loop and the tools have no reference to it, and it is not a write to workloads; the assistant's cluster client still refuses everything but `GET`.
 
 ### What the audit log records
@@ -641,12 +643,12 @@ On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open o
 |---|---|---|
 | Standard output | Always | Whatever the log collector of the cluster loses |
 | `audit.jsonl` next to the users file | Local mode | A failed write. Rotated above 10 MiB, one older file kept |
-| A file on a volume | In a cluster with `audit.persistence.enabled` (`--audit-file`) or `persistence.enabled` | The same. Each pod writes and rotates its own file, at most about 20 MiB; with several replicas it is `audit-<pod>.jsonl` |
+| A file on a volume | In a cluster with one replica and `audit.persistence.enabled` (`--audit-file`) or `persistence.enabled` | The same. Rotated above 10 MiB, one older file kept |
 | A webhook (`--audit-webhook-url`) | Any mode, when set | Events beyond a queue of 10 000, batches the receiver refuses for good, and what cannot be sent within 5 s at shutdown |
 
 A failed write to one sink does not stop k9w or the other sinks; it is logged at most once a minute, and only the webhook tries again. Collect standard output, or point the webhook at a store the k9w operator cannot edit.
 
-**Files.** The console of a cluster reads the audit files in the directory and merges them by time (the 32 written last; the answer says how many it read). A pod removes at start the files of other pods beyond the 30 written last, never one written in the last 24 hours. Anyone who can write the volume can change or remove them.
+**What the console shows.** With one replica and a volume, the audit file. Otherwise the latest 5000 events the answering pod holds in memory since it started. With [several replicas](#replicas) there are no audit files: the page says which pod answered, that it shows that pod's events only, and the host of the webhook that gets the full log. k9w keeps no central audit log. Anyone who can write the volume can change or remove the file.
 
 **Webhook.** Events are posted as JSON lines (`application/x-ndjson`), at most 100 events or 256 KiB per request, with `Authorization: Bearer <token>` when a token file is set (read for every request, so a rotated token is picked up).
 
@@ -700,7 +702,7 @@ A valid signature says that this repository's image workflow built the image at 
 
 ## Replicas
 
-The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in a cluster only) runs several. They share state through Secrets of k9w's namespace, with `get` and `update` on exactly those names; there is no database and no leader ([ADR 0012](decisions/0012-replicas-and-audit-sink.md)). Setup: [deploy.md](deploy.md#replicas).
+The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in a cluster only) runs several. What must hold for all of them is in Secrets of k9w's namespace, with `get` and `update` on exactly those names; there is no database and no leader ([ADR 0012](decisions/0012-replicas-and-audit-sink.md), [ADR 0015](decisions/0015-central-state.md)). One replica uses the same Secrets, so that state also survives its restarts. Setup: [deploy.md](deploy.md#replicas).
 
 **Guarantees.** They hold on every replica while the API server answers normally and node clocks are synchronised.
 
@@ -713,6 +715,10 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 | Failed attempts, the limit per username, lockout | At once: one count for all replicas, also for attempts made in parallel. They survive restarts |
 | Clusters and access tables changed in the console | Within about 5 seconds |
 | Assistant settings and API keys changed in the console | Within about 5 seconds |
+| Passkey challenges | Any replica finishes what another began, once |
+| Port forwards | Any replica serves the link. Stopping it, logout and lost access cut it elsewhere within a few seconds |
+| Statistics | One set of totals. What a replica counted is in them within about 30 seconds |
+| Daily token limit of the assistant, and the pause after blocked messages | One count. Another replica's tokens are seen about 10 seconds late |
 
 **When the shared state fails** the replicas refuse rather than guess.
 
@@ -724,23 +730,29 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 | Session activity (`k9w-activity`) | Open sockets of a session that was active on another replica may be closed as idle |
 | Clusters (`k9w-clusters`) | After 15 seconds only `k9w:admin` gets into any cluster, until it can be read again |
 | Assistant settings (`k9w-ai`) | The configuration in effect stays |
-| Any of them at start | The pod does not start |
+| Statistics (`k9w-stats`) | Counts stay in memory and are written later; the page says the totals may be out of date. A pod that dies without a shutdown loses up to 30 seconds of counts |
+| Assistant usage (`k9w-ai-usage`) | Counts stay in memory and are written later. After a minute without a read, turns with a daily limit are refused (`busy`) |
+| Port forwards (`k9w-portforwards`) | No forward is made or taken over (`503`); one already served goes on for 10 seconds |
+| Passkey challenges (`k9w-challenges`) | Passkey steps answer `503 auth_unavailable`; TOTP and recovery codes work |
+| A Secret above, or `k9w-users`/`k9w-keys`, at start | The pod does not start |
 
-**Limits.** These are weaker or different than with one replica:
+**Limits.** In a cluster, most of them only with several replicas:
 
 - The limit per client address is in the memory of each replica: each allows `20 / replicas` attempts at once (rounded up, at least 4) and refills that many times slower. Together an address gets about the same as with one replica, at most 40 at once with 10.
 - Session activity is shared coarsely, and only when the idle timeout is shorter than the absolute one (by default they are equal and nothing is written). The cookie carries the time of the last request to every replica; an open socket on another replica may be closed up to 90 seconds before the idle timeout would end it, not later.
 - An attempt whose outcome could not be written counts as a failure after a minute.
-- The shared lockout table holds 2,000 accounts and 1,000 names that are not accounts (one replica: 10,000 such names), so the limit described under [Rate limiting](#rate-limiting-and-lockout) on hiding which names exist takes fewer names to reach.
+- The shared lockout table holds 2,000 accounts and 1,000 names that are not accounts (dev and local mode: 10,000 such names), so the limit described under [Rate limiting](#rate-limiting-and-lockout) on hiding which names exist takes fewer names to reach.
 - Each sign-in attempt writes to a Secret. Attempts that arrive together share a write (at most about 5 writes a second per replica); many at once can make some wait, or fail with `503` while writes keep conflicting.
-- The assistant keeps conversations, waiting proposals, request and token budgets and the pause after blocked messages **per replica**. A person whose requests reach several replicas can spend up to that many times the limits, so keep affinity on. A proposal confirmed on another replica is refused (`409 proposal_mismatch`) and nothing is written. Logging out drops the conversations on the replica that handled it; the others keep theirs, out of reach without a session, until they expire.
-- Limits on connections, watches and shells, the password hashing slot and the limit on connection tests per admin are per replica.
+- The assistant keeps **conversations and waiting proposals per replica**, so keep affinity on. A proposal confirmed on another replica is refused (`409 proposal_mismatch`) and nothing is written. Logging out drops the conversations on the replica that handled it; the others keep theirs, out of reach without a session, until they expire.
+- A daily token limit can be passed by what turns running at the same time use in about 10 seconds. The limit of requests per minute is divided between the replicas.
+- Limits on connections, watches and shells, the requests and connections of one port forward, the password hashing slot and the limit on connection tests per admin are per replica.
 - Every replica monitors the clusters, so `cluster_down` and `cluster_up` appear once per replica in the audit log.
-- Statistics: each replica counts its own and writes `stats-<pod>.json`; the console sums those on a shared volume (the 32 files written last, so counts of long-gone pods can drop out). "Sessions active now" is that of the replica that answered.
-- While a release grows from one replica to several, the old pod runs for a moment beside the new ones and does not see their sign-outs or lockouts.
-- `--replicas` (the chart sets it from `replicaCount`) must be the real number. Scaling the Deployment by hand or with an autoscaler does not update it: pods added to a release of one share nothing, so a sign-out or lockout would hold on one pod only.
+- "Sessions active now" and the highest number of sessions come from the shared activity table: a new session counts within about a second, one that ended by being idle may count up to about 90 seconds longer.
+- The Audit page shows the events of the replica that answered. The full log is the pods' standard output, and the webhook.
+- While a release grows from one replica to several, the old pod runs for a moment beside the new ones and does not see their sign-outs.
+- `--replicas` (the chart sets it from `replicaCount`) must be the real number. Scaling the Deployment by hand or with an autoscaler does not update it: pods added to a release of one would not see each other's sign-outs or setting changes, would keep audit files apart and would not divide the per-replica limits.
 
-Whoever can write `k9w-logins` can clear or add lockouts, and whoever can write `k9w-activity` can keep idle sessions alive up to the absolute timeout. Neither can create a session. These two documents are not signed; a damaged lockout document is replaced and audited as `integrity_violation`.
+Whoever can write `k9w-logins` can clear or add lockouts, whoever can write `k9w-activity` can keep idle sessions alive up to the absolute timeout, and whoever can write `k9w-stats` or `k9w-ai-usage` can change the statistics and reset token limits. None of them can create a session. These documents are not signed; a damaged one is replaced (a lockout document is also audited as `integrity_violation`). The records in `k9w-portforwards` and `k9w-challenges` are sealed with keys derived from `k9w-keys`: without those, nobody can make one, or change the user, session, target or lifetime of a forward. Someone who can write the Secret can delete records, or put back one they copied before it was removed; its expiry, the session and access checks, and the passkey's signature counter still apply.
 
 ## Deployment constraints
 
@@ -752,7 +764,7 @@ Whoever can write `k9w-logins` can clear or add lockouts, and whoever can write 
 
 **TLS.** k9w serves plain HTTP. Put it behind TLS and set `--trusted-proxies` to the proxy's addresses, or the client address used for rate limiting is the proxy's.
 
-**etcd encryption at rest.** In-cluster, the user store is the Secret `k9w-users` and the keys are in `k9w-keys`. The users Secret holds password hashes, encrypted TOTP secrets and passkeys, and recovery code hashes. The keys Secret holds the application keys in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. `k9w-ai` and `k9w-clusters` hold API keys and remote cluster credentials, encrypted with keys from `k9w-keys`. With several replicas, `k9w-logins` holds failure counts and lockouts under keyed hashes of the names typed, and `k9w-activity` session ids with the time they were last used. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these Secrets to the k9w ServiceAccount and cluster administrators. In local mode the same data is in files with mode `0600`.
+**etcd encryption at rest.** In-cluster, the user store is the Secret `k9w-users` and the keys are in `k9w-keys`. The users Secret holds password hashes, encrypted TOTP secrets and passkeys, and recovery code hashes. The keys Secret holds the application keys in plain form. Anyone who can read both can decrypt TOTP secrets and forge session cookies for existing accounts. `k9w-ai` and `k9w-clusters` hold API keys and remote cluster credentials, encrypted with keys from `k9w-keys`. In a cluster, `k9w-logins` holds failure counts and lockouts under keyed hashes of the names typed, `k9w-activity` session ids with the time they were last used, `k9w-stats` usage counts with user and model names, `k9w-ai-usage` tokens per user, `k9w-portforwards` user names, session ids and the target pods of forwards, and `k9w-challenges` sealed passkey challenges. Enable [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) for Secrets in etcd, and restrict `get` on these Secrets to the k9w ServiceAccount and cluster administrators. In local mode the same data is in files with mode `0600`.
 
 ## Not implemented or not verified yet
 
@@ -763,12 +775,12 @@ Not implemented:
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).
 - In-cluster mode, admin console: without a volume the Audit log keeps only the latest 5000 events in the pod's memory since it started (no history across restarts, and each replica shows its own; the full log is stdout); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
-- Assistant: persistent history, persistent usage counters, exec for the assistant, and monitoring on its own.
+- Assistant: persistent history, exec for the assistant, and monitoring on its own.
 
 Not verified:
 
 - In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
-- Several replicas under load or during node failures, and audit files on a `ReadWriteMany` network volume.
+- Several replicas under load or during node failures, and the central Secrets near their size limits on a real API server (the limits are covered by unit tests only).
 - Behavior behind proxies other than Envoy Gateway, and `X-Forwarded-For` handling with several proxy hops.
 - Write actions are tested in Chromium only.
 - Passkeys are tested with a software authenticator (Go) and Chromium's virtual authenticator over `http://localhost`. Not tried: a real security key, phone or platform authenticator, other browsers, and an install behind HTTPS.

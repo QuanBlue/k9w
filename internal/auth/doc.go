@@ -44,9 +44,10 @@
 //
 // # Replicas
 //
-// What a cookie cannot carry (revoked session IDs, limiters, activity) is in
-// memory. With Options.Shared several replicas share it through Secrets
-// (shared.go, docs/decisions/0012-replicas-and-audit-sink.md).
+// What a cookie cannot carry (revoked session IDs, limiters, activity, passkey
+// challenges) is in memory. With Options.Shared it is in Secrets, so that
+// several replicas share it and it survives a restart (shared.go,
+// docs/decisions/0012-replicas-and-audit-sink.md, 0015-central-state.md).
 package auth
 
 import (

@@ -45,8 +45,8 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 
-Install one release per namespace: the Secret names `k9w-users`, `k9w-keys`, `k9w-ai` and `k9w-clusters` (the remote clusters added in the admin console), and with [several replicas](#replicas) `k9w-logins` and `k9w-activity`, are fixed
-in the binary. Cluster-scoped objects carry the namespace and release name
+Install one release per namespace: the names of [k9w's Secrets](#where-k9w-keeps-its-data)
+are fixed in the binary. Cluster-scoped objects carry the namespace and release name
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.
 
@@ -131,15 +131,18 @@ the usage charts.
 
 - **Audit log.** Without a volume there is no audit file in a pod, so the section shows the
   latest 5000 events the pod kept **in memory**, since the pod started (the section says so).
-  The same filters and paging work as in local mode. A restart of the pod clears the list, and
-  with several replicas it holds the events of the replica that answered. The full log is the
-  pods' standard output: `kubectl -n k9w logs deploy/k9w`, or wherever you ship it. With a
-  volume ([audit](#audit-log) or [persistence](#persistence)) the section reads the audit files,
-  those of all replicas included.
+  The same filters and paging work as in local mode. A restart of the pod clears the list. With
+  one replica and a volume ([audit](#audit-log) or [persistence](#persistence)) the section
+  reads the audit file. With [several replicas](#replicas) there are no audit files: the section
+  shows the recent events of the replica that answered, names it, and names the host of the
+  [webhook](#a-webhook). The full log is the pods' standard output
+  (`kubectl -n k9w logs -l app.kubernetes.io/name=k9w --prefix`, or wherever you ship it) and
+  the webhook.
 - **Statistics.** Counts and durations of assistant turns, tool calls, logins, audited actions
   and refused requests, as charts (see [keybindings.md](keybindings.md#statistics-admin-stats-stats-section-7)).
-  Without a volume they live in memory and are lost when the pod restarts (the page says so);
-  with [persistence](#persistence) they are kept in `stats.json` on the volume for 90 days.
+  They are one set of totals for the whole install, kept for 90 days in the Secret `k9w-stats`,
+  so restarts, upgrades and new pods keep them. A pod writes what it counted every 30 seconds
+  and when it stops; a pod that dies without a shutdown loses at most that.
 - **Security** and **Server.** They show the values the pod runs with (value, default, and
   where it comes from: flag, environment or default), **read-only**. They come from the chart
   values, so change them with `helm upgrade <release> <chart> --reuse-values --set ...` (for
@@ -209,7 +212,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
 | `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or an enabled egress rule's `to` (`ai`, `audit`) is empty, instead of only warning in the install notes |
-| `persistence.*` | off | A volume for the data dir; see [Persistence](#persistence) |
+| `persistence.*` | off | A volume for the data dir, one replica only; see [Persistence](#persistence) |
 | `audit.persistence.enabled` / `size` / `storageClass` / `accessModes` / `existingClaim` | `false` / `1Gi` / `""` / `[ReadWriteOnce]` / `""` | A volume for the audit log; see [Audit log](#audit-log) |
 | `audit.webhook.url` / `tokenSecret.name` / `tokenSecret.key` / `caConfigMap` | `""` / `""` / `token` / `""` | Post audit events to an HTTP endpoint; see [Audit log](#audit-log) |
 | `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
@@ -262,7 +265,9 @@ everywhere with `rbac.editorClusterWide`) and admins, not to viewers.
 - The proxy's own limits on body size, timeouts and buffering apply to forwarded traffic.
   Large downloads, event streams and WebSockets need them relaxed.
 - NetworkPolicy needs no change: k9w reaches pods through the API server.
-- Forwards live in memory and end when the pod restarts.
+- Forwards are listed in the Secret `k9w-portforwards`, so a link works on every replica and
+  goes on working after a restart or an upgrade, until it expires, is idle too long, is
+  stopped or its session ends ([security.md](security.md#port-forwarding)).
 
 ## AI assistant
 
@@ -322,7 +327,7 @@ What the chart does when `ai.enabled=true`:
 Notes:
 
 - **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
-- **Usage numbers are in memory.** The counters shown in the admin console and used for limits start again at zero when the pod restarts.
+- **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are in the pod's memory and end with it.
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
@@ -522,6 +527,31 @@ The chart renders one NetworkPolicy for the k9w pod:
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
   server endpoint (port 6443) and DNS.
 
+## Where k9w keeps its data
+
+The chart creates these Secrets in the release namespace, empty, whatever the values, and the
+Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
+All have `helm.sh/resource-policy: keep`. It uses them the same way with one replica and with
+several, and needs no database and no volume.
+
+| Secret | What is in it | In a backup |
+|---|---|---|
+| `k9w-users` | Accounts, password hashes, TOTP secrets and passkeys (encrypted) | yes |
+| `k9w-keys` | The application keys, and the list of signed-out sessions | yes |
+| `k9w-ai` | Assistant settings and API keys (encrypted) | yes |
+| `k9w-clusters` | Remote clusters (credentials encrypted) and access tables | yes |
+| `k9w-stats` | Statistics of the admin console, 90 days, compressed, at most 900 KiB | to keep the history |
+| `k9w-ai-usage` | Tokens per user and day (2 days), cooldowns | no |
+| `k9w-logins` | Failed sign-ins and lockouts, names as keyed hashes | no |
+| `k9w-activity` | Sessions in use and when they were last used | no |
+| `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
+| `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
+
+A pod does not start when one of those it needs cannot be read. Writes are small and rare:
+at most two statistics updates and six usage updates a minute from a pod that has something to
+count (more near a daily token limit), a write per sign-in attempt, per port forward made or
+ended and per passkey step.
+
 ## Upgrade and uninstall
 
 ```sh
@@ -530,29 +560,34 @@ helm uninstall k9w -n k9w
 ```
 
 With one replica the Deployment uses `strategy: Recreate`: the old pod stops before the new
-one starts, so a short outage on every upgrade is expected. Sessions survive it (the cookie is
-sealed with the key in `k9w-keys`); rate limits and lockouts start over. With
-[several replicas](#replicas) the pods are replaced one by one and there is no outage.
+one starts, so a short outage on every upgrade is expected. Sessions, lockouts, statistics,
+token budgets and port forwards survive it; assistant conversations, open shells and the limit
+per client address start over. With [several replicas](#replicas) the pods are replaced one by
+one and there is no outage.
+
+Upgrading from a release without the newer Secrets: `helm upgrade` creates them and extends the
+Role in the same step. With Kustomize, apply the whole new base. A `stats.json` on a
+[data volume](#persistence) is added to `k9w-stats` at the first start.
 
 The Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
 a new install in the same namespace (Helm or Kustomize) uses the same accounts, keys and
 clusters. To delete them:
 
 ```sh
-kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters
-kubectl -n k9w delete secret k9w-logins k9w-activity --ignore-not-found   # several replicas
+kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
 ```
 
 ## Backup
 
-All state is in the Secrets. Back them up together; a users Secret without its keys
-Secret has TOTP secrets and passkeys nobody can decrypt, and the same holds for the API keys in
-`k9w-ai` and the cluster credentials in `k9w-clusters`, which are sealed with keys in
-`k9w-keys`. `k9w-logins` and `k9w-activity` need no backup: they hold only recent lockouts
-and session times.
+All state is in [the Secrets](#where-k9w-keeps-its-data). Back up the first four together; a
+users Secret without its keys Secret has TOTP secrets and passkeys nobody can decrypt, and the
+same holds for the API keys in `k9w-ai` and the cluster credentials in `k9w-clusters`, which
+are sealed with keys in `k9w-keys`. Add `k9w-stats` to keep the statistics. The others hold
+only recent counts, lockouts, session times, port forwards and passkey requests.
 
 ```sh
-kubectl -n k9w get secret k9w-users k9w-keys k9w-ai k9w-clusters -o yaml > k9w-backup.yaml   # contains key material
+kubectl -n k9w get secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-stats -o yaml > k9w-backup.yaml   # contains key material
 ```
 
 Store the file encrypted (for example with `age` or `sops`) and with the same care as
@@ -565,15 +600,17 @@ restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp
 plain form; `k9w-users` holds password hashes, encrypted TOTP secrets and passkeys. Someone with
 both can forge sessions. `k9w-ai` holds the assistant's API keys, and `k9w-clusters` the
 credentials of remote clusters, each encrypted with a key that is also in `k9w-keys`:
-someone who can read both Secrets can decrypt them. Enable
+someone who can read both Secrets can decrypt them. The other Secrets hold user names, usage
+counts and the targets of port forwards. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
 for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
 namespace limited to the k9w ServiceAccount and cluster administrators.
 
 ## Persistence
 
-Off by default: the pod writes nothing to disk (the root filesystem is read-only). Turn it on
-to keep the audit log and the statistics of the admin console across restarts:
+Off by default: the pod writes nothing to disk (the root filesystem is read-only). With one
+replica, turn it on to keep the audit log of the admin console across restarts. Statistics need
+no volume ([they are in a Secret](#where-k9w-keeps-its-data)).
 
 ```bash
 helm upgrade --install k9w deploy/helm/k9w -n k9w --reuse-values \
@@ -588,22 +625,22 @@ helm upgrade --install k9w deploy/helm/k9w -n k9w --reuse-values \
 | `persistence.accessModes` | `[ReadWriteOnce]` | |
 | `persistence.existingClaim` | `""` | Use this claim instead of creating one |
 
-With it on, k9w writes two files there: `audit.jsonl` (the audit log, also on standard output,
-rotated to `audit.jsonl.1` above 10 MiB, so at most about 20 MiB; not here when
-[`audit.persistence`](#audit-log) is on) and `stats.json` (the
-statistics, written every minute and at shutdown, at most about 6 MiB, usually under 100 KiB;
-90 days: hourly for the last 48 hours, daily before). The Audit log section reads the file
-instead of the 5000 events in memory. The statistics hold counts and durations, user names, model
-and tool names and action kinds: no message, prompt, object name or secret.
+With it on, k9w writes `audit.jsonl` there (the audit log, also on standard output, rotated to
+`audit.jsonl.1` above 10 MiB, so at most about 20 MiB; not here when
+[`audit.persistence`](#audit-log) is on). The Audit log section reads the file instead of the
+5000 events in memory.
+
+A `stats.json` that an earlier version wrote there is added to the Secret `k9w-stats` once, at
+the first start, and renamed to `stats.json.imported`.
 
 The chart sets `fsGroup` to the pod's group (65532) so the non-root user can write, and keeps
 `readOnlyRootFilesystem`. A PVC the chart creates carries `helm.sh/resource-policy: keep` and
-stays after `helm uninstall` (delete it yourself to remove the data). With
-[several replicas](#replicas) the volume must be `ReadWriteMany`; each pod writes its own
-`audit-<pod>.jsonl` and `stats-<pod>.json`. The Statistics page sums its own pod's numbers
-with the 32 statistics files written last, so after many rollouts the oldest counts are no
-longer shown; files nobody wrote for 90 days are removed. Outside Helm, pass `--data-dir` to a
-writable directory.
+stays after `helm uninstall` (delete it yourself to remove the data). Outside Helm, pass
+`--data-dir` to a writable directory.
+
+The chart refuses a volume with [several replicas](#replicas): nothing shared is kept on one.
+To keep the statistics of a `stats.json` when you move to several replicas, upgrade once with
+one replica and the volume on, then set `persistence.enabled=false` and the new `replicaCount`.
 
 ## Audit log
 
@@ -612,7 +649,7 @@ Two more sinks are optional; they can be used together.
 
 ### A volume
 
-Keeps the audit log across restarts without keeping anything else:
+Keeps the audit log across restarts. One replica only:
 
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
@@ -624,15 +661,13 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
 | `audit.persistence.enabled` | `false` | Mount a volume at `/var/lib/k9w-audit` and write `audit.jsonl` there (`--audit-file`, `K9W_AUDIT_FILE`) |
 | `audit.persistence.size` | `1Gi` | Size of the PersistentVolumeClaim `<release>-audit` |
 | `audit.persistence.storageClass` | `""` | Empty is the cluster's default StorageClass |
-| `audit.persistence.accessModes` | `[ReadWriteOnce]` | `[ReadWriteMany]` with several replicas |
+| `audit.persistence.accessModes` | `[ReadWriteOnce]` | |
 | `audit.persistence.existingClaim` | `""` | Use this claim instead of creating one |
 
-A file is rotated to `<file>.1` above 10 MiB, so a pod uses at most about 20 MiB. With several
-replicas each writes `audit-<pod>.jsonl`; pod names change at every rollout, so a pod removes
-at start the files of other pods beyond the 30 written last (never one written in the last 24
-hours). Size the volume for that: about 20 MiB for each of up to some 40 files. The Audit log
-section reads all of them. With `persistence.enabled` too, the audit log goes to this volume
-only, and an `audit.jsonl` left on the data volume is not read any more.
+The file is rotated to `audit.jsonl.1` above 10 MiB, so it uses at most about 20 MiB. With
+`persistence.enabled` too, the audit log goes to this volume only, and an `audit.jsonl` left on
+the data volume is not read any more. With several replicas the chart refuses both volumes (and
+k9w refuses `--audit-file`): the full log is the pods' standard output, and the webhook below.
 
 ### A webhook
 
@@ -661,8 +696,9 @@ were dropped`). What the receiver can rely on, and which addresses are refused, 
 ## Replicas
 
 One replica is the default. Several keep k9w up through upgrades, node drains and the loss of a
-node. They need no database: what must be shared is kept in Secrets of the release namespace.
-Only in a cluster; dev and local mode are one process.
+node. They need no database: what must be shared is already in
+[Secrets of the release namespace](#where-k9w-keeps-its-data). Only in a cluster; dev and local
+mode are one process.
 
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set replicaCount=3
@@ -670,20 +706,17 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set replicaCount=3
 
 Above 1 the chart:
 
-- creates the Secrets `k9w-logins` and `k9w-activity` and adds them to the Role (`get`,
-  `update`; no other permission);
 - tells the pods how many they are (`K9W_REPLICAS`, `--replicas`) and their names (`POD_NAME`);
 - replaces `Recreate` with `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`), adds a
   PodDisruptionBudget (`minAvailable: 1`) and, unless you set `affinity`, prefers different
   nodes;
 - sets `sessionAffinity: ClientIP` (3 hours) on the Service;
-- requires `ReadWriteMany` in `persistence.accessModes` and `audit.persistence.accessModes`
-  when those volumes are on (or an `existingClaim` all pods can mount). A `ReadWriteOnce`
-  claim given as `existingClaim` only works while all pods run on one node.
+- refuses `persistence.enabled` and `audit.persistence.enabled`.
 
-Read the guarantees and limits in [security.md](security.md#replicas) first. In short: sign-outs
-and lockouts hold on every replica within seconds; assistant conversations and budgets are per
-replica.
+Read the guarantees and limits in [security.md](security.md#replicas) first. In short: accounts,
+sign-outs, lockouts, statistics, token budgets, port forwards and passkey requests are shared,
+and an admin sees one set of totals; assistant conversations and the audit page's recent events
+belong to one replica.
 
 ### Keep a browser on one replica
 
@@ -734,9 +767,9 @@ spec:
   HorizontalPodAutoscaler**: the pods would not know how many they are, and pods added to a
   release of one replica would share nothing.
 - From 1 to more: the old pod runs for a moment beside the new ones and does not see their
-  sign-outs or lockouts. If that matters, stop it first
+  sign-outs. If that matters, stop it first
   (`kubectl -n k9w scale deploy/k9w --replicas=0`), then upgrade.
-- Back to 1: `--set replicaCount=1`. The two extra Secrets stay; delete them if you like.
+- Back to 1: `--set replicaCount=1`. Nothing is lost.
 - With Kustomize, render your own manifests with Helm and `replicaCount`; the generated base
   is for one replica.
 
@@ -746,7 +779,8 @@ Each replica is a full pod (see [Memory](#memory)). Each also reads the shared S
 replicas and 200 active users, at most about 30 reads a minute per replica of the revoked
 sessions (up to 120 while many requests run longer than a second), 30 a minute per replica for
 clusters and assistant settings, 2 activity writes a minute per replica (none with the default
-timeouts), 2 writes per login attempt, and the account reads of a single replica. Every replica
+timeouts), 2 writes per login attempt, and the account reads of a single replica. The
+[central counts](#where-k9w-keeps-its-data) add a few writes a minute per replica. Every replica
 monitors the clusters and, with `volumeStats`, asks the kubelets while its users look at volume
 tables.
 
@@ -770,8 +804,8 @@ In an earlier test on kind (cgroup v2) with an older build, one `k9w user add`
 overlapping logins got the container `OOMKilled` at a 128Mi limit, and not at 192Mi.
 
 On cgroup v2 the kubelet kills the whole container on an OOM, not just the CLI process,
-so the server restarts and its in-memory rate limits (with one replica the lockouts too)
-start over. That reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
+so the server restarts, its limit per client address starts over and the counts of the last
+seconds are lost. That reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
 at 32Mi: the request drives scheduling, the limit only caps the burst. Two `k9w user`
 commands at the same time as a login can still exceed 192Mi; run CLI commands one at a
 time.
@@ -787,7 +821,8 @@ is not charged to the server's container.
   all of it, with the assistant on and off (the default render must not change when it is
   off). Runs in CI with `make kustomize` and a `git diff` check.
 - `hack/replicas-it.sh`: the state replicas share, on a test cluster given by `E2E_KUBECONFIG`:
-  two sign-in services on real Secrets with the chart's Role, in a namespace of its own.
+  two of each service (sign-in and passkeys, statistics, the assistant's token budget, port
+  forward records) on real Secrets with the chart's Role, in a namespace of its own.
 - `hack/kind-install-e2e.sh`: kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the

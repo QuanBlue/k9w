@@ -71,7 +71,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
 - Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters and Statistics. In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
-- In a cluster: [several replicas](docs/deploy.md#replicas) without a database, and an [audit log](docs/deploy.md#audit-log) kept on a volume or sent to a webhook.
+- In a cluster: statistics, assistant token budgets, lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume.
 
 **AI assistant** (off by default)
 
@@ -200,8 +200,8 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
-| `--replicas` | `1` | In a cluster: how many replicas run; above 1 they share the sign-in state through Secrets. The chart sets it from `replicaCount` |
-| `--audit-file` | none | In a cluster: also write the audit log to this file on a volume |
+| `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
+| `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |
 | `--audit-webhook-url` | none | Also post audit events to this `https` URL; `--audit-webhook-token-file`, `--audit-webhook-ca-file` |
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |

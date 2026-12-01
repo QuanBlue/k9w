@@ -1,7 +1,8 @@
 package server
 
 // Write actions (docs/api.md D.2): apply, delete, scale, restart, and the
-// Secret reveal read. Gates, in order: method and CSRF (middleware), feature
+// Secret reveal read; the node, rollout, image and CronJob actions are in
+// actions.go (D.3). Gates, in order: method and CSRF (middleware), feature
 // flag, step-up outside dev mode, then Kubernetes RBAC via impersonation.
 // Every attempt writes one audit line; YAML and Secret values never reach a
 // log.
@@ -45,6 +46,9 @@ type refusal struct {
 	code    string
 	msg     string
 	outcome audit.Outcome
+	// answered is set when the handler already wrote the response: the refusal
+	// only decides the audit line.
+	answered bool
 }
 
 func (e *refusal) Error() string { return e.code + ": " + e.msg }
@@ -59,17 +63,21 @@ type writeOp struct {
 	verb    string
 	enabled func(config.Features) bool
 	run     func(s *Server, w http.ResponseWriter, r *http.Request, c *kube.Client, t target) error
+	// proposal is true when an assistant proposal can name this action.
+	proposal bool
+	// timeout bounds the whole request; zero means apiTimeout.
+	timeout time.Duration
 }
 
 func writeEnabled(f config.Features) bool  { return !f.ReadOnly }
 func revealEnabled(f config.Features) bool { return f.SecretReveal }
 
 var (
-	opApply   = writeOp{audit.ObjectApply, "apply", writeEnabled, (*Server).applyObject}
-	opDelete  = writeOp{audit.ObjectDelete, "delete", writeEnabled, (*Server).deleteObject}
-	opScale   = writeOp{audit.ObjectScale, "scale", writeEnabled, (*Server).scaleObject}
-	opRestart = writeOp{audit.ObjectRestart, "restart", writeEnabled, (*Server).restartObject}
-	opReveal  = writeOp{audit.SecretReveal, "reveal", revealEnabled, (*Server).revealSecret}
+	opApply   = writeOp{action: audit.ObjectApply, verb: "apply", enabled: writeEnabled, run: (*Server).applyObject, proposal: true}
+	opDelete  = writeOp{action: audit.ObjectDelete, verb: "delete", enabled: writeEnabled, run: (*Server).deleteObject, proposal: true}
+	opScale   = writeOp{action: audit.ObjectScale, verb: "scale", enabled: writeEnabled, run: (*Server).scaleObject, proposal: true}
+	opRestart = writeOp{action: audit.ObjectRestart, verb: "restart", enabled: writeEnabled, run: (*Server).restartObject, proposal: true}
+	opReveal  = writeOp{action: audit.SecretReveal, verb: "reveal", enabled: revealEnabled, run: (*Server).revealSecret}
 )
 
 // objectRoutes dispatches /api/object/... by method.
@@ -133,6 +141,8 @@ type attempt struct {
 	// proposal is true when the action may carry the header X-K9w-AI-Proposal
 	// (apply, delete, scale, restart, Helm rollback). On others it is a 400.
 	proposal bool
+	// timeout bounds the whole request; zero means apiTimeout.
+	timeout time.Duration
 	// run does the work with the user's client. It may refine ev (the
 	// namespace of a scoped resource) and answers on w; an error is answered
 	// and audited by gate.
@@ -143,7 +153,7 @@ type attempt struct {
 func (s *Server) write(op writeOp) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gvr, ns, name, perr := pathTarget(r.PathValue("group"), r.PathValue("version"), r.PathValue("resource"), r.PathValue("ns"), r.PathValue("name"))
-		a := attempt{ev: audit.Event{Action: op.action}, perr: perr, verb: op.verb, enabled: op.enabled, disabledMsg: "editing is disabled on this server (read-only)", proposal: op.action != audit.SecretReveal}
+		a := attempt{ev: audit.Event{Action: op.action}, perr: perr, verb: op.verb, enabled: op.enabled, disabledMsg: "editing is disabled on this server (read-only)", proposal: op.proposal, timeout: op.timeout}
 		if op.action == audit.SecretReveal {
 			a.disabledMsg = "revealing Secrets is disabled on this server"
 		}
@@ -156,7 +166,7 @@ func (s *Server) write(op writeOp) http.Handler {
 				return err
 			}
 			ev.Namespace = t.ns
-			return op.run(s, w, r, c, t)
+			return op.run(s, w, r.WithContext(context.WithValue(r.Context(), eventKey{}, ev)), c, t)
 		}
 		s.gate(w, r, a)
 	})
@@ -228,7 +238,11 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		writeError(w, rf.status, rf.code, rf.msg)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	limit := apiTimeout
+	if a.timeout > 0 {
+		limit = a.timeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	if ps != nil {
 		ev.Detail = clusterDetail(proposalDetail(ps.proposal), id.Cluster)
@@ -259,7 +273,9 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		} else {
 			ps.report("failed", rf.msg)
 		}
-		writeError(w, rf.status, rf.code, rf.msg)
+		if !rf.answered {
+			writeError(w, rf.status, rf.code, rf.msg)
+		}
 	case errors.Is(err, kube.ErrOutcomeUnknown):
 		ev.Outcome = audit.Unknown
 		s.log.Warn("write outcome unknown", "err", err)
@@ -324,6 +340,13 @@ func writeAction(method, path string) (audit.Action, string, bool) {
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/restart/"); ok && method == http.MethodPost {
 		return audit.ObjectRestart, rest, true
+	}
+	if method == http.MethodPost {
+		for _, op := range actionOps {
+			if rest, ok := strings.CutPrefix(path, "/api/"+op.verb+"/"); ok {
+				return op.action, rest, true
+			}
+		}
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/helm/"); ok {
 		switch {

@@ -117,7 +117,9 @@ type pendingRestore struct {
 
 func newBackupAPI(b *backupAPI) *backupAPI {
 	b.pending = map[string]*pendingRestore{}
-	b.busy = make(chan struct{}, 1)
+	if b.busy == nil {
+		b.busy = make(chan struct{}, 1)
+	}
 	if b.maxUpload == 0 {
 		b.maxUpload = maxBackupUpload
 	}

@@ -440,16 +440,17 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
-		ob, err := newObjBackup(cfg, d, central.activity, opts.Audit, a.restore.Paused, log, now)
+		// One backup slot per process: an export, check or restore of the
+		// Backup section, a check or restore from the bucket and a scheduled
+		// upload never run at the same time (memory, and no export of a
+		// state being replaced).
+		backupSlot := make(chan struct{}, 1)
+		ob, err := newObjBackup(cfg, d, central.activity, opts.Audit, a.restore.Paused, backupSlot, log, now)
 		if err != nil {
 			return fail(err)
 		}
 		a.objBackup = ob
 		opts.AdminWarnings = ob.warnings
-		(&objBackupAPI{
-			ob: ob, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
-			hold: a.restore.hold, settle: d.ObjectBackupSettle,
-		}).mount(adm)
 		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
@@ -474,9 +475,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if safetyDir == "" && d.BackupEnv == nil && cfg.UsersFile != "" && isDir(filepath.Dir(cfg.UsersFile)) {
 			safetyDir = filepath.Dir(cfg.UsersFile)
 		}
-		newBackupAPI(&backupAPI{
+		ba := newBackupAPI(&backupAPI{
 			svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
 			envFn: benv, hold: a.restore.hold, settle: d.BackupSettle, safetyDir: safetyDir, maxUpload: d.BackupMaxUpload,
+			busy: backupSlot,
+		})
+		ba.mount(adm)
+		(&objBackupAPI{
+			ob: ob, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
+			hold: a.restore.hold, settle: d.ObjectBackupSettle,
+			busy: backupSlot, reserve: ba.reserve, maxObject: d.BackupMaxUpload,
 		}).mount(adm)
 		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware

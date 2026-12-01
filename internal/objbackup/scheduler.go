@@ -621,31 +621,78 @@ func ListBucket(ctx context.Context, b Bucket, prefix string) ([]Entry, error) {
 	return out, nil
 }
 
-// MaxFetch bounds a backup read from the bucket into memory.
+// MaxFetch bounds a backup read from the bucket (the CLI; the server uses a
+// lower bound).
 const MaxFetch = 128 << 20
 
-// Fetch reads key into memory, at most max bytes.
-func Fetch(ctx context.Context, b Bucket, key string, max int64) ([]byte, error) {
+// ErrTooLarge: the object is larger than the bound of the reader.
+var ErrTooLarge = errors.New("objbackup: the backup is larger than allowed")
+
+// OpenObject streams key into open (backup.Open or OpenSafety with the
+// identity), reading at most max bytes: the ciphertext is never held whole,
+// only what open builds of it. An object above max is ErrTooLarge, also when
+// the storage did not announce its size.
+func OpenObject(ctx context.Context, b Bucket, key string, max int64, open func(io.Reader) (*backup.Bundle, error)) (*backup.Bundle, error) {
 	if max <= 0 || max > MaxFetch {
 		max = MaxFetch
 	}
 	rc, n, err := b.Get(ctx, key)
 	if err != nil {
-		return nil, err
+		return nil, &StorageError{err}
 	}
 	defer rc.Close()
 	if n > max {
-		return nil, fmt.Errorf("object storage: %s is %d bytes, more than %d", key, n, max)
+		return nil, fmt.Errorf("%w: %s is %d bytes, more than %d", ErrTooLarge, key, n, max)
 	}
-	data, err := io.ReadAll(io.LimitReader(rc, max+1))
-	if err != nil {
-		return nil, fmt.Errorf("object storage: reading %s: %w", key, err)
+	cr := &capReader{r: rc, left: max}
+	bundle, err := open(cr)
+	switch {
+	case cr.over:
+		return nil, fmt.Errorf("%w: %s is more than %d bytes", ErrTooLarge, key, max)
+	case cr.err != nil && err != nil:
+		return nil, &StorageError{cr.err}
 	}
-	if int64(len(data)) > max {
-		return nil, fmt.Errorf("object storage: %s is more than %d bytes", key, max)
-	}
-	return data, nil
+	return bundle, err
 }
+
+// StorageError is a failure of the storage while a backup is read (the
+// request, or the connection while the body streams), not of its content.
+type StorageError struct{ Err error }
+
+func (e *StorageError) Error() string { return e.Err.Error() }
+func (e *StorageError) Unwrap() error { return e.Err }
+
+// capReader reads at most left bytes of r; one byte more sets over. err is
+// the error of r other than EOF.
+type capReader struct {
+	r    io.Reader
+	left int64
+	over bool
+	err  error
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		var one [1]byte
+		if n, _ := c.r.Read(one[:]); n > 0 {
+			c.over = true
+			return 0, ErrTooLarge
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if err != nil && err != io.EOF {
+		c.err = err
+	}
+	return n, err
+}
+
+// SafetyPutTimeout bounds the upload of a safety backup.
+const SafetyPutTimeout = 3 * time.Minute
 
 // SafetyKey is where the safety backup of a restore made at t goes.
 func SafetyKey(prefix string, t time.Time) string {
@@ -671,7 +718,9 @@ type uploadOnClose struct {
 func (u *uploadOnClose) Write(p []byte) (int, error) { return u.buf.Write(p) }
 
 func (u *uploadOnClose) Close() error {
-	return u.b.Put(u.ctx, u.key, u.buf.Bytes(), objstore.PutOptions{IfNoneMatch: true, Meta: map[string]string{"k9w-safety": "true"}})
+	ctx, cancel := context.WithTimeout(u.ctx, SafetyPutTimeout)
+	defer cancel()
+	return u.b.Put(ctx, u.key, u.buf.Bytes(), objstore.PutOptions{IfNoneMatch: true, Meta: map[string]string{"k9w-safety": "true"}})
 }
 
 func short(s string, n int) string {

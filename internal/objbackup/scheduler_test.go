@@ -291,16 +291,12 @@ func TestOneReplicaRunsASlot(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	// The file opens with the private key only.
-	data, err := Fetch(ctx, f.bucket, keys[0], 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bnd, err := backup.Open(bytes.NewReader(data), f.id)
+	bnd, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, f.id) })
 	if err != nil || bnd.Manifest.Counts.Users != 1 || bnd.FileSHA256 != st.Last.SHA256 {
 		t.Fatalf("open: %v", err)
 	}
 	p, _ := backup.NewPassphrase("a passphrase of the right length")
-	if _, err := backup.Open(bytes.NewReader(data), p); !errors.Is(err, backup.ErrNoMatch) {
+	if _, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, p) }); !errors.Is(err, backup.ErrNoMatch) {
 		t.Fatalf("a passphrase opened it: %v", err)
 	}
 	// The next day: one more, by either replica.
@@ -638,8 +634,16 @@ func TestSafetyWriter(t *testing.T) {
 	if err := w.Close(); !objstore.IsExists(err) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := Fetch(context.Background(), b, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3); err == nil {
-		t.Fatal("over the limit")
+	readAll := func(r io.Reader) (*backup.Bundle, error) { _, err := io.ReadAll(r); return nil, err }
+	if _, err := OpenObject(context.Background(), b, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3, readAll); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over the announced size: %v", err)
+	}
+	// A storage that does not announce the size: the reader stops at the bound.
+	if _, err := OpenObject(context.Background(), unsized{b}, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3, readAll); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over the bound: %v", err)
+	}
+	if _, err := OpenObject(context.Background(), unsized{b}, "k9w/safety/k9w-safety-20261202-101010.k9wb", 6, readAll); err != nil {
+		t.Fatalf("at the bound: %v", err)
 	}
 }
 
@@ -766,4 +770,12 @@ func TestSameSecondName(t *testing.T) {
 	if keys := f.bucket.keys("k9w/k9w-backup-"); len(keys) != 2 || keys[0] != "k9w/k9w-backup-20261202-020020.k9wb" || keys[1] != "k9w/k9w-backup-20261202-020021.k9wb" {
 		t.Fatalf("%v", keys)
 	}
+}
+
+// unsized hides the object size, like a chunked response.
+type unsized struct{ *memBucket }
+
+func (u unsized) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	rc, _, err := u.memBucket.Get(ctx, key)
+	return rc, -1, err
 }

@@ -46,6 +46,8 @@ const (
 	// maxRecipients bounds the X25519 stanzas of a file (and the header's
 	// recipients in general).
 	maxRecipients = 16
+	// MaxRecipients is maxRecipients for the callers.
+	MaxRecipients = maxRecipients
 )
 
 // X25519Recipient is a public key a backup is encrypted to.

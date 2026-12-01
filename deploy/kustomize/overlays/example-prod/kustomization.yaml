@@ -6,8 +6,8 @@ resources:
   - ../gateway-api
 images:
   - name: ghcr.io/quanblue/k9w
-    # PLACEHOLDER. There is no tagged release yet, only the edge image. Replace with
-    # the digest of the image you run:
+    # PLACEHOLDER. Replace with the digest of the image you run, after verifying its
+    # signature (docs/security.md#verify-the-image):
     #   crane digest ghcr.io/quanblue/k9w:<tag>
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 patches:

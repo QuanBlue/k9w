@@ -1,0 +1,45 @@
+name: release
+
+# A tag v1.2.3 creates a GitHub release: the notes are the version's section of CHANGELOG.md
+# and the Helm chart is attached, packaged. image.yml builds, pushes and signs the images of
+# the same tag on its own.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload the chart
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - name: Release notes from CHANGELOG.md, chart version check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bash hack/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
+      - name: Package the chart
+        run: helm package deploy/helm/k9w --destination "$RUNNER_TEMP/chart"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          # v1.2.3-rc.1 and the like are pre-releases.
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/chart/*.tgz \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "k9w $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

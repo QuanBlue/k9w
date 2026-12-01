@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to k9w are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may
+change flags, chart values or the API.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-01
+
+The first tagged release. Early development: no independent security review, and in-cluster
+mode has been tested on kind only. See [docs/security.md](docs/security.md) for what is not
+implemented or not verified.
+
+### Added
+
+**Browse**
+
+- Every resource the cluster serves, custom resources included, through API discovery and the
+  Table API, with live watches and a virtualised table.
+- The k9s keys: sort, filter (`!` inverts), a command bar with completion, namespace
+  favourites, drill-down with breadcrumbs, deep-linkable URLs and a `?` help generated from
+  the key table.
+- Describe and YAML; logs with range presets, previous container, wrap, timestamps and
+  autoscroll.
+- CPU and memory columns and header charts (needs metrics-server).
+- A cluster diagnostic in the header (nodes, failing pods, API server, recent warnings) with a
+  detail panel on `!`.
+- A Pulses dashboard (`:pulses`) and an RBAC rules view (`:rbac`).
+- Used space of PVCs and PVs, read from the kubelets (`--volume-stats`, off by default).
+- 43 themes, and a user guide in English and Vietnamese (`:guide`).
+
+**Operate**
+
+- A shell in a container (`--feature-exec`).
+- Edit with server-side apply in a vim editor, delete and kill with a typed name, scale and
+  rollout restart (`--read-only=false`).
+- Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
+- Helm releases without the Helm SDK: list, history, notes, manifest and values; rollback and
+  uninstall with writes.
+
+**Accounts and administration**
+
+- Local accounts with passwords, two-factor sign-in (TOTP), recovery codes, temporary
+  passwords, session timeouts and `:passwd`.
+- The groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
+- An admin console: users and groups, audit log, security and server settings with rollback,
+  AI, clusters and statistics.
+- Several clusters, switched with `:ctx`, with an access table per cluster (user or group,
+  role, namespaces) enforced through the cluster's RBAC.
+
+**AI assistant** (`--feature-ai`, off by default)
+
+- Investigates with the user's own permissions (objects, events, logs, usage, Helm history and,
+  optionally, a Prometheus) and proposes fixes that the user confirms or rejects.
+- Anthropic, OpenAI and OpenAI-compatible providers, shared and personal API keys, limits,
+  usage statistics and cost estimates.
+- `@` mentions, citing a selection, slash commands, conversation history and export.
+
+**Packaging**
+
+- One static binary with the web UI embedded, a distroless non-root image for linux/amd64 and
+  linux/arm64, a Helm chart (attached to the release) and a generated Kustomize base.
+- Serving under a sub path of a shared host.
+
+### Security
+
+- Secure by default: read-only, shell off, Secret values masked on the server, AI off,
+  two-factor required with login on.
+- Every request is impersonated as the signed-in user, so Kubernetes RBAC decides; writes,
+  shells and Secret reveals also need a recent TOTP code.
+- Protected namespaces, least-privilege RBAC in the chart, integrity MACs on stored records,
+  CSRF and exact `Origin` checks, a strict Content Security Policy, rate limits and lockouts.
+- Remote cluster and AI endpoints are protected against server-side request forgery; stored
+  API keys are encrypted, write-only and bound to the endpoint they were entered for.
+- The assistant cannot write, and the server refuses proposals that would escalate privileges.
+- An audit log of logins, writes, Secret reveals, shells and administration changes.
+- Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
+  is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
+
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/QuanBlue/k9w/releases/tag/v0.1.0

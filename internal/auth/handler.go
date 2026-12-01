@@ -146,7 +146,11 @@ func newPayload(u store.User, st stage, now time.Time) (payload, error) {
 	if err != nil {
 		return payload{}, err
 	}
-	return payload{V: payloadVersion, SID: sid, User: u.Username, UID: u.ID, Epoch: u.SessionEpoch, Stage: st, Issued: now.Unix(), Seen: now.Unix()}, nil
+	lid, err := newSessionID()
+	if err != nil {
+		return payload{}, err
+	}
+	return payload{V: payloadVersion, SID: sid, LID: lid, User: u.Username, UID: u.ID, Epoch: u.SessionEpoch, Stage: st, Issued: now.Unix(), Seen: now.Unix()}, nil
 }
 
 // checkPassword verifies a login. Unknown, disabled and malformed accounts

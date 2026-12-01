@@ -367,5 +367,6 @@ test("the audit log names the actions and holds no credential ID or key", async 
   expect(secrets.size).toBeGreaterThan(8);
   for (const s of secrets) expect(log.includes(s), "a credential ID or private key in the server log").toBe(false);
   for (const pw of [admin.pw, viewer.pw]) expect(log).not.toContain(pw);
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409)/]);
+  // 429: passkeySignIn() waits out the address rate limit when a fast machine reaches it.
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|429)/]);
 });

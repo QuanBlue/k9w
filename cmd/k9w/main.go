@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"os"
@@ -80,6 +81,7 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	stdlog.SetOutput(stdLogFilter{os.Stderr})
 	sup := newSupervisor(args, os.Getenv, stderr, log, signedSettings(settingsStore(args, os.Getenv), args, os.Getenv, log), nil)
 	sup.build = func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error) {
 		return buildApp(ctx, cfg, sup, stdout, stderr)

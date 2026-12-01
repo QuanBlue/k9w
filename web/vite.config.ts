@@ -44,6 +44,8 @@ export default defineConfig({
       "/healthz": { target: backend },
       "/readyz": { target: backend },
       "/ws": { target: wsBackend, ws: true },
+      // Port forward links.
+      "/_pf": { target: backend, ws: true },
     },
   },
   build: {

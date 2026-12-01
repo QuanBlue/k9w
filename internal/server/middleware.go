@@ -34,7 +34,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 // reach /healthz and /readyz by pod IP, so those are exempt.
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !s.hosts[strings.ToLower(r.Host)] {
+		if host := strings.ToLower(r.Host); r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !s.hosts[host] && !s.pfHosts[host] {
 			// http://localhost:8080 for an external URL of http://127.0.0.1:8080 (or the
 			// reverse): send a page load to the one address the cookies belong to. A
 			// rebinding page cannot send these Host values, so this stays safe.
@@ -98,7 +98,7 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				s.log.Error("panic in handler", "path", r.URL.Path, "panic", v)
+				s.log.Error("panic in handler", "path", loggedPath(r.URL.Path), "panic", v)
 				writeError(w, http.StatusInternalServerError, "internal", "internal error")
 			}
 		}()
@@ -107,13 +107,13 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 }
 
 // logRequests logs method, path, status and duration. Query strings and
-// headers are not logged.
+// headers are not logged, nor the token of a port forward.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		s.log.Debug("http", "method", r.Method, "path", r.URL.Path, "status", rw.status, "dur", time.Since(start).Round(time.Microsecond))
+		s.log.Debug("http", "method", r.Method, "path", loggedPath(r.URL.Path), "status", rw.status, "dur", time.Since(start).Round(time.Microsecond))
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
@@ -155,6 +157,10 @@ type Server struct {
 	diag      *diag.Cache
 	hosts     map[string]bool
 	csp       string
+	// pf holds the live port forwards; nil when the feature is off. pfHosts
+	// are the Host values of their separate origin, if one is configured.
+	pf      *portforward.Manager
+	pfHosts map[string]bool
 
 	readyMu   sync.Mutex
 	readyAt   time.Time
@@ -203,6 +209,15 @@ func New(o Options) (*Server, error) {
 	if o.AI != nil && o.Audit == nil {
 		return nil, errors.New("server: the assistant needs an audit log")
 	}
+	if o.Config.Features.PortForward {
+		if o.Audit == nil {
+			return nil, errors.New("server: port forwarding needs an audit log")
+		}
+		// Outside dev mode a forward must end with the login that made it.
+		if _, ok := o.Auth.(SessionBinder); !ok && !o.Config.Dev {
+			return nil, errors.New("server: port forwarding needs an authenticator that binds sessions")
+		}
+	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -220,6 +235,7 @@ func New(o Options) (*Server, error) {
 		readyTTL: 5 * time.Second,
 	}
 	s.readyFunc = s.kube.Ready
+	s.pfHosts = portForwardHosts(o.Config)
 	// A nil *ai.Service must stay a nil interface.
 	var assistant ws.Assistant
 	if o.AI != nil {
@@ -295,6 +311,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))
 	mux.Handle("/api/restart/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opRestart)))
 	s.helmRoutes(mux)
+	s.portForwardRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	s.aiRoutes(mux)
 	s.aiKeyRoutes(mux)
@@ -319,6 +336,8 @@ func New(o Options) (*Server, error) {
 	// Outside the session middleware: a refused request is not user activity.
 	h = s.checkSameOrigin(h)
 	h = s.limitBody(h)
+	// Proxied requests of a port forward stop here.
+	h = s.routePortForward(h)
 	h = s.checkHost(h)
 	// Everything inside sees root-relative paths.
 	h = mountBase(o.Config.BasePath, h)
@@ -326,6 +345,10 @@ func New(o Options) (*Server, error) {
 	h = s.logRequests(h)
 	h = s.recoverPanics(h)
 	s.handler = h
+	// Last, so that a failed New leaves no goroutine behind.
+	if o.Config.Features.PortForward {
+		s.pf = portforward.New(portforward.Options{Base: o.Config.BasePath, Logger: o.Logger, OnStop: s.portForwardStopped})
+	}
 	return s, nil
 }
 
@@ -350,9 +373,19 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 // Handler returns the root handler.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// Shutdown stops hs and the WebSocket connections, and waits (until ctx ends)
-// for running requests and shells, so that their audit lines are written.
+// Close ends the port forwards, writing their audit lines.
+func (s *Server) Close() {
+	if s.pf != nil {
+		s.pf.Close()
+	}
+}
+
+// Shutdown stops hs, the WebSocket connections and the port forwards, and waits
+// (until ctx ends) for running requests and shells, so that their audit lines
+// are written.
 func (s *Server) Shutdown(ctx context.Context, hs *http.Server) error {
+	// First: a proxied download or WebSocket would hold hs.Shutdown open.
+	s.Close()
 	wsErr := make(chan error, 1)
 	go func() { wsErr <- s.ws.Shutdown(ctx) }()
 	err := hs.Shutdown(ctx)
@@ -378,9 +411,14 @@ func (s *Server) HTTPServer(base context.Context) *http.Server {
 // /healthz and /readyz). This blocks DNS-rebinding pages from reading the
 // API, which in dev mode carries the local kubeconfig credentials.
 func allowedHosts(c *config.Config) map[string]bool {
-	hosts := map[string]bool{strings.ToLower(c.Listen): true}
-	u := c.ExternalURL
-	hosts[strings.ToLower(u.Host)] = true
+	hosts := hostNames(c.ExternalURL)
+	hosts[strings.ToLower(c.Listen)] = true
+	return hosts
+}
+
+// hostNames lists the Host header values of u, with and without its default port.
+func hostNames(u *url.URL) map[string]bool {
+	hosts := map[string]bool{strings.ToLower(u.Host): true}
 	h := strings.ToLower(u.Hostname())
 	if strings.Contains(h, ":") {
 		h = "[" + h + "]"

@@ -53,13 +53,14 @@ const PREV = new Set(["ArrowLeft", "ArrowUp", "h", "k"]);
 const NEXT = new Set(["ArrowRight", "ArrowDown", "l", "j"]);
 
 /** In a dialog, the arrow keys (and h/j/k/l) move the focus between its buttons
- * while a button has it; text fields keep their own arrow keys. */
+ * (a link drawn as one counts) while a button has it; text fields keep their own
+ * arrow keys. */
 export function moveBetweenButtons(root: HTMLElement, e: KeyboardEvent): void {
   const t = e.target as HTMLElement;
-  if (!(t instanceof HTMLButtonElement) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!(t instanceof HTMLButtonElement || t.matches?.("a.btn")) || e.ctrlKey || e.metaKey || e.altKey) return;
   const step = PREV.has(e.key) ? -1 : NEXT.has(e.key) ? 1 : e.key === "Home" ? -Infinity : e.key === "End" ? Infinity : 0;
   if (!step) return;
-  const btns = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((b) => !b.disabled && b.tabIndex >= 0 && b.offsetParent !== null);
+  const btns = [...root.querySelectorAll<HTMLElement>("button, a.btn")].filter((b) => !(b as HTMLButtonElement).disabled && b.tabIndex >= 0 && b.offsetParent !== null);
   const i = btns.indexOf(t);
   if (i < 0 || btns.length < 2) return;
   e.preventDefault();

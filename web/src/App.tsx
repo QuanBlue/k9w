@@ -4,7 +4,7 @@
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
-import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
+import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
 import { ClusterPicker } from "./components/ClusterPicker";
 import { ChangePasswordDialog } from "./components/AccountDialogs";
 import { completions, parseCommand } from "./command";
@@ -31,7 +31,7 @@ import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./rout
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
 import { ThemePicker } from "./components/ThemePicker";
-import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
+import { EnvCtx, useEnv, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
@@ -43,6 +43,7 @@ import { assistantOn } from "./ai/visibility";
 import { AdminView } from "./views/AdminView";
 import { PulsesView } from "./views/PulsesView";
 import { PULSES_RES } from "./pulses";
+import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { Splitter } from "./components/Splitter";
@@ -67,6 +68,12 @@ const KeysDialog = lazy(
     (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
   ),
 );
+// So is the list of port forwards (:pf), which only some servers offer.
+const PortForwardsView = lazy(orElse(() => import("./views/PortForwardsView"), PortForwardsMissing));
+function PortForwardsMissing(): JSX.Element {
+  const env = useEnv();
+  return <ErrorView message={chunkText("the list of port forwards")} setView={env.setView} back={env.back} />;
+}
 type AiMode = "off" | "panel" | "full";
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
@@ -87,6 +94,7 @@ type ViewSpec =
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
+  | { kind: "portforwards" }
   | { kind: "logs" }
   | { kind: "shell" };
 
@@ -125,6 +133,7 @@ export function App(props: AppProps): JSX.Element {
   // set up. The newest /api/me answer counts: a provider saved in Admin → AI shows the button
   // at once (see visibility.ts).
   const aiOn = () => assistantOn(props.me);
+  const forwardsOn = () => (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features).portForward;
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -270,6 +279,10 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "pulses" };
     }
+    // Nor are the person's port forwards: /ns/_/portforwards.
+    if (r.resource === PF_RES && forwardsOn()) {
+      return r.name === undefined ? { kind: "portforwards" } : { kind: "error", message: "port forwards have no object views; open the list with :pf" };
+    }
     const hit = rg.byUrlName(r.resource) ?? (() => {
       const x = rg.resolve(r.resource);
       return x && "ok" in x ? x.ok : undefined;
@@ -414,6 +427,7 @@ export function App(props: AppProps): JSX.Element {
       setFlash(`sign out failed: ${errorText(e)}`, "err");
       return;
     }
+    forgetLinks();
     props.onLoggedOut();
   }
 
@@ -428,7 +442,7 @@ export function App(props: AppProps): JSX.Element {
   function runCommand(text: string) {
     const rg = reg();
     if (!rg) return;
-    const c = parseCommand(text, rg, { ai: aiOn() });
+    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn() });
     if (!c) return;
     switch (c.kind) {
       case "ai":
@@ -475,6 +489,9 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
+        return;
+      case "portforwards":
+        router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
         return;
       case "about":
         setAboutOpen(true);
@@ -659,7 +676,7 @@ export function App(props: AppProps): JSX.Element {
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
+              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), portForward: forwardsOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -713,6 +730,17 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <RulesView route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "portforwards"}>
+                <Suspense
+                  fallback={
+                    <Frame title={{ name: "PortForwards" }}>
+                      <Banner level="info">Loading…</Banner>
+                    </Frame>
+                  }
+                >
+                  <PortForwardsView />
+                </Suspense>
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />

@@ -461,9 +461,45 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name:    "unsafe feature rejected",
-			args:    []string{"--dev-kubeconfig", "--feature-port-forward"},
-			wantErr: "not available",
+			name: "port forward off by default",
+			args: []string{"--dev-kubeconfig"},
+			check: func(t *testing.T, c *Config) {
+				if c.Features.PortForward || c.PortForwardOrigin != "" {
+					t.Fatalf("features %+v, origin %q", c.Features, c.PortForwardOrigin)
+				}
+			},
+		},
+		{
+			name: "port forward on its own origin",
+			args: []string{"--dev-kubeconfig", "--feature-port-forward", "--port-forward-origin=http://LocalHost:8080/"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.PortForward || c.PortForwardOrigin != "http://localhost:8080" {
+					t.Fatalf("features %+v, origin %q", c.Features, c.PortForwardOrigin)
+				}
+				if got := strings.Join(c.Features.Risky(), "; "); got != "port forwarding (--feature-port-forward)" {
+					t.Fatalf("risky %q", got)
+				}
+			},
+		},
+		{
+			name:    "port forward origin like the app's",
+			args:    []string{"--dev-kubeconfig", "--feature-port-forward", "--port-forward-origin=http://127.0.0.1:8080"},
+			wantErr: "another host or port",
+		},
+		{
+			name:    "port forward origin with a path",
+			args:    []string{"--dev-kubeconfig", "--port-forward-origin=http://localhost:8080/pf"},
+			wantErr: "must not have a path",
+		},
+		{
+			name:    "port forward origin over plain http",
+			args:    []string{"--dev-kubeconfig", "--port-forward-origin=http://pf.example.com"},
+			wantErr: "use https",
+		},
+		{
+			name:    "port forward origin outside loopback in dev mode",
+			args:    []string{"--dev-kubeconfig", "--port-forward-origin=https://pf.example.com"},
+			wantErr: "loopback",
 		},
 		{
 			name: "read-only off and secret reveal accepted",
@@ -549,10 +585,14 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name:    "port forward from env rejected",
-			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"K9W_FEATURE_PORT_FORWARD": "true"},
-			wantErr: "port-forward",
+			name: "port forward from env",
+			args: []string{"--dev-kubeconfig"},
+			env:  map[string]string{"K9W_FEATURE_PORT_FORWARD": "true", "K9W_PORT_FORWARD_ORIGIN": "http://[::1]:8080"},
+			check: func(t *testing.T, c *Config) {
+				if !c.Features.PortForward || c.PortForwardOrigin != "http://[::1]:8080" {
+					t.Fatalf("features %+v, origin %q", c.Features, c.PortForwardOrigin)
+				}
+			},
 		},
 		{
 			name:    "bad env bool",

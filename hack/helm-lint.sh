@@ -74,6 +74,8 @@ good ai-cidrs "${url[@]}" --set 'ai.allowCidrs={127.0.0.0/8}' --set 'ai.denyCidr
 good volstats "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
 good volstats-ca "${url[@]}" --set volumeStats.enabled=true --set volumeStats.caConfigMap=kubelet-ca --set volumeStats.port=10255
 good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
+good port-forward "${url[@]}" --set features.portForward=true
+good port-forward-origin "${url[@]}" --set features.portForward=true --set portForwardOrigin=https://pf.example.com
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
@@ -264,6 +266,8 @@ bad query-url "externalURL" --set 'externalURL=https://a.example.com/?x=1'
 bad require2fa-removed "require2FA" "${url[@]}" --set auth.require2FA=false
 bad issuer-colon "totpIssuer" "${url[@]}" --set auth.totpIssuer=a:b
 bad unknown-feature "features" "${url[@]}" --set features.shell=true
+bad port-forward-origin-path "portForwardOrigin" "${url[@]}" --set portForwardOrigin=https://pf.example.com/x
+bad port-forward-origin-http "portForwardOrigin" "${url[@]}" --set portForwardOrigin=http://pf.example.com
 bad system-group "groups" "${url[@]}" --set 'auth.groups={k9w:viewer,system:masters}'
 bad system-group-case "groups" "${url[@]}" --set 'auth.groups={SYSTEM:masters}'
 bad comma-group "groups" "${url[@]}" --set 'auth.groups[0]=a\,b'

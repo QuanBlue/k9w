@@ -76,6 +76,7 @@ var Keys = []Key{
 	{"read-only", GroupFeatures, KindBool, "true", false, nil},
 	{"feature-exec", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false, nil},
+	{"feature-port-forward", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
@@ -156,6 +157,8 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.Exec)
 	case "feature-secret-reveal":
 		return strconv.FormatBool(cfg.Features.SecretReveal)
+	case "feature-port-forward":
+		return strconv.FormatBool(cfg.Features.PortForward)
 	case "feature-ai":
 		return strconv.FormatBool(cfg.Features.AI)
 	case "session-idle-timeout":

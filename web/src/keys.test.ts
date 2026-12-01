@@ -21,6 +21,10 @@ const VIEWS: Record<string, KeyCtx[]> = {
   text: ["global", "nav", "text"],
   logs: ["global", "nav", "logs"],
   shellEnded: ["global", "ended"],
+  forwardPods: ["global", "nav", "table", "res", "nsKeys", "pod", "edit", "delete", "kill", "pf", "assist"],
+  forwardServices: ["global", "nav", "table", "res", "nsKeys", "edit", "delete", "pf", "assist"],
+  forwardContainers: ["global", "nav", "table", "pod", "pf", "assist"],
+  forwards: ["global", "nav", "table", "pfview"],
 };
 
 describe("keyboard dispatcher", () => {
@@ -53,6 +57,16 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("s"), VIEWS.containers)).toBe("shell");
     expect(actionFor(ev("1"), VIEWS.containers)).toBeNull();
     expect(actionFor(ev("d"), VIEWS.containers)).toBeNull();
+  });
+
+  it("port forward keys only where the view enables them", () => {
+    expect(actionFor(ev("F"), VIEWS.pods)).toBeNull();
+    for (const v of [VIEWS.forwardPods, VIEWS.forwardServices, VIEWS.forwardContainers]) expect(actionFor(ev("F"), v)).toBe("portForward");
+    expect(actionFor(ev("f"), VIEWS.logs)).toBe("fullScreen");
+    expect(actionFor(ev("d", div, { ctrlKey: true }), VIEWS.forwards)).toBe("delete");
+    expect(actionFor(ev("Delete"), VIEWS.forwards)).toBe("delete");
+    expect(actionFor(ev("Delete"), VIEWS.forwardPods)).toBeNull();
+    expect(actionFor(ev("Enter"), VIEWS.forwards)).toBe("select");
   });
 
   it("logs and text keys", () => {
@@ -134,6 +148,7 @@ describe("keyboard dispatcher", () => {
     expect(displayKey("Enter")).toBe("enter");
     expect(displayKey("Escape")).toBe("esc");
     expect(displayKey("d")).toBe("d");
+    expect(displayKey("Delete")).toBe("del");
   });
 });
 

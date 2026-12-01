@@ -179,7 +179,7 @@ func newWriteEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) *writeE
 }
 
 // newEnvFor is newWriteEnv against any fake API server.
-func newEnvFor(t *testing.T, apiURL string, dev bool, wa *writeAuth, flags ...string) *writeEnv {
+func newEnvFor(t *testing.T, apiURL string, dev bool, wa Authenticator, flags ...string) *writeEnv {
 	t.Helper()
 	args := []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}
 	if dev {

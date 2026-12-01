@@ -34,7 +34,14 @@ features:
   readOnly: true
   exec: false
   secretReveal: false
+  # shift-f: a link to a pod's HTTP port, served by k9w (docs/security.md, ADR 0010).
   portForward: false
+
+# With features.portForward: serve the forwarded pages on their own origin
+# (https://pf.example.com, no path) instead of below externalURL. Recommended. Use another
+# host name and route it to the same Service over TLS yourself: the chart's Ingress and
+# HTTPRoute only cover externalURL. Empty: below externalURL.
+portForwardOrigin: ""
 
 # Close a shell after this long without input.
 execIdleTimeout: 15m

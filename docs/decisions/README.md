@@ -14,3 +14,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0006](0006-k9w-authz-multicluster.md) | k9w authorization, admin accounts and multiple clusters | Proposed |
 | [0007](0007-helm-releases.md) | Helm releases (native, no Helm SDK) | Accepted |
 | [0008](0008-ai-assistant.md) | AI assistant (read-only, proposals confirmed by a person, raw HTTP providers) | Accepted |
+| [0010](0010-port-forward.md) | Port forwarding as a sandboxed HTTP proxy (supersedes item 6 of 0005) | Accepted |

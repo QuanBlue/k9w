@@ -136,6 +136,16 @@ func (c *codec) open(s string) (payload, error) {
 	return payload{}, errBadCookie
 }
 
+// ID names the login session without giving away its cookie's session ID. It
+// changes when a step-up replaces the session. "" for the zero Session.
+func (s Session) ID() string {
+	if s.p.SID == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte("k9w/session-ref/v1\x00" + s.p.SID))
+	return base64.RawURLEncoding.EncodeToString(h[:18])
+}
+
 func newSessionID() (string, error) {
 	b := make([]byte, 18)
 	if _, err := rand.Read(b); err != nil {

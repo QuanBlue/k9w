@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/portforward"
 )
 
 // ClusterHeader names the cluster of a request; the query parameter
@@ -122,23 +123,31 @@ func (s *Server) identifyScoped(r *http.Request) (kube.Identity, error) {
 	return res.Identity, nil
 }
 
-// CloseCluster ends every watch, log stream and shell open on a cluster that
-// was removed (or whose credentials changed), telling each client with an
+// CloseCluster ends every watch, log stream, shell and port forward open on a
+// cluster that was removed (or whose credentials changed), telling each client with an
 // unknown_cluster err frame. The cluster registry calls it.
 func (s *Server) CloseCluster(id string) {
 	if id == clusters.DefaultID {
 		id = ""
 	}
 	s.ws.CloseCluster(id)
+	if s.pf != nil {
+		s.pf.StopCluster(id, portforward.ReasonCluster)
+	}
 }
 
-// RecheckCluster re-checks the open sockets on a cluster whose allowed groups
-// changed and closes those of users that lost access. The registry calls it.
+// RecheckCluster re-checks the open sockets and port forwards on a cluster
+// whose allowed groups changed and closes those of users that lost access. The registry calls it.
 func (s *Server) RecheckCluster(id string) {
 	if id == clusters.DefaultID {
 		id = ""
 	}
 	s.ws.RecheckCluster(id)
+	if s.pf != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), portForwardRecheck)
+		defer cancel()
+		s.pf.RecheckCluster(ctx, id)
+	}
 }
 
 // clusterDetail adds the cluster to the audit note of an action on a

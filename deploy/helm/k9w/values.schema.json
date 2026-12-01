@@ -87,6 +87,11 @@
         "portForward": {"type": "boolean"}
       }
     },
+    "portForwardOrigin": {
+      "description": "Origin port forwards are served on: https (http only for a loopback host), no path. Empty: below externalURL.",
+      "type": "string",
+      "pattern": "^$|^https://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$|^http://(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])(:[0-9]{1,5})?/?$"
+    },
     "execIdleTimeout": {"$ref": "#/definitions/duration"},
     "ai": {
       "description": "The AI assistant. Off by default; when on, cluster data goes to the providers of its configuration (config, or what an admin saves in the admin console).",

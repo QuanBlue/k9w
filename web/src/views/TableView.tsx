@@ -1,8 +1,10 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
 import { withStepUp } from "../auth/stepup";
+import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
+import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
@@ -10,6 +12,7 @@ import { enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
+import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
 import { ALL_NS, formatRoute, type Route } from "../router";
 import { Banner, Frame } from "../components/Frame";
@@ -21,6 +24,22 @@ import { scopeOf, useEnv, wireNs, type Env } from "./env";
 import { count } from "../count";
 
 const GRID_ID = "main-grid";
+
+// Port forwarding (shift-f) is its own chunk: many servers do not offer it.
+const PortForwardDialog = lazy(
+  orElse(
+    () => import("../components/PortForwardDialog"),
+    (p: { target: ForwardTarget; onClose: () => void }) => <ChunkFailedDialog what="the port forward dialog" onClose={p.onClose} />,
+  ),
+);
+
+function ForwardDialog(props: { target: ForwardTarget; onClose: () => void }): JSX.Element {
+  return (
+    <Suspense>
+      <PortForwardDialog target={props.target} onClose={props.onClose} />
+    </Suspense>
+  );
+}
 
 const SORT_COLS: Partial<Record<string, string[]>> = {
   sortName: ["NAME"],
@@ -215,12 +234,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (isPods()) c.push("pod");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
+    if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
     return c;
   });
 
   type Row = { ns: string; name: string };
-  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall" | "scale"; row: Row };
+  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall" | "scale" | "portforward"; row: Row };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
   // The scale dialog's current count arrives after it opens; kept apart from dlg so its arrival
   // does not remount the dialog (the keyed Show) and drop what was typed meanwhile.
@@ -366,6 +386,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "rules":
         if (row) openRoleRules(row);
         return;
+      case "portForward":
+        if (row) setDlg({ kind: "portforward", row: { ns: row.ns, name: row.name } });
+        return;
       case "nsFav": {
         const favs = favourites();
         const i = Number(e.key);
@@ -419,7 +442,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       />
       <Show when={dlg()} keyed>
         {(d) =>
-          d.kind === "scale" ? (
+          d.kind === "portforward" ? (
+            <ForwardDialog target={{ kind: isPods() ? "pod" : "service", ns: d.row.ns, name: d.row.name }} onClose={closeDlg} />
+          ) : d.kind === "scale" ? (
             <ScaleDialog
               title={`Scale ${rowText(d.row)}`}
               current={scaleCurrent()}
@@ -492,6 +517,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   const m = createTableModel();
   onCleanup(() => m.dispose());
   const [err, setErr] = createSignal<string | null>(null);
+  const [forward, setForward] = createSignal<ForwardTarget | null>(null);
   const ns = () => wireNs(props.route.ns);
   const pod = () => props.route.name!;
   const path = () => formatRoute(props.route);
@@ -576,12 +602,17 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         return forContainer("logs", true);
       case "shell":
         return forContainer("shell");
+      case "portForward": {
+        const row = m.selectedRow();
+        if (row) setForward({ kind: "pod", ns: ns(), name: pod(), container: row.name });
+        return;
+      }
     }
   }
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "table", "pod"],
+      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "pf"] : ["global", "nav", "table", "pod"],
       labels: { select: "Logs" },
       helpTitle: "Containers",
       act,
@@ -589,5 +620,20 @@ export function ContainersList(props: { route: Route }): JSX.Element {
     });
   });
 
-  return <TableFrame m={m} title="Containers" scope={`${ns() ? ns() + "/" : ""}${pod()}`} label={`Containers of ${pod()}`} error={err()} onActivate={() => forContainer("logs")} />;
+  return (
+    <>
+      <TableFrame m={m} title="Containers" scope={`${ns() ? ns() + "/" : ""}${pod()}`} label={`Containers of ${pod()}`} error={err()} onActivate={() => forContainer("logs")} />
+      <Show when={forward()} keyed>
+        {(t) => (
+          <ForwardDialog
+            target={t}
+            onClose={() => {
+              setForward(null);
+              focusGrid();
+            }}
+          />
+        )}
+      </Show>
+    </>
+  );
 }

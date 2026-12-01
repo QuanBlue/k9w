@@ -1,0 +1,43 @@
+/* The port forward dialog (shift-f) and the link it shows. */
+.dialog-confirm.pf-dialog.menu-dialog {
+  width: min(72ch, 100%);
+}
+.pf-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 1.5ch;
+  align-items: center;
+}
+.pf-fields label {
+  margin: 0;
+}
+.pf-url {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--input-border);
+  padding: 3px 6px;
+}
+.pf-url:focus-visible {
+  border-color: var(--border-focus);
+  outline: none;
+}
+.pf-note {
+  color: var(--dim);
+}
+.pf-error {
+  color: var(--error);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pf-form .row {
+  justify-content: center;
+  margin-top: 14px;
+}
+.menu-dialog a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}

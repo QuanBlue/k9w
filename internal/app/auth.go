@@ -29,7 +29,10 @@ type Auth struct {
 	log     *slog.Logger
 }
 
-var _ server.Authenticator = (*Auth)(nil)
+var (
+	_ server.Authenticator = (*Auth)(nil)
+	_ server.SessionBinder = (*Auth)(nil)
+)
 
 // NewAuth returns the adapter. factory applies the impersonation rules a
 // second time when a session becomes an identity.
@@ -156,6 +159,28 @@ func (a *Auth) SessionTimes(r *http.Request) (expires, idleExpires time.Time, ok
 	return s.ExpiresAt, s.IdleExpiresAt, true
 }
 
+// BindSession implements server.SessionBinder for port forwards, which
+// outlive the request that made them. The check is Recheck's: logout, a
+// step-up that replaced the session, a raised epoch, a disabled or deleted
+// user, a group change and both timeouts end it.
+func (a *Auth) BindSession(r *http.Request) (string, time.Time, func(context.Context) error, error) {
+	s, err := a.session(r)
+	if err != nil {
+		return "", time.Time{}, nil, coded(err)
+	}
+	return s.ID(), s.ExpiresAt, func(ctx context.Context) error { return a.recheck(ctx, s) }, nil
+}
+
+// recheck asks whether s, resolved for an earlier request, is still good.
+func (a *Auth) recheck(ctx context.Context, s auth.Session) error {
+	cur, err := a.svc.Revalidate(ctx, s)
+	if err != nil {
+		return coded(err)
+	}
+	_, err = a.identity(cur)
+	return err
+}
+
 // Recheck is the WebSocket re-check. It applies logout, logout-all (epoch),
 // disabled and deleted users, group changes, the absolute timeout and the
 // idle timeout. Activity is what HTTP requests of the same session record;
@@ -166,10 +191,5 @@ func (a *Auth) Recheck(r *http.Request) error {
 	if err != nil {
 		return coded(err)
 	}
-	cur, err := a.svc.Revalidate(r.Context(), s)
-	if err != nil {
-		return coded(err)
-	}
-	_, err = a.identity(cur)
-	return err
+	return a.recheck(r.Context(), s)
 }

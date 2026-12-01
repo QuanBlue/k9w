@@ -27,6 +27,8 @@ export type Command =
   | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
   | { kind: "ai" }
+  /** The person's port forwards (aliases pf, portforward; only parsed when the server has them on). */
+  | { kind: "portforwards" }
   /** Switch cluster (k9s contexts): no id opens the picker. */
   | { kind: "ctx"; id?: string }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
@@ -35,6 +37,7 @@ export type Command =
 
 const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu"];
+const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -51,6 +54,8 @@ function nsArg(arg: string): { ns: string } | { error: string } {
 export interface CommandOpts {
   /** The server has the assistant on: ":ai" exists. Off, it is an ordinary (unknown) word. */
   ai?: boolean;
+  /** The server has port forwarding on: ":pf" exists. Off, it is an ordinary (unknown) word. */
+  portForward?: boolean;
   /** Ids of the clusters the user may use, for the completion of ":ctx <id>". */
   clusters?: readonly string[];
 }
@@ -105,6 +110,9 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
+  if (opts.portForward && (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward")) {
+    return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };
+  }
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);
@@ -151,7 +159,8 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     // Full names (resource plurals and commands) before short aliases, and among each the
     // shortest that fits first: "clu" -> cluster, not clusterrolebindings.
     const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
-    const full = [...reg.list.map((r) => r.urlName), "ns", ...BUILTINS, ...(opts.ai ? ["ai", "aikeys"] : [])].sort(short);
+    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : [])];
+    const full = [...reg.list.map((r) => r.urlName), "ns", ...BUILTINS, ...features].sort(short);
     const all = [...new Set([...full, ...reg.names().sort(short)])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
   }

@@ -22,6 +22,7 @@ export type Action =
   | "logs"
   | "prevLogs"
   | "shell"
+  | "portForward"
   | "sortName"
   | "sortAge"
   | "sortStatus"
@@ -155,6 +156,8 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r)
+ * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
+ *   pfview: the list of the person's own forwards (:pf)
  */
 export type KeyCtx =
   | "global"
@@ -189,7 +192,9 @@ export type KeyCtx =
   | "audit"
   | "settings"
   | "aiadmin"
-  | "stats";
+  | "stats"
+  | "pf"
+  | "pfview";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -238,6 +243,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  // port forward (k9s shift-f), and its list (:pf, where ctrl-d stops one)
+  { keys: ["F"], action: "portForward", help: "Port-Forward", ctx: "pf", group: "resource", hint: true },
+  { keys: ["C-d", "Delete"], action: "delete", help: "Stop", ctx: "pfview", group: "resource", hint: true },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },
   { keys: ["C-d"], action: "delete", help: "Delete", ctx: "delete", group: "resource", hint: true },
@@ -452,6 +460,7 @@ export function displayKey(k: string): string {
     Home: "home",
     End: "end",
     PageDown: "pgdn",
+    Delete: "del",
     PageUp: "pgup",
   };
   if (k.startsWith("C-S-")) return "ctrl-shift-" + k.slice(4);

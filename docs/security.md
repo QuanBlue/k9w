@@ -26,6 +26,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 - The kubeconfig or ServiceAccount credential that k9w uses to impersonate, and the credentials of the remote clusters added in the admin console.
 - The audit log.
 - With the assistant on: the model provider API keys, and the cluster data the user can read (YAML, events, logs, metrics, Helm values) while it is in a conversation or on its way to the provider. Conversations are stored, sealed with `conv-key`, for up to 7 days without use.
+- Backup files (`.k9wb`) and safety backups: each holds every application key with the data they protect.
 
 ### Actors
 
@@ -630,6 +631,7 @@ Written today:
 | `user_groups`, `user_revoke_sessions`, `group_create`, `group_delete` | Admin console changes to accounts and groups |
 | `password_change` | A user changed their own password |
 | `settings_change`, `settings_confirm`, `settings_rollback` | Settings saved in the admin console, confirmed, or rolled back (local mode) |
+| `backup_export`, `backup_restore` | A backup written (detail `sha256=<the file's>` and counts) and a backup restored over the whole state (`sha256=`, counts, `from=<mode>`, `safety=<hash of the safety backup>`; on a failure `part=` and `written=`). Never the passphrase ([Backups](#backups)) |
 | `cluster_add`, `cluster_update`, `cluster_remove` | A remote cluster was added, changed or removed; credentials are never logged |
 | `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete` | Assistant configuration and API keys. See [AI assistant](#what-the-audit-log-records) |
 
@@ -701,6 +703,22 @@ cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
 ```
 
 A valid signature says that this repository's image workflow built the image at that ref. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. Images pushed before signing was added have no signature. The Helm chart attached to a release is not signed.
+
+## Backups
+
+`k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup)).
+
+**Threat model.** A backup file holds **every key** k9w has (session sealing, CSRF, TOTP, integrity, AI and conversation keys) with the data they protect: password hashes, TOTP secrets, passkeys, recovery code hashes, API keys, remote cluster credentials, stored conversations, statistics. Whoever has the file **and** the passphrase can forge sessions of any account (also of a later installation restored from it), read every TOTP secret and API key and reach every remote cluster with k9w's credentials. Without the passphrase the file shows only its size and the argon2 parameters.
+
+- **Encryption.** A random 256-bit file key encrypts the body with XChaCha20-Poly1305 in 1 MiB chunks (STREAM: the chunk counter and a last-chunk flag are in the nonce, the hash of the header is the additional data), so changed, reordered, dropped, repeated or cut chunks and a changed header are refused before anything is written. The file key is wrapped with a key derived from the passphrase by argon2id (64 MiB, t=3, 4 lanes, random salt).
+- **Passphrase strength** is the protection. At least 16 characters are required; use a generated phrase of five or more random words, and keep it apart from the file (a password manager, not the same bucket or folder). There is no default and k9w stores it nowhere; a lost passphrase is a lost backup. argon2id makes each guess cost about 64 MiB and a fraction of a second, which slows an attacker but does not stop one against a weak phrase.
+- **Integrity of the content.** A restore checks the user and settings MACs and opens every sealed credential, API key and conversation summary with the keys inside the backup: a file written by someone who knows the passphrase but changed a record without the keys is refused. Someone with the passphrase can of course make a valid backup of anything: the passphrase is as powerful as the keys.
+- **Restore = replace everything.** Every user record gets a new version above what running servers have seen (their rollback check accepts it) and a new session epoch, so every session ends, also when the session key did not change. While a restore writes, every replica answers `503` (lock in the keys Secret, expiry 10 minutes) and then reloads with the restored keys.
+- **Safety backup.** Before writing, the restore saves the current state as a backup with the same passphrase, mode `0600`, never over an existing file: in local mode in the data directory (next to `users.json`), from a kubeconfig in the current directory, in a pod on standard output (`--safety-out -`). It is as sensitive as any backup: delete it once the result is checked.
+- **Files** are created with mode `0600`. `--out -` and `--safety-out -` refuse a terminal.
+- **Who.** Whoever runs the CLI already reads every key: exec into the pod, `get`/`update` on the `k9w-*` Secrets, or ownership of the data directory. The audit log records `backup_export` and `backup_restore` with the file's SHA-256, never the passphrase. In a pod the lines also go to the container log.
+- **Reference values** in a backup are derived from the configuration without tokens, keys or file contents (a webhook URL keeps scheme, host and path). A restore shows them and never applies them.
+- **Not protected.** A restore into another external URL leaves passkeys unusable (WebAuthn binds them to the origin); a backup made before an account was deleted brings it back on restore; and a backup brings back revoked API keys and cluster credentials that were still stored when it was made. Rotate such credentials at their source.
 
 ## Replicas
 

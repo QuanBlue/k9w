@@ -165,6 +165,13 @@ var (
 	WebAuthnLogin    = Action{"webauthn_login"}
 	WebAuthnDelete   = Action{"webauthn_delete"}
 	WebAuthnRename   = Action{"webauthn_rename"}
+	// BackupExport is a backup written (Resource "backup", Name the namespace
+	// or "local", Detail "sha256=<the file's> users=.. conversations=yes").
+	// BackupRestore is a backup restored over the whole state (Detail with the
+	// file's SHA-256, what it held and the safety backup's hash). The
+	// passphrase is never logged.
+	BackupExport  = Action{"backup_export"}
+	BackupRestore = Action{"backup_restore"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -176,7 +183,7 @@ func Actions() []string {
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
-		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename}
+		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

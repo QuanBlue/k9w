@@ -1,0 +1,258 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/store"
+	"sigs.k8s.io/yaml"
+)
+
+// Summary describes one side of a restore: the backup or the installation.
+type Summary struct {
+	Mode        string    `json:"mode"`
+	Namespace   string    `json:"namespace,omitempty"`
+	Dir         string    `json:"dir,omitempty"`
+	ExternalURL string    `json:"externalURL,omitempty"`
+	Version     string    `json:"version,omitempty"`
+	Created     time.Time `json:"created,omitzero"`
+	Counts
+	AIProviders []string `json:"aiProviders"`
+	Settings    bool     `json:"settings"`
+}
+
+// PartPlan is what a restore does with one part.
+type PartPlan struct {
+	Name string `json:"name"`
+	// Action is "replace", "clear" (the backup has no such part: the
+	// installation's is emptied) or "skip" (the installation keeps no such
+	// part).
+	Action string `json:"action"`
+	Note   string `json:"note,omitempty"`
+}
+
+// Preview is step 2 of a restore: what would change. Nothing is written.
+type Preview struct {
+	Backup  Summary    `json:"backup"`
+	Current Summary    `json:"current"`
+	Parts   []PartPlan `json:"parts"`
+	// Warnings are shown before the confirmation.
+	Warnings []string `json:"warnings"`
+	// ValuesDiff lists the reference values that differ ("key: current ->
+	// backup"). They are never applied.
+	ValuesDiff []string         `json:"valuesDiff"`
+	Reach      []clusters.Reach `json:"reach,omitempty"`
+	// Confirm is what the operator types to go ahead.
+	Confirm string `json:"confirm"`
+}
+
+// PreviewOptions are the choices of a preview.
+type PreviewOptions struct {
+	// CheckClusters tests the connection to the remote clusters of the backup.
+	CheckClusters bool
+	UserAgent     string
+	// NetPolicy is applied to those connections (nil: the strictest).
+	NetPolicy *clusters.NetPolicy
+	// Version is the release of this binary.
+	Version string
+}
+
+// MakePreview compares a verified bundle with env.
+func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) (*Preview, error) {
+	cur := map[string]map[string][]byte{}
+	for _, p := range parts() {
+		be := env.Backends[p.name]
+		if be == nil {
+			continue
+		}
+		s, err := be.Load(ctx)
+		if err != nil {
+			if !p.required {
+				continue
+			}
+			return nil, fmt.Errorf("reading the current %s: %w", p.name, err)
+		}
+		cur[p.name] = s.Data
+	}
+	m := b.Manifest
+	pv := &Preview{
+		Backup:  summarize(b.Parts),
+		Current: summarize(cur),
+		Confirm: env.ConfirmWord(),
+	}
+	pv.Backup.Mode, pv.Backup.Namespace, pv.Backup.ExternalURL, pv.Backup.Version, pv.Backup.Created = m.Mode, m.Namespace, m.ExternalURL, m.K9WVersion, m.Created
+	pv.Backup.Counts = m.Counts
+	pv.Current.Mode, pv.Current.Namespace, pv.Current.ExternalURL, pv.Current.Version = env.Mode, env.Namespace, env.ExternalURL, opts.Version
+	if env.Mode == ModeLocal {
+		pv.Current.Dir = env.Dir
+	}
+
+	for _, p := range parts() {
+		_, inBackup := b.Parts[p.name]
+		_, kept := env.Backends[p.name]
+		switch {
+		case !kept && inBackup:
+			pv.Parts = append(pv.Parts, PartPlan{p.name, "skip", "this installation keeps no " + p.name})
+		case !kept:
+		case inBackup:
+			pv.Parts = append(pv.Parts, PartPlan{Name: p.name, Action: "replace"})
+		default:
+			pv.Parts = append(pv.Parts, PartPlan{p.name, "clear", "the backup has none"})
+		}
+	}
+
+	w := &pv.Warnings
+	if m.ExternalURL != "" && env.ExternalURL != "" && !sameOrigin(m.ExternalURL, env.ExternalURL) {
+		*w = append(*w, fmt.Sprintf("The external URL differs (backup %s, here %s): passkeys are bound to the old address and will not work here; those users sign in with their password and TOTP or a recovery code, then register a new passkey.", m.ExternalURL, env.ExternalURL))
+	}
+	if m.Mode != env.Mode {
+		*w = append(*w, fmt.Sprintf("The backup comes from %s mode and is restored in %s mode.", m.Mode, env.Mode))
+	}
+	if _, ok := b.Parts[PartSettings]; ok && env.Backends[PartSettings] == nil {
+		*w = append(*w, "The backup holds settings saved in a local-mode admin console (settings.json); a cluster does not use them: the Helm values decide. They are not restored.")
+	}
+	if _, ok := b.Parts[PartSettings]; !ok && env.Backends[PartSettings] != nil && pv.Current.Settings {
+		*w = append(*w, "The backup has no settings.json: the local settings saved in the admin console are removed, so the flags and environment apply.")
+	}
+	if !m.Conversations {
+		*w = append(*w, "The backup was made without assistant conversations: every conversation stored here is deleted.")
+	}
+	if b.Manifest.Counts.Admins == 0 {
+		*w = append(*w, "The backup has no enabled account in "+auth.AdminGroup+": nobody can use the admin console afterwards (create one with 'k9w user add').")
+	}
+	if _, pending := store.IntegrityKeyOf(b.Parts[PartKeys]); pending {
+		*w = append(*w, "The backup's records are not all signed yet (made before the integrity migration finished); the next start signs them.")
+	}
+	if opts.Version != "" && m.K9WVersion != "" && m.K9WVersion != opts.Version {
+		*w = append(*w, fmt.Sprintf("The backup was written by k9w %s and is restored by %s; older records are migrated at the next start, as in an upgrade.", m.K9WVersion, opts.Version))
+	}
+	*w = append(*w, "Every session ends: everyone signs in again. Port forwards, sign-in lockouts and passkey requests in progress are dropped.")
+
+	pv.ValuesDiff = valuesDiff(env.Values, b.Values)
+
+	if opts.CheckClusters && m.Counts.Clusters > 0 {
+		pv.Reach = clusters.CheckReachable(ctx, b.Parts[PartClusters], store.KeyOf(b.Parts[PartKeys], store.DataKeyTOTP), opts.UserAgent, opts.NetPolicy)
+		for _, r := range pv.Reach {
+			if !r.OK {
+				*w = append(*w, fmt.Sprintf("Remote cluster %s (%s) does not answer from here: %s.", r.ID, r.Name, r.Error))
+			}
+		}
+	}
+	return pv, nil
+}
+
+// summarize counts what a set of parts holds without checking it (the
+// current installation may use other keys than the backup).
+func summarize(p map[string]map[string][]byte) Summary {
+	var s Summary
+	for _, raw := range p[PartUsers] {
+		var u struct {
+			Groups   []string `json:"groups"`
+			Disabled bool     `json:"disabled"`
+		}
+		if json.Unmarshal(raw, &u) != nil {
+			continue
+		}
+		s.Users++
+		if !u.Disabled && slices.Contains(u.Groups, auth.AdminGroup) {
+			s.Admins++
+		}
+	}
+	for k := range p[PartClusters] {
+		if strings.HasPrefix(k, "cluster.") {
+			s.Clusters++
+		}
+	}
+	for name, d := range p {
+		if isConv(name) {
+			s.Conversations += ai.CountConversations(d)
+		}
+	}
+	if raw, ok := p[PartAI]["config"]; ok {
+		if d, err := ai.DecodeDoc(raw); err == nil {
+			for _, pr := range d.Providers {
+				s.AIProviders = append(s.AIProviders, pr.ID+" ("+pr.Type+")")
+			}
+		}
+	}
+	if s.AIProviders == nil {
+		s.AIProviders = []string{}
+	}
+	for k := range p[PartAI] {
+		if strings.HasPrefix(k, "key.") || strings.HasPrefix(k, "ukey.") {
+			s.AIKeys++
+		}
+	}
+	s.Settings = len(p[PartSettings]) > 0
+	return s
+}
+
+func sameOrigin(a, b string) bool {
+	return strings.TrimRight(strings.ToLower(a), "/") == strings.TrimRight(strings.ToLower(b), "/")
+}
+
+// valuesDiff compares two reference values files key by key.
+func valuesDiff(cur, bak []byte) []string {
+	if bak == nil {
+		return []string{}
+	}
+	a, b := flatValues(cur), flatValues(bak)
+	out := []string{}
+	keys := slices.Sorted(maps.Keys(a))
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range slices.Compact(keys) {
+		va, oka := a[k]
+		vb, okb := b[k]
+		switch {
+		case oka && okb && va == vb:
+		case !oka:
+			out = append(out, fmt.Sprintf("%s: (not set) -> %s", k, vb))
+		case !okb:
+			out = append(out, fmt.Sprintf("%s: %s -> (not set)", k, va))
+		default:
+			out = append(out, fmt.Sprintf("%s: %s -> %s", k, va, vb))
+		}
+	}
+	return out
+}
+
+func flatValues(b []byte) map[string]string {
+	out := map[string]string{}
+	if b == nil {
+		return out
+	}
+	var v any
+	if yaml.Unmarshal(b, &v) != nil {
+		return out
+	}
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		if m, ok := v.(map[string]any); ok && len(m) > 0 {
+			for k, x := range m {
+				p := k
+				if prefix != "" {
+					p = prefix + "." + k
+				}
+				walk(p, x)
+			}
+			return
+		}
+		j, _ := json.Marshal(v)
+		out[prefix] = string(j)
+	}
+	walk("", v)
+	return out
+}

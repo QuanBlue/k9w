@@ -24,6 +24,17 @@ change flags, chart values or the API.
   requests hold on every replica.
 - Audit sinks: a webhook (`--audit-webhook-url`) and, with one replica, a file on a volume
   (`--audit-file`, Helm `audit.persistence`).
+- `k9w backup` and `k9w restore` ([ADR 0016](docs/decisions/0016-backup-restore.md)): the whole
+  state (keys, accounts, assistant settings and API keys, remote clusters, statistics, usage
+  counts, conversations unless `--no-conversations`, local `settings.json`) in one file
+  encrypted with a passphrase of at least 16 characters (argon2id, XChaCha20-Poly1305 in 1 MiB
+  chunks), with a manifest and reference Helm values. A restore checks the file (format,
+  SHA-256 of every part, complete set, integrity with its own keys, k9w version), shows what
+  changes (`--dry-run` stops there), asks for the namespace, saves a safety backup, then
+  replaces everything and signs everyone out; running pods answer `503 restore_in_progress`
+  meanwhile and reload by themselves. Works in local mode, in the pod and from a kubeconfig,
+  and across environments (local and cluster, another namespace or cluster). Audit actions
+  `backup_export` and `backup_restore`.
 
 ### Changed
 

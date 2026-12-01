@@ -8,6 +8,9 @@
 
 All responses are JSON. All state-changing requests require the session cookie **and**
 an `X-CSRF-Token` header. Errors use `{ "error": { "code": "...", "message": "..." } }`.
+While `k9w restore` writes the state ([ADR 0016](decisions/0016-backup-restore.md)), every request but
+`/healthz` (`/readyz` included) is answered `503 restore_in_progress` with `Retry-After: 5`, for about 15 seconds;
+afterwards every session has ended and the client signs in again.
 Kubernetes errors are passed through with their HTTP status (403 stays 403).
 
 | Method | Path | Purpose |

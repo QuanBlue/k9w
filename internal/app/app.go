@@ -112,6 +112,13 @@ type Deps struct {
 
 	// VolumeStats replaces the kubelet poller of --volume-stats, for tests.
 	VolumeStats ws.VolumeStats
+
+	// Reload asks the process to build the app again (the supervisor); a
+	// restore of the state needs it. Nil: the server logs that it must be
+	// restarted.
+	Reload func(reason string)
+	// RestorePoll replaces how often the keys are read for a restore.
+	RestorePoll time.Duration
 }
 
 // App is an assembled server.
@@ -143,6 +150,10 @@ type App struct {
 	stats      *stats.Collector
 	// stopSync ends the polling of the shared stores; nil with one replica.
 	stopSync func()
+	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
+	// follows a restore through it. Both nil in dev mode.
+	keysBackend store.Backend
+	restore     *restoreWatch
 }
 
 // Flush writes what this process has counted to the central stores now. A
@@ -169,6 +180,7 @@ func (a *App) Close() {
 	if a.stopSync != nil {
 		a.stopSync()
 	}
+	a.restore.stop()
 	if a.ai != nil {
 		a.ai.Close()
 	}
@@ -305,6 +317,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		// A restore pauses this server, then makes it reload (ADR 0016).
+		a.restore = newRestoreWatch(ctx, a.keysBackend, cmp.Or(d.RestorePoll, restorePoll), d.Reload, log, now)
+		opts.Paused = a.restore.Paused
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
@@ -671,6 +686,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.NoUsers = len(list) == 0
 	a.users = users
 	a.keys = keys
+	a.keysBackend = kb
 	return auth.New(auth.Options{
 		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log), log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,

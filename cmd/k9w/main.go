@@ -39,6 +39,8 @@ Usage:
   k9w settings show|reset    show or remove the settings saved in the admin console
                              (see 'k9w settings -h'; 'k9w serve --ignore-settings' skips them)
   k9w ai check [flags]       test the AI assistant providers (see 'k9w ai -h')
+  k9w backup [flags]         write an encrypted backup of the whole state (see 'k9w backup -h')
+  k9w restore --in FILE      replace the whole state with a backup (see 'k9w restore -h')
   k9w version                print version information
 `
 
@@ -62,6 +64,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return settingsCommand(args[1:], stdout, stderr, os.Getenv)
 	case "ai":
 		return aiCommand(args[1:], stdout, stderr, os.Getenv)
+	case "backup":
+		return backupCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
+	case "restore":
+		return restoreCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
 	case "version":
 		fmt.Fprintf(stdout, "k9w %s (commit %s, built %s)\n", version, commit, date)
 		return 0
@@ -83,6 +89,11 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	stdlog.SetOutput(stdLogFilter{os.Stderr})
 	sup := newSupervisor(args, os.Getenv, stderr, log, signedSettings(settingsStore(args, os.Getenv), args, os.Getenv, log), nil)
+	if sup.store != nil {
+		// A restore (ADR 0016) may bring other keys: the settings file is
+		// then signed with the restored integrity key.
+		sup.rekey = func() { signedSettings(sup.store, args, os.Getenv, log) }
+	}
 	sup.build = func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error) {
 		return buildApp(ctx, cfg, sup, stdout, stderr)
 	}
@@ -174,6 +185,8 @@ func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, 
 	applyMemoryLimit(log)
 
 	deps := app.Deps{Logger: log, Audit: stdout, Static: web.FS(), Built: web.Built(), Version: version}
+	// A restore of the state makes the supervisor build the app again.
+	deps.Reload = sup.Restart
 	if sup.store != nil {
 		deps.Supervisor = sup
 	}

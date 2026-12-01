@@ -21,3 +21,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0013](0013-webauthn.md) | Passkeys (WebAuthn) as a second factor | Accepted |
 | [0014](0014-central-conversations.md) | Assistant conversations stored centrally, encrypted (supersedes part of 0008) | Accepted |
 | [0015](0015-central-state.md) | One central state for all replicas (supersedes parts of 0010, 0012, 0013) | Accepted |
+| [0016](0016-backup-restore.md) | Encrypted backup and restore of the whole state | Accepted |

@@ -540,13 +540,13 @@ several, and needs no database and no volume.
 | `k9w-keys` | The application keys, and the list of signed-out sessions | yes |
 | `k9w-ai` | Assistant settings and API keys (encrypted) | yes |
 | `k9w-clusters` | Remote clusters (credentials encrypted) and access tables | yes |
-| `k9w-stats` | Statistics of the admin console, 90 days, compressed, at most 900 KiB | to keep the history |
-| `k9w-ai-usage` | Tokens per user and day (2 days), cooldowns | no |
+| `k9w-stats` | Statistics of the admin console, 90 days, compressed, at most 900 KiB | yes |
+| `k9w-ai-usage` | Tokens per user and day (2 days), cooldowns | yes |
 | `k9w-logins` | Failed sign-ins and lockouts, names as keyed hashes | no |
 | `k9w-activity` | Sessions in use and when they were last used | no |
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
-| `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | no |
+| `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | yes, unless `--no-conversations` |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
 at most two statistics updates and six usage updates a minute from a pod that has something to
@@ -594,20 +594,72 @@ kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 
 ## Backup
 
-All state is in [the Secrets](#where-k9w-keeps-its-data). Back up the first four together; a
-users Secret without its keys Secret has TOTP secrets and passkeys nobody can decrypt, and the
-same holds for the API keys in `k9w-ai` and the cluster credentials in `k9w-clusters`, which
-are sealed with keys in `k9w-keys`. Add `k9w-stats` to keep the statistics. The others hold
-only recent counts, lockouts, session times, port forwards and passkey requests, and assistant
-conversations (unreadable without the `k9w-keys` they were sealed with).
+`k9w backup` writes the whole state into one encrypted file; `k9w restore` checks such a file,
+shows what would change, and replaces everything with it
+([ADR 0016](decisions/0016-backup-restore.md)). The file holds the Secrets marked *yes* in
+[the table above](#where-k9w-keeps-its-data) (the conversations unless `--no-conversations`),
+a manifest, and reference Helm values derived from the running configuration, without
+secrets. It is encrypted with a passphrase of at least 16 characters (argon2id,
+XChaCha20-Poly1305 in 1 MiB chunks). Keep the passphrase apart from the file: nothing else opens it.
+
+**Back up** from inside the pod (its ServiceAccount already reads the Secrets), the passphrase
+on the first line of standard input:
 
 ```sh
-kubectl -n k9w get secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-stats -o yaml > k9w-backup.yaml   # contains key material
+kubectl -n k9w exec -i deploy/k9w -- k9w backup --out - --passphrase-file - < pass.txt > k9w-backup.k9wb
 ```
 
-Store the file encrypted (for example with `age` or `sops`) and with the same care as
-cluster credentials. To restore into a fresh install, apply it before the pod starts or
-restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp` first.
+or from your machine with a kubeconfig that may `get` and `update` the `k9w-*` Secrets (the
+passphrase is asked twice):
+
+```sh
+k9w backup --namespace k9w            # writes k9w-backup-<UTC time>.k9wb here, mode 0600
+```
+
+**Restore** — always look first; `--dry-run` decrypts, checks and shows, and writes nothing:
+
+```sh
+k9w restore --namespace k9w --in k9w-backup-20261202-101500.k9wb --dry-run
+k9w restore --namespace k9w --in k9w-backup-20261202-101500.k9wb   # asks you to type the namespace
+```
+
+or through the pod (there is no disk there: the safety backup comes back on standard output):
+
+```sh
+(cat pass.txt; cat k9w-backup.k9wb) | kubectl -n k9w exec -i deploy/k9w -- \
+  k9w restore --in - --passphrase-file - --yes-i-typed k9w --safety-out - > k9w-safety.k9wb
+```
+
+What a restore does:
+
+1. **Checks, before anything is written**: the file is a k9w backup of a format this release
+   reads, no byte was changed, added or cut, every part matches the SHA-256 of the manifest,
+   keys, users, assistant settings and clusters are all there, the records are of formats this
+   release reads (a backup of a **newer** k9w is refused: upgrade first), and they verify with
+   the keys inside the backup. A wrong passphrase or a damaged file stops here.
+2. **Shows** backup and installation side by side (users and admins, clusters, conversations,
+   AI providers, settings), the reference values that differ (never applied: change the Helm
+   values yourself), whether the backup's remote clusters answer, and warnings. **A different
+   external URL makes passkeys useless** (they are bound to the address): those users sign in
+   with TOTP or a recovery code and register a new passkey.
+3. **Asks for the namespace** to be typed (`restore` in local mode), or `--yes-i-typed`.
+4. **Writes**: takes a lock (every k9w pod answers `503` for about 15 seconds, the liveness probe
+   excepted), saves a **safety backup** of the current state with the same passphrase, writes
+   every Secret, the keys last, and lets go. Every pod reloads by itself; **everyone is signed
+   out**. Parts the backup does not have (conversations of a `--no-conversations` backup,
+   statistics) are emptied: a restore replaces everything.
+
+A restore that fails halfway names what it wrote and leaves the lock for 10 minutes; restore
+the safety backup, and `k9w restore --namespace k9w --unlock` removes the lock if needed. Keep
+the safety backup until you have checked the result, then delete it.
+
+**Another cluster, namespace or local mode.** A backup restores anywhere: cluster to cluster,
+local mode to a cluster and back (`--users-file` selects local mode). Install the chart there
+first (it creates the empty Secrets), then restore; the pods pick the state up without a
+restart. Settings saved in a local-mode admin console are not used in a cluster.
+
+Store backups with the same care as cluster credentials: a backup and its passphrase give every
+key k9w has (sessions, TOTP secrets, API keys, cluster credentials, conversations).
 
 ## etcd encryption at rest
 

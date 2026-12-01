@@ -742,6 +742,7 @@ export function App(props: AppProps): JSX.Element {
               onFocusChange={setAiFocused}
               onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
               namespaces={nsNames}
+              ns={() => (route().ns === ALL_NS || route().ns === CLUSTER_NS ? "" : route().ns)}
             />
           </Suspense>
           </ErrorBoundary>

@@ -10,7 +10,7 @@ import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
 import { emptyConv, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
-import type { AiInfo, ClientTurn, ModelInfo, ViewContext } from "./wire";
+import type { AiInfo, ClientTurn, Mention, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
 const CONV_KEY = "k9w.ai.conv";
@@ -40,7 +40,7 @@ export interface Store {
   /** Reads the models again (their keys changed): a model that became unusable is replaced. */
   refresh(): Promise<void>;
   setModel(ref: string): void;
-  ask(text: string, context?: ViewContext): void;
+  ask(text: string, context?: ViewContext, mentions?: Mention[]): void;
   answer(text: string, choice?: number): void;
   /** force: the second confirmation of an apply that conflicted with another field manager. */
   confirm(force?: boolean): Promise<void>;
@@ -177,11 +177,11 @@ function create(ws: WsClient): Store {
         // not remembered
       }
     },
-    ask(text, context) {
+    ask(text, context, mentions) {
       if (state().running || !text.trim()) return;
       dispatch({ type: "asked", text });
       const { ns, goal } = state();
-      turn({ kind: "ask", text, context, ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
+      turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
     },
     answer(text, choice) {
       const q = pendingQuestion(state());

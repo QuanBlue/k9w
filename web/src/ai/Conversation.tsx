@@ -26,7 +26,9 @@ import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
 import { CiteButton, CiteChips, CitedText } from "./CiteChip";
-import { ctxLabel, ctxTitle, ctxWarn } from "./context";
+import { ctxLabel, ctxTitle, ctxWarn, usageLabel, usageTitle } from "./context";
+import { accept, activeToken, findMentions, fuzzy, kindEntries, MAX_MENTIONS, objectEntries, pieces, stageOf, type Entry } from "./mention";
+import type { TableFrame } from "../ws/protocol";
 import { confirmBlock } from "./propose";
 import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
@@ -37,15 +39,15 @@ export type Mode = "panel" | "full";
 
 /** One is shown on the welcome screen. */
 const TIPS = [
-  "The row selected in the view goes with your question as context; x drops it.",
-  "Every change is a proposal: nothing happens until you confirm it with y.",
-  "ctrl-l starts a new conversation; /history brings an old one back.",
-  "Ask about a failing pod: it reads the events and logs for you.",
-  "tab goes back to the view and keeps the panel open.",
-  "Select text in an answer and press q to quote it in your next message.",
-  "/ lists the commands; /compact summarises the older turns to free the context window.",
-  "shift-tab switches to the next model, ctrl-o lists them.",
-  "/goal pins what you are after; /ns limits the conversation to a namespace.",
+  "select text + q \u2192 quote it",
+  "x drops the context chip",
+  "@ mentions a resource",
+  "ctrl-l starts a new conversation",
+  "/compact frees context",
+  "shift-tab next model \u00b7 ctrl-o all",
+  "/goal pins what you are after",
+  "/ns limits it to a namespace",
+  "y confirms a proposal, n rejects",
 ];
 
 export interface ConversationProps {
@@ -66,6 +68,10 @@ export interface ConversationProps {
   onKeys?: () => void;
   /** Namespace names, for /ns completion. */
   namespaces?: Accessor<string[]>;
+  /** The namespace of the page ("" = all), where an @ mention looks first. */
+  ns?: Accessor<string>;
+  /** Lists the objects of a kind (a table subscription; returns the unsubscribe), for @ mentions. */
+  listObjects?: (gvr: string, ns: string, on: (f: TableFrame) => void) => () => void;
 }
 
 /** A line the assistant UI itself writes under the transcript (a command's answer or error); never sent anywhere. */
@@ -97,6 +103,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   let root!: HTMLDivElement;
   let logEl!: HTMLDivElement;
   let input: HTMLTextAreaElement | undefined;
+  let mirrorEl: HTMLDivElement | undefined;
   const [draft, setDraft] = createSignal("");
   const [stick, setStick] = createSignal(true);
   const [picking, setPicking] = createSignal(false);
@@ -157,7 +164,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
    */
   function clickToInput(e: MouseEvent) {
     const t = e.target as HTMLElement | null;
-    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash, [data-menu]")) return;
+    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash, .ai-side, [data-menu]")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim() !== "") return;
     if (picking() || histOpen() || s().waiting === "proposal") return;
@@ -287,7 +294,10 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
     if (!cur.model) return setHint("no model is configured on this server");
     if (model() && !usable(model()!)) return setHint(UNAVAILABLE);
-    st.ask(formatQuotes(quotes(), text), chip() ?? undefined);
+    const reg = props.reg();
+    const ms = reg ? findMentions(text, reg, defaultNs()) : [];
+    if (ms.length > MAX_MENTIONS) return setHint(`${MAX_MENTIONS} mentions at most per question: remove ${ms.length - MAX_MENTIONS}`);
+    st.ask(formatQuotes(quotes(), text), chip() ?? undefined, ms);
     sent();
   }
 
@@ -298,15 +308,73 @@ export function Conversation(props: ConversationProps): JSX.Element {
     keys: offerKeys(),
   });
   const sugg = createMemo<Suggestion[]>(() => (popDismissed() || !ready() ? [] : suggest(draft(), slashCtx())));
-  const popup = () => sugg().length > 0;
+
+  // ---- @ mentions: the kinds, then the objects of one kind, under an "@" in the input ----
+  const [caret, setCaret] = createSignal(0);
+  const [objs, setObjs] = createSignal<{ ns: string; name: string }[]>([]);
+  const [objNote, setObjNote] = createSignal("");
+  const defaultNs = () => s().ns || props.ns?.() || "";
+  const mtok = createMemo(() => (draft().startsWith("/") ? null : activeToken(draft(), caret())));
+  const mstage = createMemo(() => {
+    const t = mtok();
+    const r = props.reg();
+    return t && r && ready() ? stageOf(t.query, r, defaultNs()) : null;
+  });
+  const mtarget = createMemo(
+    () => {
+      const st = mstage();
+      return st && st.stage === "obj" ? { gvr: st.res.gvr, ns: st.res.namespaced ? st.ns : "" } : null;
+    },
+    undefined,
+    { equals: (a, b) => a?.gvr === b?.gvr && a?.ns === b?.ns },
+  );
+  createEffect(() => {
+    const t = mtarget();
+    setObjs([]);
+    setObjNote("");
+    if (!t || !props.listObjects) return;
+    setObjNote("loading\u2026");
+    const m = new Map<string, { ns: string; name: string }>();
+    const flush = () => setObjs([...m.values()].sort((a, b) => (a.ns + "/" + a.name < b.ns + "/" + b.name ? -1 : 1)));
+    const unsub = props.listObjects(t.gvr, t.ns, (f) => {
+      if (f.t === "rows") {
+        for (const r of f.rows) if (m.size < 5000) m.set(r.uid, { ns: r.ns, name: r.name });
+        if (!f.more) setObjNote("");
+        flush();
+      } else if (f.t === "diff") {
+        for (const r of [...(f.add ?? []), ...(f.upd ?? [])]) if (m.size < 5000) m.set(r.uid, { ns: r.ns, name: r.name });
+        for (const u of f.del ?? []) m.delete(u);
+        flush();
+      } else if (f.t === "err") {
+        setObjNote(f.code === 403 ? "you may not list these" : `cannot list: ${f.message}`);
+      }
+    });
+    onCleanup(unsub);
+  });
+  const mrows = createMemo<Entry[]>(() => {
+    const st = mstage();
+    const r = props.reg();
+    if (!st || !r || popDismissed()) return [];
+    return st.stage === "kind" ? kindEntries(r, st.q) : objectEntries(st, objs(), r);
+  });
+  const mopen = () => !popDismissed() && mrows().length + (mstage()?.stage === "obj" ? 1 : 0) > 0;
+  const menuKind = (): "slash" | "mention" | "" => (sugg().length > 0 ? "slash" : mopen() ? "mention" : "");
+  const rows = (): { label: string; hint: string; desc: string }[] => (menuKind() === "slash" ? sugg() : mrows());
+  const popup = () => menuKind() !== "";
+  const menuTitle = () => {
+    const st = mstage();
+    if (menuKind() === "slash") return "Commands";
+    return st?.stage === "obj" ? st.res.title + (st.res.namespaced ? (st.ns ? ` in ${st.ns}` : " in all namespaces") : "") : "Resources";
+  };
+  const emptyNote = () => objNote() || "no match";
   createEffect(on(draft, () => (setPopDismissed(false), setPopAt(0)), { defer: true }));
   // The list scrolls with the arrow keys: the chosen command stays in view.
   createEffect(
-    on([popAt, sugg], () => {
+    on([popAt, rows], () => {
       if (!popup()) return;
       queueMicrotask(() => {
         if (!slashEl) return;
-        if (Math.min(popAt(), sugg().length - 1) <= 0) return void (slashEl.scrollTop = 0);
+        if (Math.min(popAt(), rows().length - 1) <= 0) return void (slashEl.scrollTop = 0);
         slashEl.querySelector(".ai-slash-row.sel")?.scrollIntoView({ block: "nearest" });
       });
     }),
@@ -333,6 +401,34 @@ export function Conversation(props: ConversationProps): JSX.Element {
       autosize();
       input.setSelectionRange(v.length, v.length);
     }
+    setCaret(v.length);
+  }
+
+  /** Accepting a row of the @ list: a kind goes on to its objects, an object closes the mention. */
+  function pickMention(i: number, e: Entry | undefined = mrows()[i]) {
+    const tok = mtok();
+    const reg = props.reg();
+    if (!e || !tok || !reg) return;
+    if (e.final) {
+      const rest = draft().slice(0, tok.start) + draft().slice(tok.end);
+      if (findMentions(rest, reg, defaultNs()).length >= MAX_MENTIONS) return setHint(`${MAX_MENTIONS} mentions at most per question`);
+    }
+    const r = accept(draft(), tok, e);
+    setDraft(r.text);
+    if (input) {
+      input.value = r.text;
+      autosize();
+      input.setSelectionRange(r.caret, r.caret);
+    }
+    setCaret(r.caret);
+    setHint("");
+    focusInput();
+  }
+  function pickRow(i: number, run: boolean) {
+    if (menuKind() === "slash") {
+      const x = sugg()[i];
+      if (x) pickEntry(x, run);
+    } else pickMention(i);
   }
 
   /** The popup entry: Tab completes, Enter runs (or completes what still needs an argument). */
@@ -460,6 +556,89 @@ export function Conversation(props: ConversationProps): JSX.Element {
     setHist((l) => l.filter((x) => x.id !== c.id));
     setHistAt((a) => Math.max(0, Math.min(a, hist().length - 1)));
   }
+
+  // ---- full screen: the conversations on the left (a pane of the Tab cycle) ----
+  const full = () => props.mode === "full";
+  let sideEl: HTMLElement | undefined;
+  let sideFilterEl: HTMLInputElement | undefined;
+  const [side, setSide] = createSignal<ConversationSummary[]>([]);
+  /** 0 is "new conversation", i + 1 the i-th row. */
+  const [sideAt, setSideAt] = createSignal(0);
+  /** The filter text; null while the filter field is closed. */
+  const [sideQ, setSideQ] = createSignal<string | null>(null);
+  const [sideFocus, setSideFocus] = createSignal(false);
+  const sideRows = createMemo(() => {
+    const q = sideQ() ?? "";
+    if (!q) return side();
+    return side()
+      .map((c, at) => ({ c, at, f: fuzzy(q, c.title || "") }))
+      .filter((x) => x.f >= 0)
+      .sort((a, b) => a.f - b.f || a.at - b.at)
+      .map((x) => x.c);
+  });
+  async function loadSide() {
+    try {
+      const r = await listConversations();
+      setSide((r.conversations ?? []).slice().sort((a, b) => (a.updated < b.updated ? 1 : -1)));
+    } catch {
+      setSide([]);
+    }
+  }
+  // The list follows the conversation: read again when one starts or a turn ends.
+  createEffect(
+    on([full, ready, () => s().conv, () => s().running], ([f, r, , running]) => {
+      if (f && r && !running) void loadSide();
+    }),
+  );
+  function focusSide() {
+    const cur = sideRows().findIndex((c) => c.id === s().conv);
+    setSideAt(cur >= 0 ? cur + 1 : 0);
+    queueMicrotask(() => sideEl?.focus({ preventScroll: true }));
+  }
+  function newFromSide() {
+    st.newConversation();
+    clearDraft();
+    setLocals([]);
+    setStick(true);
+    focusInput();
+  }
+  async function openFromSide(at: number) {
+    if (at === 0) return newFromSide();
+    const c = sideRows()[at - 1];
+    if (!c) return;
+    if (c.id !== s().conv) await openRecent(c);
+    else focusInput();
+  }
+  /** The keys of the list (or of its filter field): j/k, arrows, Enter, "/" to filter, Tab and Esc back to the input. */
+  function sideKey(e: KeyboardEvent, t: HTMLElement, consume: () => void) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const n = sideRows().length + 1;
+    const move = (d: number) => setSideAt((i) => Math.max(0, Math.min(n - 1, i + d)));
+    if (t === sideFilterEl) {
+      if (e.key === "Enter") return (consume(), sideEl?.focus({ preventScroll: true }), setSideAt(sideRows().length > 0 ? 1 : 0));
+      if (e.key === "Escape") return (consume(), setSideQ(null), setSideAt(0), sideEl?.focus({ preventScroll: true }));
+      if (e.key === "ArrowDown") return (consume(), move(1));
+      if (e.key === "ArrowUp") return (consume(), move(-1));
+      return; // typing
+    }
+    if (e.key === "j" || e.key === "ArrowDown") return (consume(), move(1));
+    if (e.key === "k" || e.key === "ArrowUp") return (consume(), move(-1));
+    if (e.key === "g" || e.key === "Home") return (consume(), setSideAt(0));
+    if (e.key === "G" || e.key === "End") return (consume(), setSideAt(n - 1));
+    if (e.key === "Enter") return (consume(), void openFromSide(sideAt()));
+    if (e.key === "/") {
+      consume();
+      setSideQ("");
+      setSideAt(0);
+      return queueMicrotask(() => sideFilterEl?.focus({ preventScroll: true }));
+    }
+    if (e.key === "Escape" && sideQ() !== null) return (consume(), setSideQ(null), setSideAt(0));
+    if (e.key === "Escape" || e.key === "Tab") return (consume(), setSideQ(null), focusInput());
+  }
+  createEffect(() => {
+    sideAt();
+    if (sideFocus()) queueMicrotask(() => sideEl?.querySelector(".ai-side-row.sel")?.scrollIntoView({ block: "nearest" }));
+  });
 
   async function runCommand(cmd: Cmd, arg: string) {
     setLocals([]);
@@ -625,6 +804,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
       return;
     }
     const t = e.target as HTMLElement | null;
+    // The conversation list of the full-screen view.
+    if (props.mode === "full" && sideEl?.contains(t)) return sideKey(e, t as HTMLElement, consume);
     // The name field of a proposal: Enter confirms, Esc steps out, the rest types.
     if (t?.classList?.contains("ai-name")) {
       if (e.key === "Enter") (consume(), confirm(e.repeat));
@@ -636,14 +817,16 @@ export function Conversation(props: ConversationProps): JSX.Element {
     const typing = t === input;
     // The command list under a "/": it takes the arrows, Tab, Enter and Esc while it is open.
     if (typing && popup() && !e.shiftKey && !e.altKey && !e.metaKey) {
-      const n = sugg().length;
+      const n = rows().length;
       const key = e.ctrlKey ? (e.key === "p" ? "ArrowUp" : e.key === "n" ? "ArrowDown" : "") : e.key;
-      const cur = sugg()[Math.min(popAt(), n - 1)]!;
-      if (key === "ArrowDown") return (consume(), setPopAt((i) => (i + 1) % n));
-      if (key === "ArrowUp") return (consume(), setPopAt((i) => (i - 1 + n) % n));
-      if (key === "Tab") return (consume(), pickEntry(cur, false));
-      if (key === "Enter") return (consume(), pickEntry(cur, true));
       if (key === "Escape") return (consume(), setPopDismissed(true));
+      if (n > 0) {
+        const at = Math.min(popAt(), n - 1);
+        if (key === "ArrowDown") return (consume(), setPopAt((i) => (i + 1) % n));
+        if (key === "ArrowUp") return (consume(), setPopAt((i) => (i - 1 + n) % n));
+        if (key === "Tab") return (consume(), pickRow(at, false));
+        if (key === "Enter") return (consume(), pickRow(at, true));
+      }
     }
     if (!typing && isTypingTarget(t)) return; // the command bar, a dialog field...
     if (!ready()) {
@@ -709,6 +892,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
         return focusInput();
       case "view":
         // Tab: the next pane; Shift-Tab: the next usable model.
+        if (props.mode === "full" && !e.shiftKey) return focusSide();
         return e.shiftKey ? cycleModel() : props.onFocusView(1);
       case "scroll":
         return scroll(cmd.by);
@@ -920,7 +1104,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
             <span class="ai-prompt" aria-hidden="true">
               ❯
             </span>{" "}
-            <CitedText text={it().text ?? ""} />
+            <CitedText text={it().text ?? ""} reg={props.reg()} />
           </div>
         </Show>
         <Show when={it().kind === "text"}>
@@ -1029,7 +1213,70 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
-      <div ref={root} class="ai-root" tabindex="-1" onClick={clickToInput}>
+      <div ref={root} class="ai-root" classList={{ "ai-root-full": full() }} tabindex="-1" onClick={clickToInput}>
+        <Show when={full() && ready() && hasProvider(info())}>
+          <nav
+            ref={sideEl}
+            class="ai-side"
+            classList={{ "ai-side-focus": sideFocus() }}
+            tabindex="-1"
+            aria-label="Conversations"
+            on:focusin={() => setSideFocus(true)}
+            on:focusout={(e) => !sideEl?.contains(e.relatedTarget as Node | null) && setSideFocus(false)}
+          >
+            <div class="ai-side-h">
+              Conversations ({side().length})
+            </div>
+            <Show when={sideQ() !== null}>
+              <input
+                ref={sideFilterEl}
+                class="ai-side-filter"
+                placeholder="filter"
+                aria-label="Filter the conversations"
+                autocomplete="off"
+                spellcheck={false}
+                value={sideQ() ?? ""}
+                onInput={(e) => (setSideQ(e.currentTarget.value), setSideAt(sideRows().length > 0 ? 1 : 0))}
+              />
+            </Show>
+            <div class="ai-side-list" role="listbox" aria-label="Conversations">
+              <div
+                role="option"
+                class="ai-side-row ai-side-new"
+                classList={{ sel: sideFocus() && sideAt() === 0, cur: s().conv === "" }}
+                aria-selected={s().conv === ""}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => newFromSide()}
+              >
+                <span class="ai-side-t">+ New conversation</span>
+              </div>
+              <For each={sideRows()}>
+                {(c, i) => (
+                  <div
+                    role="option"
+                    class="ai-side-row"
+                    classList={{ sel: sideFocus() && sideAt() === i() + 1, cur: c.id === s().conv }}
+                    aria-selected={c.id === s().conv}
+                    title={c.title}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void openFromSide(i() + 1)}
+                  >
+                    <span class="ai-side-t">{visible(c.title || "(untitled)")}</span>
+                    <span class="ai-side-ago">{ago(c.updated)} ago</span>
+                  </div>
+                )}
+              </For>
+              <Show when={sideRows().length === 0 && sideQ()}>
+                <div class="ai-dim ai-side-empty">no match</div>
+              </Show>
+            </div>
+            <div class="ai-side-foot ai-dim">
+              <span><b>j/k</b> move</span> <span><b>enter</b> open</span> <span><b>/</b> filter</span> <span><b>tab</b> input</span>
+            </div>
+          </nav>
+        </Show>
+        <div class="ai-stage">
+        <div class="ai-main">
         <Show when={info() !== null} fallback={<Banner level="warn">The assistant is not available for this account.</Banner>}>
           <Show
             when={!st.loadError()}
@@ -1189,6 +1436,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                               )}
                             </For>
                             <div class="ai-dim">//text sends a message that starts with a slash</div>
+                            <div class="ai-dim">@ mentions a resource: @deployment/namespace/name goes with the question (at most {MAX_MENTIONS}); the assistant reads it with your own permissions</div>
                             <Show when={model()}>
                               <div class="ai-dim ai-help-data">Data: {dataNote(model()!)}</div>
                             </Show>
@@ -1229,19 +1477,19 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                 <Show when={popup()}>
                   <div class="ai-slash">
                   <div class="menu-title dialog-title" aria-hidden="true">
-                    <span class="mt-name">Commands</span>(<span class="mt-count">{sugg().length}</span>)
+                    <span class="mt-name">{menuTitle()}</span>(<span class="mt-count">{rows().length}</span>)
                   </div>
-                  <div ref={slashEl} class="ai-slash-list" role="listbox" aria-label="Commands">
-                    <For each={sugg()}>
+                  <div ref={slashEl} class="ai-slash-list" classList={{ "ai-mention-list": menuKind() === "mention" }} role="listbox" aria-label={menuTitle()}>
+                    <For each={rows()}>
                       {(x, i) => (
                         <div
                           role="option"
                           class="ai-slash-row"
-                          classList={{ sel: Math.min(popAt(), sugg().length - 1) === i() }}
-                          aria-selected={Math.min(popAt(), sugg().length - 1) === i()}
+                          classList={{ sel: Math.min(popAt(), rows().length - 1) === i() }}
+                          aria-selected={Math.min(popAt(), rows().length - 1) === i()}
                           onMouseDown={(e) => e.preventDefault()}
                           onMouseMove={() => setPopAt(i())}
-                          onClick={() => pickEntry(x, true)}
+                          onClick={() => pickRow(i(), true)}
                         >
                           <span class="ai-slash-name">{x.label}</span>
                           <span class="ai-slash-hint">{x.hint}</span>
@@ -1249,15 +1497,27 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                         </div>
                       )}
                     </For>
+                    <Show when={rows().length === 0}>
+                      <div class="ai-slash-row ai-slash-empty">
+                        <span class="ai-slash-desc">{emptyNote()}</span>
+                      </div>
+                    </Show>
                   </div>
                   <div class="menu-foot dialog-foot" aria-hidden="true">
-                    <Hints items={[["up/down", "move"], ["tab", "complete"], ["enter", "run"], ["esc", "close"]]} />
+                    <Show when={menuKind() === "slash"} fallback={<Hints items={[["up/down", "move"], ["tab/enter", "accept"], ["esc", "close"]]} />}>
+                      <Hints items={[["up/down", "move"], ["tab", "complete"], ["enter", "run"], ["esc", "close"]]} />
+                    </Show>
                   </div>
                   </div>
                 </Show>
                   <span class="ai-prompt" aria-hidden="true">
                     ❯
                   </span>
+                  <div class="ai-inwrap">
+                  <div ref={mirrorEl} class="ai-mirror" aria-hidden="true">
+                    <For each={pieces(draft(), props.reg())}>{(p) => (p.chip ? <span class="ai-mention">{p.text}</span> : p.text)}</For>
+                    {"\u200b"}
+                  </div>
                   <textarea
                     ref={input}
                     class="ai-input"
@@ -1271,9 +1531,14 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     value={draft()}
                     onInput={(e) => {
                       setDraft(e.currentTarget.value);
+                      setCaret(e.currentTarget.selectionStart);
                       autosize();
                     }}
+                    onScroll={(e) => mirrorEl && (mirrorEl.scrollTop = e.currentTarget.scrollTop)}
+                    onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
+                    onClick={(e) => setCaret(e.currentTarget.selectionStart)}
                   />
+                  </div>
                 </div>
                 <Show when={fresh() && model()}>
                   <div class="ai-welcome-keys ai-dim">
@@ -1336,7 +1601,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     </span>
                   </Show>
                   <Show when={s().usage.in + s().usage.out > 0}>
-                    <span class="ai-dim">tokens {s().usage.in}/{s().usage.out} </span>
+                    <span class="ai-dim ai-usage" title={usageTitle}>{usageLabel(s().usage)} </span>
                   </Show>
                 </div>
                 </div>
@@ -1344,6 +1609,8 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
             </Show>
           </Show>
         </Show>
+        </div>
+        </div>
       </div>
     </Frame>
   );

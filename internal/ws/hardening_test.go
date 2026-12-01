@@ -124,6 +124,7 @@ func TestSnapshotReplayHoldsLiveFramesBack(t *testing.T) {
 			t.Fatalf("chunk %d: %s more=%v rows=%d", i, f.T, f.More, len(f.Rows))
 		}
 	}
+	gate <- true // the held frame waits for room too
 	if f := r.next(t); f.T != "diff" || len(f.Add) != 1 {
 		t.Fatalf("got %+v", f)
 	}

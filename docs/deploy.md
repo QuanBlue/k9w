@@ -603,7 +603,15 @@ second).
 
 ## Memory
 
-Measured on the current build (2026-11-29), in dev mode on a 1-node kind cluster with 39
+**Large clusters need a higher limit.** On a fake cluster of 20,000 pods
+([benchmark.md](benchmark.md), 2026-12-01), the process peaked at 111 MiB while one user
+watched all pods and at 348 MiB while five users did, without a memory limit. With the
+soft limit k9w sets itself under 192Mi, five users still peaked at 238 MiB (measured
+outside a pod). Each user with such a view adds a cached table, so set
+`resources.limits.memory` for the number of users who open it at once (for five, at
+least `512Mi`).
+
+Measured on 2026-11-29, in dev mode on a 1-node kind cluster with 39
 pods: about 28 MB idle and about 33 MB with one viewer. A password login adds an argon2id
 hash, which uses 64 MiB for a moment; the server runs one at a time. `k9w user add` or
 `passwd` in `kubectl exec` is a second process in the same container with its own 64 MiB

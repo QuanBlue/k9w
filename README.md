@@ -242,7 +242,12 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 | Image download, compressed (`edge` image published on 2026-12-01) | about 13 MB (amd64), 11 MB (arm64) |
 | Memory, dev mode on a 1-node kind cluster, 39 pods (2026-11-29, not re-measured) | about 28 MB idle, 33 MB with one viewer |
 
-A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Large clusters have not been measured.
+A password login uses argon2id with 64 MiB, so memory rises for a moment during each login.
+
+Large clusters, measured on a fake cluster of 200 nodes and 20,000 pods ([docs/benchmark.md](docs/benchmark.md)):
+
+- One viewer of all pods: 111 MiB peak, 8% of a core, the first rows at once and the full table in 6 s; a new pod shows within 0.25 s (p95).
+- 50 viewers signed in as 5 users: 348 MiB peak and 22% of a core. Memory grows with each user who opens all pods, so [raise the chart's memory limit](docs/deploy.md#memory) for a cluster of this size.
 
 ## Development
 
@@ -254,6 +259,7 @@ make lint    # gofmt, go vet, staticcheck, tsc --noEmit
 make size    # fail if the initial JS bundle exceeds 150 KB gzipped (after a build)
 make vuln    # govulncheck and npm audit
 make e2e     # browser tests against a kind cluster (see hack/e2e/README.md)
+make bench   # large-cluster benchmark on a kwok cluster (see docs/benchmark.md)
 make image   # build the container image and run the size check
 make help    # all targets
 ```
@@ -292,6 +298,7 @@ To release: set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`, run 
 | [docs/security.md](docs/security.md) | Threat model, controls, limits |
 | [docs/keybindings.md](docs/keybindings.md) | Key and command reference |
 | [docs/architecture.md](docs/architecture.md) | How k9w is built and why it stays small |
+| [docs/benchmark.md](docs/benchmark.md) | Measurements with up to 20,000 pods and 50 viewers |
 | [docs/api.md](docs/api.md) | HTTP and WebSocket contract |
 | [docs/decisions/](docs/decisions/README.md) | Architecture decision records |
 | [docs/ideas.md](docs/ideas.md) | Parking lot for out-of-scope ideas |

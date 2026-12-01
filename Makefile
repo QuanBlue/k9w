@@ -24,7 +24,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e image icons kustomize clean
+.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -75,6 +75,9 @@ vuln: ## govulncheck and npm audit (production deps)
 
 e2e: build ## Browser e2e against a kind cluster (E2E_KUBECONFIG); see hack/e2e/README.md
 	bash hack/e2e/run.sh
+
+bench: build ## Large-cluster benchmark on a kwok cluster (BENCH="small medium large"); see docs/benchmark.md
+	bash hack/bench/bench.sh $(BENCH)
 
 image: ## Build the container image (IMAGE=k9w:dev), check it is under 25 MB
 	docker build \

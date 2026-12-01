@@ -138,6 +138,9 @@ type Options struct {
 	// AIKeys stores personal API keys for the assistant; nil makes their
 	// routes answer 501 (dev mode, no store).
 	AIKeys AIKeys
+	// PortForwards, when set, keeps the port forwards where every replica reads
+	// them, so that any of them serves them. Auth must then be a SessionSharer.
+	PortForwards *portforward.Records
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -164,6 +167,8 @@ type Server struct {
 	// are the Host values of their separate origin, if one is configured.
 	pf      *portforward.Manager
 	pfHosts map[string]bool
+	// pfShared: pf shares its forwards with other replicas.
+	pfShared bool
 
 	readyMu   sync.Mutex
 	readyAt   time.Time
@@ -228,6 +233,9 @@ func New(o Options) (*Server, error) {
 		// Outside dev mode a forward must end with the login that made it.
 		if _, ok := o.Auth.(SessionBinder); !ok && !o.Config.Dev {
 			return nil, errors.New("server: port forwarding needs an authenticator that binds sessions")
+		}
+		if _, ok := o.Auth.(SessionSharer); !ok && o.PortForwards != nil {
+			return nil, errors.New("server: shared port forwards need an authenticator that shares sessions")
 		}
 	}
 	if o.Logger == nil {
@@ -363,7 +371,11 @@ func New(o Options) (*Server, error) {
 	s.handler = h
 	// Last, so that a failed New leaves no goroutine behind.
 	if o.Config.Features.PortForward {
-		s.pf = portforward.New(portforward.Options{Base: o.Config.BasePath, Logger: o.Logger, OnStop: s.portForwardStopped})
+		s.pfShared = o.PortForwards != nil
+		s.pf = portforward.New(portforward.Options{
+			Base: o.Config.BasePath, Logger: o.Logger, OnStop: s.portForwardStopped,
+			Shared: o.PortForwards, Resume: s.resumeForward,
+		})
 	}
 	return s, nil
 }

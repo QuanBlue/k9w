@@ -30,6 +30,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
@@ -292,6 +293,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
+		if central.forwards != nil {
+			// Any replica serves a port forward (ADR 0015).
+			opts.PortForwards = portforward.NewRecords(central.forwards, log)
+		}
 		opts.AuthHandler = svc.Handler()
 		adm := http.NewServeMux()
 		adm.Handle("/api/admin/", svc.AdminHandler())

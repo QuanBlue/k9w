@@ -4,6 +4,9 @@
 // logins: whoever creates a forward gives it the functions that connect to the
 // pod and that say whether it may go on.
 //
+// With Options.Shared several processes serve the same forwards (shared.go,
+// docs/decisions/0015-central-state.md).
+//
 // The token in the URL is the only credential of a proxied request, and the
 // pages it serves are untrusted: they run in a sandbox without an origin
 // (headers.go).
@@ -16,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -108,6 +112,11 @@ type Spec struct {
 	// Aliases are other host names of the pod's server (pod IP, Service
 	// names): a redirect to one of them stays inside the forward.
 	Aliases []string
+	// Seal returns what Options.Resume needs to serve this forward elsewhere;
+	// it is called only with Options.Shared, with the record that is about to be
+	// stored (without Sealed). The result must be unreadable without the
+	// server's keys and bound to what the record says.
+	Seal func(r Record) ([]byte, error)
 }
 
 // Info is a forward as it can be shown. It never holds the token.
@@ -130,9 +139,18 @@ type Options struct {
 	MaxPerUser, MaxTotal, MaxRequests, MaxConns int
 	Idle, Sweep, VerifyEvery                    time.Duration
 	Now                                         func() time.Time
-	// OnStop is called once for every forward, when it ends.
+	// OnStop is called once for every forward, when it ends. With Shared that
+	// is on one of the processes that share it.
 	OnStop func(info Info, reason string)
 	Logger *slog.Logger
+	// Shared, when set, keeps the forwards of every process that serves them: a
+	// forward is then served wherever its token arrives, it outlives the
+	// process that made it, and the limits count for all of them. MaxRequests
+	// and MaxConns stay per process. Resume and Spec.Seal must be set.
+	Shared *Records
+	// Resume rebuilds the Spec of a record made by another process. An *Ended
+	// error ends the forward; any other only refuses what is at hand.
+	Resume func(ctx context.Context, r Record) (Spec, error)
 }
 
 // Manager holds the live forwards. It is safe for concurrent use.
@@ -169,6 +187,13 @@ type forward struct {
 	vmu      sync.Mutex
 	verified time.Time
 
+	// registered is when this Manager began to hold the forward. pushed* is
+	// what its record already counts (Options.Shared).
+	registered          time.Time
+	pmu                 sync.Mutex
+	pushedIn, pushedOut int64
+	pushedLast          int64
+
 	cmu   sync.Mutex
 	conns map[*podConn]struct{} // nil once the forward ended
 
@@ -201,6 +226,11 @@ func New(o Options) *Manager {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
+	if o.Shared != nil && o.Resume == nil {
+		o.Resume = func(context.Context, Record) (Spec, error) {
+			return Spec{}, errors.New("portforward: this process cannot resume forwards")
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{o: o, byToken: map[[sha256.Size]byte]*forward{}, byID: map[string]*forward{}, cancel: cancel, swept: make(chan struct{})}
 	go m.sweeper(ctx)
@@ -211,10 +241,26 @@ func New(o Options) *Manager {
 func (m *Manager) Limits() (perUser int, idle time.Duration) { return m.o.MaxPerUser, m.o.Idle }
 
 // Room reports whether user may add a forward now; Create checks it again.
-func (m *Manager) Room(user string) error {
+func (m *Manager) Room(ctx context.Context, user string) error {
+	if m.o.Shared != nil {
+		if m.isClosed() {
+			return ErrClosed
+		}
+		recs, _, err := m.o.Shared.recent(ctx)
+		if err != nil {
+			return err
+		}
+		return m.roomShared(recs, user)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.roomLocked(user)
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
 }
 
 func (m *Manager) roomLocked(user string) error {
@@ -238,7 +284,7 @@ func (m *Manager) roomLocked(user string) error {
 
 // Create registers a forward and returns it with its token, 256 random bits.
 // This is the only time the token leaves the Manager.
-func (m *Manager) Create(s Spec) (Info, string, error) {
+func (m *Manager) Create(ctx context.Context, s Spec) (Info, string, error) {
 	now := m.o.Now()
 	if s.User == "" || s.Dial == nil || s.Target.Pod == "" || s.Target.Port < 1 || s.Target.Port > 65535 {
 		return Info{}, "", errors.New("portforward: incomplete forward")
@@ -255,41 +301,115 @@ func (m *Manager) Create(s Spec) (Info, string, error) {
 		return Info{}, "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw[:tokenBytes])
-	f := &forward{
-		id: hex.EncodeToString(raw[tokenBytes:]), token: sha256.Sum256([]byte(token)),
-		spec: s, created: now, verified: now, now: m.o.Now,
-		slots: make(chan struct{}, m.o.MaxRequests), conns: map[*podConn]struct{}{},
+	f := m.newForward(hex.EncodeToString(raw[tokenBytes:]), sha256.Sum256([]byte(token)), s, now)
+	if m.o.Shared != nil {
+		if err := m.record(ctx, f); err != nil {
+			f.cancel(err)
+			return Info{}, "", err
+		}
 	}
-	f.last.Store(now.UnixNano())
-	f.ctx, f.cancel = context.WithCancelCause(context.Background())
-	m.build(f)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.roomLocked(s.User); err != nil {
+	var err error
+	switch {
+	case m.closed:
+		// A record left behind is no use to anyone: the token never leaves, and
+		// a sweep removes it when it has been idle.
+		err = ErrClosed
+	case m.o.Shared == nil:
+		err = m.roomLocked(s.User)
+	}
+	if err != nil {
 		f.cancel(err)
 		return Info{}, "", err
 	}
+	f.registered = time.Now()
 	m.byToken[f.token] = f
 	m.byID[f.id] = f
 	return f.info(), token, nil
 }
 
-// lookup returns the live forward of a token, or nil.
-func (m *Manager) lookup(token string) *forward {
-	if len(token) != tokenLen {
-		return nil
+func (m *Manager) newForward(id string, token [sha256.Size]byte, s Spec, created time.Time) *forward {
+	now := m.o.Now()
+	f := &forward{
+		id: id, token: token, spec: s, created: created, verified: now, now: m.o.Now,
+		slots: make(chan struct{}, m.o.MaxRequests), conns: map[*podConn]struct{}{},
 	}
+	f.last.Store(now.UnixNano())
+	f.pushedLast = now.UnixNano()
+	f.ctx, f.cancel = context.WithCancelCause(context.Background())
+	m.build(f)
+	return f
+}
+
+// record adds the record of a new forward, within the limits of all processes.
+func (m *Manager) record(ctx context.Context, f *forward) error {
+	if m.isClosed() {
+		return ErrClosed
+	}
+	if f.spec.Seal == nil {
+		return errors.New("portforward: incomplete forward")
+	}
+	r := Record{
+		ID: f.id, Token: tokenKey(f.token), User: f.spec.User, Session: f.spec.Session, Target: f.spec.Target,
+		Created: f.created, Expires: f.spec.Expires, LastActive: f.created,
+	}
+	sealed, err := f.spec.Seal(r)
+	if err != nil {
+		return fmt.Errorf("portforward: cannot seal the forward: %w", err)
+	}
+	r.Sealed = sealed
+	return m.o.Shared.update(ctx, func(recs map[string]Record) (bool, error) {
+		if err := m.roomShared(recs, r.User); err != nil {
+			return false, err
+		}
+		recs[r.Token] = r
+		return true, nil
+	})
+}
+
+// lookup returns the live forward of a token, or nil. With Options.Shared it
+// may have to read the records, and fails when it cannot.
+func (m *Manager) lookup(ctx context.Context, token string) (*forward, error) {
+	if len(token) != tokenLen {
+		return nil, nil
+	}
+	hash := sha256.Sum256([]byte(token))
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.byToken[sha256.Sum256([]byte(token))]
+	f, closed := m.byToken[hash], m.closed
+	m.mu.Unlock()
+	if m.o.Shared == nil || closed {
+		return f, nil
+	}
+	return m.resolve(ctx, hash, f)
 }
 
 // List returns the forwards of user, oldest first.
-func (m *Manager) List(user string) []Info {
+func (m *Manager) List(ctx context.Context, user string) ([]Info, error) {
 	var out []Info
-	for _, f := range m.all(func(f *forward) bool { return f.spec.User == user }) {
-		out = append(out, f.info())
+	if m.o.Shared == nil {
+		for _, f := range m.all(func(f *forward) bool { return f.spec.User == user }) {
+			out = append(out, f.info())
+		}
+	} else {
+		recs, _, err := m.o.Shared.recent(ctx)
+		if err != nil {
+			return nil, err
+		}
+		now := m.o.Now()
+		for _, r := range recs {
+			if r.User != user {
+				continue
+			}
+			i := r.info()
+			if f := m.find(r); f != nil {
+				i = f.total(r)
+			}
+			if now.Before(i.Expires) && now.Sub(i.LastActive) < m.o.Idle {
+				out = append(out, i)
+			}
+		}
 	}
 	slices.SortFunc(out, func(a, b Info) int {
 		if c := a.Created.Compare(b.Created); c != 0 {
@@ -297,7 +417,7 @@ func (m *Manager) List(user string) []Info {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return out
+	return out, nil
 }
 
 func (m *Manager) all(match func(*forward) bool) []*forward {
@@ -312,29 +432,55 @@ func (m *Manager) all(match func(*forward) bool) []*forward {
 	return out
 }
 
-// Stop ends the forward id of user. It reports false when the user has none of that id.
-func (m *Manager) Stop(user, id string) bool {
+// Stop ends the forward id of user. It reports false when the user has none of
+// that id, and fails when the shared records cannot be changed.
+func (m *Manager) Stop(ctx context.Context, user, id string) (bool, error) {
+	if m.o.Shared != nil {
+		n, err := m.removeWhere(ctx, ReasonStopped, func(r Record) bool { return r.ID == id && r.User == user })
+		return n > 0, err
+	}
 	m.mu.Lock()
 	f := m.byID[id]
 	m.mu.Unlock()
-	return f != nil && f.spec.User == user && m.end(f, ReasonStopped)
+	return f != nil && f.spec.User == user && m.end(f, ReasonStopped), nil
 }
 
 // StopUser ends every forward of user.
 func (m *Manager) StopUser(user, reason string) {
-	m.stopWhere(reason, func(f *forward) bool { return f.spec.User == user })
+	m.stop(reason, func(f *forward) bool { return f.spec.User == user }, func(r Record) bool { return r.User == user })
 }
 
 // StopSession ends every forward made in the login session.
 func (m *Manager) StopSession(session, reason string) {
 	if session != "" {
-		m.stopWhere(reason, func(f *forward) bool { return f.spec.Session == session })
+		m.stop(reason, func(f *forward) bool { return f.spec.Session == session }, func(r Record) bool { return r.Session == session })
 	}
 }
 
-// StopCluster ends every forward to the cluster ("" is the primary one).
+// StopCluster ends every forward to the cluster ("" is the primary one). With
+// Options.Shared it ends those that fail their checks: this process may learn
+// of a change after others have made forwards that already follow it.
 func (m *Manager) StopCluster(cluster, reason string) {
+	if m.o.Shared != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+		defer cancel()
+		m.RecheckCluster(ctx, cluster)
+		return
+	}
 	m.stopWhere(reason, func(f *forward) bool { return f.spec.Target.Cluster == cluster })
+}
+
+// stop ends the forwards that match, here and in the shared records.
+func (m *Manager) stop(reason string, held func(*forward) bool, stored func(Record) bool) {
+	if m.o.Shared == nil {
+		m.stopWhere(reason, held)
+		return
+	}
+	_, _ = m.removeWhere(context.Background(), reason, stored) // logged there
+	// What is still held ends here; the checks end the records that stayed.
+	for _, f := range m.all(held) {
+		m.drop(f)
+	}
 }
 
 func (m *Manager) stopWhere(reason string, match func(*forward) bool) {
@@ -345,6 +491,10 @@ func (m *Manager) stopWhere(reason string, match func(*forward) bool) {
 
 // RecheckCluster runs Check now on every forward to the cluster.
 func (m *Manager) RecheckCluster(ctx context.Context, cluster string) {
+	if m.o.Shared != nil {
+		m.sweepShared(ctx, func(r Record) bool { return r.Target.Cluster == cluster })
+		return
+	}
 	for _, f := range m.all(func(f *forward) bool { return f.spec.Target.Cluster == cluster }) {
 		_ = m.admit(ctx, f)
 	}
@@ -352,6 +502,10 @@ func (m *Manager) RecheckCluster(ctx context.Context, cluster string) {
 
 // Sweep ends the forwards that expired, went idle or fail their checks.
 func (m *Manager) Sweep(ctx context.Context) {
+	if m.o.Shared != nil {
+		m.sweepShared(ctx, func(Record) bool { return true })
+		return
+	}
 	for _, f := range m.all(func(*forward) bool { return true }) {
 		if ctx.Err() != nil {
 			return
@@ -362,14 +516,36 @@ func (m *Manager) Sweep(ctx context.Context) {
 
 func (m *Manager) sweeper(ctx context.Context) {
 	defer close(m.swept)
-	t := time.NewTicker(m.o.Sweep)
+	every := m.o.Sweep
+	if m.o.Shared != nil {
+		every = min(every, syncEvery)
+	}
+	// Published activity must stay well inside the idle time of the others.
+	push := min(pushEvery, m.o.Idle/4)
+	t := time.NewTicker(every)
 	defer t.Stop()
+	pushed, swept := time.Now(), time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if m.o.Shared == nil {
 			m.Sweep(ctx)
+			continue
+		}
+		if time.Since(pushed) >= push {
+			m.publish(ctx)
+			pushed = time.Now()
+		}
+		if time.Since(swept) >= m.o.Sweep-every/2 {
+			m.Sweep(ctx)
+			swept = time.Now()
+		} else if len(m.all(func(*forward) bool { return true })) > 0 {
+			if recs, at, err := m.o.Shared.recent(ctx); err == nil {
+				m.syncHeld(recs, at)
+			}
 		}
 	}
 }
@@ -419,37 +595,81 @@ func (m *Manager) check(ctx context.Context, f *forward) error {
 	return nil
 }
 
-// end removes f, cuts its requests and connections, and reports it once.
+// end removes f, cuts its requests and connections, and reports it once; with
+// Options.Shared the report is made by whoever removes the record.
 func (m *Manager) end(f *forward, reason string) bool {
+	if !m.unlink(f) {
+		return false
+	}
+	defer m.ending.Done()
+	f.cut(reason)
+	if m.o.Shared == nil {
+		m.report(f.info(), reason)
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), removeTimeout)
+	defer cancel()
+	gone, err := m.o.Shared.remove(ctx, func(r Record) bool { return r.ID == f.id })
+	if err != nil {
+		m.o.Logger.Warn("port forwards: cannot remove an ended forward from the shared list; its checks still refuse it", "id", f.id, "reason", reason, "err", err)
+		return true
+	}
+	for _, r := range gone {
+		m.report(f.total(r), reason)
+	}
+	return true
+}
+
+// unlink takes f out of the Manager and counts its end as under way, which the
+// caller finishes; false when f is out already.
+func (m *Manager) unlink(f *forward) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.byID[f.id] != f {
-		m.mu.Unlock()
 		return false
 	}
 	delete(m.byID, f.id)
 	delete(m.byToken, f.token)
 	m.ending.Add(1)
-	m.mu.Unlock()
-	defer m.ending.Done()
-
-	f.cancel(&Ended{reason})
-	f.closeConns()
-	f.transport.CloseIdleConnections()
-	if m.o.OnStop != nil {
-		m.o.OnStop(f.info(), reason)
-	}
 	return true
 }
 
-// Close ends every forward and returns when OnStop has run for each.
+func (m *Manager) report(i Info, reason string) {
+	if m.o.OnStop != nil {
+		m.o.OnStop(i, reason)
+	}
+}
+
+// Close ends every forward and returns when OnStop has run for each. With
+// Options.Shared it only cuts what runs here and publishes its counts: the
+// forwards stay, for the other processes and for the next one.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
-	m.stopWhere(ReasonShutdown, func(*forward) bool { return true })
+	if m.o.Shared == nil {
+		m.stopWhere(ReasonShutdown, func(*forward) bool { return true })
+	}
 	m.cancel()
 	<-m.swept
+	if m.o.Shared != nil {
+		held := m.all(func(*forward) bool { return true })
+		for _, f := range held {
+			f.cut(ReasonShutdown)
+		}
+		m.publish(context.Background())
+		for _, f := range held {
+			m.drop(f)
+		}
+	}
 	m.ending.Wait()
+}
+
+// cut cuts the requests and connections of f.
+func (f *forward) cut(reason string) {
+	f.cancel(&Ended{reason})
+	f.closeConns()
+	f.transport.CloseIdleConnections()
 }
 
 func (f *forward) touch() { f.last.Store(f.now().UnixNano()) }

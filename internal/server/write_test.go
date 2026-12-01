@@ -181,6 +181,12 @@ func newWriteEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) *writeE
 // newEnvFor is newWriteEnv against any fake API server.
 func newEnvFor(t *testing.T, apiURL string, dev bool, wa Authenticator, flags ...string) *writeEnv {
 	t.Helper()
+	return newEnvWith(t, apiURL, dev, wa, nil, flags...)
+}
+
+// newEnvWith is newEnvFor with a last word on the server options.
+func newEnvWith(t *testing.T, apiURL string, dev bool, wa Authenticator, change func(*Options), flags ...string) *writeEnv {
+	t.Helper()
 	args := []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}
 	if dev {
 		args = []string{"--dev-kubeconfig", "--listen", "127.0.0.1:8080"}
@@ -211,6 +217,9 @@ func newEnvFor(t *testing.T, apiURL string, dev bool, wa Authenticator, flags ..
 	logs := &bytes.Buffer{}
 	o.Kube, o.Auth, o.Hub, o.Audit = f, a, hub, rec
 	o.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if change != nil {
+		change(&o)
+	}
 	s, err := New(o)
 	if err != nil {
 		t.Fatal(err)

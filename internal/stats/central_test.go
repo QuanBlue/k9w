@@ -218,7 +218,12 @@ func TestConcurrentWriters(t *testing.T) {
 				_, _ = c.Snapshot(context.Background(), "24h", nil, 0)
 			}
 			for range 20 {
-				if c.Flush() == nil && c.Flush() == nil {
+				// Twice: one for a batch that waits, one for what is new.
+				err := c.Flush()
+				if err == nil {
+					err = c.Flush()
+				}
+				if err == nil {
 					return
 				}
 			}

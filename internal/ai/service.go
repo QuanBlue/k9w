@@ -68,12 +68,11 @@ type Options struct {
 // existing write handler carries it out (BeginProposal checks that request
 // against the proposal).
 type Service struct {
-	opt     Options
-	aud     audit.Auditor
-	log     *slog.Logger
-	now     func() time.Time
-	sleep   func(context.Context, time.Duration) error
-	started time.Time
+	opt   Options
+	aud   audit.Auditor
+	log   *slog.Logger
+	now   func() time.Time
+	sleep func(context.Context, time.Duration) error
 
 	// st is the effective configuration and keys (see setState).
 	st atomic.Pointer[state]

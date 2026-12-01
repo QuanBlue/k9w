@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/auth"
@@ -31,7 +32,7 @@ type Auth struct {
 
 var (
 	_ server.Authenticator = (*Auth)(nil)
-	_ server.SessionBinder = (*Auth)(nil)
+	_ server.SessionSharer = (*Auth)(nil)
 )
 
 // NewAuth returns the adapter. factory applies the impersonation rules a
@@ -168,7 +169,52 @@ func (a *Auth) BindSession(r *http.Request) (string, time.Time, func(context.Con
 	if err != nil {
 		return "", time.Time{}, nil, coded(err)
 	}
-	return s.ID(), s.ExpiresAt, func(ctx context.Context) error { return a.recheck(ctx, s) }, nil
+	return s.ID(), s.ExpiresAt, a.binding(s), nil
+}
+
+// ShareSession implements server.SessionSharer.
+func (a *Auth) ShareSession(r *http.Request) ([]byte, error) {
+	s, err := a.session(r)
+	if err != nil {
+		return nil, coded(err)
+	}
+	return a.svc.ExportSession(s)
+}
+
+// ResumeSession implements server.SessionSharer.
+func (a *Auth) ResumeSession(data []byte) (string, func(context.Context) error, error) {
+	s, err := a.svc.ImportSession(data)
+	if err != nil {
+		return "", nil, coded(err)
+	}
+	return s.ID(), a.binding(s), nil
+}
+
+// Seal implements server.SessionSharer.
+func (a *Auth) Seal(aad, data []byte) ([]byte, error) { return a.svc.SealShared(aad, data) }
+
+// Open implements server.SessionSharer.
+func (a *Auth) Open(aad, sealed []byte) ([]byte, error) { return a.svc.OpenShared(aad, sealed) }
+
+// binding is the check of a session that outlives its request. What one check
+// learned, activity on another replica, is kept for the next: not every
+// request has to ask for it again.
+func (a *Auth) binding(s auth.Session) func(context.Context) error {
+	var mu sync.Mutex
+	return func(ctx context.Context) error {
+		mu.Lock()
+		last := s
+		mu.Unlock()
+		cur, err := a.svc.RevalidateShared(ctx, last)
+		if err != nil {
+			return coded(err)
+		}
+		mu.Lock()
+		s = cur
+		mu.Unlock()
+		_, err = a.identity(cur)
+		return err
+	}
 }
 
 // recheck asks whether s, resolved for an earlier request, is still good.

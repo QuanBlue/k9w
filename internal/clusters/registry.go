@@ -2,6 +2,9 @@ package clusters
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -377,6 +380,22 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	info := hideServer(r.info(e, false), out.Member)
 	info.Role, info.All, info.Namespaces = g.Role, g.All, slices.Clone(g.Namespaces)
 	return Resolved{Factory: e.factory, Info: info, Identity: out, Grant: g}, nil
+}
+
+// CredentialsID tells the connection data a cluster is served with from any
+// other without giving it away; "" for the primary cluster and unknown ones.
+// Keep it where the credentials may be: it is a plain hash of them.
+func (r *Registry) CredentialsID(clusterID string) string {
+	e := r.lookup(clusterID)
+	if e == nil || e.primary {
+		return ""
+	}
+	b, err := json.Marshal(e.stored.Creds)
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // FactoryFor returns the factory of the cluster id.Cluster names ("" or

@@ -41,6 +41,8 @@ func portForwardEnabled(f config.Features) bool { return f.PortForward }
 
 const portForwardOff = "port forwarding is disabled on this server"
 
+const portForwardUnavailable = "the list of port forwards cannot be reached right now; try again"
+
 func (s *Server) portForwardRoutes(mux *http.ServeMux) {
 	list := s.authed(s.listPortForwards)
 	mux.Handle("/api/portforward", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +197,7 @@ func (s *Server) createPortForward(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startPortForward(w http.ResponseWriter, r *http.Request, c *kube.Client, q portForwardRequest, ev *audit.Event) error {
 	ctx, sc := r.Context(), requestScope(r)
 	user := sc.id.Username
-	if err := s.pf.Room(user); err != nil {
+	if err := s.pf.Room(ctx, user); err != nil {
 		return limitRefusal(err)
 	}
 	target := portforward.Target{Cluster: sc.id.Cluster, Namespace: q.Namespace, Pod: q.Pod, Port: q.Port}
@@ -235,13 +237,28 @@ func (s *Server) startPortForward(w http.ResponseWriter, r *http.Request, c *kub
 			return &refusal{status: http.StatusUnauthorized, code: "unauthenticated", msg: "authentication required", outcome: audit.Denied}
 		}
 	}
-	info, token, err := s.pf.Create(portforward.Spec{
-		User: user, Session: session, Target: target, Expires: expires,
-		Aliases: append(aliases, target.Pod, pod.IP),
-		Dial:    dialForward(c, target),
-		Check:   s.checkForward(account, sc.id.Key(), sc.factory, target.Namespace, alive),
-		Verify:  verifyForward(c, target, pod.UID),
-	})
+	aliases = append(aliases, target.Pod, pod.IP)
+	spec := portforward.Spec{
+		User: user, Session: session, Target: target, Expires: expires, Aliases: aliases,
+		Dial:   dialForward(c, target),
+		Check:  s.checkForward(account, sc.id.Key(), sc.factory, target.Namespace, alive),
+		Verify: verifyForward(c, target, pod.UID),
+	}
+	if s.pfShared {
+		sharer, ok := s.auth.(SessionSharer)
+		if !ok {
+			return errors.New("the authenticator cannot share sessions")
+		}
+		shared, err := sharer.ShareSession(r)
+		if err != nil {
+			return &refusal{status: http.StatusUnauthorized, code: "unauthenticated", msg: "authentication required", outcome: audit.Denied}
+		}
+		spec.Seal = sealForward(sharer, forwardBinding{
+			Session: shared, Account: account, Identity: sc.id.Key(), Credentials: s.clusters.CredentialsID(sc.id.Cluster),
+			PodUID: pod.UID, Aliases: aliases,
+		})
+	}
+	info, token, err := s.pf.Create(ctx, spec)
 	if err != nil {
 		return limitRefusal(err)
 	}
@@ -270,6 +287,8 @@ func limitRefusal(err error) error {
 			msg: "this server has too many port forwards open; try again later"}
 	case errors.Is(err, portforward.ErrClosed):
 		return &refusal{status: http.StatusServiceUnavailable, code: "unavailable", msg: "the server is shutting down", outcome: audit.Failure}
+	case errors.Is(err, portforward.ErrUnavailable):
+		return &refusal{status: http.StatusServiceUnavailable, code: "unavailable", msg: portForwardUnavailable, outcome: audit.Failure}
 	}
 	return &refusal{status: http.StatusInternalServerError, code: "internal", msg: "cannot start the port forward", outcome: audit.Failure}
 }
@@ -360,13 +379,19 @@ func (s *Server) portForwardStopped(i portforward.Info, reason string) {
 }
 
 // listPortForwards is GET /api/portforward: the caller's own forwards, on any cluster.
-func (s *Server) listPortForwards(w http.ResponseWriter, _ *http.Request, id kube.Identity) {
+func (s *Server) listPortForwards(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.pf == nil {
 		writeError(w, http.StatusForbidden, "feature_disabled", portForwardOff)
 		return
 	}
+	list, err := s.pf.List(r.Context(), id.Username)
+	if err != nil {
+		s.log.Warn("cannot list port forwards", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", portForwardUnavailable)
+		return
+	}
 	out := []forwardView{}
-	for _, i := range s.pf.List(id.Username) {
+	for _, i := range list {
 		out = append(out, viewForward(i))
 	}
 	limit, idle := s.pf.Limits()
@@ -381,12 +406,17 @@ func (s *Server) stopPortForward(w http.ResponseWriter, r *http.Request, id kube
 		return
 	}
 	fid := r.PathValue("id")
-	if !s.pf.Stop(id.Username, fid) {
+	if stopped, err := s.pf.Stop(r.Context(), id.Username, fid); !stopped {
 		ev := audit.Event{User: id.Username, SourceIP: s.sourceIP(r), Action: audit.PortForward, Resource: "v1/pods", Outcome: audit.Failure, Detail: "op=stop"}
 		if validHexID(fid) {
 			ev.Detail += " id=" + fid
 		}
 		s.record(ev)
+		if err != nil {
+			s.log.Warn("cannot stop a port forward", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "unavailable", portForwardUnavailable)
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found", "no such port forward")
 		return
 	}

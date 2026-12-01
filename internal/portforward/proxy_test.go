@@ -138,7 +138,7 @@ func TestProxyPathQueryAndBody(t *testing.T) {
 	if got.Host != "localhost:8080" {
 		t.Fatalf("Host %q", got.Host)
 	}
-	if l := r.m.List("alice")[0]; l.BytesIn < int64(len("payload")) || l.BytesOut < int64(len("got payload")) {
+	if l := list(r.m, "alice")[0]; l.BytesIn < int64(len("payload")) || l.BytesOut < int64(len("got payload")) {
 		t.Fatalf("bytes %+v", l)
 	}
 }
@@ -400,7 +400,7 @@ func TestProxyAfterStop(t *testing.T) {
 	if res, _ := do(t, "GET", r.url("/"), nil); res.StatusCode != 200 {
 		t.Fatal(res.StatusCode)
 	}
-	r.m.Stop("alice", r.info.ID)
+	stop(r.m, "alice", r.info.ID)
 	res, body := do(t, "GET", r.url("/"), nil)
 	if res.StatusCode != 404 || !strings.Contains(body, "has ended") {
 		t.Fatalf("%d %q", res.StatusCode, body)
@@ -412,7 +412,7 @@ func TestProxyChecksEveryRequest(t *testing.T) {
 	r := newRig(t, Options{}, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	var mu sync.Mutex
 	var answerWith error
-	f := r.m.lookup(r.token)
+	f := find(r.m, r.token)
 	f.spec.Check = func(context.Context) error { mu.Lock(); defer mu.Unlock(); return answerWith }
 	set := func(err error) { mu.Lock(); defer mu.Unlock(); answerWith = err }
 
@@ -458,7 +458,7 @@ func TestProxyDialFailures(t *testing.T) {
 	fail = &Ended{ReasonAccess}
 	mu.Unlock()
 	res, _ = do(t, "GET", front.URL+Prefix+token+"/private/path", nil)
-	if res.StatusCode != 404 || m.lookup(token) != nil {
+	if res.StatusCode != 404 || find(m, token) != nil {
 		t.Fatalf("after the API server's no: %d", res.StatusCode)
 	}
 	mu.Lock()
@@ -591,10 +591,10 @@ func TestProxyWebSocket(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if n := r.m.List("alice")[0].Requests; n != 1 {
+	if n := list(r.m, "alice")[0].Requests; n != 1 {
 		t.Fatalf("%d requests in flight", n)
 	}
-	r.m.Stop("alice", r.info.ID)
+	stop(r.m, "alice", r.info.ID)
 	if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatalf("the WebSocket outlived its forward: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestProxyStreamsAndStopCuts(t *testing.T) {
 	if line, err := br.ReadString('\n'); err != nil || line != "data: one\n" {
 		t.Fatalf("%q %v", line, err)
 	}
-	r.m.Stop("alice", r.info.ID)
+	stop(r.m, "alice", r.info.ID)
 	done := make(chan error, 1)
 	go func() {
 		_, err := io.ReadAll(br)
@@ -698,7 +698,7 @@ func TestProxyWaitingRequestEndsWithForward(t *testing.T) {
 		waiting <- res.StatusCode
 	}()
 	time.Sleep(200 * time.Millisecond)
-	r.m.Stop("alice", r.info.ID)
+	stop(r.m, "alice", r.info.ID)
 	select {
 	case code := <-waiting:
 		if code != 404 {

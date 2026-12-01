@@ -745,6 +745,13 @@ func TestPortForwardEndsWithSession(t *testing.T) {
 	}
 }
 
+// listForwards lists alice's forwards of a server that does not share them,
+// where listing cannot fail.
+func listForwards(s *Server) []portforward.Info {
+	l, _ := s.pf.List(context.Background(), "alice")
+	return l
+}
+
 func TestPortForwardLogout(t *testing.T) {
 	e := newPFEnv(t, false)
 	first := e.start(t, webPod)
@@ -757,7 +764,7 @@ func TestPortForwardLogout(t *testing.T) {
 	}
 	ids := func() []string {
 		var out []string
-		for _, i := range e.s.pf.List("alice") {
+		for _, i := range listForwards(e.s) {
 			out = append(out, i.ID)
 		}
 		return out
@@ -807,7 +814,7 @@ func TestPortForwardClosed(t *testing.T) {
 	e := newPFEnv(t, false)
 	a, b := e.start(t, webPod), e.start(t, webPod)
 	e.s.CloseCluster("edge") // another cluster: nothing to stop
-	if len(e.s.pf.List("alice")) != 2 {
+	if len(listForwards(e.s)) != 2 {
 		t.Fatal("stopped with another cluster")
 	}
 	e.s.Close()
@@ -826,7 +833,7 @@ func TestPortForwardClusterRemoved(t *testing.T) {
 	e := newPFEnv(t, false)
 	f := e.start(t, webPod)
 	e.s.RecheckCluster("default")
-	if len(e.s.pf.List("alice")) != 1 {
+	if len(listForwards(e.s)) != 1 {
 		t.Fatal("a recheck that passes stopped it")
 	}
 	e.s.CloseCluster("default")

@@ -62,16 +62,17 @@ jobs:
           npm ci --no-audit --no-fund
           # An Ubuntu mirror that times out should not fail the run: apt retries each
           # download, and the whole install is tried three times. security.ubuntu.com has
-          # been the one timing out; the runner's archive mirror serves the same pool, so
-          # the retries go there.
+          # been the one timing out. The runner lists its mirrors in /etc/apt/apt-mirrors.txt
+          # (mirror+file:) and names security.ubuntu.com in its sources; the retries drop it
+          # from both, since the archive mirror serves the same pool.
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
           for i in 1 2 3; do
             npx playwright install --with-deps chromium && break
             [ "$i" = 3 ] && exit 1
-            echo "::warning::Playwright install failed (try $i), retrying from the archive mirror in 30 s"
-            mirror=$(grep -rhoE 'https?://[a-z0-9.]*archive\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | head -1)
-            [ -n "$mirror" ] && sudo grep -rlE 'security\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null |
-              xargs -r sudo sed -i -E "s#https?://security\.ubuntu\.com#${mirror}#g"
+            echo "::warning::Playwright install failed (try $i), retrying without security.ubuntu.com in 30 s"
+            [ -f /etc/apt/apt-mirrors.txt ] && sudo sed -i '/security\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+            sudo grep -rlE 'security\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null |
+              xargs -r sudo sed -i -E 's#https?://security\.ubuntu\.com/ubuntu/?#http://azure.archive.ubuntu.com/ubuntu/#g'
             sleep 30
           done
       - name: Browser e2e (${{ matrix.mode }})

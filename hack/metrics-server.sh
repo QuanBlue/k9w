@@ -26,7 +26,13 @@ wait_ready() {
 
 case "${1:-install}" in
   install)
-    "${K[@]}" apply -f "$URL"
+    # GitHub's release download fails now and then (CI saw a status 618): try a few times.
+    for i in 1 2 3 4; do
+      "${K[@]}" apply -f "$URL" && break
+      [[ $i == 4 ]] && exit 1
+      echo "metrics-server: download failed (try $i), retrying in $((i * 10)) s" >&2
+      sleep $((i * 10))
+    done
     args="$("${K[@]}" -n kube-system get deployment metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}')"
     if [[ "$args" != *--kubelet-insecure-tls* ]]; then
       "${K[@]}" -n kube-system patch deployment metrics-server --type=json \

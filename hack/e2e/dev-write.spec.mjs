@@ -506,7 +506,13 @@ const current = (resource, name, image) =>
 test("c cordons and u uncordons a node; r shows what a drain would do and a blocked drain changes nothing", async () => {
   const node = kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
   const unschedulable = () => getJson("get", "node", node).spec.unschedulable === true;
-  const podUids = () => getJson("get", "pods", "-n", NS).items.map((p) => p.metadata.uid);
+  // Pods a controller would not bring back under a new name: a drain that ran would have
+  // removed them for good. ReplicaSet pods are left out: earlier tests scale a Deployment here,
+  // and on a slow cluster its pods are still being replaced.
+  const podUids = () =>
+    getJson("get", "pods", "-n", NS)
+      .items.filter((p) => !p.metadata.deletionTimestamp && !(p.metadata.ownerReferences ?? []).some((o) => o.kind === "ReplicaSet" || o.kind === "Job"))
+      .map((p) => p.metadata.uid);
   const path = `_/v1/nodes/_/${node}`;
   try {
     await page.goto(`${BASE}/ns/_/nodes`);
@@ -528,6 +534,7 @@ test("c cordons and u uncordons a node; r shows what a drain would do and a bloc
 
     // Drain: the fixtures have pods without a controller, so the plan stops it.
     const before = podUids();
+    expect(before.length).toBeGreaterThan(0);
     await page.keyboard.press("r");
     const d = dialog();
     await expect(d).toContainText(`Drain node ${node}`);

@@ -354,7 +354,7 @@ func (b *objBackupAPI) open(r *http.Request, sess auth.Session, body *bucketRest
 }
 
 func (b *objBackupAPI) record(r *http.Request, sess auth.Session, act audit.Action, out audit.Outcome, key, detail string) {
-	b.audit.Record(audit.Event{Action: act, User: sess.Username, SourceIP: b.svc.ClientIP(r), Resource: "backup", Name: key, Outcome: out, Detail: detail})
+	b.audit.Record(audit.Event{Action: act, User: sess.Username, SourceIP: b.svc.ClientIP(r), Resource: "backup", Name: objbackup.AuditName(key), Outcome: out, Detail: detail})
 }
 
 func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth.Session) error {

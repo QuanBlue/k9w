@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -312,7 +313,7 @@ func (s *Scheduler) run(ctx context.Context, c *Claim, by string) Result {
 	}
 	r.Finished = s.o.Now().UTC()
 	s.finish(context.WithoutCancel(ctx), c, r)
-	ev := audit.Event{Action: audit.BackupUpload, User: by, Resource: "backup", Name: r.Key, Outcome: audit.Success,
+	ev := audit.Event{Action: audit.BackupUpload, User: by, Resource: "backup", Name: AuditName(r.Key), Outcome: audit.Success,
 		Detail: fmt.Sprintf("trigger=%s bytes=%d sha256=%s deleted=%d", r.Trigger, r.Bytes, short(r.SHA256, 16), r.Deleted)}
 	if r.PruneError != "" {
 		ev.Detail += " prune=failed"
@@ -339,6 +340,7 @@ func (s *Scheduler) upload(ctx context.Context, r *Result) error {
 		return fmt.Errorf("making the backup: %w", err)
 	}
 	key := s.o.Prefix + backup.FileName(r.Started)
+	r.Key = key // also when the upload fails: the status and the audit name it
 	meta := map[string]string{"k9w-version": metaValue(s.o.Version), "k9w-sha256": res.SHA256}
 	if id := res.Manifest.Installation; id != "" {
 		meta["k9w-installation"] = metaValue(id)
@@ -346,7 +348,7 @@ func (s *Scheduler) upload(ctx context.Context, r *Result) error {
 	if err := s.o.Bucket.Put(ctx, key, buf.Bytes(), objstore.PutOptions{Meta: meta, IfNoneMatch: true}); err != nil {
 		return err
 	}
-	r.Key, r.Bytes, r.SHA256 = key, res.Bytes, res.SHA256
+	r.Bytes, r.SHA256 = res.Bytes, res.SHA256
 	return nil
 }
 
@@ -671,4 +673,13 @@ func errorCode(err error) string {
 		return "credentials"
 	}
 	return "upload"
+}
+
+// AuditName is the name an object has in the audit log: its last path
+// element (the audit log refuses '/' in names; the prefix is configuration).
+func AuditName(key string) string {
+	if key == "" {
+		return ""
+	}
+	return path.Base(key)
 }

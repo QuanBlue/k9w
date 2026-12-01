@@ -224,7 +224,8 @@ func TestBucketAPI(t *testing.T) {
 	if err := json.Unmarshal(r.body, &list); err != nil || len(list.Objects) != 1 || list.Objects[0].Key != key || list.Objects[0].Kind != "scheduled" || list.Objects[0].Version != "v0.0.0-test" {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
-	if !strings.Contains(e.audit.String(), `"action":"backup_upload"`) || !strings.Contains(e.audit.String(), `"user":"root"`) {
+	if !strings.Contains(e.audit.String(), `"action":"backup_upload"`) || !strings.Contains(e.audit.String(), `"user":"root"`) ||
+		!strings.Contains(e.audit.String(), `"name":"`+strings.TrimPrefix(key, "k9w/")+`"`) {
 		t.Fatalf("audit %s", e.audit.String())
 	}
 
@@ -307,7 +308,7 @@ func TestBucketFailureInDiagnostic(t *testing.T) {
 	if w, _ := st["warning"].(string); !strings.Contains(w, "NoSuchBucket") {
 		t.Fatalf("status %v", st)
 	}
-	if !strings.Contains(e.audit.String(), `"detail":"trigger=manual error=NoSuchBucket"`) {
+	if !strings.Contains(e.audit.String(), `"detail":"trigger=manual error=NoSuchBucket"`) || !strings.Contains(e.audit.String(), `"name":"k9w-backup-`) {
 		t.Fatalf("audit %s", e.audit.String())
 	}
 	r := c.do(http.MethodGet, "/api/diag", "")

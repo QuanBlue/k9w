@@ -1325,7 +1325,7 @@ test("every pop-up: a dimmed backdrop (not the prompts), a click outside closes 
   }
 });
 
-test("the divider between the view and the panel: drag, reload, double click, keys; the width is kept", async () => {
+test("the divider between the view and the panel: drag, reload, double click; the width is kept", async () => {
   test.setTimeout(180_000);
   await page.evaluate(() => localStorage.removeItem("k9w.aiDockWidth"));
   await openPanel();
@@ -1340,6 +1340,8 @@ test("the divider between the view and the panel: drag, reload, double click, ke
   // The view keeps its minimum width.
   const view = await page.locator(".view-slot").boundingBox();
   expect(view.width).toBeGreaterThan(250);
+});
+
 test("@ mentions: kinds, then the objects of a kind; the token is a chip; the question carries the mention", async () => {
   await fake.reset();
   await openPanel();

@@ -20,6 +20,7 @@ const OUTCOMES: { key: string; label: string; color: string }[] = [
   { key: "stopped", label: "stopped", color: "var(--dim)" },
   { key: "limit", label: "cut off at the limit", color: "var(--pending)" },
   { key: "blocked", label: "blocked by the guard", color: "var(--kill)" },
+  { key: "policy", label: "refused by policy", color: "var(--filter)" },
   { key: "failed", label: "failed", color: "var(--error)" },
 ];
 

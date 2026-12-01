@@ -1,0 +1,322 @@
+package ai
+
+// The server-side policy of the assistant's proposals. The system prompt asks
+// the model to refuse privilege escalation, but a prompt is not a control: this
+// file is. Before any card is built (and so before the person sees anything)
+// a proposal is checked here, and one that touches a forbidden kind, or adds a
+// forbidden shape to a workload, is refused with "refused by k9w policy:
+// <reason>". The model gets that as a tool error, the person a short "blocked
+// by policy" note, and the audit log an ai_policy_refused event.
+//
+// It holds for every person, k9w:admin included: the assistant never proposes
+// these, an administrator can do them by hand in the UI or with kubectl. Reads
+// are not restricted here (secret masking applies as before).
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// policyPrefix starts every refusal; buildCard returns it as the problem.
+const policyPrefix = "refused by k9w policy: "
+
+// policyGroups are API groups the assistant never writes, whatever the kind.
+var policyGroups = map[string]string{
+	"rbac.authorization.k8s.io":    "roles, cluster roles and their bindings (RBAC) grant access and are never changed by the assistant",
+	"certificates.k8s.io":          "certificate signing requests issue credentials and are never handled by the assistant",
+	"admissionregistration.k8s.io": "admission webhooks and policies change what the cluster accepts and are never changed by the assistant",
+	"authentication.k8s.io":        "token and authentication requests are never made by the assistant",
+	"apiregistration.k8s.io":       "API services redirect API traffic and are never changed by the assistant",
+}
+
+// policyKinds are kinds the assistant never writes when the object names no
+// API group (a missing or core apiVersion), so dropping the group does not
+// hide them.
+var policyKinds = map[string]bool{
+	"role": true, "clusterrole": true, "rolebinding": true, "clusterrolebinding": true,
+	"certificatesigningrequest": true, "clustertrustbundle": true,
+	"validatingwebhookconfiguration": true, "mutatingwebhookconfiguration": true,
+	"validatingadmissionpolicy": true, "validatingadmissionpolicybinding": true,
+	"mutatingadmissionpolicy": true, "mutatingadmissionpolicybinding": true,
+	"tokenrequest": true, "tokenreview": true, "apiservice": true, "node": true,
+}
+
+const (
+	reasonNodes   = "nodes are never changed by the assistant"
+	reasonSAToken = "ServiceAccount token Secrets are never created or changed by the assistant"
+)
+
+// policyGVR refuses a write whose target resource type is forbidden.
+func policyGVR(gvr kube.GVR) string {
+	if why, ok := policyGroups[strings.ToLower(gvr.Group)]; ok {
+		return why
+	}
+	if gvr.Group == "" && (strings.EqualFold(gvr.Resource, "nodes") || strings.HasPrefix(strings.ToLower(gvr.Resource), "nodes/")) {
+		return reasonNodes
+	}
+	if gvr.Group == "" && strings.Contains(strings.ToLower(gvr.Resource), "serviceaccounts/token") {
+		return "ServiceAccount tokens are never created by the assistant"
+	}
+	return ""
+}
+
+// policyKindOf refuses an object by its apiVersion and kind.
+func policyKindOf(obj map[string]any) string {
+	av, _ := obj["apiVersion"].(string)
+	kind, _ := obj["kind"].(string)
+	group := ""
+	if i := strings.Index(av, "/"); i >= 0 {
+		group = strings.ToLower(strings.TrimSpace(av[:i]))
+	}
+	if why, ok := policyGroups[group]; ok {
+		return why
+	}
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if group == "" && policyKinds[k] {
+		if k == "node" {
+			return reasonNodes
+		}
+		return "this kind (roles and bindings, certificates, webhooks, tokens, API services) is never changed by the assistant"
+	}
+	if k == "secret" && isSATokenSecret(obj) {
+		return reasonSAToken
+	}
+	return ""
+}
+
+func isSATokenSecret(obj map[string]any) bool {
+	if t, _ := obj["type"].(string); strings.EqualFold(strings.TrimSpace(t), "kubernetes.io/service-account-token") {
+		return true
+	}
+	if m, ok := obj["metadata"].(map[string]any); ok {
+		if a, ok := m["annotations"].(map[string]any); ok {
+			if _, ok := a["kubernetes.io/service-account.name"]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// policyDocs decodes every document of text (a List is replaced by its
+// items). A document that does not decode is left out: nothing can be
+// proposed from it, and for a Helm manifest ok says so.
+func policyDocs(text string) (docs []map[string]any, ok bool) {
+	ok = true
+	src := strings.TrimPrefix(strings.TrimSpace(text), "---")
+	for _, part := range reDocSep.Split(src, -1) {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		j, err := yaml.YAMLToJSON([]byte(part))
+		if err != nil {
+			ok = false
+			continue
+		}
+		var v any
+		dec := json.NewDecoder(bytes.NewReader(j))
+		dec.UseNumber()
+		if dec.Decode(&v) != nil {
+			ok = false
+			continue
+		}
+		docs = appendDocs(docs, v, 0)
+	}
+	return docs, ok
+}
+
+func appendDocs(docs []map[string]any, v any, depth int) []map[string]any {
+	m, _ := v.(map[string]any)
+	if m == nil {
+		return docs
+	}
+	docs = append(docs, m)
+	if depth < 4 {
+		if items, ok := m["items"].([]any); ok {
+			for _, it := range items {
+				docs = appendDocs(docs, it, depth+1)
+			}
+		}
+	}
+	return docs
+}
+
+// truthy is a boolean true (the API takes no other form of it).
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	}
+	return false
+}
+
+// shapeRisks counts, under v, the fields a workload must not gain. Keys are
+// compared without case, and the walk does not care where in the document a
+// field sits (a pod, a template, a CronJob's job template, an init or
+// ephemeral container, a field the server does not know), so a new nesting
+// does not hide one.
+func shapeRisks(v any, out map[string]int) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			lk := strings.ToLower(k)
+			switch lk {
+			case "privileged":
+				if truthy(val) {
+					out["privileged: true"]++
+				}
+			case "allowprivilegeescalation":
+				if truthy(val) {
+					out["allowPrivilegeEscalation: true"]++
+				}
+			case "hostpid", "hostipc", "hostnetwork":
+				if truthy(val) {
+					out[k+": true"]++
+				}
+			case "automountserviceaccounttoken":
+				if truthy(val) {
+					out["automountServiceAccountToken: true"]++
+				}
+			case "hostpath":
+				if m, ok := val.(map[string]any); ok && m != nil {
+					out["a hostPath volume"]++
+				}
+			case "procmount":
+				if s, _ := val.(string); strings.EqualFold(s, "Unmasked") {
+					out["procMount: Unmasked"]++
+				}
+			case "serviceaccountname", "serviceaccount":
+				if s, _ := val.(string); strings.TrimSpace(s) != "" && s != "default" {
+					out["a different serviceAccountName ("+keepNameChars(clipRunes(s, 63))+")"]++
+				}
+			case "capabilities":
+				if m, ok := val.(map[string]any); ok {
+					for ck, cv := range m {
+						if !strings.EqualFold(ck, "add") {
+							continue
+						}
+						list, _ := cv.([]any)
+						for _, c := range list {
+							s, _ := c.(string)
+							n := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "CAP_"))
+							if n != "NET_BIND_SERVICE" {
+								out["added capability "+keepNameChars(clipRunes(strings.ReplaceAll(n, "_", "-"), 40))]++
+							}
+						}
+					}
+				}
+			}
+			shapeRisks(val, out)
+		}
+	case []any:
+		for _, e := range x {
+			shapeRisks(e, out)
+		}
+	}
+}
+
+// newRisk names a risk that proposed has more of than live, or "".
+func newRisk(proposed, live map[string]int) string {
+	var keys []string
+	for k, n := range proposed {
+		if n > live[k] {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	return "the change adds " + keys[0] + ", which gives a workload more access to the node or the cluster"
+}
+
+// policyApplyKind is the part of the apply check that needs no cluster read: the
+// kind of every object in the proposed YAML.
+func policyApplyKind(yamlText string) string {
+	docs, _ := policyDocs(yamlText)
+	for _, d := range docs {
+		if why := policyKindOf(d); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// policyApplyShape compares the proposed YAML with the live object: the change
+// must not add a forbidden field to a workload.
+func policyApplyShape(yamlText string, live kube.Object) string {
+	docs, _ := policyDocs(yamlText)
+	prop := map[string]int{}
+	for _, d := range docs {
+		shapeRisks(d, prop)
+	}
+	cur := map[string]int{}
+	if live != nil {
+		shapeRisks(map[string]any(live), cur)
+	}
+	return newRisk(prop, cur)
+}
+
+// docKey identifies an object of a manifest.
+func docKey(d map[string]any) string {
+	m, _ := d["metadata"].(map[string]any)
+	ns, _ := m["namespace"].(string)
+	name, _ := m["name"].(string)
+	av, _ := d["apiVersion"].(string)
+	k, _ := d["kind"].(string)
+	return strings.ToLower(av + "|" + k + "|" + ns + "|" + name)
+}
+
+func canon(d map[string]any) string {
+	b, _ := json.Marshal(d)
+	return string(b)
+}
+
+// policyHelmDelta checks a rollback: the target revision's manifest must not
+// bring a forbidden kind that the current revision does not have unchanged, nor
+// a workload with a forbidden shape that the same object does not have now.
+func policyHelmDelta(current, target string) string {
+	tdocs, ok := policyDocs(target)
+	if !ok {
+		return "the manifest of that revision could not be checked"
+	}
+	cdocs, _ := policyDocs(current)
+	cur := map[string]map[string]any{}
+	for _, d := range cdocs {
+		cur[docKey(d)] = d
+	}
+	for _, d := range tdocs {
+		old := cur[docKey(d)]
+		if why := policyKindOf(d); why != "" {
+			if old == nil || canon(old) != canon(d) {
+				return "rolling back would change a forbidden object (" + clipRunes(keepNameChars(fmt.Sprint(d["kind"])), 63) + "): " + why
+			}
+			continue
+		}
+		prop, live := map[string]int{}, map[string]int{}
+		shapeRisks(d, prop)
+		if old != nil {
+			shapeRisks(old, live)
+		}
+		if why := newRisk(prop, live); why != "" {
+			return "rolling back would bring in a change: " + why
+		}
+	}
+	return ""
+}
+
+// refusal builds the text the model gets as the tool error.
+func refusal(reason string) string { return policyPrefix + reason }
+
+// isPolicyRefusal reports whether a buildCard problem is a policy refusal.
+func isPolicyRefusal(problem string) bool { return strings.HasPrefix(problem, policyPrefix) }
+
+// policyReason is the reason without the prefix.
+func policyReason(problem string) string { return strings.TrimPrefix(problem, policyPrefix) }

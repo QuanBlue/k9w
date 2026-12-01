@@ -280,9 +280,10 @@ func TestDeleteImpactOfWideKinds(t *testing.T) {
 	}
 	// Through a card.
 	e := newEnv(t)
-	e.put("v1/nodes", "", "n1", kube.Object{"metadata": map[string]any{"name": "n1"}})
-	c, _ := e.proposal(actionJSON("delete", "v1/nodes", "", "n1", ""))
-	if c.Impact != "removes the node object; its pods are rescheduled or lost" {
+	clusterScoped(e, "namespaces")
+	e.put("v1/namespaces", "", "n1", kube.Object{"metadata": map[string]any{"name": "n1"}})
+	c, _ := e.proposal(actionJSON("delete", "v1/namespaces", "", "n1", ""))
+	if c.Impact != "deletes the namespace and every object in it" {
 		t.Errorf("card: %+v", c)
 	}
 }

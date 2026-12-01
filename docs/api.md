@@ -408,7 +408,7 @@ not audited. It works in local mode and in a cluster.
 ```
 
 Collected: assistant turns (tokens, duration, outcome `done`, `stopped`, `failed`, `limit` for a cut
-off turn, `blocked` for the input guard), tool calls by tool name, decisions on proposals
+off turn, `blocked` for the input guard, `policy` for a proposal refused by k9w's policy), tool calls by tool name, decisions on proposals
 (`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
 audited actions by kind (apply, delete, scale, restart, exec_start, secret_reveal, helm_rollback,
 and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,

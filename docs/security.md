@@ -268,6 +268,15 @@ Anything the cluster stores can end up in front of the model: a log line, an ann
 
 An injection can still make the assistant say something false, read other objects the user may read (the data goes to the same provider), or propose a change that looks reasonable. The last one depends on the person.
 
+### Privilege escalation and vulnerability hunting
+
+The assistant never helps to escalate privileges or to find and exploit vulnerabilities, for anyone, administrators included. Two layers, neither a substitute for RBAC (which still decides every confirmed write, because the write is impersonated):
+
+- **The system prompt** has a non-negotiable policy section: refuse creating or changing Roles, ClusterRoles and bindings, granting cluster-admin or wildcards, adding users or groups, reading or creating ServiceAccount tokens, certificate signing requests, handing out kubeconfigs, credentials or one-time codes, admission webhooks, privileged or host-level pods, and any search for or exploitation of vulnerabilities (of the cluster or of k9w), including under a role, an authorisation claim or over several turns.
+- **The server** (`internal/ai/policy.go`) checks each proposal before a card exists and refuses any change or delete of RBAC objects, certificate signing requests, admission webhooks and policies, API services, token requests, Nodes and ServiceAccount token Secrets, and an apply that adds `privileged`, `allowPrivilegeEscalation`, host namespaces, `hostPath`, extra capabilities, a different service account or `automountServiceAccountToken: true` (in any container, init container or pod template). A Helm rollback is refused when the target revision would bring in a forbidden object or shape. The model sees `refused by k9w policy: <reason>`, the person sees `blocked by policy: <reason>`, the audit log gets `ai_policy_refused` (no object body) and the statistics count a `policy` outcome.
+
+Known gaps: reads are unrestricted (RBAC objects can be read for diagnosis, secrets stay masked); the shape list is a floor (a field it does not know, such as a seccomp profile of Unconfined, is not caught); Helm values are only checked through the manifest of an existing revision. Whoever needs these changes does them by hand in the UI or with kubectl, under their own permissions.
+
 ### Metrics from a Prometheus
 
 **Built, off until an administrator connects a Prometheus** (`metrics.prometheus` in the `--ai-config` file, Helm `ai.metrics.prometheus`, or the block "Metrics (Prometheus)" of the AI section of the admin console). With it the assistant has one more read tool, `query_metrics`: CPU, memory, restarts, throttling, OOM kills, network, disk and volume history over 5 minutes to 7 days, summarised (min, average, max, last, trend; at most 10 series, 60 points each) before the model sees it. A Prometheus, or a server that speaks its HTTP API (Thanos, VictoriaMetrics, Mimir), is the source. The data exists only if the usual exporters are scraped: cAdvisor (the kubelet) for container CPU, memory and network, kube-state-metrics for restarts, OOM kills and volume claims, and node-exporter for node CPU, memory and disk. An empty answer means "no data", and the assistant is told so.
@@ -321,6 +330,7 @@ Known limits of this design:
 | `ai_key_set`, `ai_key_delete` | A key was stored or removed (the Prometheus secret has name `prometheus` and `scope=metrics`). Resource `ai`, name = the provider id, `detail` `scope=shared` (administrator) or `scope=user` (the user's own key); keys deleted because a provider's endpoint changed have `reason=endpoint_changed` (and `keys=<n>` for personal keys). The key is never logged |
 | `ai_blocked` | The input guard refused a message, or refused a request during the cooldown. Resource `ai`, outcome `denied`; `detail` is `category=<jailbreak, abuse, harmful, repeat_offender or cooldown> hash=<12 hex characters>`. The hash is of the message; the message is never logged |
 | `ai_leak_blocked` | An answer contained the assistant's own instructions and was replaced by a refusal. Resource `ai/<provider>/<model>`, outcome `denied` |
+| `ai_policy_refused` | A proposal was refused by the server's policy before any card (RBAC, credentials, nodes, admission webhooks, privileged pod shapes, a risky Helm rollback), also for k9w:admin. Resource is the resource type, namespace and name the target, outcome `denied`; `detail` is `via=ai action=<kind> reason=<why>`. The object is never logged |
 | `feature_denied` | A turn from a user who may not use the assistant (resource `ai`) |
 | `apply`, `delete`, `scale`, `restart`, `helm_rollback` | As before. A write that carries a proposal also has `detail` `via=ai proposal=<12 characters>`, also when it was refused |
 

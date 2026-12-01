@@ -310,6 +310,14 @@ networkPolicy:
     # The node address ranges. Empty: any address, but only on volumeStats.port
     # (networkPolicy.strict=true makes this an error).
     cidrs: []
+  # Egress to the object storage, used when backup.objectStorage.enabled. Without `to`: any
+  # address on `ports`. `ports` empty: the port of backup.objectStorage.endpoint (443 for
+  # https, 80 for http, or the one it names).
+  objectStorage:
+    to: []
+    ports: []
+    # With backup.objectStorage.webIdentity: STS, on 443. Without `stsTo`: any address on 443.
+    stsTo: []
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
 
@@ -380,6 +388,61 @@ audit:
     # An existing ConfigMap with the key ca.crt: the certificates trusted for the receiver
     # instead of the system roots. Read at pod start.
     caConfigMap: ""
+
+# Backups of the whole state (keys, accounts, cluster credentials, assistant settings,
+# conversations): `k9w backup` and the admin console (docs/deploy.md "Backup and restore").
+backup:
+  # Scheduled backups to S3-compatible object storage (AWS S3, MinIO, Ceph, Cloudflare R2,
+  # GCS with HMAC keys), encrypted to age public keys (ADR 0017). Off by default. Exactly one
+  # pod makes each scheduled backup; older ones beyond `keep` are removed after a new one is
+  # uploaded. The private keys (age-keygen, or `k9w backup keygen`) stay OUTSIDE the cluster:
+  # whoever reads the bucket learns nothing without them. Open the NetworkPolicy with
+  # networkPolicy.objectStorage.
+  objectStorage:
+    enabled: false
+    # The storage, e.g. https://s3.eu-west-1.amazonaws.com, https://<account>.r2.cloudflarestorage.com,
+    # https://storage.googleapis.com, http://minio.minio:9000.
+    endpoint: ""
+    bucket: ""
+    # Key prefix in the bucket, ending with "/".
+    prefix: k9w/
+    # The region requests are signed for ("auto" for R2; anything for MinIO).
+    region: us-east-1
+    # The bucket in the path instead of the host name (MinIO, Ceph).
+    pathStyle: false
+    # Accept an http endpoint (an in-cluster MinIO): requests are signed but not encrypted; the
+    # backups themselves are encrypted.
+    allowHTTP: false
+    # An existing ConfigMap with the key ca.crt: the certificates trusted for the storage
+    # instead of the system roots (a private CA).
+    caConfigMap: ""
+    # When, as a five-field cron line in UTC. Default: daily at 02:00.
+    schedule: "0 2 * * *"
+    # How many scheduled backups stay (1..1000).
+    keep: 14
+    # A slot missed while k9w was down runs once after the start if it is less than this late.
+    catchup: 6h
+    # The age public keys (age1...) the backups are encrypted to. At least one. Several: any
+    # of their private keys opens a backup (keep a second one offline).
+    recipients: []
+    # Include the assistant's conversations.
+    conversations: true
+    # The credentials, one of:
+    credentials:
+      # An existing Secret (release namespace) with an access key (AWS IAM user, MinIO user,
+      # R2 token, GCS HMAC key), mounted as files and read for every request (a rotated key is
+      # picked up without a restart).
+      existingSecret: ""
+      accessKeyIdKey: access-key-id
+      secretAccessKeyKey: secret-access-key
+    # Temporary credentials from STS for a projected ServiceAccount token (AWS IRSA): the role
+    # trusts the cluster's OIDC provider for system:serviceaccount:<namespace>:<fullname>.
+    # The chart projects the token itself; the EKS pod identity webhook is not needed.
+    webIdentity:
+      roleArn: ""
+      audience: sts.amazonaws.com
+      # Default https://sts.<region>.amazonaws.com.
+      stsEndpoint: ""
 
 podAnnotations: {}
 podLabels: {}

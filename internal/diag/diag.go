@@ -125,6 +125,10 @@ type Report struct {
 	APIServer Section   `json:"api"`
 	Events    Section   `json:"events"`
 	Latency   API       `json:"latency"`
+	// K9W holds problems of k9w itself shown to administrators only (a
+	// failed scheduled backup); nil when there is none. The server adds it
+	// per request, after the shared report.
+	K9W *Section `json:"k9w,omitempty"`
 }
 
 // Reader is what the diagnostic reads; *kube.Client implements it.
@@ -281,4 +285,24 @@ func objKey(o *Object) string {
 		return ""
 	}
 	return o.Namespace + "/" + o.Name
+}
+
+// Worse returns the worse of two severities.
+func Worse(a, b string) string { return worse(a, b) }
+
+// WithK9W returns a copy of r with the findings about k9w itself (for an
+// administrator), its severity raised to theirs. r itself is shared and stays
+// as it is.
+func WithK9W(r *Report, findings []Finding) *Report {
+	if r == nil || len(findings) == 0 {
+		return r
+	}
+	sec := &Section{Status: StatusOK, Severity: SevOK, Findings: findings}
+	for _, f := range findings {
+		sec.Severity = worse(sec.Severity, f.Severity)
+	}
+	cp := *r
+	cp.K9W = sec
+	cp.Severity = worse(cp.Severity, sec.Severity)
+	return &cp
 }

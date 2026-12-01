@@ -1,0 +1,244 @@
+package objstore
+
+import (
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Credentials sign a request. They never appear in a log line or an error.
+type Credentials struct {
+	AccessKeyID, SecretAccessKey, SessionToken string
+	// Expires is when temporary credentials end (zero: they do not).
+	Expires time.Time
+}
+
+// String hides the secrets, should the value ever be printed.
+func (c Credentials) String() string { return "objstore.Credentials{redacted}" }
+
+// GoString hides the secrets from %#v.
+func (c Credentials) GoString() string { return c.String() }
+
+// Provider hands out credentials, again before each request (a rotated
+// Secret, a renewed web identity token).
+type Provider interface {
+	Retrieve(ctx context.Context) (Credentials, error)
+	// Kind names the source for messages: "files", "environment",
+	// "web identity".
+	Kind() string
+}
+
+// Files reads the access key from files in a directory (a mounted Secret):
+// access-key-id, secret-access-key and, if present, session-token. They are
+// read on every request, so a rotated Secret is used at once.
+type Files struct{ Dir string }
+
+// Credential file names in Files.Dir.
+const (
+	FileAccessKeyID     = "access-key-id"
+	FileSecretAccessKey = "secret-access-key"
+	FileSessionToken    = "session-token"
+)
+
+// Kind implements Provider.
+func (Files) Kind() string { return "files" }
+
+// Retrieve implements Provider.
+func (f Files) Retrieve(context.Context) (Credentials, error) {
+	read := func(name string, required bool) (string, error) {
+		b, err := os.ReadFile(filepath.Join(f.Dir, name))
+		if errors.Is(err, os.ErrNotExist) && !required {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("objstore: credentials: cannot read %s in %s", name, f.Dir)
+		}
+		v := strings.TrimSpace(string(b))
+		if v == "" && required {
+			return "", fmt.Errorf("objstore: credentials: %s in %s is empty", name, f.Dir)
+		}
+		return v, nil
+	}
+	var c Credentials
+	var err error
+	if c.AccessKeyID, err = read(FileAccessKeyID, true); err != nil {
+		return c, err
+	}
+	if c.SecretAccessKey, err = read(FileSecretAccessKey, true); err != nil {
+		return Credentials{}, err
+	}
+	if c.SessionToken, err = read(FileSessionToken, false); err != nil {
+		return Credentials{}, err
+	}
+	return c, nil
+}
+
+// Env reads AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN
+// (the CLI, outside a pod).
+type Env struct{ Getenv func(string) string }
+
+// Kind implements Provider.
+func (Env) Kind() string { return "environment" }
+
+// Retrieve implements Provider.
+func (e Env) Retrieve(context.Context) (Credentials, error) {
+	c := Credentials{AccessKeyID: e.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: e.Getenv("AWS_SECRET_ACCESS_KEY"), SessionToken: e.Getenv("AWS_SESSION_TOKEN")}
+	if c.AccessKeyID == "" || c.SecretAccessKey == "" {
+		return Credentials{}, errors.New("objstore: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set")
+	}
+	return c, nil
+}
+
+// WebIdentity trades a projected ServiceAccount token for temporary
+// credentials of a role (STS AssumeRoleWithWebIdentity): IRSA on EKS, or any
+// cluster whose ServiceAccount issuer the account trusts. The token file is
+// read for every exchange (the kubelet renews it); the credentials are kept
+// until 5 minutes before they expire.
+type WebIdentity struct {
+	RoleARN   string
+	TokenFile string
+	// STSEndpoint is the STS URL (default https://sts.<Region>.amazonaws.com).
+	STSEndpoint string
+	Region      string
+	// SessionName names the session in CloudTrail (default "k9w-backup").
+	SessionName string
+	HTTP        *http.Client
+	Now         func() time.Time
+
+	mu    sync.Mutex
+	cache Credentials
+}
+
+// Kind implements Provider.
+func (*WebIdentity) Kind() string { return "web identity" }
+
+// stsDuration is how long the credentials asked for last.
+const stsDuration = time.Hour
+
+// Retrieve implements Provider.
+func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
+	now := time.Now
+	if w.Now != nil {
+		now = w.Now
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cache.AccessKeyID != "" && now().Add(5*time.Minute).Before(w.cache.Expires) {
+		return w.cache, nil
+	}
+	tok, err := os.ReadFile(w.TokenFile)
+	if err != nil {
+		return Credentials{}, fmt.Errorf("objstore: web identity: cannot read the token file %s", w.TokenFile)
+	}
+	ep := w.STSEndpoint
+	if ep == "" {
+		region := w.Region
+		if region == "" {
+			region = "us-east-1"
+		}
+		ep = "https://sts." + region + ".amazonaws.com"
+	}
+	name := w.SessionName
+	if name == "" {
+		name = "k9w-backup"
+	}
+	form := url.Values{
+		"Action":           {"AssumeRoleWithWebIdentity"},
+		"Version":          {"2011-06-15"},
+		"RoleArn":          {w.RoleARN},
+		"RoleSessionName":  {name},
+		"WebIdentityToken": {strings.TrimSpace(string(tok))},
+		"DurationSeconds":  {fmt.Sprint(int(stsDuration / time.Second))},
+	}
+	// The token goes in the body, never in a URL that a proxy might log.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep, strings.NewReader(form.Encode()))
+	if err != nil {
+		return Credentials{}, fmt.Errorf("objstore: web identity: STS endpoint: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	hc := w.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return Credentials{}, fmt.Errorf("objstore: web identity: STS: %w", scrubURLError(err))
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		code, msg := stsError(body)
+		return Credentials{}, fmt.Errorf("objstore: web identity: STS answered %d %s: %s", resp.StatusCode, code, msg)
+	}
+	var out struct {
+		Result struct {
+			Credentials struct {
+				AccessKeyID     string    `xml:"AccessKeyId"`
+				SecretAccessKey string    `xml:"SecretAccessKey"`
+				SessionToken    string    `xml:"SessionToken"`
+				Expiration      time.Time `xml:"Expiration"`
+			} `xml:"Credentials"`
+		} `xml:"AssumeRoleWithWebIdentityResult"`
+	}
+	if err := xml.Unmarshal(body, &out); err != nil || out.Result.Credentials.AccessKeyID == "" || out.Result.Credentials.SecretAccessKey == "" {
+		return Credentials{}, errors.New("objstore: web identity: STS answer without credentials")
+	}
+	c := out.Result.Credentials
+	w.cache = Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey, SessionToken: c.SessionToken, Expires: c.Expiration}
+	if w.cache.Expires.IsZero() {
+		w.cache.Expires = now().Add(stsDuration)
+	}
+	return w.cache, nil
+}
+
+func stsError(body []byte) (string, string) {
+	var e struct {
+		Error struct {
+			Code    string `xml:"Code"`
+			Message string `xml:"Message"`
+		} `xml:"Error"`
+	}
+	if xml.Unmarshal(body, &e) != nil {
+		return "", "unreadable answer"
+	}
+	return clean(e.Error.Code, 64), clean(e.Error.Message, 300)
+}
+
+// scrubURLError drops the query of a *url.Error's URL (it never holds a
+// secret here, but a proxy error may echo more than needed).
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil {
+			u.RawQuery = ""
+			return &url.Error{Op: ue.Op, URL: u.String(), Err: ue.Err}
+		}
+	}
+	return err
+}
+
+// clean keeps at most n bytes of s and escapes control characters: storage
+// error messages reach logs, the audit detail and terminals.
+func clean(s string, n int) string {
+	if len(s) > n {
+		s = s[:n] + "..."
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

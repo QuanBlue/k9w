@@ -689,6 +689,148 @@ usual states; raise it if your state nears the 64 MiB upload limit.
 Store backups with the same care as cluster credentials: a backup and its passphrase give every
 key k9w has (sessions, TOTP secrets, API keys, cluster credentials, conversations).
 
+## Scheduled backups to object storage
+
+k9w can upload a backup on a schedule to S3-compatible storage (AWS S3, MinIO, Ceph, Cloudflare
+R2, or GCS through its interoperability API)
+([ADR 0017](decisions/0017-object-storage-backups.md)). It is off by default.
+
+The backups are encrypted to **age public keys**, so k9w can write them but cannot read them.
+The private keys stay with you, outside the cluster. Someone who reads the bucket, or the
+cluster's Secrets, learns nothing from the backups.
+
+How it runs:
+
+- Exactly one pod makes each scheduled backup: daily at 02:00 UTC by default, a slot missed
+  while k9w was down runs once after the start if it is less than 6 h late, and a failure is
+  retried twice, 15 minutes apart.
+- After a successful upload, the backups beyond the newest 14 (`keep`) are deleted.
+- Failures show in the pod log, the audit log (`backup_upload`), and, for admins, in the header
+  diagnostic.
+
+**1. Make the keys** where the backups will be restored: your machine, or a vault. Keep two
+identities, in two places. Losing every identity loses every backup.
+
+```sh
+age-keygen -o k9w-backup-1.txt          # or: k9w backup keygen --out k9w-backup-1.txt
+age-keygen -o k9w-backup-2.txt          # a second one, kept offline
+grep 'public key' k9w-backup-*.txt       # the age1... lines go into the values
+```
+
+**2a. MinIO** (or Ceph, R2, GCS HMAC): a bucket, and a user that may only use it:
+
+```sh
+mc mb myminio/k9w-backups
+cat > k9w-backup-policy.json <<'EOF'
+{"Version": "2012-10-17", "Statement": [
+  {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": ["arn:aws:s3:::k9w-backups"]},
+  {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+   "Resource": ["arn:aws:s3:::k9w-backups/k9w/*"]}]}
+EOF
+mc admin policy create myminio k9w-backup k9w-backup-policy.json
+mc admin user add myminio k9w-backup "$(openssl rand -hex 20)"   # note the secret
+mc admin policy attach myminio k9w-backup --user k9w-backup
+kubectl -n k9w create secret generic k9w-backup-s3 \
+  --from-literal=access-key-id=k9w-backup --from-literal=secret-access-key=<the secret>
+```
+
+```yaml
+backup:
+  objectStorage:
+    enabled: true
+    endpoint: http://minio.minio:9000      # https://... for a MinIO with TLS (caConfigMap for a private CA)
+    allowHTTP: true                        # in-cluster http only: the requests are signed, not encrypted
+    pathStyle: true
+    bucket: k9w-backups
+    recipients: [age1..., age1...]
+    credentials:
+      existingSecret: k9w-backup-s3
+networkPolicy:
+  objectStorage:
+    to:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: minio}}
+```
+
+With `networkPolicy.objectStorage.ports` empty, the egress port is the endpoint's port: 9000
+here, 443 for an https URL without a port. Key rotation: update the Secret. It is read for every
+request, so no restart is needed. On **GCS**, create an HMAC key for a service account that
+holds `roles/storage.objectAdmin` on the bucket. Use `endpoint: https://storage.googleapis.com`
+and `region: auto`. GKE Workload Identity does not issue S3 credentials. On **R2**, use
+`endpoint: https://<account>.r2.cloudflarestorage.com` and `region: auto`.
+
+**2b. AWS S3 with IRSA** (no stored key):
+
+1. The cluster's OIDC provider must be an IAM identity provider (`eksctl utils
+   associate-iam-oidc-provider --cluster <name> --approve`).
+2. Create a role whose trust policy lets the k9w ServiceAccount assume it, and grant it the
+   bucket:
+
+```json
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
+  "Principal": {"Federated": "arn:aws:iam::<account>:oidc-provider/oidc.eks.<region>.amazonaws.com/id/<id>"},
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {"StringEquals": {
+    "oidc.eks.<region>.amazonaws.com/id/<id>:sub": "system:serviceaccount:k9w:k9w",
+    "oidc.eks.<region>.amazonaws.com/id/<id>:aud": "sts.amazonaws.com"}}}]}
+```
+
+Permissions: `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and
+`s3:DeleteObject` on `arn:aws:s3:::<bucket>/k9w/*`.
+
+```yaml
+backup:
+  objectStorage:
+    enabled: true
+    endpoint: https://s3.eu-west-1.amazonaws.com
+    region: eu-west-1
+    bucket: k9w-backups
+    recipients: [age1..., age1...]
+    webIdentity:
+      roleArn: arn:aws:iam::<account>:role/k9w-backup
+```
+
+The chart projects a ServiceAccount token with the audience `sts.amazonaws.com` into the pod.
+k9w exchanges it with STS for credentials that last one hour. The EKS pod identity webhook is
+not needed. The NetworkPolicy then also allows 443 to STS (`networkPolicy.objectStorage.stsTo`
+narrows it, for example to a VPC endpoint). Turn on **versioning** or **Object Lock** on the
+bucket: then a stolen key cannot erase your backups.
+
+Other values: `schedule` (cron, UTC), `keep`, `catchup`, `prefix` (default `k9w/`),
+`conversations: false` to leave the assistant's conversations out. With the Kustomize base or
+plain manifests, set the same as `K9W_BACKUP_*` variables (`k9w serve -h` lists them) and mount
+the Secret as a directory at `K9W_BACKUP_S3_CREDENTIALS_DIR`.
+
+**Check it.**
+
+- Run one now: admin API `POST /api/admin/backup/bucket/run`, or
+  `kubectl -n k9w exec deploy/k9w -- k9w backup --to s3://k9w-backups/k9w/manual/`. In the pod,
+  the storage settings and recipients come from its environment.
+- The status (last run, next run, warning): `GET /api/admin/backup/bucket`.
+- What is in the bucket: `k9w backup list s3://k9w-backups/k9w/`.
+
+**Restore from the bucket** with an identity: the same checks, preview and confirmation as
+[above](#backup).
+
+```sh
+export K9W_BACKUP_S3_ENDPOINT=https://s3.eu-west-1.amazonaws.com K9W_BACKUP_S3_REGION=eu-west-1
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...     # credentials that may read the bucket and write k9w/safety/ (AWS_SESSION_TOKEN too
+                                                           # for temporary ones; ~/.aws profiles are not read)
+k9w backup list s3://k9w-backups/k9w/
+k9w restore --namespace k9w --from s3://k9w-backups/k9w/k9w-backup-20261202-020000.k9wb \
+  --identity k9w-backup-1.txt --dry-run
+k9w restore --namespace k9w --from s3://k9w-backups/k9w/k9w-backup-20261202-020000.k9wb \
+  --identity k9w-backup-1.txt              # asks you to type the namespace
+```
+
+`--users-file` restores into local mode instead. The safety backup of the state being replaced
+goes to `k9w/safety/` in the same bucket, encrypted to the identity's public key (`--safety-out FILE` keeps it
+local instead); retention never deletes it. The admin API does the same from a browser
+([api.md, Appendix J](api.md#appendix-j-backups-to-object-storage)). There the identity is sent
+in the request body for that request only, and is never stored.
+
+Memory: a backup is built in memory before the upload (a few MiB for most installations; at
+most the size of the `k9w-*` Secrets). The default 192Mi limit has room for it.
+
 ## etcd encryption at rest
 
 `k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in

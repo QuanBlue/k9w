@@ -41,6 +41,9 @@ type RestoreOptions struct {
 	Safety func() (io.WriteCloser, string, error)
 	// By names who restores, for the lock and the audit log ("" for the CLI).
 	By string
+	// Source names where the backup came from in the audit detail
+	// ("s3" for the bucket; "" for a file).
+	Source string
 	// Version is the release of this binary.
 	Version string
 	Audit   audit.Auditor
@@ -143,7 +146,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 			res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
 		}
 		opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Failure,
-			Detail: fmt.Sprintf("sha256=%s part=%s written=%d", b.FileSHA256, part, len(res.Written))})
+			Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s part=%s written=%d", b.FileSHA256, part, len(res.Written))})
 		return res, pe
 	}
 
@@ -194,7 +197,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 	res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
 	c := b.Manifest.Counts
 	opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Success,
-		Detail: fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s", b.FileSHA256, c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))})
+		Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s", b.FileSHA256, c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))})
 	return res, nil
 }
 
@@ -449,4 +452,14 @@ func Unlock(ctx context.Context, env *Env) (bool, error) {
 		return false, nil
 	}
 	return true, releaseLock(ctx, b, "")
+}
+
+// sourceDetail starts the audit detail of a restore from elsewhere than a
+// file ("source=s3 "): first, so that the 160 characters of a detail never
+// cut it.
+func sourceDetail(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "source=" + s + " "
 }

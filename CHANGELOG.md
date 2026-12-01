@@ -43,6 +43,25 @@ change flags, chart values or the API.
   a new step-up; the safety backup downloads before anything is written, then everyone is
   signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
   sign-in and expires after 10 minutes. Audit action `backup_preview`.
+- Scheduled backups to S3-compatible object storage
+  ([ADR 0017](docs/decisions/0017-object-storage-backups.md), Helm `backup.objectStorage`,
+  `--backup-s3-*`; off by default). Supported: AWS S3, MinIO, Ceph, R2, and GCS with HMAC keys.
+  - The backups are encrypted to age public keys (`age1…`), so the server cannot read its own
+    backups. `.k9wb` files take X25519 recipients besides the passphrase.
+  - It is an in-process cron (default daily 02:00 UTC). Exactly one replica runs each slot. A
+    slot missed while k9w was down runs after a restart if it is less than 6 h late.
+  - The newest 14 backups are kept (`keep`); older ones are deleted only after a successful
+    upload.
+  - Credentials come from a Secret, or from IRSA (STS web identity).
+  - The chart opens NetworkPolicy egress to the storage.
+  - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
+    and `k9w backup keygen`.
+  - Admin API under `/api/admin/backup/bucket`: status, objects, run now, and a preview and
+    restore from the bucket. The identity is sent per request and never stored. The UI comes
+    later.
+  - A failed upload is audited (`backup_upload`) and shown as a warning in the header
+    diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
+    the bucket as `backup_restore` with `source=s3`.
 
 ### Changed
 

@@ -27,7 +27,13 @@
 {{- if and (or $persist $auditPersist) (not (hasKey $psc "fsGroup")) -}}
 {{- $_ := set $psc "fsGroup" (default 65532 $psc.runAsGroup) -}}
 {{- end -}}
-{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA -}}
+{{- /* Scheduled backups to object storage: an access key Secret, a CA, or a projected token for STS. */ -}}
+{{- $obs := include "k9w.objectStorage" . | fromJson -}}
+{{- $ob := ((.Values.backup).objectStorage) | default dict -}}
+{{- $obKeys := and $obs.on (not $obs.webIdentity) -}}
+{{- $obToken := and $obs.on $obs.webIdentity -}}
+{{- $obCA := and $obs.on (not (empty $ob.caConfigMap)) -}}
+{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -179,6 +185,48 @@ spec:
               value: /etc/k9w/audit/ca/ca.crt
             {{- end }}
             {{- end }}
+            {{- if $obs.on }}
+            # Scheduled backups to object storage (backup.objectStorage, ADR 0017).
+            - name: K9W_BACKUP_S3_ENDPOINT
+              value: {{ $ob.endpoint | quote }}
+            - name: K9W_BACKUP_S3_BUCKET
+              value: {{ $ob.bucket | quote }}
+            - name: K9W_BACKUP_S3_PREFIX
+              value: {{ $ob.prefix | default "k9w/" | quote }}
+            - name: K9W_BACKUP_S3_REGION
+              value: {{ $ob.region | default "us-east-1" | quote }}
+            - name: K9W_BACKUP_S3_PATH_STYLE
+              value: {{ $ob.pathStyle | default false | quote }}
+            - name: K9W_BACKUP_S3_ALLOW_HTTP
+              value: {{ $ob.allowHTTP | default false | quote }}
+            - name: K9W_BACKUP_SCHEDULE
+              value: {{ $ob.schedule | default "0 2 * * *" | quote }}
+            - name: K9W_BACKUP_KEEP
+              value: {{ $ob.keep | default 14 | quote }}
+            - name: K9W_BACKUP_CATCHUP
+              value: {{ $ob.catchup | default "6h" | quote }}
+            - name: K9W_BACKUP_RECIPIENTS
+              value: {{ join "," $ob.recipients | quote }}
+            - name: K9W_BACKUP_NO_CONVERSATIONS
+              value: {{ eq (toString $ob.conversations) "false" | quote }}
+            {{- if $obCA }}
+            - name: K9W_BACKUP_S3_CA_FILE
+              value: /etc/k9w/backup/ca/ca.crt
+            {{- end }}
+            {{- if $obKeys }}
+            - name: K9W_BACKUP_S3_CREDENTIALS_DIR
+              value: /etc/k9w/backup/s3
+            {{- else }}
+            - name: K9W_BACKUP_S3_ROLE_ARN
+              value: {{ $ob.webIdentity.roleArn | quote }}
+            - name: K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/k9w/backup/token
+            {{- with $ob.webIdentity.stsEndpoint }}
+            - name: K9W_BACKUP_S3_STS_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if $vs.enabled }}
             # Used space of volumes (USED, %USED), read from the kubelets with short-lived tokens
             # of a ServiceAccount that can only read node statistics (`volumeStats` in values.yaml).
@@ -280,6 +328,22 @@ spec:
               mountPath: /etc/k9w/ai/keys
               readOnly: true
             {{- end }}
+            {{- if $obKeys }}
+            # A directory, so that a rotated key appears in it.
+            - name: backup-s3
+              mountPath: /etc/k9w/backup/s3
+              readOnly: true
+            {{- end }}
+            {{- if $obToken }}
+            - name: backup-token
+              mountPath: /var/run/secrets/k9w/backup
+              readOnly: true
+            {{- end }}
+            {{- if $obCA }}
+            - name: backup-ca
+              mountPath: /etc/k9w/backup/ca
+              readOnly: true
+            {{- end }}
           {{- end }}
       {{- if $mounts }}
       volumes:
@@ -342,6 +406,34 @@ spec:
         - name: ai-keys
           secret:
             secretName: {{ .Values.ai.existingSecret }}
+        {{- end }}
+        {{- if $obKeys }}
+        - name: backup-s3
+          secret:
+            secretName: {{ $ob.credentials.existingSecret }}
+            items:
+              - key: {{ $ob.credentials.accessKeyIdKey | default "access-key-id" }}
+                path: access-key-id
+              - key: {{ $ob.credentials.secretAccessKeyKey | default "secret-access-key" }}
+                path: secret-access-key
+        {{- end }}
+        {{- if $obToken }}
+        # A token for STS only (its audience), renewed by the kubelet.
+        - name: backup-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $ob.webIdentity.audience | default "sts.amazonaws.com" }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if $obCA }}
+        - name: backup-ca
+          configMap:
+            name: {{ $ob.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

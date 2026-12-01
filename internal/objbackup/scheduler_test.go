@@ -1,0 +1,613 @@
+package objbackup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/backup"
+	"github.com/QuanBlue/k9w/internal/objstore"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+func TestCron(t *testing.T) {
+	at := func(s string) time.Time {
+		t.Helper()
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	cases := []struct {
+		spec, now, prev, next string
+	}{
+		{"0 2 * * *", "2026-12-02T05:00:00Z", "2026-12-02T02:00:00Z", "2026-12-03T02:00:00Z"},
+		{"0 2 * * *", "2026-12-02T01:59:59Z", "2026-12-01T02:00:00Z", "2026-12-02T02:00:00Z"},
+		{"0 2 * * *", "2026-12-02T02:00:30Z", "2026-12-02T02:00:00Z", "2026-12-03T02:00:00Z"},
+		{"*/15 * * * *", "2026-12-02T10:44:00Z", "2026-12-02T10:30:00Z", "2026-12-02T10:45:00Z"},
+		{"30 1-3/2 * * *", "2026-12-02T02:00:00Z", "2026-12-02T01:30:00Z", "2026-12-02T03:30:00Z"},
+		// Day of month or day of week (Monday): 1 December 2026 is a Tuesday.
+		{"0 0 1 * 1", "2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z", "2026-12-07T00:00:00Z"},
+		{"0 0 * * 7", "2026-12-02T00:00:00Z", "2026-11-29T00:00:00Z", "2026-12-06T00:00:00Z"},
+		{"@daily", "2026-12-31T23:59:00Z", "2026-12-31T00:00:00Z", "2027-01-01T00:00:00Z"},
+		{"0 12 29 2 *", "2027-03-01T00:00:00Z", "2024-02-29T12:00:00Z", "2028-02-29T12:00:00Z"},
+	}
+	for _, c := range cases {
+		cr, err := ParseCron(c.spec)
+		if err != nil {
+			t.Fatalf("%s: %v", c.spec, err)
+		}
+		if got := cr.Prev(at(c.now)); !got.Equal(at(c.prev)) {
+			t.Errorf("%s Prev(%s) = %s, want %s", c.spec, c.now, got, c.prev)
+		}
+		if got := cr.Next(at(c.now)); !got.Equal(at(c.next)) {
+			t.Errorf("%s Next(%s) = %s, want %s", c.spec, c.now, got, c.next)
+		}
+	}
+	for _, bad := range []string{"", "0 2 * *", "60 * * * *", "* 24 * * *", "0 0 0 * *", "0 0 * 13 *", "0 0 * * 8", "*/0 * * * *", "5-1 * * * *", "a * * * *", "0 0 31 2 *"} {
+		if _, err := ParseCron(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// memBucket is a bucket in memory with failures on demand.
+type memBucket struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	times   map[string]time.Time
+	putErr  error
+	delErr  error
+	puts    atomic.Int32
+	deletes []string
+}
+
+func newBucket() *memBucket {
+	return &memBucket{objects: map[string][]byte{}, times: map[string]time.Time{}}
+}
+
+func (m *memBucket) Bucket() string { return "bkt" }
+
+func (m *memBucket) Put(_ context.Context, key string, body []byte, o objstore.PutOptions) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.putErr != nil {
+		return m.putErr
+	}
+	if _, ok := m.objects[key]; ok && o.IfNoneMatch {
+		return &objstore.Error{Op: "put", Key: key, Status: 412, Code: "PreconditionFailed"}
+	}
+	m.puts.Add(1)
+	m.objects[key] = slices.Clone(body)
+	m.times[key] = time.Now()
+	return nil
+}
+
+func (m *memBucket) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.objects[key]
+	if !ok {
+		return nil, 0, &objstore.Error{Op: "get", Key: key, Status: 404, Code: "NoSuchKey"}
+	}
+	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
+}
+
+func (m *memBucket) Head(_ context.Context, key string) (objstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.objects[key]
+	if !ok {
+		return objstore.Object{}, &objstore.Error{Op: "head", Key: key, Status: 404}
+	}
+	return objstore.Object{Key: key, Size: int64(len(b)), Meta: map[string]string{"k9w-version": "test"}}, nil
+}
+
+func (m *memBucket) List(_ context.Context, prefix string) ([]objstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []objstore.Object
+	for k, b := range m.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, objstore.Object{Key: k, Size: int64(len(b)), LastModified: m.times[k]})
+		}
+	}
+	return out, nil
+}
+
+func (m *memBucket) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.delErr != nil {
+		return m.delErr
+	}
+	delete(m.objects, key)
+	m.deletes = append(m.deletes, key)
+	return nil
+}
+
+func (m *memBucket) keys(prefix string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for k := range m.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// installation is a minimal valid state: keys and one admin.
+func installation(t *testing.T) *backup.Env {
+	t.Helper()
+	env := backup.MemoryEnv(backup.ModeCluster, "k9w")
+	ctx := context.Background()
+	kb := env.Backends[backup.PartKeys]
+	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := store.NewUserStoreWithKeys(env.Backends[backup.PartUsers], keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := us.FinishIntegrityMigration(ctx, kb); err != nil {
+		t.Fatal(err)
+	}
+	if err := us.Create(ctx, store.User{Username: "admin", PasswordHash: "hash", Groups: []string{"k9w:admin"}}); err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+// clock is a fake time shared by the replicas of a test.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) set(s string) {
+	v, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	c.mu.Lock()
+	c.t = v
+	c.mu.Unlock()
+}
+func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+
+type recAudit struct {
+	mu sync.Mutex
+	ev []audit.Event
+}
+
+func (r *recAudit) Record(e audit.Event) { r.mu.Lock(); r.ev = append(r.ev, e); r.mu.Unlock() }
+func (r *recAudit) events() []audit.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.ev)
+}
+
+type fixture struct {
+	env    *backup.Env
+	bucket *memBucket
+	state  store.Backend
+	clk    *clock
+	audit  *recAudit
+	id     *backup.X25519Identity
+}
+
+func newFixture(t *testing.T) *fixture {
+	id, err := backup.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{env: installation(t), bucket: newBucket(), state: store.NewMemoryBackend(), clk: &clock{}, audit: &recAudit{}, id: id}
+	f.clk.set("2026-12-02T02:00:20Z")
+	return f
+}
+
+func (f *fixture) scheduler(t *testing.T, replica string, mut func(*Options)) *Scheduler {
+	t.Helper()
+	cr, _ := ParseCron(DefaultSchedule)
+	o := Options{
+		Bucket: f.bucket, Prefix: DefaultPrefix, Cron: cr, Keep: DefaultKeep,
+		Recipients: []backup.Recipient{f.id.Recipient()},
+		Env:        func() (*backup.Env, error) { return f.env, nil },
+		State:      f.state, Audit: f.audit, Now: f.clk.now, Version: "v-test", Replica: replica,
+	}
+	if mut != nil {
+		mut(&o)
+	}
+	s, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestOneReplicaRunsASlot(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.scheduler(t, "pod-a", nil), f.scheduler(t, "pod-b", nil)
+	ctx := context.Background()
+	for range 5 {
+		var wg sync.WaitGroup
+		for _, s := range []*Scheduler{a, b, a, b} {
+			wg.Add(1)
+			go func() { defer wg.Done(); s.Tick(ctx) }()
+		}
+		wg.Wait()
+	}
+	if n := f.bucket.puts.Load(); n != 1 {
+		t.Fatalf("%d uploads for one slot", n)
+	}
+	keys := f.bucket.keys(DefaultPrefix)
+	if len(keys) != 1 || keys[0] != "k9w/k9w-backup-20261202-020020.k9wb" {
+		t.Fatalf("%v", keys)
+	}
+	st, _ := Read(ctx, f.state)
+	if st.Run != nil || !st.Done.Equal(time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)) || st.Last == nil || !st.Last.OK || st.LastOK == nil {
+		t.Fatalf("%+v", st)
+	}
+	// The file opens with the private key only.
+	data, err := Fetch(ctx, f.bucket, keys[0], 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bnd, err := backup.Open(bytes.NewReader(data), f.id)
+	if err != nil || bnd.Manifest.Counts.Users != 1 || bnd.FileSHA256 != st.Last.SHA256 {
+		t.Fatalf("open: %v", err)
+	}
+	p, _ := backup.NewPassphrase("a passphrase of the right length")
+	if _, err := backup.Open(bytes.NewReader(data), p); !errors.Is(err, backup.ErrNoMatch) {
+		t.Fatalf("a passphrase opened it: %v", err)
+	}
+	// The next day: one more, by either replica.
+	f.clk.add(24 * time.Hour)
+	var wg sync.WaitGroup
+	for _, s := range []*Scheduler{a, b, b, a} {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.Tick(ctx) }()
+	}
+	wg.Wait()
+	if n := f.bucket.puts.Load(); n != 2 {
+		t.Fatalf("%d uploads after two slots", n)
+	}
+	ev := f.audit.events()
+	if len(ev) != 2 || ev[0].Action != audit.BackupUpload || ev[0].Outcome != audit.Success || !strings.Contains(ev[0].Detail, "trigger=schedule") {
+		t.Fatalf("%+v", ev)
+	}
+}
+
+// A replica that saw another's claim keeps off it for the claim's TTL, by its
+// own clock, even when the claimer's clock is far off; after the TTL (the
+// claimer died), it takes the slot over.
+func TestAbandonedClaimIsTakenOver(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	slot := time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)
+	_, err := update(ctx, f.state, func(st *State) error {
+		st.Run = &Claim{ID: "dead", Slot: slot, Trigger: TriggerSchedule, By: "pod-gone", At: slot.Add(-48 * time.Hour), TTLSeconds: 600}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.scheduler(t, "pod-b", nil)
+	b.Tick(ctx)
+	if f.bucket.puts.Load() != 0 {
+		t.Fatal("ran under another's claim")
+	}
+	f.clk.add(9 * time.Minute)
+	b.Tick(ctx)
+	if f.bucket.puts.Load() != 0 {
+		t.Fatal("ran under another's claim before its TTL")
+	}
+	f.clk.add(2 * time.Minute)
+	b.Tick(ctx)
+	if f.bucket.puts.Load() != 1 {
+		t.Fatal("the abandoned claim was not taken over")
+	}
+}
+
+func TestMissedSlotCatchUp(t *testing.T) {
+	ctx := context.Background()
+	// 3 hours late (a restart at 05:00): runs once.
+	f := newFixture(t)
+	_, _ = update(ctx, f.state, func(st *State) error { st.Done = time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC); return nil })
+	f.clk.set("2026-12-02T05:00:00Z")
+	s := f.scheduler(t, "pod-a", nil)
+	s.Tick(ctx)
+	s.Tick(ctx)
+	if n := f.bucket.puts.Load(); n != 1 {
+		t.Fatalf("%d uploads 3 h late", n)
+	}
+	// 7 hours late: skipped, the next slot runs.
+	f = newFixture(t)
+	_, _ = update(ctx, f.state, func(st *State) error { st.Done = time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC); return nil })
+	f.clk.set("2026-12-02T09:00:00Z")
+	s = f.scheduler(t, "pod-a", nil)
+	s.Tick(ctx)
+	if n := f.bucket.puts.Load(); n != 0 {
+		t.Fatalf("%d uploads 7 h late", n)
+	}
+	f.clk.set("2026-12-03T02:00:05Z")
+	s.Tick(ctx)
+	if n := f.bucket.puts.Load(); n != 1 {
+		t.Fatalf("%d uploads at the next slot", n)
+	}
+	// A restart in the middle of nothing: no run before the slot.
+	f = newFixture(t)
+	f.clk.set("2026-12-02T01:59:00Z")
+	_, _ = update(ctx, f.state, func(st *State) error { st.Done = time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC); return nil })
+	f.scheduler(t, "pod-a", nil).Tick(ctx)
+	if n := f.bucket.puts.Load(); n != 0 {
+		t.Fatalf("%d uploads before the slot", n)
+	}
+}
+
+func fill(b *memBucket, days int) {
+	for i := range days {
+		k := fmt.Sprintf("k9w/k9w-backup-202611%02d-020000.k9wb", i+1)
+		b.objects[k] = []byte("old")
+	}
+	b.objects["k9w/safety/k9w-safety-20261101-101010.k9wb"] = []byte("safety")
+	b.objects["k9w/notes.txt"] = []byte("someone else's")
+	b.objects["k9w/k9w-backup-20261101-020000.k9wb.bak"] = []byte("not ours")
+	b.objects["other/k9w-backup-20261101-020000.k9wb"] = []byte("another prefix")
+}
+
+func TestDeleteOnlyAfterUploadSucceeded(t *testing.T) {
+	f := newFixture(t)
+	fill(f.bucket, 20)
+	before := len(f.bucket.keys(""))
+	f.bucket.putErr = &objstore.Error{Op: "put", Status: 404, Code: "NoSuchBucket", Message: "The specified bucket does not exist"}
+	var logs bytes.Buffer
+	s := f.scheduler(t, "pod-a", func(o *Options) { o.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	ctx := context.Background()
+	s.Tick(ctx)
+	if len(f.bucket.deletes) != 0 || len(f.bucket.keys("")) != before {
+		t.Fatalf("deleted after a failed upload: %v", f.bucket.deletes)
+	}
+	st, _ := Read(ctx, f.state)
+	if st.Last == nil || st.Last.OK || !strings.Contains(st.Last.Error, "NoSuchBucket") || st.LastOK != nil {
+		t.Fatalf("%+v", st.Last)
+	}
+	if w := s.Warning(); !strings.Contains(w, "failed") || !strings.Contains(w, "NoSuchBucket") {
+		t.Fatalf("warning %q", w)
+	}
+	ev := f.audit.events()
+	if len(ev) != 1 || ev[0].Outcome != audit.Failure || ev[0].Detail != "trigger=schedule error=NoSuchBucket" {
+		t.Fatalf("%+v", ev)
+	}
+	st2, _ := s.Status(ctx, "https://s3.example", "files")
+	if st2.Warning == "" || st2.Last == nil || st2.Bucket != "bkt" || len(st2.Recipients) != 1 || !strings.HasPrefix(st2.Recipients[0], "age1") {
+		t.Fatalf("%+v", st2)
+	}
+
+	// The retry, 15 minutes later, succeeds: 14 stay, the others go; the
+	// safety backups and objects that are not k9w's stay.
+	f.bucket.putErr = nil
+	f.clk.add(5 * time.Minute)
+	s.Tick(ctx)
+	if f.bucket.puts.Load() != 0 {
+		t.Fatal("retried before the delay")
+	}
+	f.clk.add(11 * time.Minute)
+	s.Tick(ctx)
+	if f.bucket.puts.Load() != 1 {
+		t.Fatal("not retried")
+	}
+	var scheduled []string
+	for _, k := range f.bucket.keys("k9w/k9w-backup-") {
+		if backupName.MatchString(strings.TrimPrefix(k, "k9w/")) {
+			scheduled = append(scheduled, k)
+		}
+	}
+	if len(scheduled) != DefaultKeep || scheduled[len(scheduled)-1] != "k9w/k9w-backup-20261202-021620.k9wb" || scheduled[0] != "k9w/k9w-backup-20261108-020000.k9wb" {
+		t.Fatalf("%d kept: %v", len(scheduled), scheduled)
+	}
+	for _, k := range []string{"k9w/safety/k9w-safety-20261101-101010.k9wb", "k9w/notes.txt", "k9w/k9w-backup-20261101-020000.k9wb.bak", "other/k9w-backup-20261101-020000.k9wb"} {
+		if _, ok := f.bucket.objects[k]; !ok {
+			t.Errorf("%s was removed", k)
+		}
+	}
+	if s.Warning() != "" {
+		t.Fatalf("warning after a success: %q", s.Warning())
+	}
+	ev = f.audit.events()
+	if last := ev[len(ev)-1]; last.Outcome != audit.Success || !strings.Contains(last.Detail, "deleted=7") {
+		t.Fatalf("%+v", last)
+	}
+}
+
+func TestRetriesThenGivesUp(t *testing.T) {
+	f := newFixture(t)
+	f.bucket.putErr = errors.New("object storage: put: dial tcp: connection refused")
+	s := f.scheduler(t, "pod-a", nil)
+	ctx := context.Background()
+	for range MaxAttempts {
+		s.Tick(ctx)
+		f.clk.add(RetryDelay + time.Second)
+	}
+	st, _ := Read(ctx, f.state)
+	if !st.Done.Equal(time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)) || st.Attempts != 0 {
+		t.Fatalf("%+v", st)
+	}
+	f.bucket.putErr = nil
+	s.Tick(ctx)
+	if f.bucket.puts.Load() != 0 {
+		t.Fatal("ran a slot that was given up")
+	}
+	if len(f.audit.events()) != MaxAttempts {
+		t.Fatalf("%d events", len(f.audit.events()))
+	}
+}
+
+// The backup just uploaded is never the one retention removes, even when the
+// replica's clock is behind and names it older than the others.
+func TestRetentionKeepsTheNewUpload(t *testing.T) {
+	f := newFixture(t)
+	fill(f.bucket, 20)
+	f.clk.set("2026-10-01T02:00:10Z")
+	s := f.scheduler(t, "pod-slow", func(o *Options) { o.Keep = 3 })
+	s.Tick(context.Background())
+	keys := f.bucket.keys("k9w/k9w-backup-2026")
+	if !slices.Contains(keys, "k9w/k9w-backup-20261001-020010.k9wb") {
+		t.Fatalf("the new backup was removed: %v", keys)
+	}
+	if n := len(keys) - 1; n != 3 { // and the .bak, which is not ours
+		t.Fatalf("%d kept: %v", n, keys)
+	}
+}
+
+func TestRunNowAndPause(t *testing.T) {
+	f := newFixture(t)
+	f.clk.set("2026-12-02T12:00:00Z")
+	paused := atomic.Bool{}
+	s := f.scheduler(t, "pod-a", func(o *Options) { o.Paused = paused.Load })
+	ctx := context.Background()
+	// Nothing due at noon; a restore pauses the schedule.
+	_, _ = update(ctx, f.state, func(st *State) error { st.Done = time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC); return nil })
+	paused.Store(true)
+	if _, err := s.RunNow(ctx, "alice"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("paused: %v", err)
+	}
+	paused.Store(false)
+	other := f.scheduler(t, "pod-b", nil)
+	_, _ = update(ctx, f.state, func(st *State) error {
+		st.Run = &Claim{ID: "x", Trigger: TriggerManual, By: "pod-b", TTLSeconds: 600}
+		return nil
+	})
+	if _, err := s.RunNow(ctx, "alice"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("busy: %v", err)
+	}
+	_, _ = update(ctx, f.state, func(st *State) error { st.Run = nil; return nil })
+	c, err := s.RunNow(ctx, "alice")
+	if err != nil || c.Trigger != TriggerManual {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if f.bucket.puts.Load() != 1 {
+		t.Fatal("no upload")
+	}
+	ev := f.audit.events()
+	if len(ev) != 1 || ev[0].User != "alice" || !strings.Contains(ev[0].Detail, "trigger=manual") {
+		t.Fatalf("%+v", ev)
+	}
+	// A manual run does not mark a slot done.
+	st, _ := Read(ctx, f.state)
+	if !st.Done.Equal(time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)) || st.LastOK == nil || st.LastOK.Trigger != TriggerManual {
+		t.Fatalf("%+v", st)
+	}
+	_ = other
+	entries, err := s.List(ctx)
+	if err != nil || len(entries) != 1 || entries[0].Kind != "scheduled" || entries[0].Version != "test" {
+		t.Fatalf("%v %+v", err, entries)
+	}
+}
+
+func TestNewChecks(t *testing.T) {
+	f := newFixture(t)
+	cr, _ := ParseCron(DefaultSchedule)
+	p, _ := backup.NewPassphrase("a passphrase of the right length")
+	base := Options{Bucket: f.bucket, Cron: cr, Keep: 14, Env: func() (*backup.Env, error) { return f.env, nil }, State: f.state, Recipients: []backup.Recipient{f.id.Recipient()}}
+	for name, mut := range map[string]func(*Options){
+		"no recipient": func(o *Options) { o.Recipients = nil },
+		"passphrase":   func(o *Options) { o.Recipients = []backup.Recipient{p} },
+		"keep 0":       func(o *Options) { o.Keep = 0 },
+		"prefix":       func(o *Options) { o.Prefix = "k9w" },
+		"bad prefix":   func(o *Options) { o.Prefix = "../" },
+	} {
+		o := base
+		mut(&o)
+		if _, err := New(o); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// Credentials of the storage never reach the log, the audit log or the
+// status, also when the storage refuses them.
+func TestCredentialsNeverLogged(t *testing.T) {
+	const secret = "wJalrXUtnFEMI-secret-never-logged"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		fmt.Fprint(w, `<Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match the signature you provided. Check your key and signing method.</Message></Error>`)
+	}))
+	defer srv.Close()
+	c, err := objstore.New(objstore.Config{Endpoint: srv.URL, Bucket: "bkt", PathStyle: true, AllowHTTP: true,
+		Creds: credsFunc(func() objstore.Credentials {
+			return objstore.Credentials{AccessKeyID: "AKIDNEVERLOGGED", SecretAccessKey: secret, SessionToken: "session-token-never-logged"}
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t)
+	var logs bytes.Buffer
+	var auditOut bytes.Buffer
+	al := audit.New(&auditOut)
+	s := f.scheduler(t, "pod-a", func(o *Options) {
+		o.Bucket = c
+		o.Audit = al
+		o.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	s.Tick(context.Background())
+	st, _ := s.Status(context.Background(), c.Endpoint(), c.CredentialsKind())
+	all := logs.String() + auditOut.String() + fmt.Sprintf("%+v %+v", st, st.Last)
+	if !strings.Contains(all, "SignatureDoesNotMatch") {
+		t.Fatalf("the failure is not reported: %s", all)
+	}
+	for _, s := range []string{secret, "AKIDNEVERLOGGED", "session-token-never-logged"} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q was logged: %s", s, all)
+		}
+	}
+}
+
+type credsFunc func() objstore.Credentials
+
+func (f credsFunc) Retrieve(context.Context) (objstore.Credentials, error) { return f(), nil }
+func (credsFunc) Kind() string                                             { return "test" }
+
+func TestSafetyWriter(t *testing.T) {
+	b := newBucket()
+	now := func() time.Time { return time.Date(2026, 12, 2, 10, 10, 10, 0, time.UTC) }
+	open := SafetyWriter(context.Background(), b, "bkt", "k9w/", now)
+	w, name, err := open()
+	if err != nil || name != "s3://bkt/k9w/safety/k9w-safety-20261202-101010.k9wb" {
+		t.Fatal(name, err)
+	}
+	_, _ = w.Write([]byte("safety"))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if string(b.objects["k9w/safety/k9w-safety-20261202-101010.k9wb"]) != "safety" {
+		t.Fatal("not uploaded")
+	}
+	// Never over an existing one.
+	w, _, _ = open()
+	if err := w.Close(); !objstore.IsExists(err) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := Fetch(context.Background(), b, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3); err == nil {
+		t.Fatal("over the limit")
+	}
+}

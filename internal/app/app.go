@@ -31,6 +31,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/server"
@@ -94,6 +95,16 @@ type Deps struct {
 	// ClusterRateLimit is how many calls a minute one admin may make that
 	// connect to a cluster (test, add, update); 0 is 10.
 	ClusterRateLimit int
+
+	// Scheduled backups to object storage (--backup-s3-*), for tests: the
+	// installation, the bucket and the store of the schedule state instead
+	// of the real ones, the scheduler's tick, and how long a restore from
+	// the bucket waits for the replicas.
+	ObjectBackupEnv    func() (*backup.Env, error)
+	ObjectBackupBucket objbackup.Bucket
+	ObjectBackupState  store.Backend
+	ObjectBackupTick   time.Duration
+	ObjectBackupSettle time.Duration
 
 	// Supervisor runs the app and restarts it with new settings (local mode).
 	// Nil: the settings routes answer 501.
@@ -172,6 +183,8 @@ type App struct {
 	// restoreID is the restore ID of the keys this generation was built from.
 	restoreID string
 	restore   *restoreWatch
+	// objBackup runs the scheduled backups to object storage; nil when off.
+	objBackup *objBackup
 }
 
 // Flush writes what this process has counted to the central stores now. A
@@ -217,6 +230,8 @@ func (a *App) Close() {
 		a.stopSync()
 	}
 	a.restore.stop()
+	// Before the audit sinks: a run cut short is audited.
+	a.objBackup.stop()
 	if a.ai != nil {
 		a.ai.Close()
 	}
@@ -423,6 +438,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			problem: clustersProblem,
 		}).mount(adm)
+		// Scheduled backups to object storage and restores from the bucket
+		// (ADR 0017); the routes answer "not configured" without a bucket.
+		ob, err := newObjBackup(cfg, d, central.activity, opts.Audit, a.restore.Paused, log, now)
+		if err != nil {
+			return fail(err)
+		}
+		a.objBackup = ob
+		opts.AdminWarnings = ob.warnings
+		(&objBackupAPI{
+			ob: ob, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
+			hold: a.restore.hold, settle: d.ObjectBackupSettle,
+		}).mount(adm)
 		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
@@ -487,6 +514,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
+	a.objBackup.start()
 	if a.restore.Paused() {
 		a.pauseForRestore(log)()
 	}

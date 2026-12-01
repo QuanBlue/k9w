@@ -132,3 +132,31 @@ has the whole audit log, which is their stdout and the webhook.
 {{- define "k9w.protectedNamespaces" -}}
 {{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}
 {{- end -}}
+
+{{- /*
+Scheduled backups to object storage (backup.objectStorage, ADR 0017), nil-safe with
+`helm upgrade --reuse-values` from a chart without it. Refuses an incomplete configuration.
+JSON: on, webIdentity, port (the endpoint's port, for the NetworkPolicy).
+*/ -}}
+{{- define "k9w.objectStorage" -}}
+{{- $ob := ((.Values.backup).objectStorage) | default dict -}}
+{{- $r := dict "on" false "webIdentity" false "port" 443 -}}
+{{- if $ob.enabled -}}
+{{- if not $ob.endpoint }}{{ fail "backup.objectStorage.enabled needs backup.objectStorage.endpoint, e.g. https://s3.eu-west-1.amazonaws.com" }}{{ end -}}
+{{- if not $ob.bucket }}{{ fail "backup.objectStorage.enabled needs backup.objectStorage.bucket" }}{{ end -}}
+{{- if not $ob.recipients }}{{ fail "backup.objectStorage.enabled needs backup.objectStorage.recipients: the age public keys (age1...) the backups are encrypted to" }}{{ end -}}
+{{- $secret := ($ob.credentials).existingSecret -}}
+{{- $role := ($ob.webIdentity).roleArn -}}
+{{- if and $secret $role }}{{ fail "backup.objectStorage: credentials.existingSecret and webIdentity.roleArn exclude each other" }}{{ end -}}
+{{- if not (or $secret $role) }}{{ fail "backup.objectStorage needs credentials.existingSecret (a Secret with an access key) or webIdentity.roleArn (IRSA)" }}{{ end -}}
+{{- $u := urlParse $ob.endpoint -}}
+{{- if and (eq $u.scheme "http") (not $ob.allowHTTP) }}{{ fail "backup.objectStorage.endpoint is http: set backup.objectStorage.allowHTTP (the requests are signed, not encrypted)" }}{{ end -}}
+{{- $port := 443 -}}
+{{- if eq $u.scheme "http" }}{{ $port = 80 }}{{ end -}}
+{{- with regexFind ":[0-9]+$" $u.host }}{{ $port = trimPrefix ":" . | atoi }}{{ end -}}
+{{- $_ := set $r "on" true -}}
+{{- $_ := set $r "webIdentity" (not (empty $role)) -}}
+{{- $_ := set $r "port" $port -}}
+{{- end -}}
+{{- toJson $r -}}
+{{- end -}}

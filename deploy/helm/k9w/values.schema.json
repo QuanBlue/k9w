@@ -43,6 +43,50 @@
     "persistence": {"$ref": "#/definitions/volume"},
     "global": {"type": "object"},
     "replicaCount": {"description": "Number of pods; state is kept in Secrets. Above 1 persistence and audit.persistence must be off.", "type": "integer", "minimum": 1, "maximum": 10},
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "objectStorage": {
+          "description": "Scheduled backups to S3-compatible object storage, encrypted to age public keys (ADR 0017).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "endpoint": {"description": "http(s) URL of the storage, without credentials, query or fragment.", "type": "string", "maxLength": 512, "pattern": "^(https?://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?/?)?$"},
+            "bucket": {"type": "string", "maxLength": 63, "pattern": "^([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])?$"},
+            "prefix": {"description": "Ends with / (or empty).", "type": "string", "maxLength": 200, "pattern": "^([A-Za-z0-9!_.*'()-]+/)*$"},
+            "region": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]+$"},
+            "pathStyle": {"type": "boolean"},
+            "allowHTTP": {"type": "boolean"},
+            "caConfigMap": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+            "schedule": {"description": "Five-field cron line in UTC, or @hourly, @daily, @weekly.", "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^(@(hourly|daily|weekly)|[0-9*/,-]+( +[0-9A-Za-z*/,-]+){4})$"},
+            "keep": {"type": "integer", "minimum": 1, "maximum": 1000},
+            "catchup": {"$ref": "#/definitions/duration"},
+            "recipients": {"type": "array", "maxItems": 16, "items": {"type": "string", "pattern": "^age1[02-9ac-hj-np-z]{58}$"}},
+            "conversations": {"type": "boolean"},
+            "credentials": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+                "accessKeyIdKey": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"},
+                "secretAccessKeyKey": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"}
+              }
+            },
+            "webIdentity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "roleArn": {"type": "string", "maxLength": 2048, "pattern": "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)?$"},
+                "audience": {"type": "string", "minLength": 1, "maxLength": 256},
+                "stsEndpoint": {"type": "string", "maxLength": 512, "pattern": "^(https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?)?$"}
+              }
+            }
+          }
+        }
+      }
+    },
     "audit": {
       "description": "Sinks of the audit log besides standard output.",
       "type": "object",
@@ -302,6 +346,15 @@
             "enabled": {"type": "boolean"},
             "to": {"type": "array", "items": {"type": "object"}},
             "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "objectStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {"type": "array", "items": {"type": "object"}},
+            "ports": {"description": "Empty: the port of backup.objectStorage.endpoint.", "type": "array", "items": {"$ref": "#/definitions/port"}},
+            "stsTo": {"type": "array", "items": {"type": "object"}}
           }
         },
         "kubelet": {

@@ -9,10 +9,11 @@ package backup
 //	body       chunks   the tar archive, encrypted
 //
 // The body is encrypted with a random 256-bit file key. The header carries the
-// file key wrapped once per recipient ("stanza"). This release has one kind:
-// "passphrase" (argon2id, 64 MiB, t=3, then XChaCha20-Poly1305). A later one
-// can add a public key kind (age-style X25519) for the scheduled backups
-// without changing the body: the body only depends on the file key.
+// file key wrapped once per recipient ("stanza"). Two kinds: "passphrase"
+// (argon2id, 64 MiB, t=3, then XChaCha20-Poly1305), and "X25519" (a public
+// key, as age's X25519 recipient; x25519.go) for the scheduled backups. A
+// file has one passphrase stanza or 1 to 16 X25519 stanzas, never both. The
+// body only depends on the file key.
 //
 // The body is the STREAM construction (Hoang, Reyhanitabar, Rogaway,
 // Vizár, 2015), as age uses it: chunks of ChunkSize bytes of plaintext, each
@@ -111,9 +112,12 @@ type stanza struct {
 	Time      uint32 `json:"time,omitempty"`
 	MemoryKiB uint32 `json:"memoryKiB,omitempty"`
 	Threads   uint8  `json:"threads,omitempty"`
-	// every kind
+	// X25519: the ephemeral public key
+	Share []byte `json:"share,omitempty"`
+	// passphrase
 	Nonce []byte `json:"nonce,omitempty"`
-	Key   []byte `json:"key"`
+	// every kind
+	Key []byte `json:"key"`
 }
 
 // Recipient wraps the file key of a new file.
@@ -198,6 +202,55 @@ func (p *Passphrase) unwrap(s stanza) ([]byte, error) {
 	return k, nil
 }
 
+// checkRecipients refuses a mix a reader would refuse: a passphrase with any
+// other recipient, or more than maxRecipients.
+func checkRecipients(rs []Recipient) error {
+	if len(rs) == 0 {
+		return errors.New("backup: no recipient")
+	}
+	if len(rs) > maxRecipients {
+		return fmt.Errorf("backup: at most %d recipients", maxRecipients)
+	}
+	for _, r := range rs {
+		if _, ok := r.(*Passphrase); ok && len(rs) > 1 {
+			return errors.New("backup: a passphrase cannot be combined with other recipients")
+		}
+	}
+	return nil
+}
+
+// checkStanzas is the rule of a header: exactly one passphrase stanza and
+// nothing else, or X25519 stanzas only, each strictly formed. The header is
+// not authenticated before a stanza is opened, so a crafted one may not ask
+// for more than one argon2 derivation, nor hide a passphrase next to the
+// public keys of a scheduled backup.
+func checkStanzas(ss []stanza) error {
+	pass, x := 0, 0
+	for _, s := range ss {
+		switch s.Type {
+		case "passphrase":
+			pass++
+			if s.Share != nil {
+				return fmt.Errorf("%w: unexpected passphrase parameters", ErrTampered)
+			}
+		case x25519Type:
+			x++
+			if err := checkX25519(s); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%w: unknown recipient type", ErrTampered)
+		}
+	}
+	switch {
+	case pass > 1:
+		return fmt.Errorf("%w: more than one passphrase stanza", ErrTampered)
+	case pass == 1 && x > 0:
+		return fmt.Errorf("%w: a passphrase stanza next to public keys", ErrTampered)
+	}
+	return nil
+}
+
 // payloadKey derives the key of the body chunks from the file key.
 func payloadKey(fileKey, nonce []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, fileKey, nonce, "k9w-backup/v1 payload", chacha20poly1305.KeySize)
@@ -241,8 +294,9 @@ func Encrypt(w io.Writer, recipients ...Recipient) (io.WriteCloser, error) {
 }
 
 func encrypt(w io.Writer, chunk int, recipients ...Recipient) (io.WriteCloser, error) {
-	if len(recipients) == 0 {
-		return nil, errors.New("backup: no recipient")
+	recipients = expand(recipients)
+	if err := checkRecipients(recipients); err != nil {
+		return nil, err
 	}
 	fileKey := make([]byte, fileKeySize)
 	if _, err := rand.Read(fileKey); err != nil {
@@ -372,17 +426,11 @@ func Decrypt(r io.Reader, id Identity) (io.Reader, error) {
 	if err := dec.Decode(&h); err != nil {
 		return nil, fmt.Errorf("%w: unreadable header", ErrTampered)
 	}
-	if h.Cipher != cipherName || len(h.Nonce) != noncePrefix || h.ChunkSize < 64 || h.ChunkSize > 16<<20 || len(h.Recipients) == 0 || len(h.Recipients) > 16 {
+	if h.Cipher != cipherName || len(h.Nonce) != noncePrefix || h.ChunkSize < 64 || h.ChunkSize > 16<<20 || len(h.Recipients) == 0 || len(h.Recipients) > maxRecipients {
 		return nil, fmt.Errorf("%w: unexpected header", ErrTampered)
 	}
-	passphrases := 0
-	for _, s := range h.Recipients {
-		if s.Type == "passphrase" {
-			passphrases++
-		}
-	}
-	if passphrases > 1 {
-		return nil, fmt.Errorf("%w: more than one passphrase stanza", ErrTampered)
+	if err := checkStanzas(h.Recipients); err != nil {
+		return nil, err
 	}
 	var fileKey []byte
 	var firstErr error

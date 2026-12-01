@@ -1,0 +1,126 @@
+# 0017. Scheduled backups to object storage, encrypted to age keys
+
+Status: Accepted (2026-12-02). Builds on [0016](0016-backup-restore.md) (the `.k9wb` format,
+restore and its safety backup) and [0015](0015-central-state.md) (the state in Secrets).
+
+## Context
+
+ADR 0016 gives an operator `k9w backup` and `k9w restore`, run by hand, with a passphrase. A
+backup that depends on someone remembering to run it is usually missing on the day it is needed.
+A scheduled backup needs three things the manual one does not:
+
+- **A key the server can encrypt with but cannot decrypt with.** A passphrase that k9w can use
+  every night is a passphrase stored next to the data it protects. Whoever reads the cluster's
+  Secrets would read the backups too, which removes most of the reason to keep backups apart.
+- **A destination outside the cluster** that keeps working when the cluster is gone.
+- **Exactly one writer per scheduled slot** among several replicas, and no lost slot when k9w
+  was down at 02:00.
+
+## Decision
+
+1. **Destination: S3-compatible object storage**, with a client written for k9w
+   (`internal/objstore`, about 900 lines). It covers SigV4 (tested against the AWS published
+   vectors), `PutObject`, `GetObject`, `HeadObject`, `DeleteObject` and `ListObjectsV2`. It
+   supports path-style and virtual-hosted addressing, https with an optional CA bundle, and http
+   only when explicitly allowed. AWS S3, MinIO, Ceph RGW, Cloudflare R2 and GCS (interoperability
+   API with HMAC keys) all speak this subset. We do not use the AWS SDK (several MB and a large dependency tree to audit, for six
+   calls): the whole of P5 (client, X25519, scheduler, API, CLI) adds 356 KiB (+1.0 %) to the
+   38 MB stripped binary.
+   - **One PUT, no multipart.** A backup is built in memory anyway: export takes a consistent
+     snapshot of Secrets, and those Secrets total at most a few tens of MiB, since each Secret is
+     at most 1 MiB and there are about 30 of them. A single PUT allows up to 5 GiB, is atomic (no
+     half-uploaded object to clean up), and can carry `If-None-Match: *`. The client refuses
+     bodies above 512 MiB.
+   - **Never over an existing object.** Every upload sends `If-None-Match: *`. A storage that
+     answers 501 (older MinIO, some Ceph releases) gets the request again without the header.
+     Names carry the UTC second and the slot is claimed (point 4), so a collision is already
+     unlikely.
+2. **Encryption: X25519 recipients in the `.k9wb` header, the design of
+   [age](https://age-encryption.org/v1).**
+   - A backup is encrypted to one or more `age1…` public keys and opened with the matching
+     `AGE-SECRET-KEY-1…` identity. Keys made by `age-keygen` work, and so do keys made by
+     `k9w backup keygen`.
+   - Each recipient's stanza holds an ephemeral X25519 share. The wrap key is
+     HKDF-SHA256(shared secret, salt = share ‖ recipient, info = `k9w-backup/v1 X25519`), and
+     ChaCha20-Poly1305 with a zero nonce wraps the 32-byte file key. The body is unchanged from
+     ADR 0016.
+   - The header has either one passphrase stanza alone, or 1 to 16 X25519 stanzas. Unknown
+     stanza types, a second passphrase, or a passphrase mixed with keys are refused as tampering
+     (a mix would let the weakest secret open the file).
+   - The code uses only the standard library (`crypto/ecdh`, `crypto/hkdf`) and
+     `x/crypto/chacha20poly1305`, which is already a dependency, plus a 120-line bech32. We do not
+     depend on `filippo.io/age`: that would bring a second file format and its plugin and
+     armor code, for one stanza type.
+   - The `.k9wb` file is not an age file (the body format differs): the age CLI cannot open it.
+     Only the keys are shared with age.
+   - **The server only has public keys.** The identities stay with the operators, offline. A
+     cluster compromise does not expose old backups.
+3. **Credentials**, one of the following, never in a log or an error message:
+   - an access key in a Secret, mounted as a directory and read on every request, so a rotated
+     key is used without a restart;
+   - a web identity: the chart projects a ServiceAccount token with the STS audience, and k9w
+     exchanges it for temporary credentials with `AssumeRoleWithWebIdentity`, cached until
+     5 minutes before they expire. This is AWS IRSA; the EKS webhook is not needed;
+   - for the CLI only, the `AWS_*` environment.
+
+   GKE Workload Identity does not issue S3 credentials. On GCS, use HMAC keys.
+4. **Scheduler: in process, one writer per slot.**
+   - The schedule is a five-field cron line in UTC (default `0 2 * * *`), checked every 30 s.
+   - The slot is claimed with a compare-and-swap on the entry `backup-schedule` of the existing
+     Secret `k9w-activity`. In local mode it is a file next to `users.json`.
+   - The claim names the slot and a TTL (30 min). The TTL is measured by each replica's own clock
+     from when it first saw that claim ID, the rule of the restore lock in ADR 0016. A replica
+     whose clock is off cannot steal a running slot or hold one forever.
+   - The same entry keeps the last run, the last successful run, and the retry plan: 3 attempts,
+     15 min apart.
+   - A slot missed while k9w was down runs once after the start if it is less than `catchup`
+     late (default 6 h). Older missed slots are skipped, not queued.
+   - "Run now" uses the same claim. It is refused while a run or a restore is in progress.
+
+   We considered a Lease object and chose this. A Lease would need a new RBAC rule and the
+   coordination API. `k9w-activity` already exists, every replica already reads and writes it,
+   it is not part of backups, and a restore does not fence it, so the schedule state survives a
+   restore.
+5. **Retention.**
+   - The newest `keep` (default 14) objects matching `PREFIX/k9w-backup-YYYYMMDD-HHMMSS.k9wb`
+     stay.
+   - Older ones are deleted **only after the new upload succeeded**, and never the object just
+     uploaded, even when a replica's clock named it older than the rest.
+   - Objects of other names, including `PREFIX/safety/`, are never deleted.
+   - A failed deletion is recorded and retried at the next run. It does not fail the backup.
+6. **Restore from the bucket** reuses ADR 0016's verify, preview, confirm and safety-backup
+   path.
+   - CLI: `k9w restore --from s3://BUCKET/KEY --identity FILE`.
+   - Admin API: `POST /api/admin/backup/bucket/preview` and `/restore`. They require `k9w:admin`,
+     CSRF, and a step-up within 5 minutes, and allow 5 previews a minute per admin.
+   - **The identity travels in the request body only.** It is parsed, used, and dropped with the
+     request. It is never stored, logged or audited.
+   - The API keeps no state between preview and restore. The restore downloads and opens the
+     object again, and refuses it unless its SHA-256 is the one the preview showed.
+   - The safety backup goes to `PREFIX/safety/` in the bucket. It is encrypted to the identity
+     that opened the backup and to the configured recipients, so the same key undoes the
+     restore.
+7. **Visibility.**
+   - Each run is audited as `backup_upload` (trigger, size, hash prefix, deletions, or the error
+     code). A preview is audited as `backup_bucket_preview`. A restore is audited as
+     `backup_restore` with `source=s3`.
+   - A failed run, or no success for two periods plus the catch-up, is shown in the status
+     endpoint, logged, and added as a `k9w` warning section to the header diagnostic, for admins
+     only.
+8. **Off by default.** It is turned on by `--backup-s3-bucket` (Helm
+   `backup.objectStorage.enabled`). It is refused in dev mode, which has no state.
+
+## Consequences
+
+- An operator sets the feature up once (bucket, key, credentials) and gets daily backups that
+  someone who compromises the cluster cannot read. Losing every identity loses the backups:
+  keep two, apart.
+- Whoever can write to the bucket can delete backups, or add a backup encrypted to the
+  configured public keys with any content. Restoring such a file installs its keys (ADR 0016:
+  a restore trusts the file). Bucket versioning or object lock protects against the deletion,
+  and the preview shows which installation made a backup. See docs/security.md.
+- The chart opens egress to the storage. Its default port comes from the endpoint URL, so a
+  rule without a port, which would allow any port, is never rendered. It also opens egress to
+  STS for a web identity.
+- One more writer to `k9w-activity`: a backup run causes a handful of CAS updates.
+- The admin console (P4) gets the API. Its UI comes in a later change.

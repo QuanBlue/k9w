@@ -7,7 +7,7 @@
 # Env: BENCH_PORT (9106), BENCH_VIEWERS (1,10,50), BENCH_DURATION (60s),
 #      BENCH_BROWSER (large: presets that also get a browser run; "" for none),
 #      BENCH_BIN (bin/k9w), BENCH_OUT (hack/bench/results/<date>-<commit>.json),
-#      BENCH_KEEP=1 keeps the cluster, GOMEMLIMIT is passed on to k9w,
+#      BENCH_KEEP=1 keeps the cluster, BENCH_GOMEMLIMIT sets GOMEMLIMIT of k9w,
 #      BENCH_MAX_LOAD (half the cores): wait up to 10 min before each measurement
 #      until the load average is below this; 0 does not wait.
 #
@@ -15,6 +15,9 @@
 # name) with a kubeconfig of its own in a temporary directory, so your
 # kubeconfig and its current context are not touched.
 set -euo pipefail
+# The fake cluster is made of Go programs that inherit this environment: a
+# memory limit meant for k9w would starve them.
+unset GOMEMLIMIT
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -95,4 +98,4 @@ mkdir -p "$logs"
   -presets "$(IFS=,; echo "${presets[*]}")" -viewers "${BENCH_VIEWERS:-1,10,50}" \
   -duration "${BENCH_DURATION:-60s}" -browser "$browser" -browser-presets "$browser_presets" \
   -max-load "${BENCH_MAX_LOAD:-$(($(nproc) / 2))}" \
-  -commit "$commit" -logs "$logs" -out "$out"
+  -commit "$commit" -logs "$logs" -out "$out" -k9w-gomemlimit "${BENCH_GOMEMLIMIT:-}"

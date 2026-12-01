@@ -46,6 +46,7 @@ type options struct {
 	browser    string // path of scroll.mjs; "" skips the browser run
 	logs       string
 	maxLoad    float64
+	goMemLimit string // GOMEMLIMIT of k9w alone; "" leaves it to k9w
 }
 
 // report is the result file.
@@ -94,6 +95,7 @@ func run(args []string) error {
 	fs.StringVar(&commit, "commit", "unknown", "commit of the binary, for the result file")
 	fs.DurationVar(&o.duration, "duration", time.Minute, "steady measuring window per scenario")
 	fs.Float64Var(&o.maxLoad, "max-load", 0, "wait before each measurement until the 1 minute load average is below this (0: do not wait)")
+	fs.StringVar(&o.goMemLimit, "k9w-gomemlimit", "", "GOMEMLIMIT set for the k9w process")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -122,7 +124,7 @@ func run(args []string) error {
 	rep := &report{Date: time.Now().UTC().Format(time.RFC3339), Commit: commit, Machine: readMachine()}
 	rep.Settings.SteadySeconds = o.duration.Seconds()
 	rep.Settings.Port = o.port
-	rep.Settings.GoMemLimit = os.Getenv("GOMEMLIMIT")
+	rep.Settings.GoMemLimit = o.goMemLimit
 	rep.Version = versions(ctx, cl, o.k9w)
 	save := func() error { return writeJSON(o.out, rep) }
 

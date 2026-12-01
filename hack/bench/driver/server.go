@@ -40,6 +40,9 @@ func startServer(ctx context.Context, o options, name string, args ...string) (*
 	s := &server{base: "http://" + addr, done: make(chan error, 1)}
 	full := append([]string{"serve", "--listen", addr, "--external-url", s.base}, args...)
 	s.cmd = exec.Command(o.k9w, full...)
+	if o.goMemLimit != "" {
+		s.cmd.Env = append(os.Environ(), "GOMEMLIMIT="+o.goMemLimit)
+	}
 	for i, suffix := range []string{".audit.log", ".log"} {
 		f, err := os.Create(filepath.Join(o.logs, name+suffix))
 		if err != nil {

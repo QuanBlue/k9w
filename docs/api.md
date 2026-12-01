@@ -21,6 +21,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
 | GET | `/api/resources` | API discovery: group, version, resource, kind, shortNames, namespaced, verbs |
 | GET | `/api/namespaces` | namespace names the user can list |
+| GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
 | PUT | `/api/object/...` | apply edited YAML (server-side apply, field manager `k9w`) |
@@ -1266,3 +1267,67 @@ credential) ends what was open on it: its watches, log streams and exec sessions
 `{"t":"err","code":404,"reason":"unknown_cluster","message":"..."}` and the exec session is closed;
 the browser then shows the same "Unknown cluster" page as for a `404 unknown_cluster`. A `PUT` that
 changes only the name or the groups leaves them open (the next session check applies the groups).
+
+## Appendix H. Cluster diagnostic
+
+The header shows one line about the health of the cluster being viewed ("Healthy", or what is
+wrong); the `!` key or a click opens the details. It is `GET /api/diag[?ns=<namespace>]`, a plain
+JSON answer, read with the **caller's own identity** (impersonation, as every other read), so a
+category the user may not read is reported as `no_access`, never as an error. It follows the cluster
+selector of G.1 (`X-K9w-Cluster`). `ns` is a namespace for pods and warning events; absent, `_all`
+or `_`: all namespaces. A protected namespace is refused like everywhere else (`403
+namespace_protected`, audited), and in an all-namespaces report the objects and events of protected
+namespaces are left out for non-admins. An invalid `ns` is `400`.
+
+```jsonc
+{
+  "at": "2026-11-30T12:00:00Z",          // when it was computed (not when it was asked for)
+  "namespace": "",                       // the scope; "" is all namespaces
+  "severity": "warn",                    // ok | warn | crit (the worst of the sections; "info" counts as ok)
+  "nodes":  { "status": "ok", "severity": "crit",
+              "counts": {"total":3,"notReady":1,"pressure":0,"cordoned":0},
+              "findings": [{"severity":"crit","kind":"NotReady","message":"not ready: KubeletNotReady",
+                            "object":{"kind":"Node","name":"n2"}}] },
+  "pods":   { "status": "ok", "severity": "warn",
+              "counts": {"total":42,"failing":2,"CrashLoopBackOff":1,"ImagePullBackOff":0,"OOMKilled":0,"Pending":1,"Evicted":0},
+              "findings": [{"severity":"warn","kind":"CrashLoopBackOff","message":"container c restarts in a loop (7 restarts)",
+                            "object":{"kind":"Pod","namespace":"app","name":"crashy"}}] },
+  "events": { "status": "ok", "severity": "warn",
+              "counts": {"total":12,"occurrences":40,"reasons":3},
+              "findings": [{"severity":"warn","kind":"BackOff","count":8,"message":"Pod/crashy: Back-off restarting failed container",
+                            "object":{"kind":"Pod","namespace":"app","name":"crashy"}}] },
+  "api":    { "status": "ok", "severity": "ok", "counts": {"checks":14,"failed":0,"metrics":1,"p95Ms":80,"errorPct":0}, "findings": [] },
+  "latency": { "requests": 25, "p50Ms": 30, "p95Ms": 80, "errorPct": 0 }
+}
+```
+
+- **Sections.** `status` is `ok`, `no_access` (the API server answered 403 or 401), `timeout` (the
+  category did not finish within 4 s) or `error`; `message` says it in words that never repeat the API
+  server's text. A section that is not `ok` has no counts and does not colour the header. `severity`
+  is `ok`, `info` (shown in the panel only, such as a cordoned node or a missing metrics-server),
+  `warn` or `crit`.
+- **Nodes** (`GET /api/v1/nodes`): `NotReady` (Ready is not `True`; `crit`), `DiskPressure`,
+  `MemoryPressure`, `PIDPressure`, `NetworkUnavailable` (`warn`), `Cordoned` (`info`).
+- **Pods** (`GET [/namespaces/<ns>]/api/v1/pods`): each pod is counted once, first match wins:
+  `Evicted` (status reason), `CrashLoopBackOff` (a container, init containers included, is waiting
+  with it), `ImagePullBackOff` (also `ErrImagePull`), `OOMKilled` (a container ended with it in the
+  last 15 min), `Pending` for more than 5 min (with the scheduler's reason). Pods being deleted and
+  completed pods are skipped. Findings are `warn`; when at least 5 pods fail and they are a quarter
+  or more of all pods read, `crit`.
+- **Events**: `Warning` events (`fieldSelector=type=Warning`) whose last occurrence is within the last
+  15 min, grouped by `reason` (`count` is the number of event objects, `occurrences` the sum of their
+  repeat counts). `warn` from 5 events, else `info`.
+- **API** (`api`): the API server's own health (`/readyz?verbose`, else `/livez?verbose`), each failed
+  check is `crit` (`ComponentFailed`; `APINotReady`; `APIUnreachable`); a 403 there is the `info`
+  finding `HealthNoAccess`. `metrics.k8s.io` that does not answer is `MetricsUnavailable`
+  (`info`; `MetricsNoAccess` for 403) and sets `counts.metrics` to 0 (-1 for no access). **Latency and
+  errors** are measured on k9w's own requests of this identity over the last 5 minutes (watches
+  excluded, a request the browser cancelled excluded): `p50Ms`, `p95Ms`, and `errorPct` (transport
+  failures and 5xx). From 5 requests on, `p95` of 1 s is `warn` and 5 s `crit` (`APILatency`);
+  5 % errors is `warn` and 25 % `crit` (`APIErrors`).
+- **Cost.** Per category at most one health call, one metrics probe, or a few list pages with a limit
+  (nodes 200 x 5, pods 500 x 8, events 500 x 4; `truncated: true` when more existed). Logs are never
+  read. One report is computed per identity, cluster and namespace scope and **shared for 15 s**
+  between all callers and tabs, at most 8 computations run at once, and at most 512 reports are kept;
+  the browser asks every 30 s while the page is visible, as a background call (`X-K9w-Background`:
+  it does not keep a login alive).

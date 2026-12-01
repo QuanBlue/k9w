@@ -20,6 +20,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -151,6 +152,7 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	protect   *protect.Policy
+	diag      *diag.Cache
 	hosts     map[string]bool
 	csp       string
 
@@ -212,6 +214,7 @@ func New(o Options) (*Server, error) {
 		ai:       o.AI,
 		aiKeys:   o.AIKeys,
 		protect:  protect.New(o.Config.ProtectedNamespaces),
+		diag:     diag.NewCache(diagTTL, 8, 512),
 		hosts:    allowedHosts(o.Config),
 		csp:      contentSecurityPolicy(o.Config),
 		readyTTL: 5 * time.Second,
@@ -286,6 +289,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/me", s.api(s.handleMe))
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
+	mux.Handle("/api/diag", s.api(s.handleDiag))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))

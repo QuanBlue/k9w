@@ -6,13 +6,15 @@ kind cluster, in eight server modes:
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
-| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs` |
+| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs`, `dev-diag.spec.mjs` |
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
-| `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`      |
+| `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`, `local-diag.spec.mjs` |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
-| `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs` |
+| `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+
+The cluster diagnostic of the header has a spec in three modes: `dev-diag` (the line shows a warning with CrashLoop for the `crashy` fixture, the `!` key and a click open the panel, its link opens the pod, Esc closes, narrow windows hide the line), `local-diag` (a temporary account in a group with no RBAC sees "no access" for nodes, pods and events; a temporary viewer sees the pod; both accounts are deleted afterwards) and `dev-ai-diag` ("Ask the assistant" puts the findings in the assistant's input without sending them).
 
 The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, and that the conversation ends with the session.
 

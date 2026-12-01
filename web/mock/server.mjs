@@ -940,6 +940,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET") return apiError(req, res, 405, "method_not_allowed", "the mock is read-only");
     if (pathname === "/api/me") return json(req, res, 200, meBody(s));
     if (pathname === "/api/namespaces") return json(req, res, 200, { namespaces: Object.keys(NAMESPACES) });
+    if (pathname === "/api/diag") {
+      const sec = (counts) => ({ status: "ok", severity: "ok", counts, findings: [] });
+      return json(req, res, 200, {
+        at: new Date().toISOString(),
+        namespace: "",
+        severity: "ok",
+        nodes: sec({ total: 1, notReady: 0, pressure: 0, cordoned: 0 }),
+        pods: sec({ total: 0, failing: 0 }),
+        events: sec({ total: 0, occurrences: 0, reasons: 0 }),
+        api: sec({ checks: 0, failed: 0, metrics: 1 }),
+        latency: { requests: 0, p50Ms: 0, p95Ms: 0, errorPct: 0 },
+      });
+    }
     if (pathname === "/api/resources")
       return json(req, res, 200, { resources: RESOURCES.map(({ group, version, resource, kind, shortNames, namespaced, verbs }) => ({ group, version, resource, kind, shortNames, namespaced, verbs })) });
     for (const prefix of ["/api/object/", "/api/describe/"]) {

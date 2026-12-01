@@ -1040,6 +1040,31 @@ func cutLine(l string) string {
 	return l[:n] + " ...[line cut]"
 }
 
+// readLogs reads at most maxLogReadBytes+1 bytes of a container's log.
+func (t *Toolbox) readLogs(ctx context.Context, a args, tail, since int64, previous bool) ([]byte, *outcome) {
+	rc, err := t.r.Logs(ctx, a.Namespace, a.Pod, kube.LogOptions{
+		Container: a.Container, Previous: previous, Timestamps: true, TailLines: &tail, SinceSeconds: since,
+	})
+	if err != nil {
+		o := kerr(err, "get", "pods/log", " in namespace "+a.Namespace)
+		return nil, &o
+	}
+	defer rc.Close()
+	// Memory is bounded by maxLogReadBytes whatever the stream holds.
+	data, rerr := io.ReadAll(io.LimitReader(rc, maxLogReadBytes+1))
+	if rerr != nil && len(data) == 0 {
+		o := kerr(rerr, "get", "pods/log", " in namespace "+a.Namespace)
+		return nil, &o
+	}
+	return data, nil
+}
+
+// logsGone reports the kubelet's whole answer for a container whose log is already removed.
+func logsGone(data []byte) bool {
+	l := bytes.TrimSpace(data)
+	return bytes.HasPrefix(l, []byte("unable to retrieve container logs for ")) && !bytes.ContainsRune(l, '\n')
+}
+
 func (t *Toolbox) logs(ctx context.Context, a args) outcome {
 	if a.Namespace == "" || !kube.ValidNamespace(a.Namespace) {
 		return bad("namespace", "is required and must be a valid namespace name")
@@ -1062,17 +1087,16 @@ func (t *Toolbox) logs(ctx context.Context, a args) outcome {
 	if !okS {
 		return bad("since_seconds", "must be a whole number >= 0")
 	}
-	rc, err := t.r.Logs(ctx, a.Namespace, a.Pod, kube.LogOptions{
-		Container: a.Container, Previous: a.Previous, Timestamps: true, TailLines: &tail, SinceSeconds: since,
-	})
-	if err != nil {
-		return kerr(err, "get", "pods/log", " in namespace "+a.Namespace)
+	data, fail := t.readLogs(ctx, a, tail, since, a.Previous)
+	if fail != nil {
+		return *fail
 	}
-	defer rc.Close()
-	// Memory is bounded by maxLogReadBytes whatever the stream holds.
-	data, rerr := io.ReadAll(io.LimitReader(rc, maxLogReadBytes+1))
-	if rerr != nil && len(data) == 0 {
-		return kerr(rerr, "get", "pods/log", " in namespace "+a.Namespace)
+	// A container that crash-loops can be gone by the time its log is asked for: the kubelet
+	// then answers 200 with only this line. The previous container holds what the model wants.
+	if !a.Previous && logsGone(data) {
+		if prev, fail := t.readLogs(ctx, a, tail, since, true); fail == nil && len(prev) > 0 {
+			data = prev
+		}
 	}
 	if len(data) > maxLogReadBytes {
 		// The read stopped inside a line: drop the partial one.

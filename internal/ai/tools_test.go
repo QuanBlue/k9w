@@ -525,6 +525,46 @@ func TestLogsReadIsBounded(t *testing.T) {
 	}
 }
 
+func TestLogsGoneReadsPrevious(t *testing.T) {
+	var asked []bool
+	f := &fakeReader{logs: func(_ context.Context, _, _ string, o kube.LogOptions) (io.ReadCloser, error) {
+		asked = append(asked, o.Previous)
+		if o.Previous {
+			return io.NopCloser(strings.NewReader("2024-01-01T00:00:00Z about to exit\n")), nil
+		}
+		return io.NopCloser(strings.NewReader("unable to retrieve container logs for containerd://f42c\n")), nil
+	}}
+	res, _ := run(t, f, true, ToolLogs, `{"namespace":"d","pod":"p","container":"","previous":false,"tail_lines":0,"since_seconds":0}`)
+	if !strings.Contains(res.Content, "about to exit") || len(asked) != 2 || asked[0] || !asked[1] {
+		t.Errorf("%q asked %v", res.Content, asked)
+	}
+
+	// Without a previous container the kubelet's line is what the model gets.
+	asked = nil
+	f.logs = func(_ context.Context, _, _ string, o kube.LogOptions) (io.ReadCloser, error) {
+		asked = append(asked, o.Previous)
+		if o.Previous {
+			return nil, errors.New("previous terminated container not found")
+		}
+		return io.NopCloser(strings.NewReader("unable to retrieve container logs for containerd://f42c")), nil
+	}
+	res, _ = run(t, f, true, ToolLogs, `{"namespace":"d","pod":"p","container":"","previous":false,"tail_lines":0,"since_seconds":0}`)
+	if res.IsError || !strings.Contains(res.Content, "unable to retrieve") || len(asked) != 2 {
+		t.Errorf("%+v asked %v", res, asked)
+	}
+
+	// A log that only mentions the line among others is a log.
+	asked = nil
+	f.logs = func(_ context.Context, _, _ string, o kube.LogOptions) (io.ReadCloser, error) {
+		asked = append(asked, o.Previous)
+		return io.NopCloser(strings.NewReader("a\nunable to retrieve container logs for x\n")), nil
+	}
+	run(t, f, true, ToolLogs, `{"namespace":"d","pod":"p","container":"","previous":false,"tail_lines":0,"since_seconds":0}`)
+	if len(asked) != 1 {
+		t.Errorf("asked %v", asked)
+	}
+}
+
 func TestLogsEmpty(t *testing.T) {
 	f := &fakeReader{logs: func(context.Context, string, string, kube.LogOptions) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("")), nil

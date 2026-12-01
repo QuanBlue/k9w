@@ -20,6 +20,7 @@ import {
   setYaml,
   title,
   trackCsp,
+  vimMode,
   watch,
   xshot,
 } from "./lib.mjs";
@@ -145,9 +146,14 @@ test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the 
   expect(w.requests.some((r) => /^GET \/assets\/cm-[\w-]+\.js$/.test(r))).toBe(true);
   await expect(page.locator(".frame-title")).toContainText("<ctrl-s> Apply");
   expect(await hints()).toContain("Apply");
-  // Keys typed in the editor are text, not app keys.
-  await page.keyboard.press("Control+End");
+  // Keys typed in the editor are text (in insert mode), not app keys.
+  await expect(vimMode(page)).toContainText("NORMAL");
+  await page.keyboard.press("G");
+  await page.keyboard.press("A");
+  await expect(vimMode(page)).toContainText("INSERT");
   await page.keyboard.type("esrx:/?");
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toContainText("NORMAL");
   await expect(page).toHaveURL(/\/edit$/);
   await expect(title(page)).toContainText("[modified]");
   await expect(page.locator(".prompt")).toHaveCount(0);
@@ -200,11 +206,58 @@ test("Esc on a changed editor, then Discard, goes back without applying", async 
   const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
   const before = puts();
   await openEditor("configmaps", "k9w-edit");
+  await page.keyboard.press("i");
   await page.keyboard.type("# never applied\n");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // insert mode: back to normal mode, nothing leaves
+  await expect(vimMode(page)).toContainText("NORMAL");
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.keyboard.press("Escape"); // normal mode: back, asking first
   await dialog().getByRole("button", { name: "<Discard>" }).click();
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
   expect(puts()).toBe(before);
+});
+
+test("the editor is vim: opens in NORMAL, i types, Esc returns, :w applies and stays, long lines wrap, :q leaves", async () => {
+  const puts = () => w.requests.filter((r) => r.startsWith("PUT ")).length;
+  const before = puts();
+  await openEditor("configmaps", "k9w-edit");
+  await expect(vimMode(page)).toHaveText("-- NORMAL --");
+  await xshot(page, "vim-normal");
+  await page.keyboard.press("i");
+  await expect(vimMode(page)).toHaveText("-- INSERT --");
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toHaveText("-- NORMAL --");
+  await expect(page).toHaveURL(/\/edit$/); // Esc in insert mode did not leave
+  // A long line wraps; the editor never scrolls sideways.
+  await page.keyboard.type("ggO");
+  await expect(vimMode(page)).toHaveText("-- INSERT --");
+  const long = "# vim-e2e " + "wrapped-words ".repeat(60);
+  await page.keyboard.type(long);
+  await expect(editorText(page)).toContainText("# vim-e2e wrapped-words");
+  await expect(title(page)).toContainText("[modified]");
+  await xshot(page, "vim-insert");
+  const sizes = await page.evaluate(() => {
+    const sc = document.querySelector(".editor-host .cm-scroller");
+    return { scrollWidth: sc.scrollWidth, clientWidth: sc.clientWidth, lineH: document.querySelector(".editor-host .cm-line").getBoundingClientRect().height };
+  });
+  expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth);
+  expect(sizes.lineH).toBeGreaterThan(40); // the long line spans several rows
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toHaveText("-- NORMAL --");
+  // :w applies and stays.
+  await page.keyboard.type(":");
+  await xshot(page, "vim-ex");
+  await page.keyboard.type("w");
+  await page.keyboard.press("Enter");
+  await expect(flash()).toContainText(`applied ConfigMap ${NS}/k9w-edit`);
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(title(page)).not.toContainText("[modified]");
+  expect(puts()).toBe(before + 1);
+  // :q leaves (nothing is unapplied).
+  await expect(editorText(page)).toBeFocused();
+  await page.keyboard.type(":q");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/configmaps$`));
 });
 
 test("masked Secret YAML is refused; e reveals the real values; editing them changes the Secret", async () => {
@@ -249,7 +302,9 @@ test("x decodes a Secret; the audit line names it without the value; leaving dro
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/secrets/k9w-reveal/decode$`));
   await expect(title(page)).toContainText(`Decode(${NS}/k9w-reveal)`);
   await expect(page.locator(".text-view")).toContainText(`token: ${NEW_VALUE}`);
-  await expect(page.locator(".banner.warn")).toContainText("not stored");
+  // Like k9s: the decoded data is coloured YAML, with no banner over it (the reveal step asked first).
+  await expect(page.locator(".text-view .tl").first().locator("span").first()).toBeVisible();
+  await expect(page.locator(".banner.warn")).toHaveCount(0);
   await xshot(page, "reveal");
 
   const log = serverLog();
@@ -377,6 +432,14 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   const y = await objYaml(cmPath);
   await setYaml(page, y.replace(/keep: .*/, "keep: changed"));
   await xshot(page, "edit-light");
+  await page.keyboard.type(":");
+  await xshot(page, "vim-ex-light");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("i");
+  await xshot(page, "vim-insert-light");
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toContainText("NORMAL");
+  await xshot(page, "vim-normal-light");
   await page.keyboard.press("Control+s");
   await expect(dialog()).toContainText("Apply conflict");
   await xshot(page, "conflict-light");

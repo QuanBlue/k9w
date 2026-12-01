@@ -4,7 +4,7 @@
 // admin console, so edits survive a move between its sections.
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
-import { confirmSettings, errorText, getSettings, putSettings, type SettingInfo, type SettingsState } from "../api";
+import { confirmSettings, errorText, getMe, getSettings, putSettings, type SettingInfo, type SettingsState } from "../api";
 import { changes as diff, isReadOnly, MANAGED_SETTINGS_TEXT, movedTo, putValues, secondsUntil, settingsErrorText, withEdit, withoutEdit, type Change, type Edits } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import type { Env } from "./env";
@@ -119,6 +119,8 @@ export function createSettingsStore(env: Env): SettingsStore {
           if (prev === undefined || s.restartedAt !== prev) {
             take(s);
             setRestart(null);
+            // The restarted server may have other features (read-only off, exec on, …): the whole app follows.
+            void getMe({ background: true }).catch(() => undefined);
             return true;
           }
         } catch {

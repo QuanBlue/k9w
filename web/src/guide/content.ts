@@ -237,7 +237,7 @@ const en: Section[] = [
       { p: "k9w is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
       {
         keys: [
-          ["e", "Edit the YAML; `ctrl-s` applies, `Esc` leaves (asks when changed)"],
+          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, `:q` or `Esc` in normal mode leaves (asks when changed)"],
           ["ctrl-d", "Delete; type the object name to confirm"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` stays the shell"],
@@ -594,7 +594,7 @@ const vi: Section[] = [
       { p: "Mặc định k9w chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
       {
         keys: [
-          ["e", "Sửa YAML; `ctrl-s` để áp dụng, `Esc` để rời (sẽ hỏi nếu có thay đổi)"],
+          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, `:q` hoặc `Esc` ở chế độ normal để rời (sẽ hỏi nếu có thay đổi)"],
           ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận"],
           ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
           ["s", "Scale (deployment, statefulset, replicaset); trên pod `s` vẫn là shell"],

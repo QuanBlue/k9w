@@ -7,6 +7,13 @@ import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
 import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
+import { createSignal } from "solid-js";
+
+/** The features of the newest /api/me answer, per cluster id: a settings change restarts the
+ * server with other features (read-only off, …), and the app must follow without a reload. */
+const [latestFeatures, setLatestFeatures] = createSignal<Record<string, Features>>({});
+/** The newest features the server gave for cluster `id`, if any. */
+export const featuresFor = (id: string): Features | undefined => latestFeatures()[id];
 
 export interface Features {
   readOnly: boolean;
@@ -222,6 +229,7 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   username = me.username;
   noteServerVersion(me.version);
   noteMeAi(me);
+  if (me.features) setLatestFeatures((m) => ({ ...m, [me.clusterId ?? DEFAULT_CLUSTER]: me.features }));
   return me;
 }
 

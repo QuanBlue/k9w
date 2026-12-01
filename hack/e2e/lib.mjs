@@ -235,11 +235,20 @@ export const serverLog = () => readFileSync(process.env.E2E_SERVER_LOG ?? "/dev/
 
 export const editorText = (page) => page.locator(".editor-host .cm-content");
 
-/** Replaces the editor's whole text. */
+/** The editor's vim mode line: "-- NORMAL --", "-- INSERT --"... */
+export const vimMode = (page) => page.locator(".editor-mode");
+
+/** Replaces the editor's whole text. The editor is vim: leave insert mode if on, delete all, insert, back to normal. */
 export async function setYaml(page, text) {
   await editorText(page).click();
-  await page.keyboard.press("Control+a");
+  if ((await vimMode(page).innerText()).includes("INSERT")) await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toContainText("NORMAL");
+  await page.keyboard.type("ggdG");
+  await page.keyboard.press("i");
+  await expect(vimMode(page)).toContainText("INSERT");
   await page.keyboard.insertText(text);
+  await page.keyboard.press("Escape");
+  await expect(vimMode(page)).toContainText("NORMAL");
 }
 
 // ---- local mode ----

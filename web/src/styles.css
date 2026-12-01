@@ -2074,6 +2074,14 @@ button.link:hover {
 .editor-host .cm-editor {
   height: 100%;
 }
+/* The vim mode, like vim's own line under the text. */
+.editor-mode {
+  flex: none;
+  padding: 0 10px;
+  color: var(--title);
+  font-weight: bold;
+  white-space: pre;
+}
 .dialog-confirm {
   width: min(560px, 100%);
   padding: 12px 22px 16px;

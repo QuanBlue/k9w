@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Integration test of the state replicas share (docs/security.md, "Replicas"):
-# two sign-in services on the Secrets of a real API server, with only the
-# namespaced Role the chart renders for them. It needs go, helm, kubectl and a
-# test cluster; it makes a namespace of its own and deletes it again.
+# two of each service (sign-in and passkeys, statistics, the assistant's token
+# budget, port forward records) on the Secrets of a real API server, with only
+# the namespaced Role the chart renders for them. It needs go, helm, kubectl and
+# a test cluster; it makes a namespace of its own and deletes it again.
 #
 #   E2E_KUBECONFIG=/path/to/kubeconfig hack/replicas-it.sh
 set -euo pipefail
@@ -39,5 +40,6 @@ K9W_IT_HOST="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].clu
 K9W_IT_TOKEN="$(kubectl create token k9w -n "$ns" --duration=15m)"
 export K9W_IT_HOST K9W_IT_TOKEN K9W_IT_CA="$tmp/ca.crt" K9W_IT_NS="$ns"
 
-# One package at a time: both write the same Secrets.
-go test -p 1 -count=1 -tags integration -run Integration -v ./internal/store/ ./internal/auth/
+# One package at a time: some write the same Secrets.
+go test -p 1 -count=1 -tags integration -run Integration -v ./internal/store/ ./internal/auth/ \
+  ./internal/stats/ ./internal/ai/ ./internal/portforward/

@@ -2,8 +2,8 @@
 
 // Two services share their sign-in state through real Secrets, as two pods do.
 // Run against a real cluster with a ServiceAccount that has only get/update on
-// the Secrets k9w-users, k9w-keys, k9w-logins and k9w-activity, all pre-created
-// empty (hack/replicas-it.sh sets this up in a kind cluster):
+// the Secrets k9w-users, k9w-keys, k9w-logins, k9w-activity and k9w-challenges,
+// all pre-created empty (hack/replicas-it.sh sets this up in a kind cluster):
 //
 //	K9W_IT_HOST=https://127.0.0.1:6443 K9W_IT_TOKEN=... K9W_IT_CA=/path/ca.crt \
 //	K9W_IT_NS=k9w-ha-test go test -tags integration -run Integration ./internal/auth/
@@ -208,6 +208,31 @@ func TestIntegrationReplicas(t *testing.T) {
 		if n := tried.Load(); n == 0 || n > 5 {
 			t.Fatalf("%d passwords were checked; the lockout starts after 5", n)
 		}
+	})
+
+	t.Run("passkey across replicas", func(t *testing.T) {
+		a.t, b.t = t, t
+		name, secret := user("key")
+		br := itSignIn(a, name, secret)
+		k := newSoftKey(t)
+		o := parseOptions(t, br.on(a).post(pathRegisterBegin, `{}`))
+		ok(t, br.on(b).post(pathRegisterFinish, registerBody("it", k.attest(o), "")))
+		pending := a.browser()
+		ok(t, pending.login(name, testPassword))
+		// A replica may know the user as before the registration for a moment.
+		within(t, "the new passkey offered by the other replica", func() bool {
+			rr := pending.on(a).post(pathLoginBegin, `{}`)
+			if rr.Code != http.StatusOK {
+				return false
+			}
+			o = parseOptions(t, rr)
+			return true
+		})
+		cred, cookie := k.assert(o), pending.cookie
+		ok(t, pending.on(b).post(pathLoginFinish, assertionBody(cred)))
+		replay := a.browser()
+		replay.cookie = cookie
+		expect(t, replay.post(pathLoginFinish, assertionBody(cred)), http.StatusUnauthorized, "challenge_expired")
 	})
 
 	t.Run("activity and names", func(t *testing.T) {

@@ -103,7 +103,7 @@ func TestIntegrationReplicas(t *testing.T) {
 	// within waits until ok, at most for the bound docs/security.md states.
 	within := func(t *testing.T, what string, ok func() bool) {
 		t.Helper()
-		const bound = 5500 * time.Millisecond
+		const bound = 5 * time.Second
 		start := time.Now()
 		for !ok() {
 			if time.Since(start) > bound {

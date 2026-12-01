@@ -279,6 +279,7 @@ func New(o Options) (*Service, error) {
 			return nil, err
 		}
 		ipRL = rl.perReplica(o.Shared.Replicas)
+		o.UserCacheTTL = min(o.UserCacheTTL, sharedUserCacheTTL)
 	}
 	table := newSessionTable(maxSessions)
 	var first map[string]store.Revocation

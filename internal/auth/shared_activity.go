@@ -18,8 +18,8 @@ import (
 // cookie carries the activity of HTTP requests to every replica; this covers a
 // WebSocket held by one replica while the requests of its session reach
 // others. It is written rarely and read only when a replica is about to end a
-// session as idle, so another replica's activity is seen late by up to
-// lag(): a session may then end that much early, never late.
+// session as idle, so another replica's activity is seen late by up to a step
+// plus a write interval: a session may then end that much early, never late.
 
 const (
 	activityDataKey = "activity"
@@ -60,9 +60,6 @@ func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, 
 	return &activitySync{b: b, now: now, log: log, step: step, every: min(maxActivityEvery, step/2),
 		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}}
 }
-
-// lag is how late another replica may learn of activity.
-func (a *activitySync) lag() time.Duration { return a.step + a.every }
 
 // note records that sid was used at seen; expires is when its login ends.
 func (a *activitySync) note(sid string, seen, expires time.Time) {

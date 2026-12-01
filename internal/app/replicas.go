@@ -24,6 +24,9 @@ const (
 	// clustersMaxStale is how old a replica's view of who has access to the
 	// clusters may become before only administrators get in.
 	clustersMaxStale = 15 * time.Second
+	// sharedRecheckFresh is shorter than a single replica's: a session ended on
+	// another replica is learnt of late by itself, and the two add up.
+	sharedRecheckFresh = time.Second
 )
 
 // sharedState is the state of the authentication that replicas share; nil with

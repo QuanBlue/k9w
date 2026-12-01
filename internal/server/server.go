@@ -127,6 +127,9 @@ type Options struct {
 	// upgrade request and requires the same identity.
 	WSRecheck         func(*http.Request) error
 	WSRecheckInterval time.Duration
+	// WSRecheckFresh is how long a passed check also covers new
+	// subscriptions and log streams (default 5 s).
+	WSRecheckFresh time.Duration
 	// AI is the assistant; nil turns it off. Required when Config.Features.AI
 	// is set, and it needs Audit.
 	AI *ai.Service
@@ -272,6 +275,7 @@ func New(o Options) (*Server, error) {
 		},
 		Recheck:         recheck,
 		RecheckInterval: o.WSRecheckInterval,
+		RecheckFresh:    o.WSRecheckFresh,
 		MaxExec:         o.Config.MaxExecSessions,
 		ExecIdleTimeout: o.Config.ExecIdleTimeout,
 		Auditor:         o.Auditor,

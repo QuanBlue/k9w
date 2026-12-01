@@ -261,7 +261,9 @@ func TestSharedLogoutAllAndDisable(t *testing.T) {
 	if rr := one.on(r.a).post("/api/auth/logout-all", "{}"); rr.Code != http.StatusOK {
 		t.Fatalf("logout-all: %d %s", rr.Code, rr.Body)
 	}
-	r.a.clock.Advance(DefaultUserCacheTTL)
+	// The other replica may use its copy of the record a moment longer, never
+	// as long as sharedUserCacheTTL.
+	r.a.clock.Advance(sharedUserCacheTTL)
 	if code := two.status(t, r.b); code != http.StatusUnauthorized {
 		t.Fatalf("logout-all on the other replica: %d", code)
 	}

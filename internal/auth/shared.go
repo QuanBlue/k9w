@@ -17,8 +17,8 @@ import (
 //     than the absolute one (shared_activity.go)
 //
 // Logout-all, disabling and deleting accounts and group changes are in the
-// user records, which every replica re-reads after UserCacheTTL. The step-up
-// time is in the cookie. The limit per client address stays in memory and is
+// user records, which every replica re-reads after UserCacheTTL, at most
+// sharedUserCacheTTL here. The step-up time is in the cookie. The limit per client address stays in memory and is
 // divided by the number of replicas.
 
 // Shared makes a Service one of several replicas that share their sign-in
@@ -39,6 +39,11 @@ type Shared struct {
 // The bounds of what one replica knows about the others. docs/security.md
 // ("Replicas") states them.
 const (
+	// sharedUserCacheTTL caps Options.UserCacheTTL: a logout-all, a disabled
+	// or deleted account or a group change made on another replica applies
+	// within it.
+	sharedUserCacheTTL = 4 * time.Second
+
 	// revocationFresh is how old this replica's copy of the revocation list
 	// may be before a request reads it again.
 	revocationFresh = 2 * time.Second

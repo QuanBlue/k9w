@@ -239,6 +239,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
 	}
+	if cfg.Shared() {
+		opts.WSRecheckFresh = sharedRecheckFresh
+	}
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)

@@ -172,6 +172,16 @@ var (
 	// passphrase is never logged.
 	BackupExport  = Action{"backup_export"}
 	BackupRestore = Action{"backup_restore"}
+	// BackupUpload is a backup made for object storage and uploaded
+	// (Resource "backup", Name the object key, Detail "trigger=schedule|manual|cli
+	// bytes=.. sha256=<16 hex> deleted=<old ones removed>", or on a failure
+	// "trigger=.. error=<the storage's error code or a short kind>").
+	// BackupBucketPreview is a backup of the bucket checked for a restore in
+	// the admin console (nothing written; Name the key, Detail "sha256=.."
+	// or "reason=.."). A restore from the bucket is BackupRestore with
+	// "source=s3". The identity (private key) is never logged.
+	BackupUpload        = Action{"backup_upload"}
+	BackupBucketPreview = Action{"backup_bucket_preview"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -183,7 +193,8 @@ func Actions() []string {
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
-		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore}
+		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore,
+		BackupUpload, BackupBucketPreview}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

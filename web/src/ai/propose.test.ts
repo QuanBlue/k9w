@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCsrfToken } from "../api";
 import { finishStepUp, stepUpPending } from "../auth/stepup";
-import { ACTION_TITLES, confirmBlock, countdown, cut, execute, isExpired, MISMATCH_TEXT, msLeft, parseGvr, PROPOSAL_HEADER, STALE_TEXT, targetOf } from "./propose";
+import { ACTION_TITLES, confirmBlock, countdown, cut, execute, isExpired, MISMATCH_TEXT, msLeft, parseGvr, PROPOSAL_HEADER, STALE_TEXT, targetOf, UNAVAILABLE_TEXT } from "./propose";
 import type { Card } from "./wire";
 
 const NOW = Date.parse("2026-11-29T10:00:00Z");
@@ -111,6 +111,11 @@ describe("carrying out a proposal", () => {
   it("a 409 proposal_mismatch is reported as failed with a fixed text", async () => {
     fakeFetch([err(409, "proposal_mismatch", "request differs from the proposal")]);
     expect(await execute(base)).toEqual({ outcome: "failed", detail: MISMATCH_TEXT });
+  });
+
+  it("a 503 proposal_unavailable says nothing was changed", async () => {
+    fakeFetch([err(503, "proposal_unavailable", "whatever the server said")]);
+    expect(await execute(base)).toEqual({ outcome: "failed", detail: UNAVAILABLE_TEXT });
   });
 
   const applyCard: Card = { ...base, kind: "apply", gvr: "v1/configmaps", name: "cm", before: "a: 1\n", after: "a: 2\n" };

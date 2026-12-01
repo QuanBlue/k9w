@@ -65,7 +65,7 @@ func (e *env) flush() {
 	s.mu.Unlock()
 	ctx := context.Background()
 	for _, c := range cs {
-		if err := s.save(ctx, c); err != nil && !errors.Is(err, errConvConflict) {
+		if err := s.save(ctx, c, false); err != nil && !errors.Is(err, errConvConflict) && !errors.Is(err, errConvTooBig) {
 			e.t.Fatal(err)
 		}
 	}

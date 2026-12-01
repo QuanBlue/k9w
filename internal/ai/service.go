@@ -406,25 +406,35 @@ func (s *Service) Conversation(id kube.Identity, conv string) (Snapshot, bool) {
 
 // Delete removes one of id's conversations, here and in the store, stopping
 // its turn.
-func (s *Service) Delete(id kube.Identity, conv string) bool {
+func (s *Service) Delete(id kube.Identity, convID string) bool {
 	key := id.Key()
-	found := func() bool {
+	dropped := func() *conv {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		c := s.convs[conv]
+		c := s.convs[convID]
 		if c == nil || c.key != key {
-			return false
+			return nil
 		}
+		if c.saveTimer != nil {
+			c.saveTimer.Stop()
+		}
+		c.dirty = false
 		s.dropLocked(c)
-		return true
+		return c
 	}()
+	found := dropped != nil
 	if s.cs == nil {
 		return found
+	}
+	if dropped != nil {
+		// A first save that is writing ends before the delete; later ones
+		// find the copy dropped.
+		dropped.waitSave()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 	defer cancel()
 	kh := keyHash(key)
-	gone, err := s.cs.remove(ctx, conv, func(e convEntry) bool {
+	gone, err := s.cs.remove(ctx, convID, func(e convEntry) bool {
 		return e.meta.Owner == id.Username && e.meta.Cluster == id.Cluster && e.meta.Key == kh
 	})
 	if err != nil {
@@ -741,7 +751,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		if !s.makeRoomLocked(t.key) {
 			return &rejection{"busy", "The assistant is busy; try again in a moment."}, nil, nil
 		}
-		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(ct.Text)}
+		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(ct.Text), born: now}
 		s.convs[c.id] = c
 	}
 	c.model = model

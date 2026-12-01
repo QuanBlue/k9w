@@ -29,11 +29,17 @@ const (
 	// convSaveDelay is how long a finished turn waits before it is saved, so
 	// that changes close together make one write.
 	convSaveDelay = 2 * time.Second
-	// convRetryDelay is the wait before a failed save is tried again.
-	convRetryDelay = 5 * time.Second
 	// convSweepEvery is how often the retention runs.
 	convSweepEvery = 10 * time.Minute
 )
+
+// convRetryDelay is the wait before a failed save is tried again (a variable
+// for the tests).
+var convRetryDelay = 5 * time.Second
+
+// errConvBusy: a save that must store now could not, because a turn runs on
+// the conversation (its state is written when the turn ends).
+var errConvBusy = errors.New("ai: the conversation has a running turn")
 
 const (
 	noteConflict = "This conversation was just updated in another tab or window. Reload it to continue."
@@ -116,7 +122,7 @@ func cardIDFor(conv string) string {
 func (c *conv) recordLocked() *convRecord {
 	rec := &convRecord{
 		V: convRecordVersion, ID: c.id, Key: c.key, User: c.user, Cluster: c.cluster, Rev: c.rev,
-		Model: c.model, Title: c.title, Last: c.last.UTC(), History: slices.Clone(c.history), Size: c.size,
+		Model: c.model, Title: c.title, Last: c.last.UTC(), Born: c.born.UTC(), History: slices.Clone(c.history), Size: c.size,
 		Items: slices.Clone(c.items), Usage: c.usage, NS: c.ns, Goal: c.goal, Memo: c.memo, CtxUsed: c.ctxUsed, CtxMax: c.ctxMax,
 	}
 	if p := c.pend; p != nil {
@@ -133,7 +139,7 @@ func (c *conv) recordLocked() *convRecord {
 func convFromRecord(rec *convRecord, seq uint64) *conv {
 	c := &conv{
 		id: rec.ID, key: rec.Key, user: rec.User, cluster: rec.Cluster, rev: rec.Rev, seq: seq,
-		model: rec.Model, title: rec.Title, last: rec.Last, history: rec.History, size: rec.Size,
+		model: rec.Model, title: rec.Title, last: rec.Last, born: rec.Born, history: rec.History, size: rec.Size,
 		items: rec.Items, usage: rec.Usage, ns: rec.NS, goal: rec.Goal, memo: rec.Memo, ctxUsed: rec.CtxUsed, ctxMax: rec.CtxMax,
 	}
 	if p := rec.Pend; p != nil && validPend(p, len(rec.Items)) {
@@ -177,22 +183,34 @@ func (s *Service) markDirtyLocked(c *conv, delay time.Duration) {
 func (s *Service) saveLater(c *conv) {
 	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 	defer cancel()
-	err := s.save(ctx, c)
-	if err == nil || errors.Is(err, errConvConflict) {
+	s.retryAfter(c, s.save(ctx, c, false))
+}
+
+// retryAfter schedules another save of c after a save that failed for a
+// reason that may pass (the store could not be reached), so that the copy
+// does not stay unsaved, and kept out of refresh and retention, for good.
+func (s *Service) retryAfter(c *conv, err error) {
+	if err == nil || errors.Is(err, errConvConflict) || errors.Is(err, errConvTooBig) ||
+		errors.Is(err, errConvDeleted) || errors.Is(err, errConvBusy) {
 		return
 	}
 	s.log.Warn("ai: a conversation could not be saved; trying again", "err", err)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed && s.convs[c.id] == c && c.dirty {
+		if c.saveTimer != nil {
+			c.saveTimer.Stop()
+		}
 		c.saveTimer = time.AfterFunc(convRetryDelay, func() { s.saveLater(c) })
 	}
 }
 
 // save writes c when it has unsaved changes and no running turn. It returns
 // errConvConflict when the stored conversation changed elsewhere (c is then
-// dropped here) or c is no longer this replica's copy.
-func (s *Service) save(ctx context.Context, c *conv) error {
+// dropped here) or c is no longer this replica's copy. With must, a running
+// turn is errConvBusy instead of a quiet skip: the caller needs the state
+// stored now.
+func (s *Service) save(ctx context.Context, c *conv, must bool) error {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
 	s.mu.Lock()
@@ -200,7 +218,15 @@ func (s *Service) save(ctx context.Context, c *conv) error {
 		s.mu.Unlock()
 		return errConvConflict
 	}
-	if c.running || !c.dirty {
+	if c.running {
+		s.mu.Unlock()
+		if must {
+			return errConvBusy
+		}
+		return nil
+	}
+	if !c.dirty {
+		// Written already, by a save that started after the change.
 		s.mu.Unlock()
 		return nil
 	}
@@ -215,6 +241,7 @@ func (s *Service) save(ctx context.Context, c *conv) error {
 	case err == nil:
 		if s.convs[c.id] == c {
 			c.seq = seq
+			c.local = false
 			if c.gen == gen {
 				c.dirty = false
 			}
@@ -230,15 +257,24 @@ func (s *Service) save(ctx context.Context, c *conv) error {
 			}()
 		}
 		return nil
-	case errors.Is(err, errConvConflict):
-		s.log.Info("ai: a conversation was changed on another replica or tab; this copy is dropped")
+	case errors.Is(err, errConvConflict), errors.Is(err, errConvDeleted):
+		if errors.Is(err, errConvDeleted) {
+			s.log.Info("ai: a conversation started before its owner's conversations were deleted is dropped")
+		} else {
+			s.log.Info("ai: a conversation was changed on another replica or tab; this copy is dropped")
+		}
 		if s.convs[c.id] == c && !c.running {
 			s.dropLocked(c)
 		}
 		c.dirty = false
-		return err
+		return errConvConflict
 	case errors.Is(err, errConvTooBig):
-		s.log.Warn("ai: a conversation is too large to store and stays on this replica")
+		// Kept here, not read from the store, until it is idle: the stored
+		// copy, if any, is the last one that fitted.
+		s.log.Warn("ai: a conversation is too large to store; this replica keeps it until it is idle")
+		if s.convs[c.id] == c {
+			c.local = true
+		}
 		c.dirty = false
 		return err
 	}
@@ -252,8 +288,10 @@ func (c *conv) waitSave() {
 }
 
 // saveNow writes c at once (proposal decisions, which another replica may
-// check next).
-func (s *Service) saveNow(c *conv) error {
+// check next). With must, a running turn makes it fail (errConvBusy) instead
+// of leaving the write to the end of the turn. A failure that may pass is
+// tried again later, like a timed save.
+func (s *Service) saveNow(c *conv, must bool) error {
 	if s.cs == nil {
 		return nil
 	}
@@ -266,7 +304,9 @@ func (s *Service) saveNow(c *conv) error {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 	defer cancel()
-	return s.save(ctx, c)
+	err := s.save(ctx, c, must)
+	s.retryAfter(c, err)
+	return err
 }
 
 // flushAll saves every conversation with unsaved changes (shutdown).
@@ -274,7 +314,7 @@ func (s *Service) flushAll(cs []*conv) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*convStoreTimeout)
 	defer cancel()
 	for _, c := range cs {
-		if err := s.save(ctx, c); err != nil && !errors.Is(err, errConvConflict) {
+		if err := s.save(ctx, c, false); err != nil && !errors.Is(err, errConvConflict) {
 			s.log.Warn("ai: a conversation could not be saved at shutdown", "err", err)
 		}
 	}
@@ -290,7 +330,7 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	key := id.Key()
 	s.mu.Lock()
 	c := s.convs[conv]
-	busy := c != nil && (c.running || c.dirty)
+	busy := c != nil && (c.running || c.dirty || c.local)
 	s.mu.Unlock()
 	if busy {
 		return nil
@@ -304,7 +344,7 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c = s.convs[conv]
-	if c != nil && (c.running || c.dirty) {
+	if c != nil && (c.running || c.dirty || c.local) {
 		return nil
 	}
 	if !found || rec.Key != key {

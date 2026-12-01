@@ -1218,7 +1218,7 @@ test("menus and the guide in a dark and a light theme: centred, dimmed, titled (
   await page.evaluate(() => localStorage.removeItem("k9w.theme"));
 });
 
-test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Esc", async () => {
+test("every pop-up: a dimmed backdrop (not the prompts), a click outside closes it, and so does Esc", async () => {
   await gotoList(page, "deployments", "scaler");
   const look = (sel) => page.locator(sel).first().evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, blur: getComputedStyle(el).backdropFilter }));
   const clear = "rgba(0, 0, 0, 0)";
@@ -1231,9 +1231,22 @@ test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Es
     ["theme", () => command(page, "theme"), ".theme-picker", ".menu-backdrop"],
     ["cluster picker", () => command(page, "ctx"), ".menu-box", ".menu-backdrop"],
     ["diagnostic", () => page.keyboard.press("!"), "[data-modal] .diag", "[data-modal]"],
-    ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd", ".prompt-scrim"],
-    ["filter prompt", () => page.keyboard.press("/"), ".prompt-filter", ".prompt-scrim"],
   ];
+  // The ":" and "/" prompts are the exception: no dim behind them, but a click outside and Esc
+  // still close them.
+  for (const [name, open, popup] of [
+    ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd"],
+    ["filter prompt", () => page.keyboard.press("/"), ".prompt-filter"],
+  ]) {
+    await open();
+    await expect(page.locator(popup), name).toBeVisible();
+    await expect(page.locator(".prompt-scrim, .menu-backdrop, .overlay"), `${name}: no dim`).toHaveCount(0);
+    await page.mouse.click(3, 400);
+    await expect(page.locator(popup), `${name}: click outside`).toHaveCount(0);
+    await open();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(popup), `${name}: Esc`).toHaveCount(0);
+  }
   let ref = null;
   const check = async (name, backdrop) => {
     await expect(page.locator(backdrop).first(), name).toBeVisible();

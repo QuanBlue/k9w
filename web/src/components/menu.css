@@ -1,7 +1,6 @@
 /* Pop-up menus (MenuBox.tsx): dimmed backdrop, centred framed box, title in the border, footer rule.
    Only theme variables. The doubled class keeps these rules above .overlay and .dialog. */
-.menu-backdrop.menu-backdrop,
-.prompt-scrim.prompt-scrim {
+.menu-backdrop.menu-backdrop {
   background: color-mix(in srgb, var(--bg) 55%, transparent);
   -webkit-backdrop-filter: blur(1.5px);
   backdrop-filter: blur(1.5px);
@@ -211,17 +210,4 @@
   margin-top: 14px;
 }
 
-/* The ":" and "/" prompt: the view behind it is dimmed like behind a menu (the colour is set at
-   the top of this file); the prompt sits above. */
-.prompt-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 9;
-  pointer-events: none; /* only a dim: a click still reaches what is under it, and blurs the prompt (closing it) */
-}
-.prompt-scrim + .prompt {
-  position: relative;
-  z-index: 10;
-  background: var(--bg);
-  box-shadow: 0 6px 18px color-mix(in srgb, #000 40%, transparent);
-}
+/* The ":" and "/" prompt is the one exception: no dim behind it, the view stays as it is. */

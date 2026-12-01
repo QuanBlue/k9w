@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -523,55 +524,96 @@ func shortID(id string) string {
 // on time. Only the first call of a finish function counts. A request that
 // does not match must be refused by the caller, and the proposal stays
 // pending: the person can still reject it.
+//
+// With a store the proposal may have been made on another replica: its
+// conversation is read from the store first, and the used state is stored
+// before the write is allowed, so a proposal is used once across replicas.
 func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) (finish func(outcome, detail string), err error) {
+	if s.cs != nil && validConvID(proposal) {
+		ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
+		conv, ok, err := s.cs.findProposal(ctx, proposal, id.Username)
+		if err == nil && ok {
+			err = s.refresh(ctx, id, conv)
+		}
+		cancel()
+		if err != nil {
+			s.log.Warn("ai: the stored proposal cannot be read", "err", err)
+			return nil, errUnknownProposal
+		}
+	}
 	now := s.now()
 	key := id.Key()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, errUnknownProposal
-	}
-	s.sweepLocked(now)
-	var c *conv
-	var p *pending
-	for _, cc := range s.convs {
-		if cc.key != key || cc.pend == nil || cc.pend.kind != "proposal" {
-			continue
-		}
-		// Compare with every proposal of the identity, whatever the first answer.
-		if subtle.ConstantTimeCompare([]byte(cc.pend.card.ID), []byte(proposal)) == 1 {
-			c, p = cc, cc.pend
-		}
-	}
-	if p == nil || p.used || !now.Before(p.expires) || !p.card.Executable {
-		return nil, errUnknownProposal
-	}
-	if !matchesCard(&p.card, ex, p.conflicted) {
-		return nil, errNoMatch
-	}
-	p.used = true
-	c.last = now
-	called := false // guarded by s.mu; one attempt answers once
-	return func(outcome, detail string) {
+	c, p, err := func() (*conv, *pending, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if called || p.finished {
-			return
+		if s.closed {
+			return nil, nil, errUnknownProposal
 		}
-		called = true
-		if outcome == outcomeConflict {
-			p.conflicted = true
-			p.used = false
+		s.sweepLocked(now)
+		var c *conv
+		var p *pending
+		for _, cc := range s.convs {
+			if cc.key != key || cc.pend == nil || cc.pend.kind != "proposal" {
+				continue
+			}
+			// Compare with every proposal of the identity, whatever the first answer.
+			if subtle.ConstantTimeCompare([]byte(cc.pend.card.ID), []byte(proposal)) == 1 {
+				c, p = cc, cc.pend
+			}
+		}
+		if p == nil || p.used || !now.Before(p.expires) || !p.card.Executable || c.running {
+			return nil, nil, errUnknownProposal
+		}
+		if !matchesCard(&p.card, ex, p.conflicted) {
+			return nil, nil, errNoMatch
+		}
+		p.used = true
+		c.last = now
+		return c, p, nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+	// Stored before the write: another replica now sees it used.
+	if err := s.saveNow(c); err != nil {
+		s.log.Warn("ai: a proposal could not be marked used in the store", "err", err)
+		s.mu.Lock()
+		p.used = false
+		s.mu.Unlock()
+		return nil, errUnknownProposal
+	}
+	var once sync.Mutex
+	called := false // one attempt answers once
+	return func(outcome, detail string) {
+		once.Lock()
+		defer once.Unlock()
+		changed := func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if called || p.finished {
+				return false
+			}
+			called = true
+			if outcome == outcomeConflict {
+				p.conflicted = true
+				p.used = false
+				c.last = s.now()
+				return true
+			}
+			p.finished = true
+			p.execOutcome = OutcomeFailed
+			if outcome == OutcomeDone {
+				p.execOutcome = OutcomeDone
+			}
+			p.execDetail = cleanText(clipRunes(detail, MaxDetailRunes))
 			c.last = s.now()
-			return
+			return true
+		}()
+		if changed {
+			if err := s.saveNow(c); err != nil {
+				s.log.Warn("ai: the outcome of a proposal could not be stored", "err", err)
+			}
 		}
-		p.finished = true
-		p.execOutcome = OutcomeFailed
-		if outcome == OutcomeDone {
-			p.execOutcome = OutcomeDone
-		}
-		p.execDetail = cleanText(clipRunes(detail, MaxDetailRunes))
-		c.last = s.now()
 	}, nil
 }
 

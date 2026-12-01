@@ -87,6 +87,10 @@ type Service struct {
 	// usage counts tokens and cooldowns, for the whole deployment when it has
 	// a store.
 	usage *ledger
+	// cs keeps the conversations of every replica; nil keeps them here only
+	// (dev mode, tests). stopSweep ends its retention.
+	cs        *ConvStore
+	stopSweep context.CancelFunc
 
 	// pmu guards gen and providers: the adapters built for state gen, by
 	// provider, key kind and (for an own key) username.
@@ -238,16 +242,43 @@ func (s *Service) ModelPrice(ref string) (in, out float64, ok bool) {
 	return 0, 0, false
 }
 
-// Close stops running turns and drops every conversation.
+// Close stops running turns, saves the conversations with unsaved changes and
+// drops every conversation.
 func (s *Service) Close() {
+	var dirty []*conv
 	closed := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.closed {
 			return true
 		}
-		s.closed = true
 		for _, c := range s.convs {
+			if c.saveTimer != nil {
+				c.saveTimer.Stop()
+			}
+			if c.dirty && !c.running {
+				dirty = append(dirty, c)
+			}
+		}
+		return false
+	}()
+	if closed {
+		return
+	}
+	if s.cs != nil {
+		s.flushAll(dirty)
+	}
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.closed = true
+		if s.stopSweep != nil {
+			s.stopSweep()
+		}
+		for _, c := range s.convs {
+			if c.saveTimer != nil {
+				c.saveTimer.Stop()
+			}
 			s.dropLocked(c)
 		}
 		for _, c := range s.running {
@@ -255,11 +286,8 @@ func (s *Service) Close() {
 				c.cancel()
 			}
 		}
-		return false
 	}()
-	if !closed {
-		s.usage.close()
-	}
+	s.usage.close()
 }
 
 // Configured reports whether at least one provider with at least one model is
@@ -304,32 +332,67 @@ func (s *Service) Info(id kube.Identity) (Info, error) {
 }
 
 // Conversations lists id's conversations, newest first.
+// With a store they are the stored ones and those this replica has not saved
+// yet; when the store cannot be read, the ones this replica holds.
 func (s *Service) Conversations(id kube.Identity) []Summary {
 	key := id.Key()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sweepLocked(s.now())
-	var cs []*conv
-	for _, c := range s.convs {
-		if c.key == key {
-			cs = append(cs, c)
+	type row struct {
+		Summary
+		last time.Time
+	}
+	rows := map[string]row{}
+	stored := false
+	if s.cs != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
+		list, err := s.cs.list(ctx, id.Username, id.Cluster, key)
+		cancel()
+		if err != nil {
+			s.log.Warn("ai: the stored conversations cannot be listed", "err", err)
+		} else {
+			stored = true
+			for _, r := range list {
+				rows[r.ID] = row{r.Summary, time.Unix(r.last, 0)}
+			}
 		}
 	}
-	slices.SortFunc(cs, func(a, b *conv) int {
+	s.mu.Lock()
+	s.sweepLocked(s.now())
+	for _, c := range s.convs {
+		if c.key != key {
+			continue
+		}
+		// A copy that is saved but no longer stored was deleted elsewhere.
+		if _, ok := rows[c.id]; stored && !ok && !c.dirty && !c.running {
+			continue
+		}
+		if _, ok := rows[c.id]; !ok || c.dirty || c.running {
+			rows[c.id] = row{c.summary(), c.last}
+		}
+	}
+	s.mu.Unlock()
+	out := make([]row, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b row) int {
 		if x := b.last.Compare(a.last); x != 0 {
 			return x
 		}
-		return strings.Compare(a.id, b.id)
+		return strings.Compare(a.ID, b.ID)
 	})
-	out := make([]Summary, len(cs))
-	for i, c := range cs {
-		out[i] = c.summary()
+	res := make([]Summary, len(out))
+	for i, r := range out {
+		res[i] = r.Summary
 	}
-	return out
+	return res
 }
 
-// Conversation returns one of id's conversations.
+// Conversation returns one of id's conversations, as stored unless this
+// replica has newer changes.
 func (s *Service) Conversation(id kube.Identity, conv string) (Snapshot, bool) {
+	if err := s.refresh(context.Background(), id, conv); err != nil {
+		s.log.Warn("ai: a stored conversation cannot be read", "err", err)
+	}
 	key := id.Key()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -341,28 +404,60 @@ func (s *Service) Conversation(id kube.Identity, conv string) (Snapshot, bool) {
 	return c.snapshot(), true
 }
 
-// Delete removes one of id's conversations, stopping its turn.
+// Delete removes one of id's conversations, here and in the store, stopping
+// its turn.
 func (s *Service) Delete(id kube.Identity, conv string) bool {
 	key := id.Key()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := s.convs[conv]
-	if c == nil || c.key != key {
-		return false
+	found := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		c := s.convs[conv]
+		if c == nil || c.key != key {
+			return false
+		}
+		s.dropLocked(c)
+		return true
+	}()
+	if s.cs == nil {
+		return found
 	}
-	s.dropLocked(c)
-	return true
+	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
+	defer cancel()
+	kh := keyHash(key)
+	gone, err := s.cs.remove(ctx, conv, func(e convEntry) bool {
+		return e.meta.Owner == id.Username && e.meta.Cluster == id.Cluster && e.meta.Key == kh
+	})
+	if err != nil {
+		s.log.Warn("ai: a stored conversation could not be deleted", "err", err)
+	}
+	return found || gone
 }
 
-// DropUser removes every conversation of a username (logout, account change).
-func (s *Service) DropUser(username string) {
+// DropUser removes the conversations of a username that this replica holds
+// (logout); the stored ones stay (see DeleteUser).
+func (s *Service) DropUser(username string) { s.dropUser(username, false) }
+
+// dropUser drops the conversations of username held here and returns them;
+// with all false, the ones with unsaved changes stay until they are saved.
+func (s *Service) dropUser(username string, all bool) []*conv {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var out []*conv
 	for _, c := range s.convs {
-		if c.user == username {
-			s.dropLocked(c)
+		if c.user != username {
+			continue
 		}
+		if !all && c.dirty && !c.running {
+			continue
+		}
+		if c.saveTimer != nil {
+			c.saveTimer.Stop()
+		}
+		c.dirty = false
+		s.dropLocked(c)
+		out = append(out, c)
 	}
+	return out
 }
 
 // ---- one turn ----
@@ -477,6 +572,14 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	}
 	// The counts and the cooldown of the other replicas, before they decide.
 	s.usage.refresh(parent)
+	// The conversation as another replica may have left it.
+	if ct.Conv != "" {
+		if err := s.refresh(parent, t.id, ct.Conv); err != nil {
+			s.log.Warn("ai: a stored conversation cannot be read", "err", err)
+			t.reject("busy", noteConvRead)
+			return false
+		}
+	}
 	if rej := t.screen(parent, ct, now); rej != nil {
 		t.reject(rej.code, rej.note)
 		return false
@@ -534,6 +637,9 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		c = s.convs[ct.Conv]
 		if c == nil || c.key != t.key {
 			return &rejection{"not_found", "That conversation does not exist (any more)."}, nil, nil
+		}
+		if ct.Rev != "" && c.rev != "" && !constantEq(ct.Rev, c.rev) {
+			return &rejection{"conflict", noteConflict}, nil, nil
 		}
 		if model == "" {
 			model = c.model
@@ -635,7 +741,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		if !s.makeRoomLocked(t.key) {
 			return &rejection{"busy", "The assistant is busy; try again in a moment."}, nil, nil
 		}
-		c = &conv{id: newID(), key: t.key, user: t.id.Username, title: titleOf(ct.Text)}
+		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(ct.Text)}
 		s.convs[c.id] = c
 	}
 	c.model = model

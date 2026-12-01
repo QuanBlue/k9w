@@ -105,6 +105,10 @@ var (
 	AIConfigReset  = Action{"ai_config_reset"}
 	AIKeySet       = Action{"ai_key_set"}
 	AIKeyDelete    = Action{"ai_key_delete"}
+	// AIConvDelete is an administrator deleting the stored assistant
+	// conversations of an account (Name the account). What they said is never
+	// logged.
+	AIConvDelete = Action{"ai_conversations_delete"}
 	// ClusterAdd, ClusterUpdate and ClusterRemove are a remote cluster added,
 	// changed or removed in the admin console (Resource "clusters", Name the
 	// cluster id). Its credentials are never logged.
@@ -170,7 +174,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename}
 	out := make([]string, len(all))

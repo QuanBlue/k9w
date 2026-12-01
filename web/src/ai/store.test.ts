@@ -188,3 +188,33 @@ describe("/compact", () => {
     expect(st.state().ctx).toEqual({ used: 5, max: 100 });
   });
 });
+
+describe("revision of the conversation (ADR 0014)", () => {
+  afterEach(() => {
+    disposeAiStore();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the revision of the last done, and reloads the conversation after a conflict", async () => {
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.ask("q1");
+    expect(f.opened[0]!.open.ai).not.toHaveProperty("rev");
+    f.emit({ ev: "conv", conv: "c1" });
+    f.emit({ ev: "done", end: "answer", rev: "1.aa" });
+    expect(st.state().rev).toBe("1.aa");
+    st.ask("q2");
+    expect(f.opened[1]!.open).toMatchObject({ op: "ai", ai: { conv: "c1", rev: "1.aa" } });
+
+    // Another tab went on: the server refuses, the store reads the conversation again.
+    const snap = { id: "c1", rev: "3.cc", model: "p/m", items: [{ kind: "user", text: "from the other tab" }], waiting: "", running: false, usage: { in: 1, out: 1 } };
+    const calls = fakeFetch([new Response(JSON.stringify(snap), { status: 200 })]);
+    f.emit({ ev: "done", end: "error", code: "conflict", note: "This conversation was just updated in another tab or window. Reload it to continue." });
+    await vi.waitFor(() => expect(st.state().rev).toBe("3.cc"));
+    expect(calls[0]!.url).toContain("/api/ai/conversations/c1");
+    expect(st.state().items[0]).toEqual({ kind: "user", text: "from the other tab" });
+    expect(st.state().items.at(-1)).toMatchObject({ kind: "note" });
+    st.ask("q3");
+    expect(f.opened[2]!.open).toMatchObject({ ai: { conv: "c1", rev: "3.cc" } });
+  });
+});

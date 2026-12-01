@@ -876,6 +876,7 @@ One message is one turn of a conversation. Client to server:
 | `context` | `{namespace, gvr, name, view}`: what the person is looking at; read with `ask` only; a hint for the model, it grants nothing |
 | `mentions` | `[{gvr, namespace, name}]`: the resources the person named with `@` in the question (`@deployment/ns/name`; the web UI turns each token into one entry); read with `ask` only, at most 5 (more is `bad_request`), a repeated one counts once. `gvr` is a valid gvr, `namespace` empty or a valid namespace name (empty for a cluster-scoped kind), `name` 1 to 253 of letters, digits, `.`, `_`, `:` and `-`; anything else refuses the message. Like `context` a hint, not data: the server only tells the model which resources were mentioned and asks it to read them with its tools, so the reads run with the person's own permissions and Secret values stay out of reach as for any other read |
 | `ns`, `goal` | with `ask`: the namespace the conversation is scoped to (a valid namespace name) and a pinned goal (one line, cut to 300 characters); an empty value clears them. Guidance for the model only: the reads still run with the person's own permissions, and a read that names no namespace looks in `ns` |
+| `rev` | the revision of the conversation the page shows (`done.rev` or the snapshot's `rev`). When it is not the current one, the conversation was changed in another tab or window, and the turn ends with `code:"conflict"`. Empty skips the check |
 | `question`, `choice` | with `answer`: the question id, and the index (number) of the chosen option; a typed answer leaves `choice` out |
 | `proposal`, `outcome`, `detail` | with `result`: the proposal id, `done`, `failed` or `rejected`, and the reason or error text. The server trusts `rejected` only; whether a write happened is what the write endpoint recorded |
 
@@ -906,11 +907,16 @@ in order:
   number: the tokens the provider billed, added up over every model call of the conversation
   (each call carries the history again), so it can exceed `ctx.max`. The web UI shows them as
   `context 9% · 11.7k / 128k` (`ctx`) and `used 86.9k in / 13k out` (`usage`).
+- `done.rev` comes with a turn that changed the conversation: its new revision, to send as
+  `rev` with the next turn.
 - `tool` events never carry the data that was read. `state` is `start`, `ok` or `error`.
 - `done.end` is `answer`, `question` (waiting for an answer), `proposal` (waiting for a
   decision), `limit`, `refusal`, `stopped` or `error`. `done.note` is a short text for the
   person; for `error`, `done.code` is a machine name (`rate_limited`, `provider`, `busy`,
-  `bad_request`, `not_found`, `forbidden`, `no_key`, `blocked`). `no_key`: the chosen model has no usable
+  `bad_request`, `not_found`, `forbidden`, `no_key`, `blocked`, `conflict`). `conflict`: the
+  conversation was changed in another tab or window since the `rev` the turn sent; nothing was
+  sent to the provider, and the page reloads the conversation. `busy` with the note "The stored
+  conversations cannot be read just now" means the conversation's shard could not be read. `no_key`: the chosen model has no usable
   API key (the note says to add your own key or to ask an admin). The model and its key are
   resolved before the rate limits are checked. `blocked`: the input guard refused the message,
   or the person is paused after repeated blocks; `done.note` is a fixed refusal (Vietnamese
@@ -934,8 +940,9 @@ in order:
   the subscription limit nor the exec limit. The `id` of a finished turn may be used again.
 - Without the feature: `{"t":"err","code":403,"reason":"feature_disabled","message":"the assistant is not enabled on this server"}`.
   A user who may not use the assistant gets a `done` with `end:"error"`, `code:"forbidden"`.
-- Conversations live in server memory only and end with the session (F.5). With several
-  replicas each has its own: an `ask` naming a conversation the replica does not hold ends with
+- Conversations are stored encrypted (F.5, [ADR 0014](decisions/0014-central-conversations.md)),
+  so any replica continues one and a restart keeps it; only a running turn lives in one pod. An
+  `ask` naming a conversation that no longer exists (deleted, or unused for 7 days) ends with
   `end:"error"`, `code:"not_found"`, and the page drops it, so that the next question starts a
   new one.
 
@@ -949,7 +956,7 @@ hexadecimal characters; anything else is `404 not_found`.
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
 | `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
-| `GET /api/ai/conversations/{id}` | `{"id","model","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
+| `GET /api/ai/conversations/{id}` | `{"id","model","rev","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
 
 Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the
@@ -1009,10 +1016,17 @@ Prompts, answers and tool results are never logged.
 
 ### F.5 Sessions
 
-A successful `POST /api/auth/logout` or `/api/auth/logout-all` ends the user's
-conversations and stops their turns. The server also drops idle conversations and keeps a
-bounded number in total. With several replicas this happens on the replica that handles the
-logout; the others keep theirs, out of reach without a session, until they are idle.
+Conversations are stored, sealed with `conv-key` of `k9w-keys` and bound to their id, owner and
+cluster: in a cluster in the Secrets `k9w-conv-0` … `k9w-conv-15`, in local mode in the
+`conversations/` directory next to the users file, in dev mode in memory. A finished turn is
+saved about 2 seconds later (at once when it waits for an answer or a decision). A stored
+conversation is at most 256 KiB after compression (a bigger one is stored compacted); an
+account keeps its 10 most recently used ones, and one unused for 7 days is deleted.
+
+A plain `POST /api/auth/logout` stops the user's turns and keeps the stored conversations, so
+the next sign-in continues them. `/api/auth/logout-all`, and an administrator deleting or
+disabling the account, resetting its second factors or revoking its sessions (also with
+`k9w user`), delete them. Each replica keeps a bounded cache in memory and drops idle copies.
 
 ### F.6 AI settings (admin)
 
@@ -1035,6 +1049,8 @@ with the configuration it started with. Errors have the shape `{"error":{"code",
 | PUT | `/api/admin/ai/metrics/secret` | `{"secret":"..."}` | `204` |
 | DELETE | `/api/admin/ai/metrics/secret` | | `204` |
 | POST | `/api/admin/ai/metrics/check` (limited and audited like `models`, as `ai_probe` `kind=metrics`; the stored secret is used, with a step-up, only when no `secret` is sent and the URL and `authType` are the saved ones) | `{"url","authType","username","caPEM","insecureSkipTLSVerify","timeout","secret"?}` | `{"ok":true,"ms":12,"version":"2.54.1"}` or `{"ok":false,"error":"<short message>"}` |
+| GET | `/api/admin/ai/conversations` (no step-up) | | `{"store":"secret" \| "file" \| "memory" \| "off","users":[{"user","count","bytes"}]}`, most bytes first. Never what a conversation says |
+| DELETE | `/api/admin/ai/conversations/{user}` (audited as `ai_conversations_delete`) | | `204`; every stored conversation of the account is deleted and its turns stop. `409 ai_disabled` when the assistant is off, `503 unavailable` when the store cannot be written |
 | POST | `/api/admin/ai/check-draft` | `{"type","baseURL","allowInsecure","apiKey"?,"providerId"?,"model","effort"?,"maxTokens"?}` | `{"ok":true,"latencyMs":412}` or `{"ok":false,"error":"<short message>"}` |
 
 `AIConfigDoc` is the file configuration (`--ai-config`) without any `apiKey*` field, with

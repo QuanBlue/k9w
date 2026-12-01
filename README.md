@@ -71,7 +71,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
 - Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters and Statistics. In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
-- In a cluster: statistics, assistant token budgets, lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume.
+- In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume.
 
 **AI assistant** (off by default)
 
@@ -231,7 +231,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 - **First release: v0.1.0** ([changelog](CHANGELOG.md)). `ghcr.io/quanblue/k9w` is published for linux/amd64 and linux/arm64: version tags for releases, `edge` from `master`. Images are signed with cosign ([verify](docs/security.md#verify-the-image)).
 - **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started unless a volume is set (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
-- **One replica by default.** [Several replicas](docs/deploy.md#replicas) are new: tested by unit tests, a two-server test and an integration test on kind, not under load or with node failures. The admin sees one set of totals; assistant conversations stay in one replica, and the per-address sign-in limit and the assistant's requests per minute are approximate ([limits](docs/security.md#replicas)).
+- **One replica by default.** [Several replicas](docs/deploy.md#replicas) are new: tested by unit tests, a two-server test and an integration test on kind, not under load or with node failures. The admin sees one set of totals and any replica continues an assistant conversation; the per-address sign-in limit and the assistant's requests per minute are approximate ([limits](docs/security.md#replicas)).
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
 - **Port forwarding** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work; use `kubectl port-forward` for them.

@@ -92,6 +92,11 @@ type Options struct {
 	// Shared keeps the sign-in state outside the process, shared by the
 	// replicas; nil keeps it in memory. Call Close at shutdown.
 	Shared *Shared
+	// AccountEnded, when set, is called after an account was disabled, had its
+	// second factors reset or all its sessions ended (logout-all, an admin's
+	// revoke-sessions): the assistant deletes its stored conversations. A
+	// deleted account goes through Users.Delete.
+	AccountEnded func(ctx context.Context, username string)
 }
 
 // Service implements local-account authentication. It is safe for
@@ -136,6 +141,8 @@ type Service struct {
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
 	groupsMu sync.Mutex
+	// ended is Options.AccountEnded, or nil.
+	ended func(context.Context, string)
 }
 
 // GroupsMu is the lock under which a change to the group allowlist, or to the
@@ -309,6 +316,7 @@ func New(o Options) (*Service, error) {
 		dummyHash: dummy, ipLim: newIPLimiter(ipRL), userLim: localGate{newUserLimiter(rl)},
 		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
+		ended: o.AccountEnded,
 	}
 	if svc.rp.reason != "" {
 		svc.log.Info("auth: passkeys are not available", "reason", svc.rp.reason)
@@ -829,4 +837,15 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 		return Session{}, ErrUnauthenticated
 	}
 	return ns, nil
+}
+
+// accountEnded runs Options.AccountEnded for username, if set. It does not
+// wait on the request: a client that goes away does not stop it.
+func (s *Service) accountEnded(ctx context.Context, username string) {
+	if s.ended == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer cancel()
+	s.ended(ctx, username)
 }

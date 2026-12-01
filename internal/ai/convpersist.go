@@ -1,0 +1,374 @@
+package ai
+
+// How the Service keeps its conversations in the ConvStore (ADR 0014).
+//
+// The conversations in Service.convs are a cache of the store. A finished turn
+// marks its conversation dirty and saves it after convSaveDelay (at once when
+// it waits for a question or a proposal, which another replica may have to
+// answer). A turn that is still running lives only here: a replica that dies
+// in it loses that turn and nothing before it. Before a conversation is used
+// it is read again from the store unless this replica has unsaved changes, so
+// whichever replica gets the next question continues it.
+//
+// Two tabs (or replicas) that continue the same conversation: each save names
+// the write it is based on (conv.seq). The second one is refused, its copy
+// dropped, and the browser that sends the next turn with the revision it was
+// given (ClientTurn.Rev) is told to reload.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+const (
+	// convSaveDelay is how long a finished turn waits before it is saved, so
+	// that changes close together make one write.
+	convSaveDelay = 2 * time.Second
+	// convRetryDelay is the wait before a failed save is tried again.
+	convRetryDelay = 5 * time.Second
+	// convSweepEvery is how often the retention runs.
+	convSweepEvery = 10 * time.Minute
+)
+
+const (
+	noteConflict = "This conversation was just updated in another tab or window. Reload it to continue."
+	noteConvRead = "The stored conversations cannot be read just now. Try again in a moment."
+)
+
+// SetConversations makes cs the store of the conversations. It is called once,
+// before the service serves; without it conversations stay in memory.
+func (s *Service) SetConversations(cs *ConvStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cs != nil || cs == nil || s.closed {
+		return
+	}
+	s.cs = cs
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopSweep = cancel
+	go s.sweepStored(ctx)
+}
+
+// ConversationStore says where the conversations are kept: ConvSecret,
+// ConvFile, or "memory".
+func (s *Service) ConversationStore() string {
+	if s.cs == nil {
+		return "memory"
+	}
+	return s.cs.Kind()
+}
+
+func (s *Service) sweepStored(ctx context.Context) {
+	t := time.NewTicker(convSweepEvery)
+	defer t.Stop()
+	for {
+		n, err := s.cs.Sweep(ctx, s.inUse)
+		if err != nil && ctx.Err() == nil {
+			s.log.Warn("ai: the retention of the stored conversations failed", "err", err)
+		}
+		if n > 0 {
+			s.log.Info("ai: stored conversations deleted by retention", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// inUse reports whether this replica has unsaved changes or a running turn
+// on conversation id.
+func (s *Service) inUse(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.convs[id]
+	return c != nil && (c.running || c.dirty)
+}
+
+// newRev is the revision of a conversation after a turn: a counter, so it can
+// be told apart in logs, and random bits, so two replicas that both continued
+// revision n never give the same one.
+func newRev(prev string) string {
+	n := 0
+	_, _ = fmt.Sscanf(prev, "%d.", &n)
+	return fmt.Sprintf("%d.%s", n+1, newID()[:8])
+}
+
+// cardIDFor is a new card ID in the shard of conversation conv, so that the
+// replica a write lands on finds the proposal by reading one shard.
+func cardIDFor(conv string) string {
+	want := shardOf(conv)
+	for {
+		id := newID()
+		if shardOf(id) == want {
+			return id
+		}
+	}
+}
+
+// recordLocked is c as it is stored. The caller holds Service.mu.
+func (c *conv) recordLocked() *convRecord {
+	rec := &convRecord{
+		V: convRecordVersion, ID: c.id, Key: c.key, User: c.user, Cluster: c.cluster, Rev: c.rev,
+		Model: c.model, Title: c.title, Last: c.last.UTC(), History: slices.Clone(c.history), Size: c.size,
+		Items: slices.Clone(c.items), Usage: c.usage, NS: c.ns, Goal: c.goal, Memo: c.memo, CtxUsed: c.ctxUsed, CtxMax: c.ctxMax,
+	}
+	if p := c.pend; p != nil {
+		rec.Pend = &pendRec{
+			Kind: p.kind, Calls: slices.Clone(p.calls), Pre: slices.Clone(p.pre), Idx: p.idx, Question: p.question,
+			Card: p.card, ItemIdx: p.itemIdx, Expires: p.expires, Used: p.used, Finished: p.finished,
+			Conflicted: p.conflicted, ExecOutcome: p.execOutcome, ExecDetail: p.execDetail,
+		}
+	}
+	return rec
+}
+
+// convFromRecord rebuilds a conversation read from the store at write seq.
+func convFromRecord(rec *convRecord, seq uint64) *conv {
+	c := &conv{
+		id: rec.ID, key: rec.Key, user: rec.User, cluster: rec.Cluster, rev: rec.Rev, seq: seq,
+		model: rec.Model, title: rec.Title, last: rec.Last, history: rec.History, size: rec.Size,
+		items: rec.Items, usage: rec.Usage, ns: rec.NS, goal: rec.Goal, memo: rec.Memo, ctxUsed: rec.CtxUsed, ctxMax: rec.CtxMax,
+	}
+	if p := rec.Pend; p != nil && validPend(p, len(rec.Items)) {
+		c.pend = &pending{
+			kind: p.Kind, calls: p.Calls, pre: p.Pre, idx: p.Idx, question: p.Question, card: p.Card,
+			itemIdx: p.ItemIdx, expires: p.Expires, used: p.Used, finished: p.Finished,
+			conflicted: p.Conflicted, execOutcome: p.ExecOutcome, execDetail: p.ExecDetail,
+		}
+	}
+	return c
+}
+
+// validPend checks the indexes of a stored pending before they are used.
+func validPend(p *pendRec, items int) bool {
+	return (p.Kind == "question" || p.Kind == "proposal") && p.Idx >= 0 && p.Idx < len(p.Calls) &&
+		len(p.Pre) == len(p.Calls) && p.ItemIdx >= 0 && p.ItemIdx < items
+}
+
+// pendingProp is the card ID c waits on, for the plain header.
+func (c *conv) pendingProp() string {
+	if c.pend != nil && c.pend.kind == "proposal" {
+		return c.pend.card.ID
+	}
+	return ""
+}
+
+// markDirtyLocked notes a change of c to save after delay. The caller holds
+// Service.mu.
+func (s *Service) markDirtyLocked(c *conv, delay time.Duration) {
+	if s.cs == nil || s.closed || s.convs[c.id] != c {
+		return
+	}
+	c.dirty = true
+	c.gen++
+	if c.saveTimer != nil {
+		c.saveTimer.Stop()
+	}
+	c.saveTimer = time.AfterFunc(delay, func() { s.saveLater(c) })
+}
+
+func (s *Service) saveLater(c *conv) {
+	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
+	defer cancel()
+	err := s.save(ctx, c)
+	if err == nil || errors.Is(err, errConvConflict) {
+		return
+	}
+	s.log.Warn("ai: a conversation could not be saved; trying again", "err", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && s.convs[c.id] == c && c.dirty {
+		c.saveTimer = time.AfterFunc(convRetryDelay, func() { s.saveLater(c) })
+	}
+}
+
+// save writes c when it has unsaved changes and no running turn. It returns
+// errConvConflict when the stored conversation changed elsewhere (c is then
+// dropped here) or c is no longer this replica's copy.
+func (s *Service) save(ctx context.Context, c *conv) error {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	s.mu.Lock()
+	if s.convs[c.id] != c {
+		s.mu.Unlock()
+		return errConvConflict
+	}
+	if c.running || !c.dirty {
+		s.mu.Unlock()
+		return nil
+	}
+	rec, base, gen, last, prop := c.recordLocked(), c.seq, c.gen, c.last, c.pendingProp()
+	s.mu.Unlock()
+
+	seq, err := s.cs.put(ctx, rec, base, last, prop)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil:
+		if s.convs[c.id] == c {
+			c.seq = seq
+			if c.gen == gen {
+				c.dirty = false
+			}
+		}
+		if base == 0 {
+			// A new conversation: the account keeps its most recent ones.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*convStoreTimeout)
+				defer cancel()
+				if err := s.cs.trimOwner(ctx, rec.User, rec.ID); err != nil {
+					s.log.Warn("ai: the conversations of an account could not be trimmed", "err", err)
+				}
+			}()
+		}
+		return nil
+	case errors.Is(err, errConvConflict):
+		s.log.Info("ai: a conversation was changed on another replica or tab; this copy is dropped")
+		if s.convs[c.id] == c && !c.running {
+			s.dropLocked(c)
+		}
+		c.dirty = false
+		return err
+	case errors.Is(err, errConvTooBig):
+		s.log.Warn("ai: a conversation is too large to store and stays on this replica")
+		c.dirty = false
+		return err
+	}
+	return err
+}
+
+// waitSave returns once a save of c that is writing has ended.
+func (c *conv) waitSave() {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+}
+
+// saveNow writes c at once (proposal decisions, which another replica may
+// check next).
+func (s *Service) saveNow(c *conv) error {
+	if s.cs == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if c.saveTimer != nil {
+		c.saveTimer.Stop()
+	}
+	c.dirty = true
+	c.gen++
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
+	defer cancel()
+	return s.save(ctx, c)
+}
+
+// flushAll saves every conversation with unsaved changes (shutdown).
+func (s *Service) flushAll(cs []*conv) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*convStoreTimeout)
+	defer cancel()
+	for _, c := range cs {
+		if err := s.save(ctx, c); err != nil && !errors.Is(err, errConvConflict) {
+			s.log.Warn("ai: a conversation could not be saved at shutdown", "err", err)
+		}
+	}
+}
+
+// refresh makes the cached copy of conversation conv of id the stored one,
+// unless this replica has unsaved changes or a running turn on it. A
+// conversation that is no longer stored leaves the cache.
+func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) error {
+	if s.cs == nil || !validConvID(conv) {
+		return nil
+	}
+	key := id.Key()
+	s.mu.Lock()
+	c := s.convs[conv]
+	busy := c != nil && (c.running || c.dirty)
+	s.mu.Unlock()
+	if busy {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, convStoreTimeout)
+	defer cancel()
+	rec, meta, found, err := s.cs.get(ctx, conv, id.Username, id.Cluster)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c = s.convs[conv]
+	if c != nil && (c.running || c.dirty) {
+		return nil
+	}
+	if !found || rec.Key != key {
+		if c != nil && c.key == key {
+			s.dropLocked(c)
+		}
+		return nil
+	}
+	if c != nil {
+		if c.seq == meta.Seq {
+			return nil
+		}
+		s.dropLocked(c)
+	}
+	// The cache keeps its bounds (an idle copy makes room); the stored copy
+	// is what counts, so a full cache still takes it.
+	s.makeRoomLocked(key)
+	s.convs[conv] = convFromRecord(rec, meta.Seq)
+	return nil
+}
+
+// DeleteUser removes every conversation of a username, here and in the store:
+// the account was deleted, disabled, had its second factors reset, or signed
+// out everywhere.
+func (s *Service) DeleteUser(ctx context.Context, username string) error {
+	dropped := s.dropUser(username, true)
+	if s.cs == nil {
+		return nil
+	}
+	// A save already writing one of them (a first save is not refused by a
+	// missing record) ends before the delete; later ones find the copy dropped.
+	for _, c := range dropped {
+		c.waitSave()
+	}
+	n, err := s.cs.DeleteOwner(ctx, username)
+	if n > 0 {
+		s.log.Info("ai: deleted the stored conversations of an account", "count", n)
+	}
+	return err
+}
+
+// ConversationUsage is how many conversations each account has stored and
+// how big they are, for the admin console; nil without a store. It never
+// returns what a conversation says.
+func (s *Service) ConversationUsage(ctx context.Context) ([]ConvUsage, error) {
+	if s.cs == nil {
+		return nil, nil
+	}
+	return s.cs.Usage(ctx)
+}
+
+// FlushConversations saves now every conversation with unsaved changes and no
+// running turn (a shutdown calls it early, through App.Flush).
+func (s *Service) FlushConversations() {
+	if s.cs == nil {
+		return
+	}
+	var cs []*conv
+	s.mu.Lock()
+	for _, c := range s.convs {
+		if c.dirty && !c.running {
+			cs = append(cs, c)
+		}
+	}
+	s.mu.Unlock()
+	s.flushAll(cs)
+}

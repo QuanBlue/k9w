@@ -4,7 +4,7 @@ Status: accepted
 Date: 2026-12-01
 Supersedes in part: [0012](0012-replicas-and-audit-sink.md) (statistics, assistant budgets, audit files, which Secrets the chart creates), [0010](0010-port-forward.md) (forwards end at a restart), [0013](0013-webauthn.md) (challenges in memory).
 
-Number 0014 is kept for the stored assistant conversations of the next phase.
+The stored assistant conversations are [0014](0014-central-conversations.md).
 
 ## Context
 
@@ -56,5 +56,5 @@ A data volume (`persistence`) is refused above one replica too: nothing shared i
 - A pod that dies without a shutdown loses up to 30 s of its statistics and 10 s of its token counts. Challenges and forwards are written before they are used.
 - More API requests: a pod with something to count writes at most 2 statistics and 6 usage updates a minute, more only near a daily limit. A passkey step costs one read and one write.
 - Whoever can write these Secrets can change the numbers, delete records, or put back a record they copied before it was removed. Without `k9w-keys` they cannot make a forward or a challenge, or read the sealed part.
-- Assistant conversations and proposals are still per replica, so cookie affinity is still useful for the assistant (and for WebSockets).
+- Assistant conversations and proposals are still per replica, so cookie affinity is still useful for the assistant (and for WebSockets). (Superseded by [0014](0014-central-conversations.md).)
 - Etcd holds more, partly in plain text: user names, the namespace and pod of each forward, usage counts. Encryption at rest is recommended as before.

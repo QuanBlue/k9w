@@ -37,6 +37,8 @@ const (
 // need.
 type centralStores struct {
 	logins, activity, stats, aiUsage, forwards, challenges store.Backend
+	// conv are the shards of the assistant's conversations (ADR 0014).
+	conv []store.Backend
 }
 
 // centralState returns them. They must be readable now: a replica that cannot
@@ -79,7 +81,34 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 		}
 		*s.to = b
 	}
+	if cfg.Features.AI {
+		if c.conv, err = centralConv(ctx, d); err != nil {
+			return c, err
+		}
+	}
 	return c, nil
+}
+
+// centralConv returns the Secrets of the conversations, each readable now.
+func centralConv(ctx context.Context, d Deps) ([]store.Backend, error) {
+	shards := d.ConvBackends
+	switch {
+	case shards != nil:
+	case d.UsersBackend != nil:
+		return nil, nil
+	default:
+		b, err := store.InClusterConvBackends("")
+		if err != nil {
+			return nil, fmt.Errorf("central state: conversation Secrets: %w", err)
+		}
+		shards = b
+	}
+	for i, b := range shards {
+		if _, err := b.Load(ctx); err != nil {
+			return nil, fmt.Errorf("central state: reading the Secret %s%d (the Helm chart creates it): %w", store.ConvSecretPrefix, i, err)
+		}
+	}
+	return shards, nil
 }
 
 // auth is the sign-in state the authentication keeps centrally; nil outside a

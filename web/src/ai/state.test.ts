@@ -250,3 +250,16 @@ describe("timing a turn", () => {
     expect(blocked.items.some((i) => i.kind === "summary")).toBe(false);
   });
 });
+
+describe("revision", () => {
+  it("comes from done and from a snapshot, and goes with a gone conversation", () => {
+    let s = play(emptyConv("m"), { type: "asked", text: "q" }, ev({ ev: "conv", conv: "c-1" }), ev({ ev: "done", end: "answer", rev: "1.a" }));
+    expect(s.rev).toBe("1.a");
+    s = play(s, { type: "asked", text: "q2" }, ev({ ev: "done", end: "error", code: "busy", note: "busy" }));
+    expect(s.rev).toBe("1.a"); // a refused turn keeps it
+    s = play(s, { type: "restore", snap: { id: "c-1", rev: "4.d", model: "m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } } });
+    expect(s.rev).toBe("4.d");
+    s = play(s, { type: "asked", text: "q3" }, ev({ ev: "done", end: "error", code: GONE }));
+    expect(s.rev).toBe("");
+  });
+});

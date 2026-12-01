@@ -8,6 +8,8 @@ import type { AiEvent, Card, CtxInfo, End, Item, ItemOutcome, Outcome, Question,
 export interface ConvState {
   /** Conversation id; "" until the first turn names it. */
   conv: string;
+  /** The revision of the conversation on screen ("" until a turn or a snapshot gives one). */
+  rev: string;
   /** "<provider>/<model>" chosen for the next turn. */
   model: string;
   items: Item[];
@@ -27,6 +29,8 @@ export interface ConvState {
 
 export type Act =
   | { type: "restore"; snap: Snapshot }
+  /** The conversation was read again after a "conflict": restore it and say why. */
+  | { type: "reloaded"; snap: Snapshot }
   | { type: "model"; model: string }
   /** /ns and /goal: what the next question carries. */
   | { type: "scope"; ns?: string; goal?: string }
@@ -49,17 +53,25 @@ export type Act =
 export const BLOCKED = "blocked";
 
 /**
- * done.code of a turn for a conversation the server does not have: it is kept in the memory of
- * one process, which restarted, or another replica answered. The transcript stays on screen,
- * the id is dropped, and the next question starts a new conversation.
+ * done.code of a turn for a conversation the server does not have any more: it was deleted
+ * (here or in another tab, by retention after 7 days unused or beyond 10 per account, or
+ * with the account). The transcript stays on screen, the id is dropped, and the next
+ * question starts a new conversation.
  */
 export const GONE = "not_found";
-export const GONE_NOTE = "This conversation is gone from the server (it restarted, or another replica answered). Your next question starts a new one, without what was said above.";
+export const GONE_NOTE = "This conversation is gone from the server (it was deleted, or not used for 7 days). Your next question starts a new one, without what was said above.";
+
+/**
+ * done.code of a turn sent from a transcript that is no longer the latest: another tab or
+ * window continued the conversation. The store reads it again (CONFLICT_NOTE).
+ */
+export const CONFLICT = "conflict";
+export const CONFLICT_NOTE = "This conversation was updated in another tab or window and was reloaded. Ask again.";
 
 export const emptyUsage = (): Usage => ({ in: 0, out: 0 });
 
 export function emptyConv(model = ""): ConvState {
-  return { conv: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "", ctx: null, turn: null };
+  return { conv: "", rev: "", model, items: [], running: false, waiting: "", usage: emptyUsage(), ns: "", goal: "", ctx: null, turn: null };
 }
 
 /** What a note says when the server sent none. */
@@ -166,8 +178,8 @@ function onEvent(s: ConvState, ev: AiEvent, at?: number): ConvState {
       if (ev.code !== BLOCKED) items = [...items, ...summary(s.turn, end, at, ev.usage)];
       const usage = ev.usage ? { in: s.usage.in + ev.usage.in, out: s.usage.out + ev.usage.out } : s.usage;
       const waiting: Waiting = end === "question" ? "question" : end === "proposal" ? "proposal" : "";
-      const done = { ...s, items, running: false, waiting, usage, ctx: ev.ctx ?? s.ctx, turn: null };
-      return gone ? { ...done, conv: "", usage: emptyUsage(), ctx: null } : done;
+      const done = { ...s, items, running: false, waiting, usage, ctx: ev.ctx ?? s.ctx, turn: null, rev: ev.rev || s.rev };
+      return gone ? { ...done, conv: "", rev: "", usage: emptyUsage(), ctx: null } : done;
     }
   }
   return s;
@@ -178,6 +190,7 @@ export function reduce(s: ConvState, a: Act): ConvState {
     case "restore":
       return {
         conv: a.snap.id,
+        rev: a.snap.rev ?? "",
         model: a.snap.model || s.model,
         items: a.snap.items ?? [],
         running: a.snap.running,
@@ -188,6 +201,10 @@ export function reduce(s: ConvState, a: Act): ConvState {
         ctx: a.snap.ctx ?? null,
         turn: null,
       };
+    case "reloaded": {
+      const r = reduce(s, { type: "restore", snap: a.snap });
+      return { ...r, items: [...r.items, { kind: "note", text: CONFLICT_NOTE }] };
+    }
     case "model":
       return { ...s, model: a.model };
     case "scope":

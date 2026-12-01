@@ -10,9 +10,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // containerLogFunc opens a writer to the container log, if there is one.
@@ -54,7 +56,7 @@ func userDeps(args []string, stderr io.Writer, getenv func(string) string, conta
 			args = append([]string{"--users-file", f}, args...)
 		}
 	}
-	deps := auth.CLIDeps{AllowedGroups: groups}
+	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations}
 	if !hasUsersFile(args) && getenv("KUBERNETES_SERVICE_HOST") != "" && !isHelp(args) {
 		w := stderr
 		if cl, err := containerLog(); err != nil {
@@ -132,4 +134,30 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 		return nil, fmt.Errorf("the stdout of PID 1 is not a pipe or a file (%v)", m.Type())
 	}
 	return f, nil
+}
+
+// deleteConversations deletes the stored assistant conversations of an
+// account: the files next to usersFile, or the Secrets k9w-conv-* in the
+// cluster. A local install that never stored any has nothing to delete.
+func deleteConversations(ctx context.Context, usersFile, username string) error {
+	var shards []store.Backend
+	if usersFile != "" {
+		dir := store.DefaultConvDir(usersFile)
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		b, err := store.ConvFileBackends(dir)
+		if err != nil {
+			return err
+		}
+		shards = b
+	} else {
+		b, err := store.InClusterConvBackends("")
+		if err != nil {
+			return err
+		}
+		shards = b
+	}
+	_, err := ai.DeleteStoredOwner(ctx, shards, username)
+	return err
 }

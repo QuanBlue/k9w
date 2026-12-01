@@ -122,12 +122,25 @@ pf_fixtures() {
 results="${E2E_RESULTS:-$here/test-results}"
 work="$(mktemp -d)"
 server=""
+# A spec may restart the server (restart.sh, E2E_RESTART): the new process is not a child of this
+# shell, and its pid is in this file.
+export E2E_SERVER_PIDFILE="$work/server.pid" E2E_SERVER_CMD="$work/server.cmd" E2E_RESTART="$here/restart.sh"
 stop_server() {
+  local p=""
+  [ -s "$E2E_SERVER_PIDFILE" ] && p="$(cat "$E2E_SERVER_PIDFILE")"
   if [ -n "$server" ]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
-    server=""
   fi
+  if [ -n "$p" ] && [ "$p" != "$server" ]; then
+    kill "$p" 2>/dev/null || true
+    for _ in $(seq 200); do
+      kill -0 "$p" 2>/dev/null || break
+      sleep 0.05
+    done
+  fi
+  rm -f "$E2E_SERVER_PIDFILE"
+  server=""
 }
 fake=""
 fakeprom=""
@@ -156,8 +169,10 @@ trap cleanup EXIT
 start_server() { # name, args...
   local name="$1"
   shift
+  printf '%q ' "$bin" serve --listen "127.0.0.1:$port" --external-url "$E2E_BASE" "$@" >"$E2E_SERVER_CMD"
   "$bin" serve --listen "127.0.0.1:$port" --external-url "$E2E_BASE" "$@" >"$work/$name.log" 2>&1 &
   server=$!
+  echo "$server" >"$E2E_SERVER_PIDFILE"
   for _ in $(seq 100); do
     curl -sf -o /dev/null "$E2E_BASE/healthz" && return 0
     kill -0 "$server" 2>/dev/null || break
@@ -221,7 +236,7 @@ metrics:
 AICONF
 }
 
-rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$server/status" 2>/dev/null || echo "n/a"; }
+rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev/null)/status" 2>/dev/null || echo "n/a"; }
 
 # Values the specs put in Secrets and YAML. The server output (logs and audit
 # lines) must never contain them.

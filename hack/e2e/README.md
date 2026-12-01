@@ -23,7 +23,7 @@ The cluster diagnostic of the header has a spec in three modes: `dev-diag` (the 
 
 The two `pf` modes apply `fixtures-pf.yaml` (namespace `k9w-e2e-pf`: a busybox pod with a small web page on port 8080 and, on port 8081, a script that echoes the request head or speaks WebSocket; and a Service). `local-pf` checks the refusals (RBAC, protected namespace, CSRF), the step-up, the sandbox of the opened page (no origin, no cookies, no k9w API), that no cookie or credential reaches the pod, a WebSocket, `:pf`, and that a link dies when stopped and at logout. `dev-pf` checks a Service forward and the separate origin.
 
-The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, and that the conversation ends with the session.
+The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, that a conversation is stored encrypted and continues after a restart of the server and a plain logout, and that sign out everywhere deletes it.
 
 ## Run
 
@@ -62,7 +62,9 @@ Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECON
 actions), `E2E_PATH` (serve under a base path,
 e.g. `E2E_PATH=/a/k9w`: the external URL becomes `http://127.0.0.1:$E2E_PORT/a/k9w`
 and every spec runs under it; default the root). `run.sh` exports
-`E2E_SERVER_LOG` (the mode's server output) for the audit checks. Failure traces go to
+`E2E_SERVER_LOG` (the mode's server output) for the audit checks, and `E2E_RESTART`
+(`restart.sh`: a graceful stop and a new process with the same flags and data; `restartServer()`
+in `lib.mjs`). Failure traces go to
 `hack/e2e/test-results/<mode>/` (git-ignored).
 
 ## The fake model server

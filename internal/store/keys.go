@@ -19,6 +19,8 @@ const (
 	keyCSRF            = "csrf-key"
 	keyAI              = "ai-key"
 	keyIntegrity       = "integrity-key"
+	// keyConv seals the stored assistant conversations (ADR 0014).
+	keyConv = "conv-key"
 	// keyMigrated says the one-time signing of the stored records is done.
 	keyMigrated = "integrity-migrated"
 )
@@ -39,6 +41,11 @@ type Keys struct {
 	// Integrity is the HMAC-SHA256 key that signs stored records (users,
 	// settings). It is created on the first start after an upgrade.
 	Integrity []byte
+	// Conv seals the stored assistant conversations (AES-256-GCM, Secrets
+	// k9w-conv-0..15 or the conversations directory). It is created on the
+	// first start after an upgrade. Deleting it makes every stored
+	// conversation unreadable; they are then dropped as they are met.
+	Conv []byte
 	// IntegrityPending is true until the one-time signing of the records that
 	// existed before the key (MigrateIntegrity) has finished: until then
 	// records without a MAC are accepted and signed, afterwards they are
@@ -66,7 +73,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 			data = map[string][]byte{}
 		}
 		changed := false
-		for _, k := range []string{keyTOTP, keySession, keyCSRF, keyAI, keyIntegrity} {
+		for _, k := range []string{keyTOTP, keySession, keyCSRF, keyAI, keyIntegrity, keyConv} {
 			v := data[k]
 			if len(v) == 0 {
 				nk := make([]byte, KeySize)
@@ -93,7 +100,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 				return nil, err
 			}
 		}
-		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], AI: data[keyAI], Integrity: data[keyIntegrity], IntegrityPending: len(data[keyMigrated]) == 0, Session: [][]byte{data[keySession]}}
+		k := &Keys{TOTP: data[keyTOTP], CSRF: data[keyCSRF], AI: data[keyAI], Integrity: data[keyIntegrity], Conv: data[keyConv], IntegrityPending: len(data[keyMigrated]) == 0, Session: [][]byte{data[keySession]}}
 		if v := data[keySessionPrevious]; len(v) == KeySize {
 			k.Session = append(k.Session, v)
 		}

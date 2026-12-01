@@ -92,6 +92,10 @@ func newReplicaSet(t *testing.T, options ...replicaOptions) *replicaSet {
 	ub, kb := store.NewMemoryBackend(), store.NewMemoryBackend()
 	lb, act, aib, cb := store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend()
 	sb, usage, pfb, chb := store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend()
+	convs := make([]store.Backend, store.ConvShards)
+	for i := range convs {
+		convs[i] = store.NewMemoryBackend()
+	}
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	out := &syncBuffer{}
 	var handlers []http.Handler
@@ -100,6 +104,7 @@ func newReplicaSet(t *testing.T, options ...replicaOptions) *replicaSet {
 		d.UsersBackend, d.KeysBackend, d.LoginsBackend, d.ActivityBackend = ub, kb, lb, act
 		d.AIBackend, d.ClustersBackend, d.Audit, d.Now = aib, cb, out, clk.Now
 		d.StatsBackend, d.AIUsageBackend, d.ForwardsBackend, d.ChallengesBackend = sb, usage, pfb, chb
+		d.ConvBackends = convs
 		if o.cluster != nil {
 			f, err := kube.NewImpersonatingFactory(o.cluster, "test", cfg.Groups, 0)
 			if err != nil {

@@ -26,10 +26,13 @@ import (
 // carries one.
 type aiAdminAPI struct {
 	admin *ai.Admin
-	svc   *auth.Service
-	audit audit.Auditor
-	now   func() time.Time
-	log   *slog.Logger
+	// assistant is the running assistant, nil when it is off: the stored
+	// conversations are counted and deleted through it, never read.
+	assistant *ai.Service
+	svc       *auth.Service
+	audit     audit.Auditor
+	now       func() time.Time
+	log       *slog.Logger
 	// limit bounds the probes (models, check-draft, check) per administrator:
 	// each makes k9w connect to an address the admin typed. Nil: no limit.
 	limit *netLimiter
@@ -55,6 +58,8 @@ func (s *aiAdminAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/ai/metrics/secret", s.svc.AdminOnly(true, s.setMetricsSecret))
 	adm.Handle("DELETE /api/admin/ai/metrics/secret", s.svc.AdminOnly(true, s.deleteMetricsSecret))
 	adm.Handle("POST /api/admin/ai/metrics/check", s.svc.AdminActionBody(ai.MaxDocBytes, s.checkMetrics))
+	adm.Handle("GET /api/admin/ai/conversations", s.svc.AdminOnly(false, s.conversations))
+	adm.Handle("DELETE /api/admin/ai/conversations/{user}", s.svc.AdminOnly(true, s.deleteConversations))
 }
 
 // aiError maps the errors of internal/ai to the API's error codes. Messages
@@ -414,8 +419,9 @@ func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, sess aut
 // the CLI are removed).
 type aiUsers struct {
 	store.Users
-	admin func() *ai.Admin
-	log   *slog.Logger
+	admin     func() *ai.Admin
+	assistant func() *ai.Service
+	log       *slog.Logger
 }
 
 func (u aiUsers) dropKeys(ctx context.Context, name string) {
@@ -443,6 +449,13 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 		return err
 	}
 	u.dropKeys(ctx, name)
+	if u.assistant != nil {
+		if s := u.assistant(); s != nil {
+			if err := s.DeleteUser(ctx, name); err != nil {
+				u.log.Error("assistant: cannot delete the conversations of an account", "user", name, "err", err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -536,4 +549,90 @@ func aiBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 		return b, ""
 	}
 	return nil, "dev mode has no assistant settings store"
+}
+
+// storeConversations gives the assistant the store of its conversations: the
+// Secrets k9w-conv-* in a cluster, the conversations directory next to the
+// users file in local mode (ADR 0014). It needs the keys, so it runs after
+// the authentication is built.
+func (a *App) storeConversations(cfg *config.Config, d Deps, central []store.Backend, log *slog.Logger, now func() time.Time) error {
+	shards, kind := central, ai.ConvSecret
+	switch {
+	case shards != nil:
+	case d.ConvBackends != nil:
+		shards = d.ConvBackends
+	case d.UsersBackend != nil:
+		// Tests that give their own user store get in-memory ones.
+		shards = make([]store.Backend, store.ConvShards)
+		for i := range shards {
+			shards[i] = store.NewMemoryBackend()
+		}
+	case cfg.Mode == config.ModeLocal && cfg.UsersFile != "":
+		b, err := store.ConvFileBackends(store.DefaultConvDir(cfg.UsersFile))
+		if err != nil {
+			return fmt.Errorf("assistant conversations: %w", err)
+		}
+		shards, kind = b, ai.ConvFile
+	default:
+		return nil
+	}
+	cs, err := ai.NewConvStore(shards, a.keys.Conv, kind, log, now)
+	if err != nil {
+		return fmt.Errorf("assistant conversations: %w", err)
+	}
+	a.ai.SetConversations(cs)
+	return nil
+}
+
+// deleteConversations is what the authentication calls when an account is
+// disabled, has its second factors reset or signs out everywhere.
+func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string) {
+	return func(ctx context.Context, name string) {
+		if a.ai == nil {
+			return
+		}
+		if err := a.ai.DeleteUser(ctx, name); err != nil {
+			log.Error("assistant: cannot delete the conversations of an account", "user", name, "err", err)
+		}
+	}
+}
+
+// conversations answers how many conversations each account has stored and
+// their size. An administrator never gets what a conversation says (ADR 0014).
+func (s *aiAdminAPI) conversations(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	out := map[string]any{"store": "off", "users": []ai.ConvUsage{}}
+	if s.assistant != nil {
+		out["store"] = s.assistant.ConversationStore()
+		rows, err := s.assistant.ConversationUsage(r.Context())
+		if err != nil {
+			s.log.Error("assistant conversations", "err", err)
+			return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "the stored conversations cannot be read"}
+		}
+		if rows != nil {
+			out["users"] = rows
+		}
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// deleteConversations deletes every stored conversation of an account.
+func (s *aiAdminAPI) deleteConversations(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	user := r.PathValue("user")
+	if store.ValidateUsername(user) != nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "invalid username"}
+	}
+	if s.assistant == nil {
+		return &auth.Error{Status: http.StatusConflict, Code: "ai_disabled", Message: "the assistant is off"}
+	}
+	if err := s.assistant.DeleteUser(r.Context(), user); err != nil {
+		s.log.Error("assistant conversations", "err", err)
+		return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "the stored conversations cannot be deleted"}
+	}
+	s.audit.Record(audit.Event{
+		Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.AIConvDelete,
+		Resource: "ai", Name: user, Outcome: audit.Success,
+	})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }

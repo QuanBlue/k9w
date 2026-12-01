@@ -9,7 +9,7 @@ import type { StreamHandle, WsClient } from "../ws/client";
 import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
-import { emptyConv, GONE, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
+import { CONFLICT, emptyConv, GONE, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
 import type { AiInfo, ClientTurn, Mention, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
@@ -95,6 +95,21 @@ function create(ws: WsClient): Store {
     }
   }
 
+  /** Another tab or window continued the conversation: show its latest state. */
+  async function reload() {
+    const id = state().conv;
+    if (!id) return;
+    try {
+      const snap = await getConversation(id);
+      if (alive && state().conv === id && !handle) dispatch({ type: "reloaded", snap: { ...snap, running: false } });
+    } catch (e) {
+      if (alive && e instanceof ApiError && e.status === 404) {
+        dispatch({ type: "reset" });
+        remember("");
+      }
+    }
+  }
+
   function onFrame(f: StreamFrame) {
     if (!alive) return;
     if (f.t === "ai") {
@@ -103,6 +118,7 @@ function create(ws: WsClient): Store {
       if (f.ev === "done") {
         handle = undefined;
         if (f.code === GONE) remember(""); // a reload must not ask for it again
+        if (f.code === CONFLICT) void reload();
       }
     } else if (f.t === "err") {
       handle = undefined;
@@ -113,7 +129,7 @@ function create(ws: WsClient): Store {
 
   function turn(t: Omit<ClientTurn, "conv" | "model">) {
     const s = state();
-    handle = ws.openStream({ op: "ai", ai: { ...t, conv: s.conv, model: s.model } }, { onFrame });
+    handle = ws.openStream({ op: "ai", ai: { ...t, conv: s.conv, ...(s.conv && s.rev ? { rev: s.rev } : {}), model: s.model } }, { onFrame });
   }
 
   function pickModel(models: ModelInfo[]): string {

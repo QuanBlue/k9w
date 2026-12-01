@@ -105,6 +105,7 @@ func (t *turn) finish(end endInfo) {
 		defer t.cancel()
 	}
 	var ctxi *CtxInfo
+	var rev string
 	if t.acquired {
 		func() {
 			s.mu.Lock()
@@ -123,6 +124,15 @@ func (t *turn) finish(end endInfo) {
 			if s.running[t.key] == c {
 				delete(s.running, t.key)
 			}
+			// The turn is complete: a new revision, saved soon (at once when it
+			// waits for the person, whose answer may reach another replica).
+			c.rev = newRev(c.rev)
+			rev = c.rev
+			delay := convSaveDelay
+			if c.pend != nil {
+				delay = 0
+			}
+			s.markDirtyLocked(c, delay)
 		}()
 
 		o := audit.Success
@@ -144,7 +154,7 @@ func (t *turn) finish(end endInfo) {
 		})
 	}
 	u := t.usage
-	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi})
+	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi, Rev: rev})
 }
 
 // statsOutcome is the outcome class of a turn for the statistics.
@@ -564,6 +574,8 @@ func (t *turn) askQuestion(calls []ToolCall, res []ToolResult, idx int, q Questi
 }
 
 func (t *turn) askProposal(calls []ToolCall, res []ToolResult, idx int, card Card) *endInfo {
+	// The card ID points to the conversation's shard (ADR 0014).
+	card.ID = cardIDFor(t.c.id)
 	exp, _ := time.Parse(time.RFC3339, card.Expires)
 	p := &pending{kind: "proposal", calls: calls, pre: res, idx: idx, card: card, expires: exp}
 	shown := card

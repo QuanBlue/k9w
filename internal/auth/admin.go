@@ -306,6 +306,9 @@ func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Sessio
 	if err != nil {
 		return err
 	}
+	if req.Disabled != nil && *req.Disabled {
+		s.accountEnded(r.Context(), name)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": adminUser(u, sess.Username)})
 	return nil
 }
@@ -417,6 +420,9 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	s.adminRecord(r, sess, action, name, err)
 	if err != nil {
 		return err
+	}
+	if op == "reset-2fa" || op == "revoke-sessions" {
+		s.accountEnded(r.Context(), name)
 	}
 	out := map[string]any{"user": adminUser(u, sess.Username)}
 	if op == "reset-password" {

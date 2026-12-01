@@ -888,7 +888,7 @@
 
 /* the one-time notice and the model list */
 /* The model list and the history: a box floating in the middle, over what stays behind it. */
-/* It is a MenuBox (components/menu.css) over the pane: backdrop, title in the border, footer. */
+/* It is a MenuBox (components/menu.css): the same backdrop over the whole window, title in the border, footer. */
 .ai-models {
   --menu-w: min(72ch, 100%);
 }

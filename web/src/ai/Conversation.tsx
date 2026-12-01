@@ -1067,7 +1067,6 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
 
               <Show when={histOpen()}>
                 <MenuBox
-                  layer="pane"
                   title="Conversations"
                   count={hist().length}
                   class="ai-models ai-hist"
@@ -1099,7 +1098,6 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
 
               <Show when={picking()}>
                 <MenuBox
-                  layer="pane"
                   title="Models"
                   count={info()?.models.length ?? 0}
                   class="ai-models"

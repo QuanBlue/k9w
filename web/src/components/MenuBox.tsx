@@ -1,7 +1,8 @@
 // The one design of every pop-up list and menu: a backdrop that dims what is behind, a framed
 // box centred on it with the title in the top border (like a Frame), a scrolling body, and the
 // key hints in a footer under a rule. Escape and a click on the backdrop are the caller's
-// onClose; the keys of the list itself stay with the caller.
+// onClose; the keys of the list itself stay with the caller. Every pop-up of the app is one of
+// these (MenuBox for lists, DialogBox for forms and documents): one dim, one frame, one close.
 
 import { For, Show, type JSX } from "solid-js";
 import "./menu.css";
@@ -44,14 +45,10 @@ export interface MenuBoxProps {
   /** The number of rows: "Models(2)". */
   count?: number | string;
   titleId?: string;
-  /** "page": fixed over the whole window. "pane": over the nearest positioned parent (a pane). */
-  layer?: "page" | "pane";
   /** Dialog semantics for the backdrop (a modal menu; the pane menus leave the role to their list). */
   modal?: boolean;
   /** The backdrop is `.overlay` too, so the keys of the app leave the menu alone. */
   overlay?: boolean;
-  /** Do not dim: the theme picker previews the themes on the whole app. */
-  clear?: boolean;
   /** Extra class of the box, e.g. its width variable. */
   class?: string;
   foot?: JSX.Element;
@@ -63,8 +60,8 @@ export interface MenuBoxProps {
 export function MenuBox(props: MenuBoxProps): JSX.Element {
   return (
     <div
-      class="menu-backdrop"
-      classList={{ "menu-page": props.layer !== "pane", "menu-pane": props.layer === "pane", "menu-clear": !!props.clear, overlay: !!props.overlay }}
+      class="menu-backdrop menu-page"
+      classList={{ overlay: !!props.overlay }}
       role={props.modal ? "dialog" : undefined}
       aria-modal={props.modal ? "true" : undefined}
       aria-labelledby={props.modal ? props.titleId : undefined}

@@ -188,6 +188,15 @@ func TestSettingsGet(t *testing.T) {
 	if ro["value"] != "true" || ro["default"] != "true" || ro["source"] != "default" || ro["kind"] != "bool" || ro["group"] != "features" || ro["confirm"] != false || ro["help"] == "" {
 		t.Fatalf("read-only row %v", ro)
 	}
+	// A setting with a fixed set of values lists them; the others have no options.
+	if ll, _ := byKey["log-level"]["options"].([]any); len(ll) != 4 || ll[0] != "debug" || ll[3] != "error" {
+		t.Fatalf("log-level options %v", byKey["log-level"]["options"])
+	}
+	for k, row := range byKey {
+		if _, has := row["options"]; has != (k == "log-level") {
+			t.Fatalf("%s: options %v", k, row["options"])
+		}
+	}
 	if li := byKey["listen"]; li["source"] != "flag" || li["confirm"] != true || li["default"] != config.DefaultListen {
 		t.Fatalf("listen row %v", li)
 	}

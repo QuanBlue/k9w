@@ -1163,8 +1163,8 @@ body {
   color: var(--completed);
 }
 
-/* Theme picker: no dimming (MenuBox clear), so the preview shows on the whole app; centred both
-   ways, and short (about 16 rows), so most of the screen stays visible for the preview. */
+/* Theme picker: dimmed like every menu; the preview still shows through the dim (and the dim follows
+   the previewed theme), so it stays short (about 16 rows) and most of the screen is visible. */
 .theme-picker {
   --menu-w: min(60ch, 100%);
 }
@@ -1312,17 +1312,6 @@ body {
 .dialog-guide {
   width: min(1100px, 92vw);
   height: min(760px, 100%);
-}
-.guide-title {
-  position: relative;
-}
-.guide-langs {
-  position: absolute;
-  right: 0;
-  font-weight: normal;
-}
-button.link.guide-lang-on {
-  color: var(--menu-key);
 }
 .guide-cols {
   display: flex;
@@ -1500,15 +1489,7 @@ button.link.guide-lang-on {
 .gk-sep {
   color: var(--dim);
 }
-/* The footer hints: key and label pairs like the header's, wrapping on narrow screens. */
-.guide-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  column-gap: 3ch;
-  row-gap: 4px;
-  padding-top: 6px;
-}
+/* The footer hints (in the menu footer): key and label pairs, clickable. */
 .guide-hint {
   font: inherit;
   color: inherit;
@@ -2695,29 +2676,19 @@ button.link:hover {
   margin-left: auto;
   color: var(--dim);
 }
-.set-pop {
-  position: absolute;
-  z-index: 5;
-  left: 0;
-  min-width: 100%;
-  margin-top: 2px;
-  background: var(--bg);
-  border: 1px solid var(--title);
+/* The pop-up lists of MultiSelect and ChoiceField are MenuBoxes (components/menu.css). */
+.set-menu {
+  --menu-w: min(48ch, 100%);
+}
+.set-choice-menu {
+  --menu-w: min(28ch, 100%);
 }
 .set-pick {
   list-style: none;
   margin: 0;
   padding: 2px 0;
-  max-height: 14em;
-  overflow: auto;
   outline: none;
-}
-.set-opt {
-  padding: 0 1ch;
-  cursor: pointer;
-}
-.set-opt-active {
-  background: color-mix(in srgb, var(--cursor-bg) 30%, transparent);
+  white-space: pre;
 }
 .set-opt-req {
   cursor: default;
@@ -2726,10 +2697,9 @@ button.link:hover {
 .set-opt-note {
   color: var(--pending);
 }
-.set-pick-foot {
+.set-pick-note {
   margin: 0;
   padding: 2px 1ch;
-  border-top: 1px solid var(--sep);
   color: var(--dim);
 }
 .set-confirm {

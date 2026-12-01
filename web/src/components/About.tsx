@@ -4,6 +4,7 @@
 import { For, onCleanup, onMount, type JSX } from "solid-js";
 import type { Me } from "../api";
 import { Modal } from "./Dialogs";
+import { Hint } from "./MenuBox";
 import { LOGO } from "./Logo";
 
 export const REPO_URL = "https://github.com/QuanBlue/k9w";
@@ -61,7 +62,23 @@ export function About(props: { me: Me; onClose: () => void; onFlash?: (text: str
     );
   };
   return (
-    <Modal title="About" onCancel={props.onClose}>
+    <Modal
+      title="About"
+      onCancel={props.onClose}
+      foot={
+        <>
+          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={star}>
+            <Hint k="s">star on GitHub</Hint>
+          </button>
+          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={copy}>
+            <Hint k="c">copy repo URL</Hint>
+          </button>
+          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onClose}>
+            <Hint k="esc">close</Hint>
+          </button>
+        </>
+      }
+    >
       <div
         class="about"
         tabindex="-1"
@@ -107,17 +124,6 @@ export function About(props: { me: Me; onClose: () => void; onFlash?: (text: str
           <a class="about-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer">
             ★ Star on GitHub
           </a>
-        </div>
-        <div class="dialog-foot about-foot">
-          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={star}>
-            &lt;s&gt; star on GitHub
-          </button>
-          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={copy}>
-            &lt;c&gt; copy repo URL
-          </button>
-          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onClose}>
-            &lt;esc&gt; close
-          </button>
         </div>
       </div>
     </Modal>

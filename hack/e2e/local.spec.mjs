@@ -798,6 +798,72 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await expect(page.locator("#set-in-session-idle-timeout-h")).toHaveValue(beforeH);
 });
 
+test("admin console: log-level is a dropdown (the pop-up menu look); a pick is saved, takes effect, and resets", async () => {
+  test.setTimeout(240_000);
+  await command(page, "settings");
+  await page.keyboard.press("4");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  const btn = page.locator("#set-in-log-level");
+  await expect(btn).toBeVisible();
+  expect(await page.locator("input#set-in-log-level").count()).toBe(0); // no free text
+  const api0 = (await api(page, "GET", "api/admin/settings")).body.settings.find((s) => s.key === "log-level");
+  expect(api0.options).toEqual(["debug", "info", "warn", "error"]);
+  const src = settingRow("log-level").locator(".set-src");
+  const sourceBefore = (await src.innerText()).trim();
+  const before = api0.value;
+  const target = before === "error" ? "warn" : "error";
+  const menu = page.locator(".set-choice-menu");
+  const options = menu.locator("[role=option]");
+  await settingRow("log-level").locator(".set-help").click(); // selects the row
+  // Enter opens the pop-up; it is a menu: dimmed backdrop, title in the border, a footer of key hints.
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await expect(options).toHaveText([/debug/, /info/, /warn/, /error/]);
+  await expect(menu.locator(".menu-title")).toContainText("log-level");
+  await expect(menu.locator(".menu-foot")).toContainText("<enter>");
+  const bg = await page.locator(".menu-backdrop").evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(menu.locator(".picker-item.sel")).toContainText(before); // starts on the current value
+  await page.screenshot({ path: "/tmp/log-level-menu.png" });
+  // Esc closes without a change; so does a click outside; Space opens too.
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  await expect(page.locator("#settings-list")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(menu).toBeVisible();
+  await page.mouse.click(3, 400);
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+  // j/k move, Enter picks.
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("G"); // error
+  if (target === "warn") await page.keyboard.press("k");
+  await expect(menu.locator(".picker-item.sel")).toContainText(target);
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(btn).toContainText(target);
+  await expect(page.locator(".set-count")).toContainText("1 change");
+  await expect(settingRow("log-level")).toHaveClass(/set-dirty/);
+  await saveSettings();
+  await restartGone();
+  await expect(btn).toContainText(target);
+  await expect(src).toHaveText("web");
+  expect((await api(page, "GET", "api/admin/settings")).body.settings.find((s) => s.key === "log-level").value).toBe(target);
+  // The server refuses a value outside the options.
+  const bad = await api(page, "PUT", "api/admin/settings", { values: { "log-level": "loud" } });
+  expect(bad.status).toBe(400);
+  // Reset: r removes the web value; saving puts the old source and value back.
+  await settingRow("log-level").locator(".set-help").click();
+  await page.keyboard.press("r");
+  await saveSettings();
+  await restartGone();
+  await expect(btn).toContainText(before);
+  await expect(src).toHaveText(sourceBefore);
+  expect((await api(page, "GET", "api/admin/settings")).body.settings.find((s) => s.key === "log-level").value).toBe(before);
+});
+
 test("admin console: a network setting (trusted-proxies) needs the confirmation, which keeps it; an unconfirmed one rolls back", async () => {
   test.setTimeout(420_000);
   await page.keyboard.press("4");
@@ -929,7 +995,10 @@ test("admin console: turning read-only off applies at once, without a reload: th
   await selectRow(page, "text-check");
   await page.keyboard.press("e");
   await expect(page.locator(".cm-editor, [data-editor]").first()).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // vim's: it does not leave
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.keyboard.type(":q"); // :q does
+  await page.keyboard.press("Enter");
   // Back to the default (read-only) for the tests after this one.
   await command(page, "settings");
   await page.keyboard.press("4");

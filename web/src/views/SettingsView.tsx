@@ -30,7 +30,7 @@ import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { DialogBox } from "../components/MenuBox";
 import { useEnv } from "./env";
-import { DurationField, fitsFields, MultiSelect } from "./SettingFields";
+import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import type { SettingsStore } from "./settingsStore";
 
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server" };
@@ -123,7 +123,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
   function editRow(s: SettingInfo) {
     if (s.kind === "bool") return toggle(s);
     if (edited(s) === null) st.unedit(s.key);
-    if (knownOptions(s, userGroups())) return setPicking(s.key);
+    if (s.options?.length || knownOptions(s, userGroups())) return setPicking(s.key);
     queueMicrotask(() => {
       const el = document.getElementById(inputId(s.key)) as HTMLInputElement | null;
       el?.focus();
@@ -200,6 +200,10 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       const limit = durProblems()[s.key];
       if (limit) return `Must be ${limit}.`;
       const p = fitsFields(s.value) ? "" : valueProblem(s, e);
+      return p ? `Expected ${p}.` : "";
+    }
+    if (s.options?.length) {
+      const p = valueProblem(s, e);
       return p ? `Expected ${p}.` : "";
     }
     if (s.key === "trusted-proxies") {
@@ -341,6 +345,9 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                             when={s.kind === "duration" && fitsFields(s.value)}
                             fallback={
                               <Show
+                                when={s.options?.length ? s.options : undefined}
+                                fallback={
+                              <Show
                                 when={known()}
                                 fallback={
                                   <input
@@ -380,6 +387,34 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                                       selectRow();
                                       if (k().required.includes(o)) return;
                                       st.edit(s, toggleOption(k().options, parseList(valueOf(s)), o, k().required).join(","));
+                                    }}
+                                    onOpen={() => {
+                                      selectRow();
+                                      setPicking(s.key);
+                                    }}
+                                    onClose={() => {
+                                      setPicking(null);
+                                      focusList();
+                                    }}
+                                  />
+                                )}
+                              </Show>
+                                }
+                              >
+                                {(opts) => (
+                                  <ChoiceField
+                                    id={inputId(s.key)}
+                                    label={s.key}
+                                    options={opts()}
+                                    value={valueOf(s)}
+                                    disabled={reset()}
+                                    open={picking() === s.key}
+                                    describedBy={helpId}
+                                    invalid={problem() !== ""}
+                                    onFocus={selectRow}
+                                    onPick={(o) => {
+                                      selectRow();
+                                      st.edit(s, o);
                                     }}
                                     onOpen={() => {
                                       selectRow();

@@ -96,6 +96,7 @@ func TestAuditEvents(t *testing.T) {
 	ev(audit.FeatureDenied, audit.Denied)
 	ev(audit.Lockout, audit.Denied)
 	ev(audit.AIBlocked, audit.Denied)
+	ev(audit.AIPolicyRefused, audit.Denied)
 	ev(audit.AITurn, audit.Success)
 	ev(audit.Logout, audit.Success)
 	r, _ := c.Snapshot("24h", nil, 0)
@@ -117,7 +118,7 @@ func TestAuditEvents(t *testing.T) {
 	if ref["forbidden"] != 1 || ref["protected"] != 1 || ref["feature_disabled"] != 1 || ref["rate_limited"] != 1 || len(ref) != 4 {
 		t.Fatalf("refused %v", ref)
 	}
-	if tt.Outcomes[OutBlocked] != 1 {
+	if tt.Outcomes[OutBlocked] != 1 || tt.Outcomes[OutPolicy] != 1 {
 		t.Fatalf("outcomes %v", tt.Outcomes)
 	}
 }

@@ -59,6 +59,8 @@ const (
 	OutFailed  = "failed"
 	OutLimit   = "limit"
 	OutBlocked = "blocked"
+	// OutPolicy counts the proposals k9w's policy refused before a card.
+	OutPolicy = "policy"
 )
 
 // durBounds are the upper bounds (ms) of the turn duration histogram; one more
@@ -403,6 +405,8 @@ func (c *Collector) Record(e audit.Event) {
 		}
 	case e.Action == audit.AIBlocked, e.Action == audit.AILeakBlocked:
 		inc(&b.Outcomes, OutBlocked, 1)
+	case e.Action == audit.AIPolicyRefused:
+		inc(&b.Outcomes, OutPolicy, 1)
 	case e.Action == audit.Lockout:
 		inc(&b.Refused, "rate_limited", 1)
 	case e.Action == audit.ProtectedNamespaceDenied:

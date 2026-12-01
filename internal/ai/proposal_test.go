@@ -186,8 +186,9 @@ func TestDeleteCards(t *testing.T) {
 
 	// A cluster-scoped object has no namespace on the card.
 	e = newEnv(t)
-	e.put("v1/nodes", "", "n1", kube.Object{"metadata": map[string]any{"name": "n1"}})
-	c, _ = e.proposal(actionJSON("delete", "v1/nodes", "kube-system", "n1", ""))
+	clusterScoped(e, "namespaces")
+	e.put("v1/namespaces", "", "n1", kube.Object{"metadata": map[string]any{"name": "n1"}})
+	c, _ = e.proposal(actionJSON("delete", "v1/namespaces", "kube-system", "n1", ""))
 	if c.Namespace != "" || !c.Executable {
 		t.Errorf("card: %+v", c)
 	}

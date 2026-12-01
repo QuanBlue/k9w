@@ -288,6 +288,24 @@ func (t *turn) leaked() endInfo {
 	return endInfo{End: EndAnswer}
 }
 
+// policyRefused records a proposal that k9w's policy refused before a card: an
+// audit event (no object body), and a short note in the conversation.
+func (t *turn) policyRefused(act Action, reason string) {
+	reason = clipRunes(reason, 300)
+	gvr := act.GVR
+	if act.Kind == ActionHelmRollback {
+		gvr = kube.HelmGVR.String()
+	}
+	t.s.record(audit.Event{
+		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
+		Resource: gvr, Namespace: act.Namespace, Name: act.Name, Outcome: audit.Denied,
+		Detail: "via=ai action=" + act.Kind + " reason=" + reason,
+	})
+	text := "blocked by policy: " + reason
+	t.addItem(Item{Kind: ItemSys, Text: text})
+	t.em.send(Event{Ev: EvSys, Text: text})
+}
+
 // auditHelmValues writes the audit line of one helm_values read, like the HTTP
 // endpoint does, marked as made through the assistant.
 func (t *turn) auditHelmValues(ns, name string, err error) {
@@ -476,9 +494,13 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		if t.ctx.Err() != nil {
 			return &endInfo{End: EndStopped, Note: noteStopped}
 		}
-		if problem != "" {
+		switch {
+		case isPolicyRefusal(problem):
+			res[waiting] = errResult(calls[waiting].ID, problem)
+			t.policyRefused(acts[waiting], policyReason(problem))
+		case problem != "":
 			res[waiting] = errResult(calls[waiting].ID, "cannot propose this: "+problem)
-		} else {
+		default:
 			return t.askProposal(calls, res, waiting, card)
 		}
 	}

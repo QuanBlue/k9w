@@ -193,8 +193,14 @@
 .ai-slash-empty {
   cursor: default;
 }
+/* Long pod names get most of the width; every cell is clipped with "…" so none runs into the next. */
 .ai-mention-list .ai-slash-row {
-  grid-template-columns: minmax(16ch, 34ch) 16ch 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 20ch) minmax(0, 14ch);
+}
+.ai-mention-list .ai-slash-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ai-status {

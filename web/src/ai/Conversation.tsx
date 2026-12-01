@@ -1492,8 +1492,8 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                           onMouseMove={() => setPopAt(i())}
                           onClick={() => pickRow(i(), true)}
                         >
-                          <span class="ai-slash-name">{x.label}</span>
-                          <span class="ai-slash-hint">{x.hint}</span>
+                          <span class="ai-slash-name" title={x.label}>{x.label}</span>
+                          <span class="ai-slash-hint" title={x.hint}>{x.hint}</span>
                           <span class="ai-slash-desc">{x.desc}</span>
                         </div>
                       )}

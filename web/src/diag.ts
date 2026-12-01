@@ -358,10 +358,10 @@ export function createDiag(scope: () => string, cluster: () => string | undefine
   return { report, failed, refresh: () => void read() };
 }
 
-/** The logo's class for the cluster's state ("" when all is well or nothing is known). */
+/** The logo's class: red when the cluster is unreachable or the diagnostic has critical findings, else "" (warnings included). */
 export function logoState(status: string | undefined, diag: DiagReport | null): string {
   if (status === "unreachable") return "logo-crit";
   if (!diag) return "";
-  const l = summaryLine(diag).level;
-  return l === "crit" ? "logo-crit" : l === "warn" ? "logo-warn" : "";
+  // Only real trouble colours it: warnings (a crashing pod, a pending PVC) are everyday and leave it alone.
+  return summaryLine(diag).level === "crit" ? "logo-crit" : "";
 }

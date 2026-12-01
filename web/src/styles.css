@@ -435,9 +435,6 @@ body.splitting .admin-main {
   margin: 0;
   transition: color 0.3s;
 }
-.logo.logo-warn {
-  color: var(--pending);
-}
 .logo.logo-crit {
   color: var(--error);
 }

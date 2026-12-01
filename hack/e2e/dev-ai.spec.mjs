@@ -1499,6 +1499,14 @@ test("the @ list, a mention chip, the full-screen history, the context meter and
     await U.input.fill("@");
     await expect(page.locator(".ai-slash")).toBeVisible();
     await xshot(page, `ai-at-kinds-${theme}`);
+    // Long names across all namespaces: every cell is clipped, none runs into the next.
+    await U.input.fill("@pod/*/");
+    await expect(page.locator(".ai-mention-list .ai-slash-row").first()).toBeVisible();
+    for (const row of await page.locator(".ai-mention-list .ai-slash-row").all()) {
+      const over = await row.evaluate((r) => [...r.children].some((c) => c.getBoundingClientRect().right > (c.nextElementSibling ?? r).getBoundingClientRect()[c.nextElementSibling ? "left" : "right"] + 0.5));
+      expect(over).toBe(false);
+    }
+    await xshot(page, `ai-at-allns-${theme}`);
     await U.input.fill("why does @deployment/");
     await expect(page.locator(".ai-slash .mt-name")).toContainText("Deployments");
     await xshot(page, `ai-at-objects-${theme}`);

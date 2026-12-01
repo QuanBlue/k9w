@@ -1591,6 +1591,16 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   between all callers and tabs, at most 8 computations run at once, and at most 512 reports are kept;
   the browser asks every 30 s while the page is visible, as a background call (`X-K9w-Background`:
   it does not keep a login alive).
+- **k9w** (`k9w`, members of `k9w:admin` only, absent otherwise and when there is nothing to say):
+  problems of k9w itself, added to every report the admin is served (not shared with other
+  callers). Today one finding: `BackupFailed` (`warn`) when the last scheduled backup to object
+  storage failed, or none succeeded for two schedule periods plus the catch-up (Appendix J). It
+  counts in the top-level `severity`. As of the scheduler's last read of its state (at most 30 s old).
+
+  ```jsonc
+  "k9w": {"status":"ok","severity":"warn","findings":[{"severity":"warn","kind":"BackupFailed",
+          "message":"the last backup to object storage failed (2026-12-02T02:00:31Z): object storage: put k9w/k9w-backup-20261202-020031.k9wb: HTTP 404 NoSuchBucket: The specified bucket does not exist"}]}
+  ```
 
 ## Appendix I. Port forwarding
 
@@ -1640,3 +1650,130 @@ Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `4
 ### I.5 Audit
 
 Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+
+## Appendix J. Backups to object storage
+
+Scheduled backups to S3-compatible storage ([ADR 0017](decisions/0017-object-storage-backups.md),
+[deploy.md](deploy.md#scheduled-backups-to-object-storage)). Every route needs a session of a
+member of `k9w:admin` (`403 admin_required` otherwise). The `POST`s are writes: `Origin`, the
+CSRF header and a step-up within 5 minutes (`401 stepup_required`). Answers carry
+`Cache-Control: no-store`. When the feature is off, the status says so and the other routes
+answer `409 backup_bucket_off`.
+
+### J.1 Status: `GET /api/admin/backup/bucket`
+
+```jsonc
+{"enabled": false}                                  // not configured
+
+{
+  "enabled": true,
+  "endpoint": "https://s3.eu-west-1.amazonaws.com",
+  "bucket": "k9w-backups", "prefix": "k9w/",
+  "credentials": "files",                           // files | web identity
+  "schedule": "0 2 * * *", "keep": 14, "conversations": true,
+  "recipients": ["age1..."],                        // public keys only
+  "nextRun": "2026-12-03T02:00:00Z",
+  "running": {"id": "...", "trigger": "schedule", "slot": "2026-12-02T02:00:00Z",
+              "by": "k9w-7c9-x2", "at": "2026-12-02T02:00:01Z", "ttlSeconds": 1800},   // absent when idle
+  "last":   {"id": "...", "trigger": "schedule", "slot": "...", "by": "<pod or user>",
+             "started": "...", "finished": "...", "ok": false,
+             "key": "k9w/k9w-backup-20261202-020001.k9wb",        // also when the upload failed
+             "error": "object storage: put ...: HTTP 403 AccessDenied: Access Denied"},
+  "lastOK": {"...": "the last successful run, same shape: ok, key, bytes, sha256, deleted, pruneError?"},
+  "warning": "the last backup to object storage failed (2026-12-02T02:00:02Z): ..."   // absent when none
+}
+```
+
+`trigger` is `schedule` (also a catch-up after a restart and the retries; `slot` names the
+slot) or `manual`. `by`
+is the pod (scheduled) or the admin (manual). `503 backup_state_unavailable` means the shared
+state could not be read.
+
+### J.2 Objects: `GET /api/admin/backup/bucket/objects`
+
+`{"bucket": "k9w-backups", "prefix": "k9w/", "objects": [{"key", "size", "lastModified", "kind", "version"?}]}`,
+newest first. `kind` is `scheduled` (a `k9w-backup-<UTC>.k9wb` directly under the prefix, the
+ones retention counts), `safety` (`<prefix>safety/…`, the safety backups of restores from the
+bucket, never deleted) or `other`. `version` (the k9w release that wrote it, from the object's
+metadata) is read for the newest 30. `502 storage_error` when the storage refuses, with its
+error code and message (never a credential).
+
+### J.3 Run now: `POST /api/admin/backup/bucket/run`
+
+No body. `202 {"id", "trigger": "manual", "started"}`: the backup runs in the background;
+watch `running` and `last` in J.1. `409 backup_running` while a run, on any replica, or a
+restore is in progress. Audited as below when it ends.
+
+### J.4 Preview a restore: `POST /api/admin/backup/bucket/preview`
+
+Body (at most 16 KiB): `{"key": "k9w/k9w-backup-20261202-020001.k9wb", "identity": "AGE-SECRET-KEY-1..."}`.
+
+- `identity` is an age identity: the key alone, or the content of an identity file (comments
+  allowed; several keys are tried).
+- It is used for this request and never stored, logged, audited or echoed back. Errors never
+  quote it.
+- The server downloads the object (at most 64 MiB), decrypts it, and runs the checks of a
+  restore (ADR 0016).
+
+```jsonc
+{"key": "k9w/...", "sha256": "<file SHA-256>", "safetyPrefix": "k9w/safety/",
+ "preview": { /* the preview of the backup restore (P3): backup and current summaries, parts,
+                 reference values, reachability of the backup's clusters, warnings, confirm word */ }}
+```
+
+Errors:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_key` | not a `.k9wb` key under the prefix |
+| 400 | `bad_identity` | not an age X25519 identity |
+| 400 | `wrong_identity` | the backup is not encrypted to that key |
+| 400 | `bad_backup` | damaged, changed, newer format, or checks failed |
+| 404 | `not_found` | no such object |
+| 409 | `backup_busy` | another preview or restore runs on this server |
+| 429 | `rate_limited` | 5 previews a minute per admin; `Retry-After` |
+| 502 | `storage_error` | the storage refused |
+| 503 | `backup_unavailable` | the installation's state cannot be read |
+
+Audited as `backup_bucket_preview` (name: the object's file name; detail `sha256=…` or `reason=<code>`).
+
+### J.5 Restore: `POST /api/admin/backup/bucket/restore`
+
+Body: `{"key", "identity", "sha256": "<from the preview>", "confirm": "<the namespace, or restore in local mode>"}`.
+
+- The server keeps nothing between preview and restore. It downloads and decrypts the object
+  again, and refuses it if the file is not the one previewed (`409 backup_changed`).
+- It then runs the restore of ADR 0016. The safety backup of the current state goes to
+  `<prefix>safety/k9w-safety-<UTC>.k9wb` in the bucket, encrypted to the identity's public
+  key(s) and the configured recipients.
+- Everyone is signed out, this admin included, once the answer is sent. A browser that
+  disconnects does not stop a restore that has started.
+
+```jsonc
+{"written": ["users", "ai", "...", "keys"], "skipped": ["settings: not used in in-cluster mode"],
+ "lockReleased": true, "safety": "s3://k9w-backups/k9w/safety/k9w-safety-20261202-101500.k9wb",
+ "safetySHA256": "..."}
+```
+
+Errors are those of J.4, and also:
+
+- `400 confirm_mismatch`
+- `400 bad_request` (no `sha256`)
+- `409 backup_changed`
+- `409 restore_locked` (another restore holds the lock)
+- `500` with `{"error": "restore_failed", "message", "part"?, "written", "lockReleased", "safety"?, "safetySHA256"?}`
+  when it failed partway. Restore the safety backup.
+
+Audited as `backup_restore` with `source=s3` in the detail. A failure before anything was
+written is audited with `reason=<code>`.
+
+### J.6 Audit actions
+
+| Action | When | Detail |
+|---|---|---|
+| `backup_upload` | every upload: `trigger=schedule` (also catch-up and retries), `manual` (J.3) or `cli` | success: `trigger=… bytes=… sha256=<16 hex>… deleted=<n>` (and ` prune=failed`); failure: `trigger=… error=<storage error code>` |
+| `backup_bucket_preview` | J.4 | see J.4 |
+| `backup_restore` | J.5 and `k9w restore --from s3://…` | `source=s3 sha256=…` |
+
+`user` is empty for scheduled runs and the CLI, and the admin for `manual`. `name` is the
+object's file name (the prefix is configuration).

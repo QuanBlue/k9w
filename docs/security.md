@@ -631,7 +631,8 @@ Written today:
 | `user_groups`, `user_revoke_sessions`, `group_create`, `group_delete` | Admin console changes to accounts and groups |
 | `password_change` | A user changed their own password |
 | `settings_change`, `settings_confirm`, `settings_rollback` | Settings saved in the admin console, confirmed, or rolled back (local mode) |
-| `backup_export`, `backup_restore` | A backup written (detail `sha256=<the file's>` and counts) and a backup restored over the whole state (`sha256=`, counts, `from=<mode>`, `safety=<hash of the safety backup>`; on a failure `part=` and `written=`). Never the passphrase ([Backups](#backups)) |
+| `backup_export`, `backup_restore` | A backup written (detail `sha256=<the file's>` and counts) and a backup restored over the whole state (`sha256=`, counts, `from=<mode>`, `safety=<hash of the safety backup>`; on a failure `part=` and `written=`). Never the passphrase ([Backups](#backups)). A restore from object storage starts its detail with `source=s3` |
+| `backup_upload`, `backup_bucket_preview` | A backup uploaded to object storage, scheduled or not (detail `trigger=schedule\|manual\|cli bytes= sha256=<16 hex> deleted=<n>`, or `error=<storage code>` on a failure; name: the object's file name), and a restore from the bucket previewed (`sha256=`, or `reason=<code>`). Never the identity or a storage credential ([Scheduled backups to object storage](#scheduled-backups-to-object-storage)) |
 | `cluster_add`, `cluster_update`, `cluster_remove` | A remote cluster was added, changed or removed; credentials are never logged |
 | `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete` | Assistant configuration and API keys. See [AI assistant](#what-the-audit-log-records) |
 
@@ -721,6 +722,41 @@ A valid signature says that this repository's image workflow built the image at 
 - **Who.** Whoever runs the CLI already reads every key: exec into the pod, `get`/`update` on the `k9w-*` Secrets, or ownership of the data directory. The audit log records `backup_export` and `backup_restore` with the file's SHA-256, never the passphrase. In a pod the lines also go to the container log.
 - **Reference values** in a backup are derived from the configuration without tokens, keys or file contents (a webhook URL keeps scheme, host and path). A restore shows them and never applies them.
 - **Not protected.** A restore into another external URL leaves passkeys unusable (WebAuthn binds them to the origin); a backup made before an account was deleted brings it back on restore; and a backup brings back revoked API keys and cluster credentials that were still stored when it was made. Rotate such credentials at their source.
+
+### Scheduled backups to object storage
+
+This covers `backup.objectStorage` ([ADR 0017](decisions/0017-object-storage-backups.md) and [deploy.md](deploy.md#scheduled-backups-to-object-storage)). The backups hold everything a manual backup holds (see above). They are encrypted to age X25519 public keys instead of a passphrase.
+
+- **Key custody.**
+  - k9w holds only the **public** keys (`recipients`). It can write backups and cannot read them, not even its own. The identities (`AGE-SECRET-KEY-1…`) belong outside the cluster: an operator's password manager, a hardware-backed vault, or an offline copy.
+  - An identity opens **every** backup made to its public key, past and future. Treat it like a root credential, and keep at least two (a lost identity is a lost backup history).
+  - To retire an identity, remove its public key from `recipients`. New backups stop including it; old ones stay readable with it until they age out of `keep`, or until you delete them.
+  - k9w stores no identity. The admin API receives one in the body of a preview or restore request, uses it for that request, and drops it. It is never written to disk, a Secret, the log or the audit log. Errors about it never quote it.
+  - The browser that sends an identity holds it in memory (and in whatever the operator pasted it from). Prefer the CLI on a trusted machine for routine restores.
+- **Bucket compromise (read).** An attacker who lists or downloads the bucket sees the object names (they contain the UTC time), their sizes, and the metadata k9w sets: version, file SHA-256 and installation ID. They learn nothing of the content without an identity. The format is age's design (X25519, HKDF-SHA256, ChaCha20-Poly1305) around ADR 0016's chunked XChaCha20-Poly1305 body, and the file key is random per backup.
+- **Bucket compromise (write).**
+  - An attacker who can write to the bucket can **delete** backups. Enable bucket versioning or Object Lock (compliance mode) so a deleted or overwritten object can be recovered. k9w itself never overwrites an object (`If-None-Match: *`).
+  - Such an attacker can also **plant** a backup. It would be encrypted to the configured recipients (the public keys are public) and hold state of their choosing, including their own session and integrity keys and cluster credentials. A restore trusts the file (see above).
+  - Defences against a planted backup:
+    - The preview says which installation made a backup, and warns when it is another one.
+    - The restore needs an admin's identity, `k9w:admin`, CSRF and a fresh step-up. In the CLI it needs write access to the `k9w-*` Secrets.
+    - The restore refuses a file other than the one the preview showed (its SHA-256).
+
+    Restore only backups whose name, time and hash match what the audit log (`backup_upload`, with the hash prefix) or the status recorded.
+- **Storage credentials.**
+  - The access key is mounted from a Secret as files and read for every request, so it is never in the environment. The credential types print as `redacted`. Error messages from the storage and from STS are bounded, have control characters escaped, and never contain the signature, the secret or the token. Tests check that the secret key appears in no log line or error.
+  - With a web identity, k9w holds a projected token whose audience is STS only, and temporary credentials that last an hour.
+  - Grant the credentials the bucket prefix only: `ListBucket`, plus `GetObject`, `PutObject` and `DeleteObject` on `PREFIX*`. Do not grant `s3:*` or other buckets. A stolen key then reaches backups it cannot read.
+  - With versioning, also deny `s3:DeleteObjectVersion` and `s3:PutBucketVersioning`.
+- **Transport.** The endpoint is https by default, with the system roots or `caConfigMap`. Redirects are not followed, because a redirect could send a signed request elsewhere. An http endpoint must be allowed explicitly (`allowHTTP`): the requests are signed, so they cannot be altered undetected, but an observer sees object names and sizes. The backups stay encrypted either way.
+- **Network.** The chart opens egress to the storage. When `networkPolicy.objectStorage.ports` is empty, the endpoint's port is used, so a rule is never rendered without a port (that would mean any port). With a web identity, it also opens 443 to STS. `networkPolicy.strict` refuses an empty `to` or `stsTo`.
+- **Who can act.**
+  - Status and listing need `k9w:admin`.
+  - "Run now" needs `k9w:admin`, CSRF and a step-up within 5 minutes. A preview or restore from the bucket needs the same, and is limited to 5 previews a minute per admin and one at a time per server.
+  - The CLI needs the storage credentials and, to restore, write access to the `k9w-*` Secrets or the data directory.
+  - The audit log records `backup_upload` (trigger, size, hash prefix, deletions, or the error code), `backup_bucket_preview`, and `backup_restore` with `source=s3`.
+- **One writer.** Each slot is claimed with a compare-and-swap in `k9w-activity`. The claim's 30-minute TTL is counted by each pod from when it first saw the claim, so a skewed clock cannot take over a running slot. Old backups are deleted only after the new upload succeeded, never the one just uploaded, and only objects named like scheduled backups directly under the prefix. Safety backups and other objects are never deleted.
+- **Not protected.** A backup holds the state as it was at that time (see above). An attacker who controls both the bucket and an identity has everything. Missing backups are reported as a warning; the backups do not stop because of it.
 
 ## Replicas
 

@@ -78,7 +78,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `-l app=web,tier!=db` | Objects with these labels. The Kubernetes selector syntax: `k`, `!k`, `k=v`, `k==v`, `k!=v`, `k in (a,b)`, `k notin (a,b)`, `k>1`, `k<1`; a comma means "and" |
 | `-f wb7` | Names that hold these characters in this order (`web-5c8-7xk`); the matched characters are marked. Spaces are ignored |
 
-- `/-l` is applied by the cluster: the list is read again with the selector, so objects that do not match are never sent. It is applied when you finish the filter (, or a click outside the box), not at every keystroke; a wrong selector shows what is wrong above the table and the rows are then not filtered by labels. In a drill-down (the pods of a deployment) a row must match the object's selector and yours. It works on lists of Kubernetes resources; Helm releases, containers, users and the other tables say so.
+- `/-l` is applied by the cluster: the list is read again with the selector, so objects that do not match are never sent. It is applied when you finish the filter (`Enter`, or a click outside the box), not at every keystroke; a wrong selector shows what is wrong above the table and the rows are then not filtered by labels. In a drill-down (the pods of a deployment) a row must match the object's selector and yours. It works on lists of Kubernetes resources; Helm releases, containers, users and the other tables say so.
 - The filter stays in the title (`Pods(default)[3] </-l app=web>`) until `Esc` clears it.
 - The filter and the sort order are part of the address (`?filter=...&sort=-AGE`): a link, a reload, [a bookmark](#bookmarks-bm) and `Esc` back from an object bring them back.
 

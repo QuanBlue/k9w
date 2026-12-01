@@ -12,10 +12,15 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done"}` |
+| POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done", methods?}` (`totp`: give the second factor; `enroll_totp`: enroll one; B.10) |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
 | POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
+| GET | `/api/auth/methods` | which second factors can answer for the account (B.10) |
+| POST | `/api/auth/webauthn/login/begin`, `.../finish` | second step of a sign-in with a passkey (B.10) |
+| POST | `/api/auth/webauthn/stepup/begin`, `.../finish` | step-up with a passkey (B.10) |
+| POST | `/api/auth/webauthn/register/begin`, `.../finish` | add a passkey, also as the first second factor (B.10) |
+| GET, POST | `/api/auth/webauthn/credentials`, `.../rename`, `.../delete` | the caller's passkeys (B.10) |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
 | GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
@@ -149,17 +154,23 @@ See `docs/decisions/0002-m1-m3-contract.md`.
 
 Without a full session `/api/me` answers `401` with `error.code` one of
 `unauthenticated` (show login), `password_change_required`, `totp_required`, `enroll_required`.
+(`totp_required` and `enroll_required` mean that a second factor, TOTP or passkey, must be
+given or enrolled; the codes keep their older names.)
 
 ### B.2 Authentication requests
 
-- `POST /api/auth/login`, `/api/auth/totp` and `/api/auth/totp/enroll` run before a full
-  session exists, so they cannot carry a CSRF token. They require instead an `Origin`
-  header equal to the external URL. Every other non-GET request needs `X-CSRF-Token`.
+- `POST /api/auth/login`, `/api/auth/totp`, `/api/auth/totp/enroll`,
+  `/api/auth/webauthn/login/*` and, for an account without a second factor,
+  `/api/auth/webauthn/register/*` run before a full session can exist, so they cannot carry a
+  CSRF token. They require instead an `Origin` header equal to the external URL. Every other
+  non-GET request needs `X-CSRF-Token`.
 - `POST /api/auth/totp/enroll` with body `{}` starts enrollment and returns
   `{secret, otpauthUrl, passwordRequired}`; with `{code}` it confirms and returns
   `{recoveryCodes}`. A session is established on confirmation.
+- `POST /api/auth/totp/enroll` answers `409 already_enrolled` for an account that has any
+  second factor, a passkey included.
 - `passwordRequired` is true when the caller already has a full session (an account that
-  predates mandatory TOTP). Confirming then needs `{code, password}` with the
+  predates the mandatory second factor). Confirming then needs `{code, password}` with the
   current password: without it the answer is `400 bad_request`, a wrong one is
   `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
   every other session of the account; the answer carries the caller's new cookie.
@@ -171,7 +182,7 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 - Login answers `next: "change_password"` for an account with a temporary password. The
   cookie is then a limited stage: only `POST /api/auth/password` works (Origin check, no CSRF
   token) and every other route answers `401 password_change_required`. It takes `{current,
-  new}` and answers `{next: "totp" | "enroll_totp"}`; a `new` equal to `current` is
+  new}` and answers `{next: "totp" | "enroll_totp", methods?}`; a `new` equal to `current` is
   `400 same_password`.
 - `POST /api/auth/password` with `{current, new}` changes the caller's password (full
   session, `X-CSRF-Token`). A wrong `current` is `401 invalid_credentials` and counts toward
@@ -237,8 +248,9 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   regrouped account, or the idle or absolute timeout. The client then calls `/api/me` and
   routes by its answer; it reconnects only after `/api/me` returns `200`.
 - A refused `/ws` upgrade answers with the same `{"error":{"code"}}` body as `/api/me`.
-- **Step-up.** `POST /api/auth/stepup {code}` → `{stepUpValidUntil}`. A TOTP code at login
-  or at enrollment counts as a step-up; a recovery code does not. A successful step-up
+- **Step-up.** `POST /api/auth/stepup {code}` → `{stepUpValidUntil}`; with a passkey, the
+  routes of B.10. A TOTP code or a passkey at login or at enrollment counts as a step-up; a
+  recovery code does not. A successful step-up
   replaces the session: the answer sets a new cookie and the old one is revoked (the
   absolute timeout does not move). The client then fetches the new CSRF token with
   `GET /api/me` and opens a new WebSocket before it re-sends `exec`. A WebSocket opened
@@ -254,7 +266,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   pass this check.
 - **Other error codes.** `403 invalid_origin`, `403 csrf_failed`, `403 forbidden` (the
   account has a group outside the allowlist; `/api/me` answers this too, and the client
-  shows a message, not the login form), `403 totp_not_enrolled`, `409 already_enrolled`,
+  shows a message, not the login form), `403 totp_not_enrolled` (a code for an account
+  without TOTP), `409 already_enrolled`,
   `503 auth_unavailable`, `400 bad_request`, `413 body_too_large`,
   `415 unsupported_media_type`. `429 rate_limited` is also returned when the
   password-hash queue is full.
@@ -267,8 +280,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 
 Local and in-cluster mode (not dev mode). Every route needs a full session whose groups contain `k9w:admin`
 (else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
-`Content-Type: application/json` when there is a body, and a TOTP verification within the
-last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
+`Content-Type: application/json` when there is a body, and a TOTP or passkey verification
+within the last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
 cannot change their own account here (`409 self_change`), so the caller, an enabled admin,
 always remains. Every change is audited with the admin as the user and the account as
 the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd`,
@@ -276,17 +289,17 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/admin/users` | | `{users: [{username, groups, totp, recoveryCodes, disabled, self}], groups: [allowlist], adminGroup}` |
+| GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many) |
 | POST | `/api/admin/users` | `{username, groups, password?}` | `201 {user, generated, password?}`: without `password` k9w generates one of 20 characters and returns it (`generated: true`), the only copy; a typed one must meet the policy (`400 weak_password`) and is not returned. Either way the user must change it at first login |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
 | POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
-| POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP and recovery codes removed, sessions end |
+| POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP, passkeys and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
-hash, a TOTP secret or a recovery code. Two admins demoting each other at the same instant
+hash, a TOTP secret, a passkey or a recovery code. Two admins demoting each other at the same instant
 could both succeed; the CLI (`k9w user`) still works then.
 
 ### B.7 Server settings
@@ -301,7 +314,7 @@ answer `409 settings_managed` and change nothing. The group routes of B.9 answer
 is local mode.
 
 Local mode, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
-JSON body and a TOTP step-up within 5 minutes). The settings are an overlay of the `serve`
+JSON body and a two-factor step-up within 5 minutes). The settings are an overlay of the `serve`
 flags, saved in `settings.json` next to the users file (mode 0600): at start its values
 are appended to the serve arguments as `--key=value`, so they win over the command line and
 the environment, and `config.Load` validates them. Without a supervisor (a server started
@@ -467,6 +480,71 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
 - Audit: `group_create` and `group_delete` (resource `groups`, name = the group); member
   changes are `user_groups` per user, as in B.6.
 
+### B.10 Passkeys (WebAuthn)
+
+A second factor equal to TOTP ([ADR 0013](decisions/0013-webauthn.md), local and in-cluster
+mode). Passkeys work only when the external URL names a host (not an IP address) over HTTPS,
+or `localhost`; otherwise every route below that makes or answers a challenge says
+`403 webauthn_unavailable` with the reason as the message.
+
+`methods`, in the answers of login and password change and from `GET /api/auth/methods` (a
+sign-in waiting for or enrolling its second factor, or a full session):
+
+```jsonc
+{"totp": true,        // a TOTP code can answer
+ "passkey": true,     // a passkey that works at this address can answer
+ "recovery": true,    // a recovery code is left
+ "enrolled": true,    // the account has a second factor, usable here or not
+ "webauthn": {"available": true, "reason": "..."}}   // reason when not available
+```
+
+The values of `credential` are what `navigator.credentials` returns, as JSON:
+`{id, rawId, type: "public-key", response, clientExtensionResults, authenticatorAttachment?}`;
+`response` is `{clientDataJSON, attestationObject, transports}` for a new passkey and
+`{clientDataJSON, authenticatorData, signature, userHandle?}` for an assertion. Binary fields,
+here and in `publicKey` (`challenge`, `user.id`, `excludeCredentials[].id`,
+`allowCredentials[].id`), are base64url without padding. Bodies of the `begin` routes are
+`{}`. Bodies take no unknown fields and are at most 4 KiB, 16 KiB for the `finish` routes.
+All answers are `Cache-Control: no-store`.
+
+| Method | Path | Body → answer | Needs |
+|---|---|---|---|
+| POST | `/api/auth/webauthn/login/begin` | `{}` → `{publicKey}` | the cookie after the password, `Origin` |
+| POST | `/api/auth/webauthn/login/finish` | `{credential}` → `{next: "done"}`, sets the session (counts as a step-up) | the same |
+| POST | `/api/auth/webauthn/stepup/begin` | `{}` → `{publicKey}` | full session, CSRF token |
+| POST | `/api/auth/webauthn/stepup/finish` | `{credential}` → `{stepUpValidUntil}`; replaces the session as `/api/auth/stepup` does | the same |
+| POST | `/api/auth/webauthn/register/begin` | `{}` → `{publicKey, passwordRequired}` | see below |
+| POST | `/api/auth/webauthn/register/finish` | `{label, credential, password?}` → `{id, recoveryCodes?}` | see below |
+| GET | `/api/auth/webauthn/credentials` | → `{available, reason, rpId, max, totp, recoveryCodes, credentials: [{id, label, createdAt?, lastUsedAt?, transports?, aaguid?, usable}]}` | full session |
+| POST | `/api/auth/webauthn/credentials/rename` | `{id, label}` → `{}` | full session, CSRF token, step-up within 5 minutes |
+| POST | `/api/auth/webauthn/credentials/delete` | `{id}` → `{}`; ends the account's other sessions and sets a new cookie (fetch the new CSRF token) | the same |
+
+- **Who may register.** For an account **without** a second factor: the cookie of a sign-in
+  that must enroll one (or a full session, then `passwordRequired` is true and `finish` needs
+  `password`), with `Origin`. `finish` then answers with 10 `recoveryCodes` and a full session
+  that counts as a step-up. For an account **with** one: a full session, the CSRF token and a
+  step-up within 5 minutes to begin, 15 to finish. A sign-in that only passed the password
+  gets `409 already_enrolled`.
+- **Challenges** are single use, valid 2 minutes and bound to the session and the purpose. A
+  second `begin` replaces the first.
+- `id` is a hash of the credential ID, not the ID. `label` is 1 to 64 printable characters.
+  An account has at most 10 passkeys; a credential ID over 1023 bytes or a public key over
+  2 KiB is refused. `usable` is false for a passkey made for another host
+  name.
+- **Errors:** `401 invalid_credentials` (the answer did not verify, or names no passkey of the
+  account), `401 challenge_expired`, `401 passkey_cloned` (the signature counter did not
+  increase), `401 stepup_required`, `403 webauthn_unavailable`, `403 invalid_origin`,
+  `403 csrf_failed`, `404 passkey_not_found`, `409 no_passkey` (none works at this address),
+  `409 passkey_exists`, `409 too_many_passkeys`, `409 last_factor` (deleting it would leave no
+  second factor that works here while one is required), `409 already_enrolled`,
+  `400 invalid_label`, `400 bad_request`, `429 rate_limited`. Refused answers count toward
+  the same limits and lockout as wrong codes.
+- **Audit:** `webauthn_register`, `webauthn_login`, `webauthn_rename`, `webauthn_delete`, and
+  `stepup` with `method=passkey`; the detail has `reason=...` on a refusal and
+  `cred=<8 characters>`.
+
+---
+
 ## Appendix C. Resource usage (metrics)
 
 Added at the owner's request: usage figures like k9s, read from the `metrics.k8s.io` API
@@ -562,7 +640,7 @@ See `docs/decisions/0004-base-path.md` and `docs/decisions/0005-write-actions.md
 ### D.2 Write actions (milestone M3)
 
 All write requests need the session cookie, `X-CSRF-Token`, the feature flag, and outside
-dev mode a TOTP step-up within 15 minutes (`401 stepup_required`). A disabled feature is
+dev mode a two-factor step-up within 15 minutes (`401 stepup_required`). A disabled feature is
 `403 feature_disabled`. Kubernetes RBAC still decides; its errors pass through. Every
 attempt, allowed or refused, writes one audit line.
 
@@ -843,7 +921,7 @@ bounded number in total.
 
 Local and in-cluster mode (there is no admin console in dev mode). Same guard as B.6: a
 full session in `k9w:admin` (else `403 admin_required`). Writes also need the `Origin` (when
-sent), `X-CSRF-Token`, `Content-Type: application/json` when there is a body, and a TOTP
+sent), `X-CSRF-Token`, `Content-Type: application/json` when there is a body, and a two-factor
 verification within the last **5 minutes** (`401 stepup_required`). `check` needs the CSRF
 token but no step-up. A change applies at once, with no restart; a running turn finishes
 with the configuration it started with. Errors have the shape `{"error":{"code","message"}}`.
@@ -1067,8 +1145,8 @@ provider that has `allowUserKeys`. Not in dev mode. A key goes in and never come
 | `PUT /api/ai/keys/{provider}` | body `{"key":"..."}` (as in F.6): `204` |
 | `DELETE /api/ai/keys/{provider}` | `204` |
 
-`PUT` and `DELETE` need `X-CSRF-Token` and a TOTP step-up within the general window of 15
-minutes (`401 stepup_required`). An account without TOTP cannot step up, so it cannot set a
+`PUT` and `DELETE` need `X-CSRF-Token` and a two-factor step-up within the general window of 15
+minutes (`401 stepup_required`). An account without a second factor cannot step up, so it cannot set a
 personal key. Errors: `403 feature_disabled` (the assistant is off or not for this
 account), `501 ai_unavailable` (dev mode, or the settings cannot be stored), `404
 unknown_provider`, `403 user_keys_disabled` (the provider does not take personal keys),
@@ -1109,7 +1187,7 @@ A cluster that does not exist, and one the user's groups may not see, answer the
 
 (the error body has the shape of every other error, A.1). The check runs before anything else: a
 write to a hidden cluster is refused with `404` and nothing is sent to it. The feature gates
-(`--read-only`, `--feature-exec`, secret reveal), the TOTP step-up and the audit apply to a remote
+(`--read-only`, `--feature-exec`, secret reveal), the two-factor step-up and the audit apply to a remote
 cluster exactly as to the primary one. A write on a remote cluster has `cluster=<id>` in the
 audit `detail` (after `via=ai proposal=...` if there is one); so has `exec_start` and `exec_end`.
 
@@ -1145,7 +1223,7 @@ auth detail is in it.
 ### G.3 Admin API
 
 `k9w:admin` only, the guard of Appendix B.6: `403 admin_required` for others. `POST`, `PUT` and
-`DELETE` need `X-CSRF-Token` and a TOTP step-up (`401 stepup_required`); the two `test` requests
+`DELETE` need `X-CSRF-Token` and a two-factor step-up (`401 stepup_required`); the two `test` requests
 need the CSRF token but no step-up. Bodies are at most 512 KiB. **A credential goes in and never
 comes out**: no answer, no audit line and no log line carries a token, key, kubeconfig or CA.
 
@@ -1156,8 +1234,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
 | `DELETE /api/admin/clusters/{id}` | `204` |
 | `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
-| `POST /api/admin/clusters/default/test` | the primary cluster: the monitor's check run now with k9w's own credential, plus the permission to impersonate; the body is ignored. Needs a TOTP step-up. Its kubeconfig and context are the settings `kubeconfig` and `context` (`PUT /api/admin/settings`, B.10): the admin console edits them in Clusters, not in Server |
-| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a TOTP step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
+| `POST /api/admin/clusters/default/test` | the primary cluster: the monitor's check run now with k9w's own credential, plus the permission to impersonate; the body is ignored. Needs a two-factor step-up. Its kubeconfig and context are the settings `kubeconfig` and `context` (`PUT /api/admin/settings`, B.7): the admin console edits them in Clusters, not in Server |
+| `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a two-factor step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
 | `GET /api/admin/clusters/{id}/rbac.yaml` | the same, built from the cluster's access table (G.5; the cluster id in a comment); also for `default`; `404 unknown_cluster` |
 | `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`). Not counted by the rate limit when it carries only `access` |

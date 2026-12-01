@@ -25,7 +25,7 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn, image signing.
+**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP or passkeys, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, passwordless sign-in, image signing.
 
 ## Run modes
 
@@ -33,7 +33,7 @@ Because the backend never decides what a user may do, there is no authorization 
 |---|---|---|---|
 | Flags | `--dev-kubeconfig[=PATH]` | `--kubeconfig=PATH --users-file=PATH --external-url URL` | none; chosen when `KUBERNETES_SERVICE_HOST` is set; `--external-url` required |
 | Status | Built | Built | Built; installed with the Helm chart and tested on kind behind Envoy Gateway; not run on a production or managed cluster |
-| Login | None | Password and TOTP | Password and TOTP |
+| Login | None | Password, then TOTP or a passkey | Password, then TOTP or a passkey |
 | Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
 | User store | None | JSON file and a keys file, mode `0600` (plus `ai.json` and `clusters.json`) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (plus `k9w-ai` and `k9w-clusters`) |
 | Admin console | None | All seven sections | Users, AI, Clusters and Statistics. Audit log (unless the chart's `persistence.enabled`), Server settings and group management need local mode |
@@ -181,7 +181,7 @@ internal/
   ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
                          conversations in memory, proposals, secret filter
   app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
-  auth/                  login, sessions, TOTP, recovery codes, step-up, rate limits, user CLI
+  auth/                  login, sessions, TOTP, passkeys, recovery codes, step-up, rate limits, user CLI
   audit/                 audit log writer with a closed vocabulary, and the rotated audit file
   clusters/              remote clusters: validation, sealed store, connection test, health
   config/                flags, environment, validation
@@ -218,11 +218,11 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 |---|---|---|
 | Accounts | File or Secret `k9w-users` | Yes |
 | TOTP key, session key, CSRF key | File or Secret `k9w-keys` | Yes |
-| Last accepted TOTP step, recovery codes, session epoch | In the account record | Yes |
+| Last accepted TOTP step, passkeys (sealed with the TOTP key), recovery codes, session epoch | In the account record | Yes |
 | Settings changed in the admin console (local mode) | File `settings.json` | Yes |
 | Remote clusters, credentials encrypted | File `clusters.json` or Secret `k9w-clusters`; encrypted with the TOTP key | Yes |
 | Audit log | Standard output; in local mode (or with the chart's `persistence.enabled`) also `audit.jsonl` (rotated above 10 MiB) | The file: yes |
-| Rate limits, lockouts, logged-out and replaced session ids, per-session activity | Process memory | No |
+| Rate limits, lockouts, passkey challenges, logged-out and replaced session ids, per-session activity | Process memory | No |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting, token counters | Process memory | No |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |

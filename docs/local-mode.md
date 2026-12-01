@@ -1,6 +1,6 @@
 # Local mode
 
-Local mode runs k9w on your workstation with a real login: local accounts, TOTP, and every Kubernetes request made as the logged-in user through impersonation. It is the way to try the login, the impersonation rules, the shell, writes and the admin console against a cluster such as kind.
+Local mode runs k9w on your workstation with a real login: local accounts with two-factor sign-in (TOTP or a passkey), and every Kubernetes request made as the logged-in user through impersonation. It is the way to try the login, the impersonation rules, the shell, writes and the admin console against a cluster such as kind.
 
 **This mode is meant for development, testing and your own machine.** For a shared deployment inside a cluster, with accounts in Secrets, use the Helm chart ([deploy.md](deploy.md)). k9w itself serves plain HTTP: do not put local mode on a shared host or a network you do not control.
 
@@ -9,11 +9,11 @@ Local mode runs k9w on your workstation with a real login: local accounts, TOTP,
 | | Dev mode | Local mode |
 |---|---|---|
 | Start with | `serve --dev-kubeconfig` | `serve --kubeconfig=PATH --users-file=PATH --external-url URL` |
-| Login | None | Password, then TOTP |
+| Login | None | Password, then a TOTP code or a passkey |
 | Who talks to the cluster | The kubeconfig identity, for everyone | Each user, by impersonation (`k9w:<name>`) |
 | Listens on | `127.0.0.1` only; other addresses are refused | Any address you give (`--listen`); default `127.0.0.1:8080` |
 | External URL | Optional; defaults to the listen address, must be loopback | Required |
-| Shell | `--feature-exec` is enough | `--feature-exec` and a TOTP step-up in the last 15 minutes |
+| Shell | `--feature-exec` is enough | `--feature-exec` and a two-factor step-up in the last 15 minutes |
 | Accounts | None | A JSON file, plus a keys file next to it |
 | `/api/me` reports | `mode: "dev"`, user `dev` | `mode: "local"`, the account name and groups |
 
@@ -50,15 +50,15 @@ Rules:
 
 | File | Content |
 |---|---|
-| The path you give as `--users-file`, for example `users.json` | One record per account: argon2id password hash, groups, encrypted TOTP secret, hashed recovery codes, session epoch, disabled flag |
-| `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The TOTP encryption key, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
+| The path you give as `--users-file`, for example `users.json` | One record per account: argon2id password hash, groups, encrypted TOTP secret, encrypted passkeys, hashed recovery codes, session epoch, disabled flag |
+| `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The key that encrypts TOTP secrets and passkeys, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 
 The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console) and `stats.json` (the counts and durations behind the Statistics section, written every minute, 90 days, no text).
 
 The users and keys files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
 
-Do not delete or replace the keys file while accounts have TOTP enrolled. The TOTP secrets cannot be decrypted without the old key; every such user would then need `k9w user reset-2fa`. The session key can be rotated without logging everyone out by renaming `session-key` to `session-key-previous` in the keys file and removing `session-key`; a new one is generated on the next start. This is the behaviour of the code; it has no CLI command.
+Do not delete or replace the keys file while accounts have TOTP or passkeys enrolled. Neither can be decrypted without the old key; every such user would then need `k9w user reset-2fa`. The session key can be rotated without logging everyone out by renaming `session-key` to `session-key-previous` in the keys file and removing `session-key`; a new one is generated on the next start. This is the behaviour of the code; it has no CLI command.
 
 ## Start the server
 
@@ -75,7 +75,8 @@ Then open `http://localhost:8080`.
 - `--external-url` may carry a base path: `--external-url http://localhost:8080/a/k9w` serves the app at `http://localhost:8080/a/k9w/` and nothing else (outside it every path is `404`, except `/healthz` and `/readyz`). The cookie is then `__Secure-k9w` with `Path=/a/k9w`. Dev mode accepts a base path too, with the same loopback rules. See [api.md](api.md) D.1 and, before sharing a host with other applications, [security.md](security.md#sub-path-and-a-shared-origin).
 - Open k9w with exactly the host in `--external-url`. A request whose `Host` differs (for example `127.0.0.1` when the URL says `localhost`) is answered `421 invalid_host`. The login and WebSocket also require an `Origin` equal to the external URL.
 - `--context` picks a kubeconfig context; without it the current context is used. If the kubeconfig already impersonates someone (`as:`), k9w refuses to start.
-- TOTP is mandatory. `--require-2fa=false` (or `K9W_REQUIRE_2FA=false`) is refused at start. `--totp-issuer` (default `k9w`) is the name an authenticator shows.
+- A second factor is mandatory: TOTP or a passkey. `--require-2fa=false` (or `K9W_REQUIRE_2FA=false`) is refused at start. `--totp-issuer` (default `k9w`) is the name an authenticator shows.
+- **Passkeys need a host name.** Use `--external-url http://localhost:8080` (or an HTTPS host name) and open exactly that. With an IP address, such as the default `http://127.0.0.1:8080`, passkeys are off and the sign-in screen and `:passkeys` say why. A passkey belongs to the host name it was made for: after a change of host name it is listed as not usable and no longer counts.
 - Session timeouts: `--session-idle-timeout` (default 12 hours, never above the absolute one) and `--session-absolute-timeout` (default and maximum 12 hours).
 - At start, k9w reads the users file. If it holds no accounts it logs a warning telling you to create one.
 - Audit lines are written to standard output as JSON, and also to `audit.jsonl` next to the users file, which the admin console shows. Operational logs go to standard error.
@@ -88,15 +89,17 @@ k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninsta
 
 1. Enter the username and password.
 2. If the password is a temporary one (set by an admin or with `k9w user add|passwd --temporary`), k9w asks for a new password first ("Choose a new password").
-3. If the account has no TOTP yet, k9w shows a QR code and the secret. Add it to an authenticator app (6 digits, 30-second step, SHA-1), then enter the current code. The QR code is generated in the browser; the secret is also printed so you can type it.
+3. If the account has no second factor yet, k9w shows a QR code and the secret. Add it to an authenticator app (6 digits, 30-second step, SHA-1), then enter the current code. The QR code is generated in the browser; the secret is also printed so you can type it. Where passkeys work, "Use a passkey instead" offers one: name it, press `<Create passkey>` and follow the browser.
 4. k9w shows 10 recovery codes once, in the form `xxxxx-xxxxx-xxxxx-xxxxx`. Copy them somewhere safe, tick "I saved my recovery codes" and continue. They are stored only as hashes and cannot be shown again.
 5. You are in. Completing enrollment counts as a step-up.
 
-If you were already signed in without TOTP (an account that predates mandatory TOTP), the enrollment screen also asks for your password, and confirming it ends your other sessions.
+If you were already signed in without a second factor (an account that predates the requirement), the enrollment screen also asks for your password, and confirming it ends your other sessions.
 
-Later logins ask for the password and then a TOTP code. A code that has been used, or any older one, is refused. If the authenticator is lost, a recovery code works once. A recovery-code login does not count as a step-up, so the shell will ask for a TOTP code.
+Later logins ask for the password and then the second factor: your passkey if you have one that works here, with a link to the authenticator code when you also have TOTP. A code that has been used, or any older one, is refused. If the authenticator or the passkey is lost, a recovery code works once. A recovery-code login does not count as a step-up, so the shell will ask for a code or a passkey.
 
-If the authenticator is lost and the recovery codes are gone, an operator runs `k9w user reset-2fa <name>`; the user enrolls again at the next login and gets new recovery codes.
+Signed-in users manage passkeys with `:passkeys`: add, rename, delete (each needs a verification from the last 5 minutes), at most 10. An account that started with a passkey cannot add TOTP later.
+
+If every second factor is lost, an operator runs `k9w user reset-2fa <name>`; the user enrolls again at the next login and gets new recovery codes. A recovery code alone signs in but cannot add a new factor, because it is not a step-up.
 
 Wrong passwords and codes are rate limited, and repeated failures lock the account name for a growing time; see [security.md](security.md#rate-limiting-and-lockout).
 
@@ -106,11 +109,11 @@ All take `--users-file` (or `K9W_USERS_FILE`). A running server notices changes 
 
 | Command | Effect |
 |---|---|
-| `k9w user list` | Name, groups, TOTP yes/no, number of recovery codes left, status |
+| `k9w user list` | Name, groups, TOTP yes/no, number of passkeys, number of recovery codes left, status |
 | `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions. `--temporary` (also on `user add`) makes the user choose a new password at the next login |
 | `k9w user disable <name>` | Blocks login and ends existing sessions |
 | `k9w user enable <name>` | Allows login again |
-| `k9w user reset-2fa <name>` | Removes TOTP and recovery codes; ends existing sessions |
+| `k9w user reset-2fa <name>` | Removes TOTP, passkeys and recovery codes; ends existing sessions |
 | `k9w user delete <name>` | Deletes the account |
 
 Each command writes one audit line (to standard error for the CLI). Passwords and hashes are never printed.
@@ -207,9 +210,9 @@ k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080
 
 The step-up rule:
 
-- The shell needs a TOTP verification within the last 15 minutes.
-- A TOTP code entered at login or at enrollment counts. A recovery code does not.
-- If the last verification is older, k9w opens a "Verify it's you" dialog. After a valid code, k9w renews the session, reconnects and opens the shell. Shells open in other tabs of the same browser session end.
+- The shell needs a TOTP code or a passkey within the last 15 minutes.
+- One given at login or at enrollment counts. A recovery code does not.
+- If the last verification is older, k9w opens a "Verify it's you" dialog. After a valid code or passkey, k9w renews the session, reconnects and opens the shell. Shells open in other tabs of the same browser session end.
 - The check runs on the server when the shell is requested. The page cannot skip it.
 
 Other limits: 2 shells at once per browser tab, and a shell with no input for 15 minutes is closed (`--exec-idle-timeout`). What the shell may do in the container depends on RBAC for `pods/exec`, and the container's own user. Shell start and end are written to the audit log; what is typed is not.
@@ -271,13 +274,13 @@ k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080
 
 Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
 
-Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a TOTP step-up. See [security.md](security.md#ai-assistant).
+Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a two-factor step-up. See [security.md](security.md#ai-assistant).
 
 ### Settings and API keys on the web
 
-An admin opens the admin console, section AI (`:aiadmin`, or `:admin ai`, or key `5`), to edit providers, models, allowed groups and limits and to set the shared API key of each provider, with a TOTP verification from the last 5 minutes for every save. A configuration saved there **replaces the file completely**; `r` resets to the file. Changes apply at once. They are stored in `ai.json` next to the users file (mode `0600`, created at the first save; a copy of the file is a copy of the settings) with the keys encrypted under `ai-key` in the keys file. `ai.json` must not be group or world readable (k9w refuses to read it otherwise and the console says so), and the users file must not itself be named `ai.json`.
+An admin opens the admin console, section AI (`:aiadmin`, or `:admin ai`, or key `5`), to edit providers, models, allowed groups and limits and to set the shared API key of each provider, with a two-factor verification from the last 5 minutes for every save. A configuration saved there **replaces the file completely**; `r` resets to the file. Changes apply at once. They are stored in `ai.json` next to the users file (mode `0600`, created at the first save; a copy of the file is a copy of the settings) with the keys encrypted under `ai-key` in the keys file. `ai.json` must not be group or world readable (k9w refuses to read it otherwise and the console says so), and the users file must not itself be named `ai.json`.
 
-A provider with `allowUserKeys: true` lets each user add a key of their own (`:aikeys`, or `a` in the model list of the assistant): it is used before the shared key and counts against `ownKeyLimits`. Setting or deleting one needs a TOTP verification from the last 15 minutes, so an account without TOTP cannot. If an account is deleted with `k9w user delete` while the server runs, its keys are removed at the next start; delete accounts in the console to have them removed at once.
+A provider with `allowUserKeys: true` lets each user add a key of their own (`:aikeys`, or `a` in the model list of the assistant): it is used before the shared key and counts against `ownKeyLimits`. Setting or deleting one needs a two-factor verification from the last 15 minutes, so an account without a second factor cannot. If an account is deleted with `k9w user delete` while the server runs, its keys are removed at the next start; delete accounts in the console to have them removed at once.
 
 ### Metrics from a Prometheus
 

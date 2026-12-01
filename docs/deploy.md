@@ -94,11 +94,29 @@ kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
 The groups must be in `auth.groups` (the CLI reads the same `K9W_GROUPS` as the server).
-The first login asks for TOTP enrollment (TOTP is mandatory; `auth.totpIssuer` is the name the authenticator shows). Each CLI action
+The first login asks to enroll a second factor, an authenticator app (TOTP) or a passkey
+(one is mandatory; `auth.totpIssuer` is the name an authenticator shows). Each CLI action
 writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
 Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
 (`k9w user -h`).
+
+### Passkeys
+
+There is nothing to configure. The relying party is the host of `externalURL`:
+
+- It must be a host name over HTTPS (or `localhost`). With an IP address or a one-word
+  name, passkeys are off; the pod's startup log and the UI say why.
+- A passkey belongs to that host name. **Changing the host name makes every passkey
+  unusable**; people sign in with TOTP or a recovery code, or an admin resets their
+  two-factor sign-in.
+- Under a sub path, other applications on the same host can ask the browser for a k9w
+  passkey. See [Sub path and a shared origin](security.md#sub-path-and-a-shared-origin).
+- Passkeys are stored in `k9w-users`, sealed with the key in `k9w-keys`. A passkey usually
+  adds under 1 KiB; a Secret holds 1 MiB for all accounts.
+- **Before going back to a release without passkeys**, run `k9w user reset-2fa` for every
+  account that has one (`k9w user list` shows the number). The older release disables such
+  accounts.
 
 Running `k9w user add` or `passwd` hashes the password with argon2id (64 MiB) in a
 second process in the pod. See [Memory](#memory).
@@ -146,7 +164,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 
 | Value | Default | Meaning |
 |---|---|---|
-| `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path |
+| `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
@@ -206,7 +224,8 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set features.exec=true
 ```
 
 Each feature is also checked by the backend (`403 feature_disabled` when off), and the
-shell, every write and Secret reveal require a TOTP step-up within 15 minutes. Kubernetes
+shell, every write and Secret reveal require a two-factor step-up (a TOTP code or a
+passkey) within 15 minutes. Kubernetes
 RBAC still decides: a `k9w:viewer` gets `403` from the API server for a delete even with
 `readOnly=false`. Port forwarding is not implemented: with `features.portForward=true`
 k9w refuses to start (`features not available in this build`).
@@ -276,7 +295,7 @@ Notes:
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
-- **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a TOTP step-up.
+- **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
 - **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 1 MiB (long ones are compacted before that), and at most 100 exist; the `192Mi` limit needs no change.
 
@@ -494,7 +513,7 @@ kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters
 ## Backup
 
 All state is in the Secrets. Back them up together; a users Secret without its keys
-Secret has TOTP secrets nobody can decrypt, and the same holds for the API keys in
+Secret has TOTP secrets and passkeys nobody can decrypt, and the same holds for the API keys in
 `k9w-ai` and the cluster credentials in `k9w-clusters`, which are sealed with keys in
 `k9w-keys`.
 
@@ -509,7 +528,7 @@ restart the pod afterwards. Drop `resourceVersion`, `uid` and `creationTimestamp
 ## etcd encryption at rest
 
 `k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
-plain form; `k9w-users` holds password hashes and encrypted TOTP secrets. Someone with
+plain form; `k9w-users` holds password hashes, encrypted TOTP secrets and passkeys. Someone with
 both can forge sessions. `k9w-ai` holds the assistant's API keys, and `k9w-clusters` the
 credentials of remote clusters, each encrypted with a key that is also in `k9w-keys`:
 someone who can read both Secrets can decrypt them. Enable

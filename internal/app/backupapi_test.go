@@ -129,7 +129,7 @@ func TestBackupAPIAccess(t *testing.T) {
 
 	// CSRF and Origin.
 	expect(t, root.post(exportPath, `{"passphrase":"`+backupPass+`"}`, auth.CSRFHeader, ""), 403, "csrf_failed")
-	expect(t, root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", "x"}, ), 400, "not_a_backup")
+	expect(t, root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", "x"}), 400, "not_a_backup")
 	expect(t, root.do("POST", previewPath, "{}"), 415, "unsupported_media_type")
 
 	// A step-up older than 5 minutes is refused, for every write.

@@ -140,6 +140,9 @@ test("d: import: a wrong passphrase is refused; the right one shows the preview 
   const pv = page.locator("[data-backup-preview]");
   await expect(pv).toBeVisible();
   await expect(page.locator(".dialog-title")).toContainText("nothing written yet");
+  // Exported here: the preview says it comes from this installation (no red warning).
+  await expect(pv.locator("[data-origin]")).toHaveAttribute("data-origin", "same");
+  await expect(pv.locator("[data-origin]")).toContainText("made by this installation");
   // The backup has the accounts of before; here there is one more.
   const row = pv.locator('tr[data-row="users (admins)"]');
   await expect(row).toHaveClass(/bk-diff/);

@@ -44,6 +44,9 @@ func newBackupEnv(t *testing.T, maxUpload int64) (*env, *backup.Env) {
 		d.BackupEnv = func() (*backup.Env, error) { return benv, nil }
 		d.BackupSettle = time.Millisecond
 		d.BackupMaxUpload = maxUpload
+		// The server would pause (503) once it saw the restore: these tests
+		// look at the answers after it; the pause has its own tests.
+		d.RestorePoll = time.Hour
 	})
 	return e, benv
 }

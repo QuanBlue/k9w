@@ -1,0 +1,127 @@
+/* Admin console, section Backup, and its dialogs. Every colour is a theme variable. */
+.bk-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1ch;
+  padding-bottom: 4px;
+}
+.bk-keys {
+  margin-left: auto;
+  color: var(--dim);
+}
+.bk {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  padding: 0 1ch 12px;
+}
+.bk-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 2ch;
+  margin: 8px 0;
+  max-width: 110ch;
+}
+.bk-facts dt {
+  color: var(--info-label);
+}
+.bk-facts dd {
+  margin: 0;
+  color: var(--text);
+}
+.bk code,
+.dialog code {
+  color: var(--yaml-val);
+}
+.bk-strength {
+  margin: 2px 0 6px;
+  color: var(--dim);
+}
+.bk-strength[data-level="0"],
+.bk-strength[data-level="1"] {
+  color: var(--error);
+}
+.bk-strength[data-level="2"] {
+  color: var(--pending);
+}
+.bk-strength[data-level="3"] {
+  color: var(--completed);
+}
+.bk-check {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  margin: 6px 0;
+}
+.dialog-confirm.bk-preview {
+  width: min(980px, 94vw);
+}
+.bk-scroll {
+  max-height: 64vh;
+  overflow: auto;
+}
+.bk-origin {
+  margin: 4px 0 8px;
+  padding: 4px 1ch;
+  border: 1px solid var(--border);
+  color: var(--dim);
+}
+.bk-origin p {
+  margin: 2px 0;
+}
+.bk-origin-bad {
+  border: 2px solid var(--error);
+  color: var(--error);
+}
+.bk-warn {
+  margin: 4px 0 10px;
+  padding: 6px 1ch 6px 3ch;
+  border: 1px solid var(--error);
+  color: var(--error);
+}
+.bk-warn li + li {
+  margin-top: 4px;
+}
+.bk-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 4px 0 8px;
+}
+.bk-table th,
+.bk-table td {
+  text-align: left;
+  padding: 1px 1.5ch 1px 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.bk-table thead th {
+  color: var(--title);
+}
+.bk-table tbody th {
+  color: var(--info-label);
+  font-weight: normal;
+  white-space: nowrap;
+}
+.bk-table tr.bk-diff td {
+  color: var(--pending);
+}
+.bk-note {
+  margin: 6px 0;
+  color: var(--dim);
+}
+.bk-list {
+  margin: 2px 0 8px;
+  padding-left: 3ch;
+}
+.bk-mono {
+  overflow-wrap: anywhere;
+}
+.bk-bad {
+  color: var(--error);
+}
+.bk-done p {
+  margin: 4px 0;
+}

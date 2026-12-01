@@ -69,7 +69,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
-- Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters and Statistics. In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
+- Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters, Statistics and Backup (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
 - In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume.
 
@@ -156,7 +156,8 @@ kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).
 Back up the whole state into one encrypted file with `k9w backup`, and restore it, here or in
-another cluster or local mode, with `k9w restore` ([docs/deploy.md](docs/deploy.md#backup)).
+another cluster or local mode, with `k9w restore` ([docs/deploy.md](docs/deploy.md#backup)), or from
+the admin console's Backup section (`:backup`).
 Or let k9w upload one every night to S3-compatible storage, encrypted to age keys that never
 enter the cluster ([scheduled backups](docs/deploy.md#scheduled-backups-to-object-storage)).
 

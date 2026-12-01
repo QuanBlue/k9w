@@ -56,6 +56,12 @@ change flags, chart values or the API.
   - A failed upload is audited (`backup_upload`) and shown as a warning in the header
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.
+- Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
+  (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
+  when the backup comes from another installation, and restores after the typed namespace and
+  a new step-up; the safety backup downloads before anything is written, then everyone is
+  signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
+  sign-in and expires after 10 minutes. Audit action `backup_preview`.
 
 ### Changed
 

@@ -363,8 +363,8 @@ const en: Section[] = [
     id: "admin",
     title: "Admin console",
     blocks: [
-      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists seven sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin` and `:stats` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
-      { p: "When k9w runs inside a cluster, Users, Audit log, AI, Clusters and Statistics work. Security and Server are read-only and the group tools need local mode: settings are Helm chart values, and groups are set in `auth.groups` and Kubernetes RBAC." },
+      { p: "Admins (group k9w:admin) have the admin console: `:admin` or the Admin button. A sidebar lists eight sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` and `:backup` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
+      { p: "When k9w runs inside a cluster, Users, Audit log, AI, Clusters, Statistics and Backup work. Security and Server are read-only and the group tools need local mode: settings are Helm chart values, and groups are set in `auth.groups` and Kubernetes RBAC." },
     ],
     children: [
       {
@@ -415,6 +415,15 @@ const en: Section[] = [
           { p: "Statistics (`:stats`, `7`): charts of what people did with k9w over the last 24 hours (`d`), 7 days (`w`) or 30 days (`m`), in UTC. The tiles at the top give the questions asked to the assistant, tokens in and out, the estimated cost, the p95 turn time, the error rate (failed turns), the logins and the sessions active now. Below, charts for the assistant (tokens and questions over time, top users and models, turn time p50 and p95, how the turns ended, tool calls, proposals confirmed, rejected, expired or failed) and for the system (logins, active sessions, audited actions such as edit, delete, scale, restart, exec, secret reveal and rollback, and refused requests). Hover a bar to read its exact numbers." },
           { p: "The cost is an estimate: set the price in USD per 1M input tokens and per 1M output tokens on each model in the AI section (`5`); a model without a price adds nothing, and the tile says so. Only counts, durations, user names, model names, tool names and action kinds are kept, never a message, an object name or a secret. They are kept for 90 days and survive restarts: in a cluster in the Secret `k9w-stats`, as one set of totals for all replicas (what a replica counted shows up within about 30 seconds), and in local mode in `stats.json` next to the audit file. Without either they live in memory and the page says they are lost when k9w restarts." },
           { keys: [["d w m", "24 hours, 7 days, 30 days"], ["r", "Read the numbers again"], ["j k", "Scroll"], ["Esc", "Back"]] },
+        ],
+      },
+      {
+        id: "backup",
+        title: "Backup",
+        blocks: [
+          { p: "Backup (`:backup`, `8`) saves the whole state of k9w (accounts, keys, assistant settings and conversations, remote clusters, statistics) in one file encrypted with a passphrase, and restores it. Both ask for a two-factor verification. Export (`e`): type a passphrase of at least 16 characters twice and keep it somewhere safe, apart from the file; k9w never stores it, and without it the file cannot be opened. Import (`i`): pick the file and type its passphrase; the preview shows what would change, and nothing is written yet. A red warning says when the backup was not made by this installation: restore only a file you trust." },
+          { p: "A restore replaces everything and signs everyone out, you too. Type the namespace (`restore` in local mode) and verify again; the current state downloads first as a safety backup (same passphrase), then the servers pause a few seconds and the page leads you to the sign-in. Keep the safety backup until you have checked the result. A file over 64 MiB, or a damaged safety backup, needs the command line (`k9w restore`)." },
+          { keys: [["e", "Export a backup"], ["i", "Import a backup and restore it"], ["Esc", "Close the dialog, back"]] },
         ],
       },
     ],
@@ -779,8 +788,8 @@ const vi: Section[] = [
     id: "admin",
     title: "Bảng quản trị",
     blocks: [
-      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có bảy mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin` và `:stats` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
-      { p: "Khi k9w chạy bên trong cụm, các mục Users, Audit log, AI, Clusters và Statistics hoạt động. Security và Server chỉ để xem, còn các công cụ quản lý nhóm cần chế độ local: cài đặt là giá trị của Helm chart, còn nhóm được khai báo ở `auth.groups` và RBAC của Kubernetes." },
+      { p: "Admin (nhóm k9w:admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có tám mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` và `:backup` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
+      { p: "Khi k9w chạy bên trong cụm, các mục Users, Audit log, AI, Clusters, Statistics và Backup hoạt động. Security và Server chỉ để xem, còn các công cụ quản lý nhóm cần chế độ local: cài đặt là giá trị của Helm chart, còn nhóm được khai báo ở `auth.groups` và RBAC của Kubernetes." },
     ],
     children: [
       {
@@ -831,6 +840,15 @@ const vi: Section[] = [
           { p: "Statistics (`:stats`, `7`): biểu đồ về những gì mọi người đã làm với k9w trong 24 giờ (`d`), 7 ngày (`w`) hoặc 30 ngày (`m`) gần nhất, theo giờ UTC. Các ô ở trên cho biết số câu hỏi gửi trợ lý, token vào và ra, chi phí ước tính, thời gian một lượt p95, tỉ lệ lỗi (lượt thất bại), số lần đăng nhập và số phiên đang hoạt động. Bên dưới là biểu đồ của trợ lý (token và câu hỏi theo thời gian, người dùng và model nhiều nhất, thời gian một lượt p50 và p95, các lượt kết thúc ra sao, lời gọi công cụ, đề xuất được xác nhận, từ chối, hết hạn hoặc thất bại) và của hệ thống (đăng nhập, phiên hoạt động, hành động được kiểm toán như sửa, xoá, scale, restart, exec, xem secret và rollback, cùng các yêu cầu bị từ chối). Rê chuột lên một cột để đọc số chính xác." },
           { p: "Chi phí chỉ là ước tính: nhập giá bằng USD cho 1 triệu token vào và 1 triệu token ra trên từng model trong mục AI (`5`); model chưa có giá không được tính và ô chi phí sẽ nói rõ. k9w chỉ giữ số đếm, thời lượng, tên người dùng, tên model, tên công cụ và loại hành động, không bao giờ giữ nội dung tin nhắn, tên đối tượng hay secret. Dữ liệu được giữ 90 ngày và không mất khi khởi động lại: trong cụm nằm ở Secret `k9w-stats`, là một bộ số liệu tổng chung cho mọi replica (số một replica đã đếm sẽ hiện ra sau khoảng 30 giây), còn ở chế độ local nằm trong `stats.json` cạnh tệp audit. Không có cả hai thì chúng nằm trong bộ nhớ và trang sẽ báo là mất khi k9w khởi động lại." },
           { keys: [["d w m", "24 giờ, 7 ngày, 30 ngày"], ["r", "Đọc lại số liệu"], ["j k", "Cuộn"], ["Esc", "Quay lại"]] },
+        ],
+      },
+      {
+        id: "backup",
+        title: "Backup",
+        blocks: [
+          { p: "Backup (`:backup`, `8`) lưu toàn bộ trạng thái của k9w (tài khoản, khoá, cài đặt và hội thoại của trợ lý, các cluster từ xa, thống kê) vào một tệp được mã hoá bằng passphrase, và khôi phục lại từ tệp đó. Cả hai đều yêu cầu xác minh hai lớp. Xuất (`e`): nhập hai lần một passphrase dài ít nhất 16 ký tự và cất nó ở nơi an toàn, tách khỏi tệp; k9w không bao giờ lưu passphrase, và thiếu nó thì không mở được tệp. Nhập (`i`): chọn tệp và nhập passphrase của nó; bản xem trước cho biết những gì sẽ thay đổi, lúc này chưa có gì được ghi. Một cảnh báo màu đỏ cho biết khi bản sao lưu không do chính bản cài đặt này tạo ra: chỉ khôi phục tệp bạn tin cậy." },
+          { p: "Khôi phục sẽ thay thế mọi thứ và đăng xuất tất cả mọi người, kể cả bạn. Gõ tên namespace (`restore` ở chế độ local) và xác minh lại; trạng thái hiện tại được tải về trước dưới dạng bản sao lưu an toàn (cùng passphrase), sau đó các máy chủ tạm dừng vài giây và trang đưa bạn tới màn hình đăng nhập. Hãy giữ bản sao lưu an toàn cho tới khi đã kiểm tra kết quả. Tệp lớn hơn 64 MiB, hoặc bản sao lưu an toàn bị hỏng, cần dùng dòng lệnh (`k9w restore`)." },
+          { keys: [["e", "Xuất bản sao lưu"], ["i", "Nhập bản sao lưu và khôi phục"], ["Esc", "Đóng hộp thoại, quay lại"]] },
         ],
       },
     ],

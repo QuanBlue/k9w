@@ -43,7 +43,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
 const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
@@ -115,6 +115,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "settings") return { kind: "admin", section: "security" };
   if (cmd === "aiadmin") return { kind: "admin", section: "ai" };
   if (cmd === "stats" || cmd === "statistics") return { kind: "admin", section: "stats" };
+  if (cmd === "backup" || cmd === "backups") return args.length === 0 ? { kind: "admin", section: "backup" } : { kind: "error", message: "usage: :backup" };
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };

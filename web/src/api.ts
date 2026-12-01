@@ -129,6 +129,42 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
   onSessionLost = fn;
 }
 
+let lossHeld = 0;
+let heldCode: string | undefined;
+let onRestoreRunning: (() => void) | undefined;
+
+/** While a restore made from this page shows its result, the end of the session (a restore signs
+ * everyone out) must not replace the page: the result and the safety backup are on it. The loss is
+ * kept and reported when the returned function is called. */
+export function holdSessionLoss(): () => void {
+  lossHeld++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    lossHeld--;
+    if (lossHeld === 0 && heldCode) {
+      const c = heldCode;
+      heldCode = undefined;
+      onSessionLost?.(c);
+    }
+  };
+}
+
+export const sessionLossHeld = () => lossHeld > 0;
+
+/** Reports a lost session, or keeps it while holdSessionLoss holds. */
+export function reportSessionLost(code: string) {
+  if (lossHeld > 0) heldCode = code;
+  else onSessionLost?.(code);
+}
+
+/** Installed by the app: a call was answered 503 restore_in_progress (a restore of the state is
+ * writing; not called while this page's own restore holds the session). */
+export function setRestoreRunningHandler(fn: (() => void) | undefined) {
+  onRestoreRunning = fn;
+}
+
 /** Installed by the app: a cluster-scoped call was answered 404 unknown_cluster (removed, or hidden from this user). */
 export function setClusterGoneHandler(fn: ((id: string) => void) | undefined) {
   onClusterGone = fn;
@@ -154,6 +190,8 @@ interface ReqOpts {
   signal?: AbortSignal;
   /** Answers the Response of a successful call, unread (a stream). */
   raw?: boolean;
+  /** A multipart body (an upload) instead of JSON; the browser sets its Content-Type. */
+  form?: FormData;
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -203,7 +241,8 @@ export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
       return await send<T>(path, o);
     }
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) onSessionLost?.(e.code);
+    if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
+    if (e instanceof ApiError && e.status === 503 && e.code === "restore_in_progress" && lossHeld === 0) onRestoreRunning?.();
     if (e instanceof ApiError && ((e.status === 404 && e.code === "unknown_cluster") || (e.status === 403 && e.code === "cluster_forbidden")) && isClusterScoped(path)) onClusterGone?.(currentCluster());
     throw e;
   }
@@ -217,7 +256,7 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const cluster = o.cluster ?? currentCluster();
   if (cluster !== DEFAULT_CLUSTER && isClusterScoped(path)) headers["X-K9w-Cluster"] = cluster;
   if (method !== "GET") {
-    headers["Content-Type"] = "application/json";
+    if (!o.form) headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   }
   let res: Response;
@@ -227,7 +266,7 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
       headers,
       credentials: "same-origin",
       cache: "no-store",
-      body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
       signal: o.signal,
     });
   } catch {

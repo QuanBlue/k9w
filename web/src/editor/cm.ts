@@ -8,7 +8,7 @@ import { EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
-import { escapeLeaves, modeLabel, type VimLike } from "./vimmode";
+import { modeLabel } from "./vimmode";
 
 export interface Editor {
   value(): string;
@@ -19,8 +19,6 @@ export interface Editor {
 export interface EditorHooks {
   /** Ctrl-s: apply, then go back. */
   onSave(): void;
-  /** Esc from plain normal mode. */
-  onEscape(): void;
   onChange(): void;
   /** :w, apply and stay. */
   onWrite(): void;
@@ -91,22 +89,9 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
     state: EditorState.create({
       doc,
       extensions: [
-        // Highest precedence: Ctrl-s and Esc belong to k9w, not to the default keymap. Esc is
-        // k9w's only from plain normal mode; in insert, visual or half way through a command
-        // it falls through to vim.
-        Prec.highest(
-          keymap.of([
-            { key: "Mod-s", preventDefault: true, run: () => (h.onSave(), true) },
-            {
-              key: "Escape",
-              run: (v) => {
-                if (!escapeLeaves(getCM(v)?.state.vim as VimLike | undefined)) return false;
-                h.onEscape();
-                return true;
-              },
-            },
-          ]),
-        ),
+        // Highest precedence: Ctrl-s belongs to k9w, not to the default keymap. Esc is vim's alone
+        // (insert to normal, cancel a pending command, nothing in plain normal mode): only :q leaves.
+        Prec.highest(keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (h.onSave(), true) }])),
         // Vim before the other keymaps (its docs ask for it), always on.
         Prec.high(vim()),
         EditorView.lineWrapping,

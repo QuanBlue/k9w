@@ -484,6 +484,8 @@ export interface SettingInfo {
   confirm: boolean;
   kind: SettingKind;
   help: string;
+  /** The only values the setting accepts, when they are a fixed set (a dropdown); absent for free text. */
+  options?: string[];
 }
 
 export interface PendingSettings {

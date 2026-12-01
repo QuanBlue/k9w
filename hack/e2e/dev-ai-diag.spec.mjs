@@ -28,7 +28,7 @@ test("Ask the assistant puts the findings in the assistant's input, with the con
     .toBeGreaterThanOrEqual(1);
   await page.keyboard.press("!");
   await expect(panel()).toBeVisible();
-  await expect(panel().locator(".diag-ask")).toBeVisible();
+  await expect(page.locator("[data-modal] .diag-ask")).toBeVisible();
   await page.keyboard.press("a");
   await expect(panel()).toHaveCount(0);
   await expect(U.dock).toBeVisible();

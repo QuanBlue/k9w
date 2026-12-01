@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,36 @@ func TestDefaultsMatchConfig(t *testing.T) {
 		if k.Confirm != (k.Group == GroupNetwork && k.Name != "log-level") {
 			t.Errorf("%s: confirm %v", k.Name, k.Confirm)
 		}
+	}
+}
+
+// Every option of a setting with a fixed set is accepted by config.Load, the default is one of
+// them, and a value outside the set is refused: the dropdown offers exactly what is valid.
+func TestOptionsAreTheValidValues(t *testing.T) {
+	n := 0
+	for _, k := range Keys {
+		if k.Kind == KindBool && len(k.Options) > 0 {
+			t.Errorf("%s: a bool is a switch, not a dropdown", k.Name)
+		}
+		if len(k.Options) == 0 {
+			continue
+		}
+		n++
+		if !slices.Contains(k.Options, k.Default) {
+			t.Errorf("%s: default %q is not an option", k.Name, k.Default)
+		}
+		for _, o := range k.Options {
+			c := load(t, nil, append(slices.Clone(base), "--"+k.Name+"="+o)...)
+			if got := Value(c, k.Name); got != o {
+				t.Errorf("%s=%s: config gives %q", k.Name, o, got)
+			}
+		}
+		if _, err := config.Load(append(slices.Clone(base), "--"+k.Name+"=loud"), func(string) string { return "" }, io.Discard); err == nil {
+			t.Errorf("%s: a value outside the options is accepted", k.Name)
+		}
+	}
+	if n != 1 || !slices.Equal(LogLevels, []string{"debug", "info", "warn", "error"}) {
+		t.Errorf("settings with options: %d (want log-level only)", n)
 	}
 }
 

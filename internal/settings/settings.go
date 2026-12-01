@@ -62,24 +62,31 @@ type Key struct {
 	// Confirm: a change needs a confirmation within ConfirmWindow, or it is
 	// rolled back (a wrong value may cut the admin off).
 	Confirm bool
+	// Options are the only values a setting accepts, when they are a fixed set:
+	// the settings API shows them and the console offers a dropdown. nil: free
+	// text (or a bool, which is a switch).
+	Options []string
 }
+
+// LogLevels are the values of log-level (slog's names, lower case).
+var LogLevels = []string{"debug", "info", "warn", "error"}
 
 // Keys are the only keys the file and the API accept, in display order.
 var Keys = []Key{
-	{"read-only", GroupFeatures, KindBool, "true", false},
-	{"feature-exec", GroupFeatures, KindBool, "false", false},
-	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false},
-	{"feature-ai", GroupFeatures, KindBool, "false", false},
-	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false},
-	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false},
-	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false},
-	{"groups", GroupAccess, KindList, strings.Join(config.DefaultGroups, ","), false},
-	{"listen", GroupNetwork, KindString, config.DefaultListen, true},
-	{"external-url", GroupNetwork, KindString, "", true},
-	{"trusted-proxies", GroupNetwork, KindList, "", true},
-	{"kubeconfig", GroupNetwork, KindString, "", true},
-	{"context", GroupNetwork, KindString, "", true},
-	{"log-level", GroupNetwork, KindString, "info", false},
+	{"read-only", GroupFeatures, KindBool, "true", false, nil},
+	{"feature-exec", GroupFeatures, KindBool, "false", false, nil},
+	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false, nil},
+	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
+	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
+	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
+	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false, nil},
+	{"groups", GroupAccess, KindList, strings.Join(config.DefaultGroups, ","), false, nil},
+	{"listen", GroupNetwork, KindString, config.DefaultListen, true, nil},
+	{"external-url", GroupNetwork, KindString, "", true, nil},
+	{"trusted-proxies", GroupNetwork, KindList, "", true, nil},
+	{"kubeconfig", GroupNetwork, KindString, "", true, nil},
+	{"context", GroupNetwork, KindString, "", true, nil},
+	{"log-level", GroupNetwork, KindString, "info", false, LogLevels},
 }
 
 // Retired are keys an older version accepted. A stored file may still hold

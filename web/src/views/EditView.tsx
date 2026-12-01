@@ -1,6 +1,6 @@
 // YAML editor (k9s "e"): CodeMirror with vim keys in the frame. Ctrl-s and :w apply with
-// server-side apply (:w stays, Ctrl-s and :wq go back), :q and Esc in normal mode go back
-// (asking first when changed). A Secret is
+// server-side apply (:w stays, Ctrl-s and :wq go back), only :q goes back (asking first when
+// changed): Esc is vim's alone and never leaves the editor. A Secret is
 // fetched with its values (reveal), which live only in this view.
 
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
@@ -60,7 +60,6 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       original = text;
       ed = mod.createEditor(host, text, {
         onSave: () => void save(false),
-        onEscape: leave,
         onChange: () => setDirty(ed?.value() !== original),
         onWrite: () => void save(false, () => {}),
         onQuit: leave,
@@ -77,7 +76,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   }
   onMount(() => phase() === "loading" && void load());
 
-  // Leaving with changes that were not applied, by any route (Esc, a command, a breadcrumb,
+  // Leaving with changes that were not applied, by any route (:q, a command, a breadcrumb,
   // the browser's back, signing out), asks first; closing the tab gets the browser's prompt.
   onMount(() => {
     const off = env.router.setGuard((_to, go) => {
@@ -136,8 +135,8 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
         if (phase() === "confirm") void load();
         return;
       case "escape":
-        if (phase() === "ready") leave();
-        else env.back();
+        // The editor is vim: Esc never leaves it, only :q does. Before it (reveal, loading, error), Esc goes back.
+        if (phase() !== "ready") env.back();
         return;
     }
   }

@@ -48,6 +48,9 @@ export type Action =
   | "restart"
   | "decode"
   | "apply"
+  | "exWrite"
+  | "exWriteQuit"
+  | "exQuit"
   | "reveal"
   | "values"
   | "history"
@@ -367,9 +370,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
   // YAML editor, focus outside CodeMirror (inside it is vim: :w applies and stays, :wq / :x apply and go back,
-  // :q goes back, Ctrl-s applies and goes back, Esc in normal mode goes back, Esc in insert mode is vim's)
+  // :q goes back, Ctrl-s applies and goes back; Esc is vim's alone and never leaves the editor. The ":" entries
+  // only show the ex commands in the hints and help (no single key matches them).)
   { keys: ["C-s"], action: "apply", help: "Apply", ctx: "editor", group: "resource", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Back (asks first when changed)", ctx: "editor", group: "general", hint: true },
+  { keys: [":w"], action: "exWrite", help: "Apply (vim)", ctx: "editor", group: "resource", hint: true },
+  { keys: [":wq"], action: "exWriteQuit", help: "Apply and back (vim)", ctx: "editor", group: "resource", hint: true },
+  { keys: [":q"], action: "exQuit", help: "Back (vim; asks first when changed)", ctx: "editor", group: "general", hint: true },
+  // Before the editor is open (reveal, loading, error) there is no vim: Esc goes back.
+  { keys: ["Escape"], action: "escape", help: "Back, before the editor opens", ctx: "editor", group: "general" },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
 ];

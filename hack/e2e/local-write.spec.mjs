@@ -73,7 +73,9 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await expect(page.locator(".banner.err")).toContainText(/forbidden/);
   await xshot(page, "rbac-edit");
   expect(getJson("-n", NS, "get", "cm", "lw-edit").data.mode).toBe("original");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // vim's: nothing leaves
+  await page.keyboard.type(":q"); // :q leaves, asking first
+  await page.keyboard.press("Enter");
   await dialog().getByRole("button", { name: "<Discard>" }).click();
 
   // Delete.

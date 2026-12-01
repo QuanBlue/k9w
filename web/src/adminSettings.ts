@@ -122,6 +122,7 @@ const DURATION = /^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$/;
 /** A hint about a value that the server would refuse; "" when it looks fine. The server decides. */
 export function valueProblem(s: SettingInfo, v: string): string {
   if (s.kind === "duration" && !DURATION.test(v.trim())) return "a duration such as 30m or 1h30m";
+  if (s.options?.length && !s.options.includes(v.trim())) return `one of ${s.options.join(", ")}`;
   return "";
 }
 

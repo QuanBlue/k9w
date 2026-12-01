@@ -95,6 +95,14 @@ func matchTOTP(secret, code string, now time.Time, lastStep int64) (int64, bool)
 	return found, found >= 0
 }
 
+// removeSecondFactors is "reset 2FA": TOTP, every passkey and the recovery
+// codes go, so the next login enrolls again.
+func removeSecondFactors(u *store.User) {
+	u.TOTP = store.TOTP{}
+	u.Passkeys = nil
+	u.RecoveryCodeHashes = nil
+}
+
 // TOTP secrets at rest: "v1:" + base64(nonce || AES-256-GCM ciphertext). The
 // username is the additional data, so a ciphertext copied into another user's
 // record does not decrypt.

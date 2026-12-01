@@ -7,7 +7,7 @@ package server
 //	DELETE /api/ai/keys/{provider}  -> 204
 //
 // A key goes in and never comes out. Changes need the CSRF token (middleware)
-// and a TOTP step-up, like the other writes of a signed-in user.
+// and a two-factor step-up, like the other writes of a signed-in user.
 
 import (
 	"context"
@@ -78,7 +78,7 @@ func (s *Server) aiKeyChange(w http.ResponseWriter, r *http.Request, id kube.Ide
 		return
 	}
 	if _, ok := s.auth.StepUp(r); !ok {
-		writeError(w, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to continue")
+		writeError(w, http.StatusUnauthorized, "stepup_required", "verify your second factor to continue")
 		return
 	}
 	provider := r.PathValue("provider")

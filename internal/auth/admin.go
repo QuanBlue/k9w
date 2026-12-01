@@ -18,7 +18,7 @@ import (
 // (/api/admin/). The same group is bound to cluster-admin by default.
 const AdminGroup = "k9w:admin"
 
-// AdminStepUpWindow is how recent the TOTP verification must be for an account
+// AdminStepUpWindow is how recent the two-factor verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out
 // access.
 const AdminStepUpWindow = 5 * time.Minute
@@ -38,11 +38,13 @@ func invalid(code, msg string) *Error {
 
 // AdminUser is an account as the admin API shows it: never a hash or a secret.
 type AdminUser struct {
-	Username      string   `json:"username"`
-	Groups        []string `json:"groups"`
-	TOTP          bool     `json:"totp"`
-	RecoveryCodes int      `json:"recoveryCodes"`
-	Disabled      bool     `json:"disabled"`
+	Username string   `json:"username"`
+	Groups   []string `json:"groups"`
+	TOTP     bool     `json:"totp"`
+	// Passkeys is how many passkeys the account has registered.
+	Passkeys      int  `json:"passkeys"`
+	RecoveryCodes int  `json:"recoveryCodes"`
+	Disabled      bool `json:"disabled"`
 	// MustChangePassword: the account still has the temporary password.
 	MustChangePassword bool `json:"mustChangePassword,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
@@ -54,12 +56,12 @@ func adminUser(u store.User, self string) AdminUser {
 	if g == nil {
 		g = []string{}
 	}
-	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, MustChangePassword: u.MustChangePassword, Self: u.Username == self}
+	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, Passkeys: len(u.Passkeys), RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, MustChangePassword: u.MustChangePassword, Self: u.Username == self}
 }
 
 // AdminHandler serves the account administration API. Mount it at
 // "/api/admin/". Every route needs a full session in AdminGroup; changes also
-// need the Origin, the CSRF token and a TOTP step-up within AdminStepUpWindow.
+// need the Origin, the CSRF token and a two-factor step-up within AdminStepUpWindow.
 //
 //	GET    /api/admin/users                        accounts and the group allowlist
 //	POST   /api/admin/users                        {username, groups, password?} -> user and, if generated, a one-time password
@@ -101,7 +103,7 @@ func (s *Service) AdminOnlyBody(maxBody int64, h func(w http.ResponseWriter, r *
 
 // AdminAction guards a request that changes nothing stored but still must
 // not be sent by another site (a connectivity check that spends tokens): the
-// write checks of AdminOnly without the TOTP step-up.
+// write checks of AdminOnly without the two-factor step-up.
 func (s *Service) AdminAction(h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
 	return s.adminWith(adminMode{write: true, maxBody: maxAuthBody}, h)
 }
@@ -405,8 +407,7 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 			})
 		case "reset-2fa":
 			return s.update(r, name, func(u *store.User) {
-				u.TOTP = store.TOTP{}
-				u.RecoveryCodeHashes = nil
+				removeSecondFactors(u)
 				u.SessionEpoch++
 			})
 		default:

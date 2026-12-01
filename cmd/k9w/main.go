@@ -210,7 +210,7 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 		log.Info("in-cluster mode: accounts in Secret k9w-users, requests impersonate the logged-in user", "externalURL", cfg.AppURL())
 	}
 	if risky := cfg.Features.Risky(); len(risky) > 0 {
-		stepUp := "each needs a TOTP step-up within 15 minutes"
+		stepUp := "each needs a two-factor step-up within 15 minutes"
 		if cfg.Dev {
 			stepUp = "dev mode: no step-up"
 		}

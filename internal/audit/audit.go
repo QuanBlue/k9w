@@ -144,6 +144,15 @@ var (
 	// resource type, Namespace and Name the target, Detail "via=ai
 	// action=apply reason=<the reason>"; the object body is never logged.
 	AIPolicyRefused = Action{"ai_policy_refused"}
+	// WebAuthnRegister, WebAuthnLogin, WebAuthnDelete and WebAuthnRename are a
+	// passkey added, used to finish a login, removed and renamed (a step-up
+	// with a passkey is StepUp). Detail is "reason=<why>" on a refusal and
+	// "cred=<8 hex digits of the hash of the credential ID>"; the credential ID
+	// and the public key are never logged.
+	WebAuthnRegister = Action{"webauthn_register"}
+	WebAuthnLogin    = Action{"webauthn_login"}
+	WebAuthnDelete   = Action{"webauthn_delete"}
+	WebAuthnRename   = Action{"webauthn_rename"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -154,7 +163,8 @@ func Actions() []string {
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
-		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused}
+		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
+		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

@@ -353,7 +353,7 @@ func (c *conn) exec(m ClientMsg) {
 	if !c.h.Dev && (c.h.StepUp == nil || c.h.StepUp(c.req) != nil) {
 		ev.Outcome = "denied: stepup_required"
 		c.audit(ev)
-		c.enqueue(errReasonFrame(m.ID, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to open a shell"))
+		c.enqueue(errReasonFrame(m.ID, http.StatusUnauthorized, "stepup_required", "verify your second factor to open a shell"))
 		return
 	}
 	// The upgrade authenticated the socket once. The step-up check above

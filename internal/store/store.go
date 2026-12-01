@@ -55,6 +55,15 @@ type User struct {
 	// (rollback to an older signed copy while k9w runs; integrity.go). Records
 	// made before it existed have 0.
 	Ver uint64 `json:"ver,omitempty"`
+	// Passkeys are the WebAuthn credentials of the account: second factors
+	// equal to TOTP.
+	Passkeys []Passkey `json:"passkeys,omitempty"`
+	// Schema is the version of the record's format, set by the store when it
+	// writes: absent (version 1), or UserSchemaPasskeys when the record holds
+	// passkeys. An account without passkeys therefore keeps the format older
+	// releases read. A record of a newer version than this build knows is
+	// refused like a tampered one (integrity.go).
+	Schema int `json:"schema,omitempty"`
 	// MAC is the HMAC-SHA256 of the record under the integrity key. It is set
 	// when the record is written and cleared when it is read; code outside
 	// the store never sees it.
@@ -72,10 +81,26 @@ type TOTP struct {
 	LastStep int64 `json:"lastStep,omitempty"`
 }
 
+// Passkey is one registered WebAuthn credential. The store treats it as
+// opaque: ID names it, and Data is the credential (key, counter, label, dates)
+// sealed by internal/auth, bound to the account and the ID.
+type Passkey struct {
+	ID   string `json:"id"`
+	Data string `json:"data"`
+}
+
+// UserSchemaPasskeys is the newest record format this build reads and writes.
+const UserSchemaPasskeys = 2
+
+// HasSecondFactor reports whether the account has TOTP or a passkey. It does
+// not say whether that factor can be used on this server.
+func (u User) HasSecondFactor() bool { return u.TOTP.Enabled || len(u.Passkeys) > 0 }
+
 // Clone returns a deep copy.
 func (u User) Clone() User {
 	u.Groups = slices.Clone(u.Groups)
 	u.RecoveryCodeHashes = slices.Clone(u.RecoveryCodeHashes)
+	u.Passkeys = slices.Clone(u.Passkeys)
 	return u
 }
 
@@ -149,6 +174,14 @@ func (s *UserStore) encodeUser(u User) ([]byte, error) {
 	}
 	if u.RecoveryCodeHashes == nil {
 		u.RecoveryCodeHashes = []string{}
+	}
+	// The format version follows from the content (the migration is lazy: a
+	// record changes format only when it first needs to).
+	u.Schema = 0
+	if len(u.Passkeys) > 0 {
+		u.Schema = UserSchemaPasskeys
+	} else {
+		u.Passkeys = nil
 	}
 	if err := s.signUser(&u); err != nil {
 		return nil, err

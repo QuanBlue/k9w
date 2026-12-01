@@ -278,7 +278,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if f.AI, err = envBool("K9W_FEATURE_AI", f.AI); err != nil {
 		return nil, err
 	}
-	// TOTP is mandatory with accounts. The flag and env var stay only to
+	// A second factor is mandatory with accounts. The flag and env var stay only to
 	// refuse a configuration that still turns it off.
 	require2FA, err := envBool("K9W_REQUIRE_2FA", true)
 	if err != nil {
@@ -297,12 +297,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
-	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a TOTP step-up outside dev mode (env K9W_READ_ONLY)")
-	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env K9W_FEATURE_EXEC)")
-	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
+	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a two-factor step-up outside dev mode (env K9W_READ_ONLY)")
+	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a two-factor step-up outside dev mode (env K9W_FEATURE_EXEC)")
+	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a two-factor step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env K9W_FEATURE_PORT_FORWARD)")
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
-	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: TOTP is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
+	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: a second factor (TOTP or passkey) is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
 	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 12h, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
@@ -315,7 +315,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		return nil, fmt.Errorf("unexpected argument %q (use --dev-kubeconfig=PATH, with '=')", fs.Arg(0))
 	}
 	if !require2FA {
-		return nil, errors.New("--require-2fa=false (or K9W_REQUIRE_2FA=false) is no longer supported: TOTP is mandatory with accounts; remove the setting")
+		return nil, errors.New("--require-2fa=false (or K9W_REQUIRE_2FA=false) is no longer supported: a second factor (TOTP or passkey) is mandatory with accounts; remove the setting")
 	}
 	// An idle timeout nobody set follows the absolute one, so a single
 	// login lasts the whole session even when the absolute timeout is lowered.

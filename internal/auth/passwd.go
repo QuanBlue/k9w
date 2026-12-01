@@ -18,7 +18,7 @@ var errSamePassword = &Error{Status: http.StatusBadRequest, Code: "same_password
 // changeTemporaryPassword is the "change password" step of a login with a
 // temporary password. The cookie of that stage authenticates nothing else.
 // The new password must pass the policy and differ from the temporary one.
-// The login then goes on to TOTP verification or enrollment.
+// The login then goes on to the second factor or to enrollment.
 func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request, p payload, req passwordRequest) error {
 	if err := s.checkOrigin(r, true); err != nil {
 		return err
@@ -79,9 +79,11 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		s.record(u.Username, ip, audit.PasswordChange, audit.Denied)
 		return ErrGroupNotAllowed
 	}
-	st, next := stageEnroll, "enroll_totp"
-	if u.TOTP.Enabled {
-		st, next = stageTOTP, "totp"
+	st, next := s.afterPassword(u)
+	if st == stageFull {
+		// Without a required factor this step still goes on to enrollment, as
+		// it did before passkeys.
+		st, next = stageEnroll, "enroll_totp"
 	}
 	np, err := newPayload(u, st, now)
 	if err != nil {
@@ -91,7 +93,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	s.record(u.Username, ip, audit.PasswordChange, audit.Success)
-	writeJSON(w, http.StatusOK, map[string]string{"next": next})
+	s.writeNext(w, u, st, next)
 	return nil
 }
 

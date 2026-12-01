@@ -227,13 +227,13 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "require-2fa=false refuses to start",
 			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--require-2fa=false"},
-			wantErr: "TOTP is mandatory",
+			wantErr: "a second factor (TOTP or passkey) is mandatory",
 		},
 		{
 			name:    "K9W_REQUIRE_2FA=false refuses to start",
 			args:    []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"},
 			env:     map[string]string{"K9W_REQUIRE_2FA": "false"},
-			wantErr: "TOTP is mandatory",
+			wantErr: "a second factor (TOTP or passkey) is mandatory",
 		},
 		{
 			name:    "absolute timeout above 12h",

@@ -223,6 +223,7 @@
   position: fixed;
   inset: 0;
   z-index: 9;
+  pointer-events: none; /* only a dim: a click still reaches what is under it, and blurs the prompt */
   background: color-mix(in srgb, var(--bg) 35%, transparent);
 }
 .prompt-scrim + .prompt {

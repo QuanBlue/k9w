@@ -646,10 +646,12 @@ test("container picker and help overlay: keys work even after a click elsewhere"
   await selectRow(page, "multi");
   await page.keyboard.press("l");
   await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(2);
-  await page.locator(".header").click({ position: { x: 2, y: 2 } });
+  // The keys work after a click inside the picker (on its title), and a click outside it closes it.
+  await page.locator(".menu-title").click();
   await page.keyboard.press("j");
   await expect(page.locator("[role=option][aria-selected=true]")).toContainText("sidecar");
-  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2); // the backdrop
+  await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 
   await loaded(page);

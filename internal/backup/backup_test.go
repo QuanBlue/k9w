@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -301,6 +303,61 @@ func TestRoundTripLocalToLocal(t *testing.T) {
 		if st, _ := os.Stat(filepath.Join(dst.Dir, e)); st.Mode().Perm() != 0o600 {
 			t.Errorf("%s has mode %v", e, st.Mode())
 		}
+	}
+}
+
+// ownerTomb names an owner in a shard's deletion markers, as internal/ai does.
+func ownerTomb(owner string) string {
+	h := sha256.Sum256([]byte("k9w-conv-owner\x00" + owner))
+	return base64.RawURLEncoding.EncodeToString(h[:12])
+}
+
+// The deletion markers ("deleted") of a shard travel with its conversations:
+// a restore writes the backup's markers and drops the installation's.
+func TestDeletionMarkersAreRestoredWithTheirShard(t *testing.T) {
+	ctx := context.Background()
+	src := localEnv(t)
+	sd := seed(t, src, "a")
+	shard := convPrefix + strconv.Itoa(shardOf(sd.conv))
+	srcMarks := mustJSON(t, map[string]int64{ownerTomb("carol"): t0.UnixMilli()})
+	d := load(t, src.Backends[shard])
+	d["deleted"] = srcMarks
+	put(t, src.Backends[shard], d)
+
+	file, res := export(t, src, ExportOptions{})
+	if res.Manifest.Counts.Conversations != 1 {
+		t.Fatalf("the markers were counted as a conversation: %+v", res.Manifest.Counts)
+	}
+	b := open(t, file)
+
+	dst := clusterEnv("b")
+	seed(t, dst, "b")
+	// The target deleted bob's conversations after the backup was made.
+	put(t, dst.Backends[shard], map[string][]byte{"deleted": mustJSON(t, map[string]int64{ownerTomb("bob"): t0.Add(time.Hour).UnixMilli()})})
+	var s memSafety
+	if _, err := Restore(ctx, b, dst, restoreOpts(t, &s, nil)); err != nil {
+		t.Fatal(err)
+	}
+	got := load(t, dst.Backends[shard])
+	if !bytes.Equal(got["deleted"], srcMarks) || got[sd.conv] == nil {
+		t.Fatalf("shard after the restore: %q, conversation kept %v", got["deleted"], got[sd.conv] != nil)
+	}
+	// The safety backup kept the target's markers.
+	sb, err := Open(bytes.NewReader(s.buf.Bytes()), testPass(t, pass1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sb.Parts[shard]["deleted"]), ownerTomb("bob")) {
+		t.Fatalf("safety backup markers %q", sb.Parts[shard]["deleted"])
+	}
+
+	// Unreadable markers are refused before anything is written.
+	d = load(t, src.Backends[shard])
+	d["deleted"] = []byte("not json")
+	put(t, src.Backends[shard], d)
+	var buf bytes.Buffer
+	if _, err := Export(ctx, src, &buf, ExportOptions{Version: "0.2.0", Now: func() time.Time { return t0 }}, testPass(t, pass1)); err == nil || !strings.Contains(err.Error(), "deletion markers") {
+		t.Fatalf("export of unreadable markers: %v", err)
 	}
 }
 

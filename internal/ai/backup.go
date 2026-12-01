@@ -3,6 +3,7 @@ package ai
 // What a backup (internal/backup) needs to know of the assistant's stores.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -81,10 +82,24 @@ func CheckStored(data map[string][]byte, key []byte) (StoredSummary, error) {
 
 // CheckConversations reads the entries of one conversation shard and opens
 // their summaries with key (the conv-key of the same keys). It returns how
-// many conversations the shard holds.
+// many conversations the shard holds. The shard's deletion markers (entry
+// "deleted") are part of its data: a restore writes them back as they were,
+// with the conversations of the same moment.
 func CheckConversations(data map[string][]byte, key []byte) (int, error) {
 	n := 0
 	for id, raw := range data {
+		if id == tombKey {
+			var t tombs
+			if err := json.Unmarshal(raw, &t); err != nil {
+				return n, errors.New("the deletion markers are unreadable")
+			}
+			for _, at := range t {
+				if at < 0 {
+					return n, errors.New("a deletion marker has a negative time")
+				}
+			}
+			continue
+		}
 		if !validConvID(id) {
 			return n, fmt.Errorf("unexpected entry %q", id)
 		}

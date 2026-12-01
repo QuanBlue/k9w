@@ -2,6 +2,7 @@ package objstore
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -130,10 +131,14 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 	if w.Now != nil {
 		now = w.Now
 	}
+	// The lock covers the cache only, never the exchange: a slow STS does not
+	// hold up a caller that finds fresh credentials. Two callers may both
+	// refresh; the later answer wins, both are valid.
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.cache.AccessKeyID != "" && now().Add(5*time.Minute).Before(w.cache.Expires) {
-		return w.cache, nil
+	cached := w.cache
+	w.mu.Unlock()
+	if cached.AccessKeyID != "" && now().Add(5*time.Minute).Before(cached.Expires) {
+		return cached, nil
 	}
 	tok, err := os.ReadFile(w.TokenFile)
 	if err != nil {
@@ -167,7 +172,7 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	hc := w.HTTP
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = STSClient(nil)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -193,11 +198,14 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 		return Credentials{}, errors.New("objstore: web identity: STS answer without credentials")
 	}
 	c := out.Result.Credentials
-	w.cache = Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey, SessionToken: c.SessionToken, Expires: c.Expiration}
-	if w.cache.Expires.IsZero() {
-		w.cache.Expires = now().Add(stsDuration)
+	fresh := Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey, SessionToken: c.SessionToken, Expires: c.Expiration}
+	if fresh.Expires.IsZero() {
+		fresh.Expires = now().Add(stsDuration)
 	}
-	return w.cache, nil
+	w.mu.Lock()
+	w.cache = fresh
+	w.mu.Unlock()
+	return fresh, nil
 }
 
 func stsError(body []byte) (string, string) {
@@ -241,4 +249,23 @@ func clean(s string, n int) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// stsTimeout bounds one exchange with STS.
+const stsTimeout = 30 * time.Second
+
+// STSClient is the HTTP client of a WebIdentity: the transport given (the
+// storage's, with its CA bundle) or a default one, a timeout, and no
+// redirects: a redirect of the POST would replay the token elsewhere.
+func STSClient(tr http.RoundTripper) *http.Client {
+	if tr == nil {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		tr = t
+	}
+	return &http.Client{
+		Transport:     tr,
+		Timeout:       stsTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

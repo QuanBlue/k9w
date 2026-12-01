@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/app"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/settings"
@@ -63,6 +64,9 @@ type supervisor struct {
 	// rekey, if set, reads the keys again before a restart (a restore may
 	// have replaced them).
 	rekey func()
+	// restoreBackoff are the waits between the tries to start after a
+	// restore; after the last, the process exits.
+	restoreBackoff []time.Duration
 
 	mu        sync.Mutex
 	startedAt time.Time
@@ -77,6 +81,7 @@ func newSupervisor(args []string, getenv func(string) string, stderr io.Writer, 
 		restartTimeout: 5 * time.Second,
 		exitTimeout:    10 * time.Second,
 		restartc:       make(chan string, 1),
+		restoreBackoff: []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second},
 	}
 	if st != nil {
 		st.OnIntegrity = s.integrityEvent
@@ -163,6 +168,12 @@ func emptyFile() *settings.File {
 // previous values of a pending change, then the settings the running app has,
 // and at the very first start no settings at all.
 func (s *supervisor) candidates(cur *generation) []candidate {
+	return s.candidatesFrom(cur, true)
+}
+
+// candidatesFrom is candidates; without fallback the settings of the running
+// app are not among them (after a restore they are the replaced ones).
+func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate {
 	if s.store == nil {
 		return []candidate{{file: emptyFile()}}
 	}
@@ -186,7 +197,7 @@ func (s *supervisor) candidates(cur *generation) []candidate {
 		out = append(out, candidate{file: f}, rolled())
 	default:
 		out = append(out, candidate{file: f})
-		if cur != nil {
+		if cur != nil && fallback {
 			// The allowlist is changed live by the groups API, so the
 			// fallback keeps the one now on disk, not the start-time one.
 			prev := keepLiveGroups(cur.file.Values, f.Values)
@@ -205,8 +216,12 @@ func (s *supervisor) candidates(cur *generation) []candidate {
 // any, keeps running; its listener is reused when the address is the same.
 // The returned generation is serving; the caller retires cur.
 func (s *supervisor) start(ctx context.Context, cur *generation) (*generation, error) {
+	return s.startFrom(ctx, cur, true)
+}
+
+func (s *supervisor) startFrom(ctx context.Context, cur *generation, fallback bool) (*generation, error) {
 	var first error
-	for i, c := range s.candidates(cur) {
+	for i, c := range s.candidatesFrom(cur, fallback) {
 		out := io.Discard
 		if cur == nil && i == 0 {
 			out = s.stderr
@@ -360,6 +375,15 @@ func (s *supervisor) run(ctx context.Context, stop func()) int {
 			continue
 		case reason := <-s.restartc:
 			timer.Stop()
+			if reason == app.RestoreReason {
+				next, ok := s.reloadAfterRestore(ctx, cur)
+				if !ok {
+					s.retire(cur, nil)
+					return 1
+				}
+				cur = next
+				continue
+			}
 			cur = s.restart(ctx, cur, reason)
 		case <-timer.C:
 			// Deadline reached. A confirm in between cleared the pending
@@ -367,6 +391,37 @@ func (s *supervisor) run(ctx context.Context, stop func()) int {
 			if p := s.Pending(); p.Expired(s.now()) {
 				cur = s.restart(ctx, cur, "unconfirmed settings change")
 			}
+		}
+	}
+}
+
+// reloadAfterRestore replaces cur by a generation built from the restored
+// state. It never falls back to cur or to its settings: they hold the replaced
+// keys (cur's writes are refused). It tries again with backoff; if nothing
+// starts, ok is false and run exits non-zero, so that the pod (or whoever
+// runs k9w) starts it again, from the restored state.
+func (s *supervisor) reloadAfterRestore(ctx context.Context, cur *generation) (_ *generation, ok bool) {
+	for i := 0; ; i++ {
+		s.log.Info("restarting", "reason", app.RestoreReason, "attempt", i+1)
+		if s.rekey != nil {
+			s.rekey()
+		}
+		next, err := s.startFrom(ctx, cur, false)
+		if err == nil {
+			s.retire(cur, next)
+			return next, true
+		}
+		if i >= len(s.restoreBackoff) {
+			s.log.Error("the state was restored, but this server cannot start with it; exiting, to start again from the restored state", "err", err)
+			return cur, false
+		}
+		s.log.Warn("the start after a restore failed; trying again", "err", err, "in", s.restoreBackoff[i])
+		t := time.NewTimer(s.restoreBackoff[i])
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return cur, true // the loop shuts down
+		case <-t.C:
 		}
 	}
 }

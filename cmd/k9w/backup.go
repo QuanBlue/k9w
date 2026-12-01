@@ -429,14 +429,16 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		fmt.Fprintf(stderr, "k9w restore: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stderr, "Restored: %s.\n", strings.Join(res.Written, ", "))
+	fmt.Fprintf(stderr, "Written: %s.\n", strings.Join(res.Written, ", "))
 	for _, s := range res.Skipped {
 		fmt.Fprintf(stderr, "  not restored: %s\n", s)
 	}
 	if !res.LockReleased {
 		fmt.Fprintln(stderr, "  The lock could not be removed; it expires in 10 minutes ('k9w restore --unlock' removes it now).")
 	}
-	fmt.Fprintln(stderr, "Running servers reload within a few seconds; everyone signs in again.")
+	fmt.Fprintln(stderr, "Running servers reload within a few seconds (they log \"restore: the state was restored; reloading\");")
+	fmt.Fprintln(stderr, "one that cannot start with the restored state exits, to be started again by Kubernetes or its service")
+	fmt.Fprintln(stderr, "manager. Until then its writes are refused. Everyone signs in again.")
 	if w.env.Mode == backup.ModeLocal {
 		fmt.Fprintln(stderr, "A local server that is not running uses the restored state when it starts.")
 	}

@@ -81,6 +81,10 @@ type Deps struct {
 	AIUsageBackend    store.Backend
 	ForwardsBackend   store.Backend
 	ChallengesBackend store.Backend
+	// ConvBackends replaces the store.ConvShards stores of the assistant's
+	// conversations (Secrets k9w-conv-*, the conversations directory). With
+	// UsersBackend set and ConvBackends nil, in-memory ones.
+	ConvBackends []store.Backend
 	// ReplicaPoll replaces how often a replica reads the cluster and assistant
 	// stores again.
 	ReplicaPoll time.Duration
@@ -288,6 +292,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
+		if a.ai != nil {
+			if err := a.storeConversations(cfg, d, central.conv, log, now); err != nil {
+				return fail(err)
+			}
+		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
 		// The group allowlist is live: the groups API changes it without a restart.
@@ -360,7 +369,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return fail(err)
 		}
 		(&aiAdminAPI{
-			admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log,
+			admin: a.aiAdmin, assistant: a.ai, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit: newNetLimiter(aiProbeLimitPerMinute, time.Minute),
 		}).mount(adm)
 		if a.ai != nil {
@@ -657,7 +666,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.users = users
 	a.keys = keys
 	return auth.New(auth.Options{
-		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, log: log},
+		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, assistant: func() *ai.Service { return a.ai }, log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
@@ -669,6 +678,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		Logger:         log,
 		Now:            now,
 		PasswordParams: d.PasswordParams,
+		AccountEnded:   a.deleteConversations(log),
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -43,6 +44,18 @@ type conv struct {
 	running bool
 	cancel  context.CancelFunc
 	pend    *pending
+
+	// What the store needs (convpersist.go). cluster is the identity's cluster;
+	// rev the revision the browser was given; seq the stored write this copy
+	// is based on (0: never stored). dirty: changed since; gen counts the
+	// changes. saveTimer is the pending save, saveMu orders the saves.
+	cluster   string
+	rev       string
+	seq       uint64
+	dirty     bool
+	gen       uint64
+	saveTimer *time.Timer
+	saveMu    sync.Mutex
 }
 
 // pending is what a conversation waits for: the answer to a question or the
@@ -152,7 +165,7 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return ClientTurn{}, badTurn("the message is not a valid request")
 	}
-	for _, f := range []string{ct.Conv, ct.Model, ct.Question, ct.Proposal} {
+	for _, f := range []string{ct.Conv, ct.Rev, ct.Model, ct.Question, ct.Proposal} {
 		if len(f) > 256 {
 			return ClientTurn{}, badTurn("the message is not a valid request")
 		}
@@ -295,6 +308,7 @@ func (c *conv) snapshot() Snapshot {
 	}
 	return Snapshot{
 		Ctx:     ctxi,
+		Rev:     c.rev,
 		ID:      c.id,
 		Model:   c.model,
 		Items:   slices.Clone(c.items),
@@ -333,7 +347,7 @@ func (s *Service) dropLocked(c *conv) {
 // forgets old usage counters.
 func (s *Service) sweepLocked(now time.Time) {
 	for _, c := range s.convs {
-		if !c.running && now.Sub(c.last) > convIdleExpiry {
+		if !c.running && !c.dirty && now.Sub(c.last) > convIdleExpiry {
 			s.dropLocked(c)
 		}
 	}
@@ -374,7 +388,7 @@ func (s *Service) makeRoomLocked(key string) bool {
 func (s *Service) lruLocked(match func(*conv) bool) *conv {
 	var v *conv
 	for _, c := range s.convs {
-		if c.running || !match(c) {
+		if c.running || c.dirty || !match(c) {
 			continue
 		}
 		if v == nil || c.last.Before(v.last) || (c.last.Equal(v.last) && c.id < v.id) {

@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,7 +48,65 @@ const (
 	// ChallengesSecretName the passkey requests waiting for an answer.
 	ForwardsSecretName   = "k9w-portforwards"
 	ChallengesSecretName = "k9w-challenges"
+	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
+	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
+	// (docs/decisions/0014-central-conversations.md).
+	ConvSecretPrefix = "k9w-conv-"
+	// ConvShards is how many Secrets the conversations are spread over.
+	ConvShards = 16
 )
+
+// ConvSecretNames are the names of the conversation Secrets, in shard order.
+func ConvSecretNames() []string {
+	out := make([]string, ConvShards)
+	for i := range out {
+		out[i] = ConvSecretPrefix + strconv.Itoa(i)
+	}
+	return out
+}
+
+// DefaultConvDir returns the directory of the conversation files that goes
+// with a users file: "conversations" in the same directory.
+func DefaultConvDir(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "conversations")
+}
+
+// ConvFileBackends returns one file backend per shard in dir, creating dir
+// (mode 0700) when it is missing.
+func ConvFileBackends(dir string) ([]Backend, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("store: %s is not a directory", dir)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("store: %s has mode %04o; it holds conversations and must not be accessible to group or others (chmod 700)", dir, st.Mode().Perm())
+	}
+	out := make([]Backend, ConvShards)
+	for i := range out {
+		out[i] = NewFileBackend(filepath.Join(dir, "conv-"+strconv.Itoa(i)+".json"))
+	}
+	return out, nil
+}
+
+// InClusterConvBackends returns the backends of the conversation Secrets for a
+// pod, like InClusterSecretBackend.
+func InClusterConvBackends(namespace string) ([]Backend, error) {
+	out := make([]Backend, 0, ConvShards)
+	for _, n := range ConvSecretNames() {
+		b, err := InClusterSecretBackend(namespace, n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
 const saNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"

@@ -33,6 +33,10 @@ type CLIDeps struct {
 	PasswordParams PasswordParams
 	// Now is the clock for audit events.
 	Now func() time.Time
+	// AccountEnded, when set, runs after disable, reset-2fa and delete with
+	// the --users-file in effect ("" in a cluster): it deletes the account's
+	// stored assistant conversations. Its error is reported, not fatal.
+	AccountEnded func(ctx context.Context, usersFile, username string) error
 }
 
 const userUsage = `usage: k9w user <command> [--users-file PATH] ...
@@ -168,7 +172,7 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 			return 1
 		}
 	}
-	c := &cli{ctx: ctx, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
+	c := &cli{ctx: ctx, args: a, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
 	if err := c.run(a); err != nil {
 		fmt.Fprintf(stderr, "k9w user %s: %v\n", a.cmd, err)
 		return 1
@@ -199,6 +203,7 @@ func openUsers(usersFile string) (store.Users, error) {
 
 type cli struct {
 	ctx    context.Context
+	args   cliArgs
 	users  store.Users
 	deps   CLIDeps
 	stdin  io.Reader
@@ -261,23 +266,23 @@ func (c *cli) dispatch(a cliArgs) error {
 			u.SessionEpoch++
 		})
 	case "disable":
-		return c.update(a.name, "disabled; existing sessions ended", func(u *store.User) {
+		return c.ended(c.update(a.name, "disabled; existing sessions ended", func(u *store.User) {
 			u.Disabled = true
 			u.SessionEpoch++
-		})
+		}))
 	case "enable":
 		return c.update(a.name, "enabled", func(u *store.User) { u.Disabled = false })
 	case "reset-2fa":
-		return c.update(a.name, "TOTP, passkeys and recovery codes removed; existing sessions ended", func(u *store.User) {
+		return c.ended(c.update(a.name, "TOTP, passkeys and recovery codes removed; existing sessions ended", func(u *store.User) {
 			removeSecondFactors(u)
 			u.SessionEpoch++
-		})
+		}))
 	case "delete":
 		if err := c.users.Delete(c.ctx, a.name); err != nil {
 			return notFound(err, a.name)
 		}
 		fmt.Fprintf(c.stdout, "user %s deleted\n", a.name)
-		return nil
+		return c.ended(nil)
 	}
 	return fmt.Errorf("unknown command %q", a.cmd)
 }
@@ -411,4 +416,16 @@ func readLine(r io.Reader) (string, error) {
 		return "", errors.New("no password on stdin")
 	}
 	return s, nil
+}
+
+// ended deletes the stored conversations of the account after a change that
+// succeeded (err nil) and returns err.
+func (c *cli) ended(err error) error {
+	if err != nil || c.deps.AccountEnded == nil {
+		return err
+	}
+	if e := c.deps.AccountEnded(c.ctx, c.args.usersFile, c.args.name); e != nil {
+		fmt.Fprintf(c.stderr, "k9w user: the stored assistant conversations of %s could not be deleted: %v\n", c.args.name, e)
+	}
+	return nil
 }

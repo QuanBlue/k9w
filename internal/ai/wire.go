@@ -34,6 +34,11 @@ const (
 type ClientTurn struct {
 	// Conv is the conversation id; empty starts a new conversation.
 	Conv string `json:"conv"`
+	// Rev is the revision of the conversation the browser shows (Snapshot.Rev,
+	// or the Rev of the last EvDone). When it is not the current one, another
+	// tab or replica changed the conversation and the turn is refused with code
+	// "conflict". Empty skips the check.
+	Rev string `json:"rev,omitempty"`
 	// Model is "<provider>/<model>" from the config endpoint. Required for a
 	// new conversation; on a later turn a different value switches the model.
 	Model string `json:"model"`
@@ -112,6 +117,9 @@ type Event struct {
 	Code  string `json:"code,omitempty"`
 	// Ctx comes with EvDone: how full the context window is.
 	Ctx *CtxInfo `json:"ctx,omitempty"`
+	// Rev comes with EvDone of a turn that changed the conversation: its new
+	// revision, to send with the next turn.
+	Rev string `json:"rev,omitempty"`
 }
 
 // EndError is the End value of a turn that failed; Code and Note say how.
@@ -156,6 +164,8 @@ type Item struct {
 // (GET /api/ai/conversations/{id}).
 type Snapshot struct {
 	ID    string `json:"id"`
+	// Rev is the revision of the conversation (see ClientTurn.Rev).
+	Rev   string `json:"rev,omitempty"`
 	Model string `json:"model"`
 	Items []Item `json:"items"`
 	// Waiting is "", "question" or "proposal": what the conversation waits for.

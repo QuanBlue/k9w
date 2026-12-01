@@ -139,11 +139,13 @@ func TestAIEndToEnd(t *testing.T) {
 	if len(e.app.ai.Conversations(bob)) != 1 {
 		t.Fatal("no conversation before logout")
 	}
-	if r := c.post("/api/auth/logout", `{}`); r.status != 200 {
-		t.Fatalf("logout %d %s", r.status, r.body)
+	// Signing out everywhere deletes the stored conversations (ADR 0014); a
+	// plain logout keeps them (TestConversationSurvivesLogout).
+	if r := c.post("/api/auth/logout-all", `{}`); r.status != 200 {
+		t.Fatalf("logout-all %d %s", r.status, r.body)
 	}
 	if n := len(e.app.ai.Conversations(bob)); n != 0 {
-		t.Fatalf("%d conversations after logout", n)
+		t.Fatalf("%d conversations after logout-all", n)
 	}
 }
 

@@ -773,6 +773,7 @@ func (s *Service) handleLogoutAll(w http.ResponseWriter, r *http.Request) error 
 	s.invalidate(sess.Username)
 	s.clearCookie(w)
 	s.record(sess.Username, s.ClientIP(r), audit.LogoutAll, audit.Success)
+	s.accountEnded(r.Context(), sess.Username)
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil
 }

@@ -8,7 +8,7 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 
 ## Focus rule
 
-Keys do not fire while focus is in a text input, a `select`, the terminal or the YAML editor (which keeps only `Ctrl-s` and `Esc`). Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by k9w while a view has focus, which hides the browser's own shortcut for that key.
+Keys do not fire while focus is in a text input, a `select`, the terminal or the YAML editor (which keeps only `Ctrl-s` and `Esc`, and is vim, see [Editor](#editor)). Typing `j` in the filter box inserts the letter. `Esc` leaves the box. Combinations with Alt or Meta, and Ctrl combined with anything other than a single letter, are left to the browser. Ctrl plus a letter that has a binding (`Ctrl-f`, `Ctrl-b`) is taken by k9w while a view has focus, which hides the browser's own shortcut for that key.
 
 Keys are read on the whole page, so a mouse click (on a row, the header, the breadcrumbs or empty space) never leaves them dead. Clicking away from the command bar closes it; clicking away from the filter box closes it and keeps the filter.
 
@@ -410,11 +410,16 @@ Dialogs take the keyboard while open: `Enter` confirms (when allowed), `Esc` or 
 
 ### Editor
 
+The editor is vim, always on (there is no switch). It opens in **normal mode**: press `i` (or `a`, `o`...) to type, `Esc` to go back to normal mode. The mode shows under the text as `-- NORMAL --`, `-- INSERT --` or `-- VISUAL --`. Long lines wrap; there is no horizontal scrollbar.
+
 | Key | Action |
 |---|---|
-| `Ctrl-s` (`Cmd-s` on macOS) | Apply (server-side apply, field manager `k9w`) |
-| `Esc` | Back; with changes that were not applied it asks first (see [Unsaved changes](#unsaved-changes)) |
-| Everything else | CodeMirror's default editing keys: undo `Ctrl-z`, redo `Ctrl-y` / `Ctrl-Shift-z`, `Tab` indents |
+| `:w` | Apply (server-side apply, field manager `k9w`) and stay in the editor |
+| `:wq`, `:x` | Apply, then go back when it worked |
+| `:q` | Back; with changes that were not applied it asks first (see [Unsaved changes](#unsaved-changes)) |
+| `Ctrl-s` (`Cmd-s` on macOS) | Apply, then go back (in any mode) |
+| `Esc` | In insert, visual or replace mode, or half way through a command (`d`, `3`...): vim's, back to normal mode. In plain normal mode: back, as `:q` |
+| Everything else | vim's normal, insert and visual keys, `/` search, `u` undo, `Ctrl-r` redo, `.` repeat. `q` records a macro (it does not leave) |
 
 The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[modified]` after a change. If another field manager owns a field you changed, the conflict dialog lists the fields and offers `<Force apply>`; it is never forced without that confirmation. YAML that still holds masked values (`********`) is refused: open a Secret with `e`, which reveals the real values first (and asks for `Enter` when you arrive by a link).
 

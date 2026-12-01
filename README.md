@@ -57,6 +57,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Edit (server-side apply, conflicts are shown, force is explicit), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
 
 **Accounts and administration**

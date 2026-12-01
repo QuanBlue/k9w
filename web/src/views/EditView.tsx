@@ -1,5 +1,6 @@
-// YAML editor (k9s "e"): CodeMirror in the frame, Ctrl-s applies with
-// server-side apply, Esc goes back (asking first when changed). A Secret is
+// YAML editor (k9s "e"): CodeMirror with vim keys in the frame. Ctrl-s and :w apply with
+// server-side apply (:w stays, Ctrl-s and :wq go back), :q and Esc in normal mode go back
+// (asking first when changed). A Secret is
 // fetched with its values (reveal), which live only in this view.
 
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
@@ -29,6 +30,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   const [err, setErr] = createSignal<string | null>(reason);
   const [busy, setBusy] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
+  const [mode, setMode] = createSignal("-- NORMAL --");
   // "then" and "go" are where the person was heading when the editor asked.
   const [dialog, setDialog] = createSignal<{ kind: "conflict"; message: string; then: () => void } | { kind: "leave"; go: () => void } | null>(null);
   let host!: HTMLDivElement;
@@ -56,7 +58,15 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       const [mod, text] = await Promise.all([import("../editor/cm"), fetchYaml()]);
       if (!alive) return;
       original = text;
-      ed = mod.createEditor(host, text, { onSave: () => void save(false), onEscape: leave, onChange: () => setDirty(ed?.value() !== original) });
+      ed = mod.createEditor(host, text, {
+        onSave: () => void save(false),
+        onEscape: leave,
+        onChange: () => setDirty(ed?.value() !== original),
+        onWrite: () => void save(false, () => {}),
+        onQuit: leave,
+        onWriteQuit: () => void save(false),
+        onMode: setMode,
+      });
       setPhase("ready");
       ed.focus();
     } catch (e) {
@@ -147,7 +157,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   };
 
   return (
-    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, hint: phase() === "ready" ? "<ctrl-s> Apply  <esc> Back" : undefined }} class="frame-edit">
+    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, hint: phase() === "ready" ? "<ctrl-s> Apply  <:wq> Apply+Back  <:q> Back" : undefined }} class="frame-edit">
       <Show when={err()}>
         <Banner level="err">{err()}</Banner>
       </Show>
@@ -166,6 +176,11 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
         <Banner level="info">Applying…</Banner>
       </Show>
       <div ref={host} class="editor-host" />
+      <Show when={phase() === "ready"}>
+        <div class="editor-mode" aria-live="off">
+          {mode()}
+        </div>
+      </Show>
       <Show when={dialog()} keyed>
         {(d) =>
           d.kind === "conflict" ? (

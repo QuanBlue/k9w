@@ -7,6 +7,8 @@ import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighl
 import { EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import { getCM, Vim, vim } from "@replit/codemirror-vim";
+import { escapeLeaves, modeLabel, type VimLike } from "./vimmode";
 
 export interface Editor {
   value(): string;
@@ -15,9 +17,35 @@ export interface Editor {
 }
 
 export interface EditorHooks {
+  /** Ctrl-s: apply, then go back. */
   onSave(): void;
+  /** Esc from plain normal mode. */
   onEscape(): void;
   onChange(): void;
+  /** :w, apply and stay. */
+  onWrite(): void;
+  /** :q, leave the editor (asks first when changed). */
+  onQuit(): void;
+  /** :wq, :x, apply, then leave when it worked. */
+  onWriteQuit(): void;
+  /** The vim mode changed: "-- NORMAL --", "-- INSERT --", "-- VISUAL --"... */
+  onMode(label: string): void;
+}
+
+// The ex commands are global to the vim module; each editor registers its hooks here.
+const hooksOf = new WeakMap<EditorView, EditorHooks>();
+let exDefined = false;
+function defineEx() {
+  if (exDefined) return;
+  exDefined = true;
+  const on = (run: (h: EditorHooks) => void) => (cm: { cm6: EditorView }) => {
+    const h = hooksOf.get(cm.cm6);
+    if (h) run(h);
+  };
+  Vim.defineEx("write", "w", on((h) => h.onWrite()));
+  Vim.defineEx("quit", "q", on((h) => h.onQuit()));
+  Vim.defineEx("wq", "wq", on((h) => h.onWriteQuit()));
+  Vim.defineEx("xit", "x", on((h) => h.onWriteQuit()));
 }
 
 const highlight = HighlightStyle.define([
@@ -32,7 +60,8 @@ const highlight = HighlightStyle.define([
 const theme = EditorView.theme({
   "&": { color: "var(--text)", backgroundColor: "var(--bg)", height: "100%" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "inherit", lineHeight: "var(--row-h)" },
+  // No horizontal scrollbar: long lines wrap (EditorView.lineWrapping).
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "var(--row-h)", overflowX: "hidden" },
   // The caret uses --title: tested for contrast on --bg in every theme (theme.test.ts).
   ".cm-content": { caretColor: "var(--title)", padding: "0" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--title)", borderLeftWidth: "2px" },
@@ -44,21 +73,43 @@ const theme = EditorView.theme({
   "&.cm-focused .cm-matchingBracket": { backgroundColor: "var(--hit-bg)", color: "var(--hit-fg)" },
   ".cm-nonmatchingBracket": { color: "var(--error)" },
   ".cm-specialChar": { color: "var(--error)" },
+  // Vim: the block cursor, the ex / search line and the matches, in theme colours.
+  "&.cm-focused .cm-fat-cursor": { background: "var(--title) !important", color: "var(--bg) !important", outline: "none !important" },
+  "&:not(.cm-focused) .cm-fat-cursor": { background: "none !important", outline: "1px solid var(--title) !important" },
+  ".cm-panels": { backgroundColor: "var(--bg)", color: "var(--text)", borderTop: "1px solid var(--border)" },
+  ".cm-vim-panel": { fontFamily: "inherit", color: "var(--text)" },
+  ".cm-vim-panel input": { color: "var(--text)", backgroundColor: "transparent", fontFamily: "inherit", fontSize: "inherit", caretColor: "var(--title)" },
+  ".cm-vim-panel span": { color: "var(--text)" },
+  ".cm-searchMatch": { backgroundColor: "var(--hit-bg)", color: "var(--hit-fg)" },
+  ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--title)", color: "var(--bg)" },
 });
 
 export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): Editor {
+  defineEx();
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc,
       extensions: [
-        // Highest precedence: Ctrl-s and Esc belong to k9w, not to the default keymap.
+        // Highest precedence: Ctrl-s and Esc belong to k9w, not to the default keymap. Esc is
+        // k9w's only from plain normal mode; in insert, visual or half way through a command
+        // it falls through to vim.
         Prec.highest(
           keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => (h.onSave(), true) },
-            { key: "Escape", run: () => (h.onEscape(), true) },
+            {
+              key: "Escape",
+              run: (v) => {
+                if (!escapeLeaves(getCM(v)?.state.vim as VimLike | undefined)) return false;
+                h.onEscape();
+                return true;
+              },
+            },
           ]),
         ),
+        // Vim before the other keymaps (its docs ask for it), always on.
+        Prec.high(vim()),
+        EditorView.lineWrapping,
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
@@ -77,6 +128,9 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
       ],
     }),
   });
+  hooksOf.set(view, h);
+  getCM(view)?.on("vim-mode-change", (e: { mode: string; subMode?: string }) => h.onMode(modeLabel(e.mode, e.subMode)));
+  h.onMode(modeLabel("normal"));
   return {
     value: () => view.state.doc.toString(),
     focus: () => view.focus(),

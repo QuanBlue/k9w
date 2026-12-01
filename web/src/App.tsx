@@ -2,7 +2,7 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
 import { ClusterPicker } from "./components/ClusterPicker";
@@ -323,7 +323,11 @@ export function App(props: AppProps): JSX.Element {
       return reg() ?? new Registry(FALLBACK);
     },
     router,
-    me: props.me,
+    // The features follow the newest /api/me (a settings change restarts the server with others).
+    get me() {
+      const f = featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER);
+      return f && f !== props.me.features ? { ...props.me, features: f } : props.me;
+    },
     currentNs: lastNs,
     flash: setFlash,
     back,
@@ -631,7 +635,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={props.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -890,7 +894,7 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={aboutOpen()}>
           <About
-            me={props.me}
+            me={env.me}
             onFlash={(t) => setFlash(t)}
             onClose={() => {
               setAboutOpen(false);

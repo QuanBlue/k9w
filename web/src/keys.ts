@@ -362,7 +362,8 @@ export const BINDINGS: readonly Binding[] = [
   // terminal programs do not use and browsers do not reserve.
   { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
-  // YAML editor, focus outside CodeMirror
+  // YAML editor, focus outside CodeMirror (inside it is vim: :w applies and stays, :wq / :x apply and go back,
+  // :q goes back, Ctrl-s applies and goes back, Esc in normal mode goes back, Esc in insert mode is vim's)
   { keys: ["C-s"], action: "apply", help: "Apply", ctx: "editor", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back (asks first when changed)", ctx: "editor", group: "general", hint: true },
   // finished shell

@@ -299,3 +299,71 @@ func TestDeleteCountIgnoresRetries(t *testing.T) {
 		t.Fatalf("deleted %d %v", n, err)
 	}
 }
+
+// A write of the conversation by another replica between the read and the
+// compare-and-swap that marks the proposal used (a's own save of its copy)
+// does not make a valid proposal unusable: it is read again.
+func TestProposalSurvivesAnUnrelatedWriteOnAnotherReplica(t *testing.T) {
+	a, b, _ := replicas(t)
+	for _, e := range []*env{a, b} {
+		e.put("apps/v1/deployments", "default", "web", deployment(3))
+	}
+	card, conv := a.proposal(actionJSON("scale", "apps/v1/deployments", "default", "web", `"replicas":5`))
+	eventually(t, "the proposal was never saved", func() bool {
+		c := a.cached(conv)
+		a.svc.mu.Lock()
+		defer a.svc.mu.Unlock()
+		return c != nil && !c.dirty
+	})
+	var once sync.Once
+	testHookProposalSave = func() {
+		once.Do(func() {
+			// a saves its copy (nothing about the proposal changed) after b read it.
+			c := a.cached(conv)
+			a.svc.mu.Lock()
+			c.dirty = true
+			c.gen++
+			a.svc.mu.Unlock()
+			a.flush()
+		})
+	}
+	t.Cleanup(func() { testHookProposalSave = nil })
+	if _, err := b.svc.BeginProposal(idAlice, card.ID, exOf(card)); err != nil {
+		t.Fatalf("begin on b after an unrelated write: %v", err)
+	}
+	testHookProposalSave = nil
+	// Still used once.
+	if _, err := a.svc.BeginProposal(idAlice, card.ID, exOf(card)); err == nil {
+		t.Fatal("used twice")
+	}
+}
+
+// The proposal is never used twice, even when both replicas try at the same
+// moment. (That one of them gets it is TestProposalSurvivesAnUnrelatedWrite:
+// with bounded attempts, all of them may give up under heavy contention,
+// which is safe.)
+func TestProposalRaceOnTwoReplicasRunsOnce(t *testing.T) {
+	for range 20 {
+		a, b, _ := replicas(t)
+		for _, e := range []*env{a, b} {
+			e.put("apps/v1/deployments", "default", "web", deployment(3))
+		}
+		card, _ := a.proposal(actionJSON("scale", "apps/v1/deployments", "default", "web", `"replicas":5`))
+		a.flush()
+		var ok atomic.Int32
+		var wg sync.WaitGroup
+		errs := make([]error, 4)
+		for i, e := range []*env{a, b, a, b} {
+			wg.Go(func() {
+				_, errs[i] = e.svc.BeginProposal(idAlice, card.ID, exOf(card))
+				if errs[i] == nil {
+					ok.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if n := ok.Load(); n > 1 {
+			t.Fatalf("the proposal ran %d times: %v", n, errs)
+		}
+	}
+}

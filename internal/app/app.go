@@ -122,8 +122,13 @@ type App struct {
 	stats     *stats.Collector
 }
 
-// Close stops the assistant's turns and the watches, and closes the audit file.
+// Close stops the port forwards, the assistant's turns and the watches, and
+// closes the audit file.
 func (a *App) Close() {
+	// Before the audit file: a forward's end is audited.
+	if a.Server != nil {
+		a.Server.Close()
+	}
 	if a.monCancel != nil {
 		a.monCancel()
 	}

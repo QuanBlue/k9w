@@ -197,6 +197,20 @@ describe(":pulses", () => {
   });
 });
 
+describe(":pf", () => {
+  const on = { portForward: true };
+  it("opens the port forward list by its names, when the server has forwarding on", () => {
+    for (const w of ["pf", "PF", "portforwards", "portforward", ":pf"]) expect(parseCommand(w, reg, on)).toEqual({ kind: "portforwards" });
+    expect(parseCommand("pf team-a", reg, on)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
+    expect(completions("portf", reg, [], on)).toContain("portforwards");
+  });
+  it("is an unknown word when it is off", () => {
+    for (const w of ["pf", "portforwards"]) expect(parseCommand(w, reg)).toMatchObject({ kind: "error", message: expect.stringContaining("unknown command") });
+    expect(completions("portf", reg, [])).not.toContain("portforwards");
+    expect(completions("p", reg, [])).not.toContain("pf");
+  });
+});
+
 describe(":ctx", () => {
   it("opens the picker without an argument, and switches with one", () => {
     for (const w of ["ctx", "context", "contexts", "cluster"]) expect(parseCommand(w, reg)).toEqual({ kind: "ctx" });

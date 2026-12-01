@@ -348,6 +348,10 @@ func writeAction(method, path string) (audit.Action, string, bool) {
 			}
 		}
 	}
+	if path == "/api/portforward" && method == http.MethodPost ||
+		strings.HasPrefix(path, "/api/portforward/") && method == http.MethodDelete {
+		return audit.PortForward, "", true
+	}
 	if rest, ok := strings.CutPrefix(path, "/api/helm/"); ok {
 		switch {
 		case method == http.MethodPost && strings.HasSuffix(rest, "/rollback"):

@@ -25,6 +25,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -1044,4 +1045,115 @@ func TestMeReportsSessionEnd(t *testing.T) {
 	if d := idle.Sub(login); d < 30*time.Minute-2*time.Second || d > 30*time.Minute {
 		t.Fatalf("idleExpiresAt %v is %v after login", idle, d)
 	}
+}
+
+// A port forward is tied to the login that made it (server.SessionBinder): the
+// check it gets fails once that session is over, whatever ended it.
+func TestBindSession(t *testing.T) {
+	e := newEnv(t, "--feature-port-forward")
+	e.addUser("alice", "k9w:editor")
+	secret, _ := e.client().enroll("alice")
+	login := func() *client {
+		e.clock.Advance(30 * time.Second) // a TOTP code works once
+		c := e.client()
+		c.login("alice", testPassword)
+		if r := c.post("/api/auth/totp", `{"code":"`+e.code(secret)+`"}`); r.status != 200 {
+			t.Fatalf("totp: %d %s", r.status, r.body)
+		}
+		c.me()
+		return c
+	}
+	type binding struct {
+		id      string
+		expires time.Time
+		check   func(context.Context) error
+		err     error
+	}
+	factory, err := kube.NewImpersonatingFactory(&rest.Config{Host: e.kube.srv.URL}, "test", []string{"k9w:viewer", "k9w:editor"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := NewAuth(e.app.Auth, factory, nil)
+	bind := func(c *client) (b binding) {
+		r := httptest.NewRequest("POST", "/api/portforward", nil)
+		if c.cookie != "" {
+			r.AddCookie(&http.Cookie{Name: e.cookieName(), Value: c.cookie})
+		}
+		adapter.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			b.id, b.expires, b.check, b.err = adapter.BindSession(r)
+		})).ServeHTTP(httptest.NewRecorder(), r)
+		return b
+	}
+	bound := func(c *client) binding {
+		t.Helper()
+		b := bind(c)
+		if b.err != nil {
+			t.Fatal(b.err)
+		}
+		if err := b.check(context.Background()); err != nil {
+			t.Fatalf("check of a new binding: %v", err)
+		}
+		return b
+	}
+	over := func(why string, b binding) {
+		t.Helper()
+		var coded server.CodedError
+		if err := b.check(context.Background()); !errors.As(err, &coded) || coded.HTTPStatus() >= 500 {
+			t.Errorf("%s: check answered %v", why, err)
+		}
+	}
+
+	if b := bind(e.client()); b.err == nil || b.check != nil || b.id != "" {
+		t.Fatalf("bound without a session: %+v", b)
+	}
+
+	a, other := login(), login()
+	first, second := bound(a), bound(other)
+	if first.id == "" || first.id == second.id || strings.Contains(a.cookie, first.id) {
+		t.Fatalf("session ids %q and %q", first.id, second.id)
+	}
+	if again := bound(a); again.id != first.id {
+		t.Fatalf("the id of one session changed: %q, %q", first.id, again.id)
+	}
+	if left := first.expires.Sub(e.clock.Now()); left <= 0 || left > 12*time.Hour {
+		t.Fatalf("expires in %v", left)
+	}
+
+	a.post("/api/auth/logout", `{}`)
+	over("logout", first)
+	if err := second.check(context.Background()); err != nil {
+		t.Fatalf("another session went with it: %v", err)
+	}
+
+	// A step-up replaces the session.
+	e.clock.Advance(30 * time.Second)
+	if r := other.post("/api/auth/stepup", `{"code":"`+e.code(secret)+`"}`); r.status != 200 {
+		t.Fatalf("stepup: %d %s", r.status, r.body)
+	}
+	over("step-up", second)
+	if third := bound(other); third.id == second.id {
+		t.Fatal("the id survived a step-up")
+	}
+
+	c, d := login(), login()
+	third, fourth := bound(c), bound(d)
+	d.post("/api/auth/logout-all", `{}`)
+	over("logout-all", third)
+	over("logout-all, own session", fourth)
+
+	b := bound(login())
+	e.update("alice", func(u *store.User) { u.Groups = []string{"k9w:viewer"} })
+	e.expire()
+	over("group change", b)
+
+	b = bound(login())
+	e.update("alice", func(u *store.User) { u.Disabled = true })
+	e.expire()
+	over("disabled account", b)
+	e.update("alice", func(u *store.User) { u.Disabled = false })
+	e.expire()
+
+	b = bound(login())
+	e.clock.Advance(31 * time.Minute)
+	over("idle timeout", b)
 }

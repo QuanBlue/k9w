@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/QuanBlue/k9w/internal/portforward"
 )
 
 // mountBase serves the inner handler under base (docs/api.md D.1). Inside,
@@ -21,6 +23,10 @@ import (
 //   - Everything else is a plain 404.
 //
 // Root-relative Location headers from inside get the prefix back.
+//
+// The paths of a port forward (<base>/_pf/...) belong to the pod's application:
+// they need not be canonical, since the whole request goes to the one pod the
+// token names, and the proxy rewrites its redirects itself.
 func mountBase(base string, next http.Handler) http.Handler {
 	if base == "" {
 		return next
@@ -45,7 +51,8 @@ func mountBase(base string, next http.Handler) http.Handler {
 			return
 		}
 		rest, ok := strings.CutPrefix(p, base+"/")
-		if !ok || !canonical(p) {
+		forward := ok && strings.HasPrefix("/"+rest, portforward.Prefix)
+		if !ok || !forward && !canonical(p) {
 			outside(w, base)
 			return
 		}
@@ -63,6 +70,10 @@ func mountBase(base string, next http.Handler) http.Handler {
 		u := *r.URL
 		u.Path, u.RawPath = "/"+rest, raw
 		r2.URL = &u
+		if forward {
+			next.ServeHTTP(w, r2)
+			return
+		}
 		next.ServeHTTP(&baseWriter{ResponseWriter: w, base: base}, r2)
 	})
 }

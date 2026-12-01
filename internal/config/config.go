@@ -121,6 +121,10 @@ type Config struct {
 	VolumeStats VolumeStats
 
 	Features Features
+	// PortForwardOrigin is --port-forward-origin: "" or the origin
+	// ("https://pf.example.com") port forwards are served on, apart from the
+	// app. Ignored unless Features.PortForward is on.
+	PortForwardOrigin string
 
 	// MaxSubscriptions per WebSocket connection (subscriptions plus logs; log
 	// streams may go ws.DefaultLogHeadroom past it).
@@ -240,6 +244,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	var (
 		listen      = fs.String("listen", env("K9W_LISTEN", DefaultListen), "address to listen on (env K9W_LISTEN)")
 		externalURL = fs.String("external-url", env("K9W_EXTERNAL_URL", ""), "URL browsers use to reach k9w, with an optional base path (https://admin.example.com/k9w); required outside dev mode (env K9W_EXTERNAL_URL)")
+		pfOrigin    = fs.String("port-forward-origin", env("K9W_PORT_FORWARD_ORIGIN", ""), "serve port forwards on this origin (https://pf.example.com) instead of below the external URL: the same server, picked by the Host header (env K9W_PORT_FORWARD_ORIGIN)")
 		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
 		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
@@ -301,7 +306,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a TOTP step-up outside dev mode (env K9W_READ_ONLY)")
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a TOTP step-up outside dev mode (env K9W_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a TOTP step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
-	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding; not available yet (env K9W_FEATURE_PORT_FORWARD)")
+	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding, an HTTP proxy to pod ports; needs a TOTP step-up outside dev mode (env K9W_FEATURE_PORT_FORWARD)")
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: TOTP is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
 	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
@@ -377,6 +382,11 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
 		return nil, fmt.Errorf("--groups: %w", err)
+	}
+	if *pfOrigin != "" {
+		if c.PortForwardOrigin, err = ParsePortForwardOrigin(*pfOrigin); err != nil {
+			return nil, fmt.Errorf("--port-forward-origin: %w", err)
+		}
 	}
 	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
@@ -496,19 +506,55 @@ func (c *Config) Validate() error {
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err
 	}
-	return validateFeatures(c.Features)
+	return c.validatePortForwardOrigin()
 }
 
-// validateFeatures rejects features this build cannot provide safely.
-func validateFeatures(f Features) error {
-	if f.PortForward {
-		return errors.New("features not available in this build: port-forward")
+// validatePortForwardOrigin keeps the origin of port forwards apart from the
+// app's: the server tells them by the Host header.
+func (c *Config) validatePortForwardOrigin() error {
+	if c.PortForwardOrigin == "" {
+		return nil
+	}
+	o, err := ParsePortForwardOrigin(c.PortForwardOrigin)
+	if err != nil {
+		return fmt.Errorf("--port-forward-origin: %w", err)
+	}
+	u, err := url.Parse(o)
+	if err != nil {
+		return fmt.Errorf("--port-forward-origin: %w", err)
+	}
+	if c.Dev && !isLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("dev mode: --port-forward-origin %q must point to a loopback host", o)
+	}
+	// A Host header may or may not carry the default port of either scheme.
+	host := func(h string) string {
+		return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(h), ":443"), ":80")
+	}
+	if h := host(u.Host); h == host(c.ExternalURL.Host) || h == host(c.Listen) {
+		return fmt.Errorf("--port-forward-origin %q must name another host or port than the external URL and the listen address", o)
 	}
 	return nil
 }
 
-// Risky lists the enabled features that can change the cluster or show
-// Secret values, for the startup log.
+// ParsePortForwardOrigin checks an origin for port forwards: https, or http for
+// a loopback host, with a host and nothing else. It returns it in the form
+// browsers send ("https://pf.example.com").
+func ParsePortForwardOrigin(s string) (string, error) {
+	u, err := ParseExternalURL(s)
+	if err != nil {
+		return "", err
+	}
+	if u.Path != "" {
+		return "", fmt.Errorf("%q: must not have a path", s)
+	}
+	if u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
+		return "", fmt.Errorf("%q: http is accepted only for a loopback host; use https", s)
+	}
+	return Origin(u), nil
+}
+
+// Risky lists the enabled features that can change the cluster, reach into pods
+// or show Secret values, for the startup log.
 func (f Features) Risky() []string {
 	var on []string
 	if !f.ReadOnly {
@@ -519,6 +565,9 @@ func (f Features) Risky() []string {
 	}
 	if f.SecretReveal {
 		on = append(on, "secret reveal (--feature-secret-reveal)")
+	}
+	if f.PortForward {
+		on = append(on, "port forwarding (--feature-port-forward)")
 	}
 	if f.AI {
 		on = append(on, "AI assistant (--feature-ai): sends cluster data to a model provider")

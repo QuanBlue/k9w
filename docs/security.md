@@ -31,7 +31,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 
 | Actor | Can |
 |---|---|
-| Unauthenticated network client | Reach the login endpoints and the static files |
+| Unauthenticated network client | Reach the login endpoints and the static files, and use a [port forward](#port-forwarding) whose link they have |
 | Authenticated user | Do what the RBAC of `k9w:<name>` and their groups allows, within the features the server enables |
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
 | Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
@@ -39,6 +39,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Someone who can read the k9w namespace's Secrets | Read the user records and the keys, and with the keys decrypt TOTP secrets, stored API keys and remote cluster credentials |
 | Someone who gets code execution inside k9w | Use the impersonation permission |
 | A user inside a container they opened a shell in | Do what that container allows |
+| A page served by a pod through a port forward | Run script in the user's browser, in a sandbox without an origin; see [Port forwarding](#port-forwarding) |
 | Whoever writes text the cluster shows (a log line, an annotation, an object name, a Helm value) | When the assistant is on, put text in front of the model. It cannot make the assistant write; see [AI assistant](#ai-assistant) |
 | The model provider | Sees everything the assistant sends it: the user's questions, and the YAML, logs and other data the assistant read for that user |
 
@@ -49,6 +50,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 3. k9w to its stores: files next to the users file (local mode) or Secrets in its namespace (in-cluster) for accounts, keys, assistant settings and remote clusters.
 4. k9w to containers: shells go through the API server's exec endpoint, as the impersonated user.
 5. k9w to the model provider (only with `--feature-ai`): HTTPS to the `baseURL` of each provider in the assistant configuration, with an API key. Cluster data crosses this boundary. Apart from the browser, it is the only place where k9w sends cluster data to another party.
+6. Browser to a pod's application (only with `--feature-port-forward`): k9w proxies HTTP between them, and treats everything the pod answers as untrusted. See [Port forwarding](#port-forwarding).
 
 ### Threats and mitigations
 
@@ -67,6 +69,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Shell abuse | Off by default; needs a TOTP step-up; the page asks before running a shell opened by a link, reload or history step; per-connection limit; idle timeout; audit entries; RBAC for `pods/exec` | A user who may open a shell can run anything the container allows |
 | XSS | `script-src 'self'`, no inline script, no `eval`, no CDN; frame and object embedding denied | `style-src` allows inline styles, which xterm.js needs |
 | Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | None known |
+| A pod's page, or a leaked link, through a port forward | Off by default; a sandbox without an origin; the link ends with the session. See [Port forwarding](#port-forwarding) | Whoever has the link can use that pod port until the forward ends |
 | Slow or oversized requests | Header, read and write timeouts; 1 MiB body limit (4 KiB for auth); WebSocket frame limit; bounded send queue | No global connection limit |
 | Slow WebSocket client | The send queue is capped; a client that falls behind is disconnected. Log and shell streams pause instead | None known |
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
@@ -190,9 +193,9 @@ Names that are not accounts are limited in the same way, so the answers do not s
 
 ## Step-up
 
-The shell, every write and every Secret reveal require a TOTP verification within the last 15 minutes. A code entered at login or at enrollment counts; `POST /api/auth/stepup` renews it; a recovery code does not. Without it the answer is `401 stepup_required`, and the page opens a dialog, opens a new WebSocket and retries.
+The shell, every write, every Secret reveal and every new port forward require a TOTP verification within the last 15 minutes. A code entered at login or at enrollment counts; `POST /api/auth/stepup` renews it; a recovery code does not. Without it the answer is `401 stepup_required`, and the page opens a dialog, opens a new WebSocket and retries.
 
-Only the cookie of the request proves a step-up. A successful one replaces the session: a new id, cookie and CSRF token, with the old id revoked and the absolute timeout unchanged. Another copy of the old cookie gains nothing and stops working. A WebSocket opened earlier cannot be told apart from one opened with such a copy, so it never gains the step-up and is closed at its next re-check; shells running in other tabs end with it. The check runs on the server for every `exec` request, so an expired step-up does not apply. Dev mode has no step-up; the feature flag alone decides.
+Only the cookie of the request proves a step-up. A successful one replaces the session: a new id, cookie and CSRF token, with the old id revoked and the absolute timeout unchanged. Another copy of the old cookie gains nothing and stops working. A WebSocket opened earlier cannot be told apart from one opened with such a copy, so it never gains the step-up and is closed at its next re-check; shells running in other tabs end with it, and so do port forwards. The check runs on the server for every `exec` request, so an expired step-up does not apply. Dev mode has no step-up; the feature flag alone decides.
 
 For writes and reveal the check runs on every HTTP request, after the feature flag and before any Kubernetes call. The page opens the same dialog and retries the request once.
 
@@ -244,6 +247,42 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 - **No payload leaves the server unrendered.** The Secret payload is decoded on the server; the list, history, manifest and notes endpoints never return Secret data or values.
 - **Rollback and uninstall** need `--read-only=false`, step-up outside dev mode, and RBAC through impersonation (`update`/`patch` on the release's resources and `create`, `update`, `delete` on Secrets). Each attempt writes one audit line (`helm_rollback`, `helm_uninstall`), refusals included. Uninstall needs the release name typed. Hooks are not run.
 - **Users need access to Secrets.** k9w reads releases with the user's identity. A user who cannot `list` and `get` Secrets in a namespace sees an error naming the Secrets there, not an empty list. The `view` ClusterRole does not include Secrets. The Helm chart's ClusterRole for k9w itself is unchanged.
+
+## Port forwarding
+
+Off by default (`--feature-port-forward`). A browser cannot listen on a port of the user's computer, so k9w is an HTTP reverse proxy to one port of one pod: `shift-f` (`POST /api/portforward`) makes a link `<base>/_pf/<token>/` ([ADR 0010](decisions/0010-port-forward.md), docs/api.md). Whatever the pod answers there is untrusted content served by k9w.
+
+**Who may make one.** The gates of a write, in order: CSRF token and Origin check, the feature flag, a step-up outside dev mode, [protected namespaces](#1-protected-namespaces-enforced-in-k9w), then Kubernetes as the user: for a Service, `get` on it and `list` on EndpointSlices (only a ready pod of the Service's own namespace is chosen); a `SelfSubjectAccessReview` for `create` on `pods/portforward`; and `get` on the pod. Every connection to the pod is then opened as the user, so the API server authorizes it again. `--read-only` does not cover port forwarding: what the application lets a request change, it changes. In a Helm install the chart gives `pods/portforward` to editors (in `rbac.namespaces`) and admins, not to viewers.
+
+**The link is the credential.** The token is 256 random bits, of which k9w keeps only the SHA-256, in memory. It is bound to the login session, the user, the cluster, the namespace, the pod (by UID) and the port, none of which can change. Requests under `/_pf/` pass no session, CSRF or Origin check and no cookie is read: a sandboxed page cannot send k9w's cookie, so the token alone authorizes them. **Anyone who has the link can use that pod port, from any machine that reaches k9w, while the forward lives.** The link is given once, in the answer that creates the forward.
+
+**When it ends.** Ending a forward also cuts its open requests and WebSockets.
+
+- Its owner stops it (`:pf`, `ctrl-d`).
+- 15 minutes pass without a request or a byte. It lives 12 hours at most, and never past the absolute timeout of the session.
+- The session ends: logout, logout-all, a step-up (which replaces the session), the idle timeout, or a disabled, deleted or regrouped account. Traffic through a forward does not count as activity of the session. This is checked before every request and every 10 seconds.
+- The account's access to the cluster changes, a protected namespace is no longer open to it, or the cluster is removed or given other credentials.
+- The API server no longer allows it, or the pod is gone, replaced or finished. k9w asks at most every 30 seconds, so this takes up to about 40 seconds (a refused new connection ends it at once).
+- The server stops. Forwards are in memory.
+
+**The page runs in a sandbox.** Every answer under `/_pf/`, errors included, carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads allow-modals`, without `allow-same-origin`. The page gets an opaque origin: no cookies and no storage, k9w's included, and its requests to the k9w API are cross-origin ones, without the session cookie, that the Origin check refuses. Windows it opens stay sandboxed. The answers also carry `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Cache-Control: no-store`. They replace k9w's own page policy (HSTS stays), and k9w installs no service worker.
+
+To a browser such a page is cross-origin to its own files. So `Cross-Origin-Resource-Policy` is `same-origin` only on documents and `cross-origin` on the rest, and a request with `Origin: null` (and its preflight, answered by k9w) gets `Access-Control-Allow-Origin: null`, never with credentials. Without this the page could not load its scripts or call its own server. It gives nothing to anyone who does not have the token.
+
+**What crosses the proxy.** Both directions are allowlists. To the pod: content negotiation, conditional, range and content headers, `Origin`, `Sec-Fetch-*`, `User-Agent` and the WebSocket headers. Never `Cookie` (the k9w session among them), `Authorization`, `X-CSRF-Token`, `Referer`, `X-Forwarded-*` or what a proxy in front of k9w adds about the user. From the pod: content headers, validators, `Location` and the WebSocket headers. Never `Set-Cookie`, any content security policy, `Strict-Transport-Security`, `Clear-Site-Data`, `Refresh`, `Link`, reporting or CORS headers. A `Location` on the pod's own server is moved below the link. Bodies are streamed and never logged. k9w's logs show `/_pf/[redacted]`, and the audit log never has the token.
+
+**A separate origin (recommended).** With `--port-forward-origin=https://pf.example.com` (chart `portForwardOrigin`) the links use that host, `/_pf/` answers only there, and that host serves nothing else but the health checks. It is the same server: route the name to it over TLS, keeping `Host` and WebSocket upgrades.
+
+| Threat | Mitigation | Remaining risk |
+|---|---|---|
+| A hostile or hacked application serves a malicious page | The sandbox without an origin on every response; header allowlists; it cannot set cookies or replace the policy | The page runs script and can talk to any address. Without `--port-forward-origin` **the address bar shows k9w's host**, so it can imitate the k9w sign-in page and send what is typed elsewhere; a browser flaw in the sandbox would also put it on k9w's origin. A separate origin addresses both. It can send its tab to any address, k9w's own pages included, as any web page can |
+| The token leaks: Referer, history, logs, a shared link | `no-referrer`; `Referer` is not forwarded; `no-store`; redacted in k9w's logs; ends when idle and with the session | The link is in the address bar and the browser history. A proxy or ingress in front of k9w writes it to its access log. The pod's page can read its own address and send it anywhere, so a script injection in the application hands the link out. Until the forward ends, its holder needs no sign-in: stop what you no longer need, and treat access logs as secret |
+| CSRF into the application in the pod | No cookies pass in either direction, so there is no browser session to ride on; a request needs the unguessable token in its path | k9w adds no authentication of its own towards the application. One that trusts connections from localhost (admin or debug endpoints) treats every request through a forward as local, as with `kubectl port-forward` |
+| SSRF: the proxy is steered elsewhere | It connects only to the bound pod and port, through the API server's port-forward stream, whatever the request says; the URL is built anew with `Host: localhost:<port>`; redirects are not followed; `CONNECT` and `TRACE` are refused; dot segments are removed from redirects | Any port of the pod may be chosen, declared or not. A `hostNetwork` pod shares the node's network, so forwarding to it reaches the node's loopback ports, as Kubernetes allows. Withhold `pods/portforward` where that matters |
+| Access outliving its authorization | The checks of "When it ends" | Up to about 40 seconds after an RBAC change; up to 5 seconds after an account change made by the CLI |
+| Resource exhaustion | 5 forwards per user and 50 per server; 64 requests at once per forward, WebSockets included, 16 connections for ordinary requests; response headers of at most 64 KiB; nothing buffered | The server's body limit and read and write timeouts do not apply under `/_pf/`. Data volume is not limited, and ten users can take all 50 forwards of the server |
+
+Also: only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other TCP protocols. An application that needs cookies or local storage, as most with their own sign-in do, does not work. Neither does one that loads files or calls itself by absolute path (`/static/app.js`): such a request leaves the link and reaches k9w's own host, which does not forward it.
 
 ## AI assistant
 
@@ -532,7 +571,7 @@ Defaults are the safe values. A disabled feature is refused by the backend.
 | `readOnly` | `true` | On: every write is `403 feature_disabled`, audited as `feature_denied`. `--read-only=false` enables edit, delete, kill, scale, restart, cordon, uncordon, drain, rollout undo, set image and the CronJob actions, each behind step-up and RBAC |
 | `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
 | `secretReveal` | `false` | Off: `?reveal=true` is `403 feature_disabled` and Secrets stay masked everywhere. On: reveal and editing Secrets, behind step-up and RBAC |
-| `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
+| `portForward` (`--feature-port-forward`) | `false` | Off: `/api/portforward` is `403 feature_disabled` (a create is audited as `feature_denied`) and `/_pf/` is `404`. It is also an editable server setting. On: `shift-f` and `:pf`, behind step-up, protected namespaces and RBAC. See [Port forwarding](#port-forwarding) |
 | `ai` (`--feature-ai`) | `false` | Off: `/api/ai/*` answer `403 feature_disabled`, the `ai` WebSocket op answers `403 feature_disabled`, `/api/me` shows `features.ai: false` (also for a user whose group is not allowed). It is also an editable server setting (`feature-ai`). On: in dev mode needs `--ai-config`; with accounts the file is optional and the assistant starts with no provider until an administrator adds one on the web. A bad `--ai-config` file stops startup. Only the groups in the configuration may use it. Sends cluster data to the model provider |
 
 The startup log names every risky feature that is on (`risky features enabled: ...`), and the dev banner lists them. The exec and write gates run before any other work on the request. The page also avoids sending a request it knows will be refused, but the page is not what enforces it.
@@ -555,6 +594,7 @@ Written today:
 | `protected_namespace_denied` | A non-admin asked for a protected namespace, or wrote an RBAC object while protection is on |
 | `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
 | `node_cordon`, `node_uncordon`, `node_drain`, `rollout_undo`, `set_image`, `cronjob_trigger`, `cronjob_suspend`, `cronjob_resume` | Same outcomes as the write actions. `detail` holds `revision=N`, `containers=N`, `job=<name>`, or for a drain `evicted=N of=M skipped=K` or `dryrun` |
+| `port_forward` | A forward starts or is refused (detail `op=start id= port=`, with `service=` and `cluster=` when they apply), and ends (`op=stop id= end= in= out= seconds=`; `end` is `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed` or `shutdown`). Never the token, a path or a body |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal`, `ai_blocked`, `ai_leak_blocked` | The assistant ended a turn; a proposal was decided; the guard refused a message; an answer quoting the instructions was replaced. See [AI assistant](#what-the-audit-log-records) |
@@ -565,9 +605,9 @@ Written today:
 | `cluster_add`, `cluster_update`, `cluster_remove` | A remote cluster was added, changed or removed; credentials are never logged |
 | `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete` | Assistant configuration and API keys. See [AI assistant](#what-the-audit-log-records) |
 
-Defined for later and not emitted yet: `port_forward`. The YAML of an edit and the values of a Secret are never logged.
+The YAML of an edit and the values of a Secret are never logged.
 
-Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell. The API server's own audit log, if enabled, records requests under the impersonated identity.
+Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell, and the requests that go through a port forward. The API server's own audit log, if enabled, records requests under the impersonated identity.
 
 On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open ones and waits up to 35 s for shells to end and for writes already sent to be answered, so that their audit lines are written. The Deployment allows 45 s (`terminationGracePeriodSeconds`). A second signal, or a killed process, can still lose lines.
 
@@ -575,11 +615,11 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 
 ## HTTP hardening
 
-- Response headers on every response: `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
+- Response headers on every response (answers under `/_pf/` replace most of them; see [Port forwarding](#port-forwarding)): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
 - API and auth responses are `Cache-Control: no-store`.
 - Only resources discovery lists are read or written; the API server path verbs `watch` and `proxy` are refused as resource names, and a read must return the requested object, so Secret masking cannot be bypassed through another API path.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
-- Request bodies: 1 MiB, and 4 KiB on auth endpoints.
+- Request bodies: 1 MiB, and 4 KiB on auth endpoints. Bodies that go through a port forward are streamed without this limit.
 - WebSocket: one frame at most 68 KiB (64 KiB for the `ai` payload of an assistant turn, plus its envelope); the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 12 subscriptions (log streams count and may go 20 past that, 32 in all: [ADR 0011](decisions/0011-aggregated-logs.md)) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
 - Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... k9w is served under <base>/` on every request.
@@ -632,7 +672,6 @@ A valid signature says that this repository's image workflow built the image at 
 
 Not implemented:
 
-- Port forward.
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).

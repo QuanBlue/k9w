@@ -117,6 +117,10 @@ spec:
               value: {{ .Values.features.secretReveal | quote }}
             - name: K9W_FEATURE_PORT_FORWARD
               value: {{ .Values.features.portForward | quote }}
+            {{- if and .Values.features.portForward .Values.portForwardOrigin }}
+            - name: K9W_PORT_FORWARD_ORIGIN
+              value: {{ .Values.portForwardOrigin | trim | quote }}
+            {{- end }}
             - name: K9W_EXEC_IDLE_TIMEOUT
               value: {{ .Values.execIdleTimeout | quote }}
             - name: K9W_TRUSTED_PROXIES

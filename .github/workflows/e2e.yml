@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false # one failing mode must not hide the others
       matrix:
-        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-ai, dev-ai-readonly, local-ai]
+        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, dev-ai, dev-ai-readonly, local-ai]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

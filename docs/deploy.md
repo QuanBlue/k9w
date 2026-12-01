@@ -160,7 +160,8 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, set image, rollout undo, cordon, uncordon, drain, CronJob trigger and suspend, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values and Helm release values |
-| `features.portForward` | `false` | Not implemented; enabling it stops k9w at start |
+| `features.portForward` | `false` | Port forwarding to pods and Services over HTTP (`K9W_FEATURE_PORT_FORWARD`). See [Port forwarding](#port-forwarding) |
+| `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
@@ -207,13 +208,36 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values --set features.exec=true
 ```
 
 Each feature is also checked by the backend (`403 feature_disabled` when off), and the
-shell, every write and Secret reveal require a TOTP step-up within 15 minutes. Kubernetes
-RBAC still decides: a `k9w:viewer` gets `403` from the API server for a delete even with
-`readOnly=false`. Port forwarding is not implemented: with `features.portForward=true`
-k9w refuses to start (`features not available in this build`).
+shell, every write, Secret reveal and new port forward require a TOTP step-up within 15
+minutes. Kubernetes RBAC still decides: a `k9w:viewer` gets `403` from the API server for
+a delete even with `readOnly=false`.
 
 Enable write actions, shell or Secret reveal only on a dedicated host, not under a
 shared sub path (next section).
+
+## Port forwarding
+
+```sh
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set features.portForward=true --set portForwardOrigin=https://pf.example.com
+```
+
+`shift-f` on a pod or Service then gives a link to one of its ports, served by k9w itself
+([security.md](security.md#port-forwarding), ADR [0010](decisions/0010-port-forward.md)).
+The default bindings give `pods/portforward` to editors (in `rbac.namespaces`, or
+everywhere with `rbac.editorClusterWide`) and admins, not to viewers.
+
+- **Use `portForwardOrigin`.** Without it a hostile application is shown under k9w's own
+  host name. The chart only sets the variable: its Ingress and HTTPRoute do **not** route
+  the second host. Add your own rule that sends it, over TLS, to the same Service, keeps
+  the `Host` header and allows WebSocket upgrades. That host serves only forwards and the
+  health checks.
+- **Your proxy sees the links.** The token is in the path, so an ingress or gateway writes
+  it to its access log. Treat that log as secret, or drop paths under `/_pf/` from it.
+- The proxy's own limits on body size, timeouts and buffering apply to forwarded traffic.
+  Large downloads, event streams and WebSockets need them relaxed.
+- NetworkPolicy needs no change: k9w reaches pods through the API server.
+- Forwards live in memory and end when the pod restarts.
 
 ## AI assistant
 

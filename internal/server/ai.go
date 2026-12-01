@@ -16,6 +16,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/portforward"
 )
 
 // proposalHeader names the proposal a write request carries out.
@@ -183,23 +184,39 @@ func (s *Server) aiDelete(w http.ResponseWriter, r *http.Request, id kube.Identi
 }
 
 // dropOnLogout wraps the authentication handler: after a logout that
-// succeeded, the user's conversations are dropped. The user is identified
-// before the handler runs, because the handler ends the session.
+// succeeded, the user's conversations are dropped and the port forwards of the
+// session (of every session after logout-all) are stopped. The user is
+// identified before the handler runs, because the handler ends the session.
 func (s *Server) dropOnLogout(next http.Handler) http.Handler {
 	if next == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if s.ai == nil || r.Method != http.MethodPost || !(strings.HasSuffix(p, "/logout") || strings.HasSuffix(p, "/logout-all")) {
+		all := strings.HasSuffix(p, "/logout-all")
+		if s.ai == nil && s.pf == nil || r.Method != http.MethodPost || !(all || strings.HasSuffix(p, "/logout")) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		id, err := s.auth.Identify(r)
+		session := ""
+		if b, ok := s.auth.(SessionBinder); ok && s.pf != nil {
+			session, _, _, _ = b.BindSession(r)
+		}
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
-		if err == nil && sw.status >= 200 && sw.status < 300 {
+		if err != nil || sw.status < 200 || sw.status >= 300 {
+			return
+		}
+		if s.ai != nil {
 			s.ai.DropUser(id.Username)
+		}
+		if s.pf != nil {
+			if all {
+				s.pf.StopUser(id.Username, portforward.ReasonLogout)
+			} else {
+				s.pf.StopSession(session, portforward.ReasonLogout)
+			}
 		}
 	})
 }

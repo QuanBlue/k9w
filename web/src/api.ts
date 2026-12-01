@@ -328,6 +328,34 @@ export const rollbackHelm = (ns: string, name: string, revision: number, headers
   request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision }, headers });
 export const uninstallHelm = (ns: string, name: string) => request<object>(helmBase(ns, name), { method: "DELETE", body: {} });
 
+// ---- port forwarding (docs/api.md) ----
+
+export interface PortForward {
+  id: string;
+  /** Only in the answer that made the forward: the link is a key. */
+  url?: string;
+  /** "default" for the cluster the server was started with. */
+  cluster: string;
+  namespace: string;
+  pod: string;
+  port: number;
+  /** The Service the pod was chosen from. */
+  service?: string;
+  createdAt: string;
+  expiresAt: string;
+  lastActiveAt: string;
+  bytesIn: number;
+  bytesOut: number;
+}
+
+/** A forward to a pod, or to a ready pod behind a Service (needs a step-up). */
+export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number }) =>
+  request<PortForward>("/api/portforward", { method: "POST", body: q });
+/** The caller's own forwards, on every cluster. */
+export const listPortForwards = (o: { background?: boolean } = {}) =>
+  request<{ forwards: PortForward[]; limit: number; idleTimeoutSeconds: number }>("/api/portforward", o);
+export const stopPortForward = (id: string) => request<object>(`/api/portforward/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
+
 // ---- auth (B.2) ----
 
 export type LoginNext = "totp" | "enroll_totp" | "change_password" | "done";

@@ -11,8 +11,19 @@ There is no default account. Create the first one (the password is read from std
 Served under the sub path {{ $u.path }}. Other applications on {{ $u.host }} share the
 browser origin with k9w and can use its sessions if they are compromised. Prefer a
 dedicated host when write actions, Secret reveal or the shell are enabled.
-{{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal }}
-WARNING: write actions, shell or Secret reveal are enabled on a shared host.
+{{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal .Values.features.portForward }}
+WARNING: write actions, shell, Secret reveal or port forwarding are enabled on a shared host.
+{{- end }}
+{{- end }}
+{{- if .Values.features.portForward }}
+{{- if .Values.portForwardOrigin }}
+
+Port forwarding is ON, served on {{ .Values.portForwardOrigin }}. Route that host to Service
+{{ include "k9w.fullname" . }}:{{ .Values.service.port }} over TLS yourself, keeping the Host header and WebSocket upgrades.
+{{- else }}
+
+Port forwarding is ON: forwarded pages are served below {{ .Values.externalURL }} in a sandbox.
+A separate host (portForwardOrigin) keeps them off the origin of k9w; see docs/security.md.
 {{- end }}
 {{- end }}
 {{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}

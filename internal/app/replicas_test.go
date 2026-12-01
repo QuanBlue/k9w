@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,18 +32,31 @@ func (brokenBackend) Save(context.Context, store.Snapshot, map[string][]byte) er
 }
 
 // replicaSet is two in-cluster apps on the same stores, behind one address:
-// pick chooses the one that answers, like a load balancer.
+// pick chooses the one that answers, like a load balancer, unless alternate
+// sends every request to the other one than the last.
 type replicaSet struct {
 	*env
-	apps []*App
-	pick atomic.Int32
+	apps      []*App
+	pick      atomic.Int32
+	alternate atomic.Bool
+	requests  atomic.Int32
+}
+
+// replicaOptions change what newReplicaSet builds.
+type replicaOptions struct {
+	// host is the host name of the external URL; "" is the listen address.
+	host string
+	// cluster is the API server both replicas use; nil: a fake one each.
+	cluster *rest.Config
+	args    []string
+	deps    func(*Deps)
 }
 
 // replicaConfig is the configuration and the dependencies of replica i of two.
-func replicaConfig(t *testing.T, origin, addr string, i int) (*config.Config, Deps) {
+func replicaConfig(t *testing.T, origin, addr string, i int, extra ...string) (*config.Config, Deps) {
 	t.Helper()
-	args := []string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin,
-		"--listen", addr, "--session-idle-timeout=30m", "--cluster-allow-cidrs=127.0.0.0/8"}
+	args := append([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin,
+		"--listen", addr, "--session-idle-timeout=30m", "--cluster-allow-cidrs=127.0.0.0/8"}, extra...)
 	cfg, err := config.Load(args, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -58,21 +72,44 @@ func replicaConfig(t *testing.T, origin, addr string, i int) (*config.Config, De
 		RecheckInterval: 20 * time.Millisecond, ReplicaPoll: 20 * time.Millisecond, Version: "v0.0.0-test"}
 }
 
-func newReplicaSet(t *testing.T) *replicaSet {
+func newReplicaSet(t *testing.T, options ...replicaOptions) *replicaSet {
 	t.Helper()
+	var o replicaOptions
+	if len(options) > 0 {
+		o = options[0]
+	}
 	r := &replicaSet{}
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
+	if o.host != "" {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origin = "http://" + net.JoinHostPort(o.host, port)
+	}
 	ub, kb := store.NewMemoryBackend(), store.NewMemoryBackend()
 	lb, act, aib, cb := store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend()
+	sb, usage, pfb, chb := store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend(), store.NewMemoryBackend()
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	out := &syncBuffer{}
 	var handlers []http.Handler
 	for i := range 2 {
-		cfg, d := replicaConfig(t, origin, addr, i)
+		cfg, d := replicaConfig(t, origin, addr, i, o.args...)
 		d.UsersBackend, d.KeysBackend, d.LoginsBackend, d.ActivityBackend = ub, kb, lb, act
 		d.AIBackend, d.ClustersBackend, d.Audit, d.Now = aib, cb, out, clk.Now
+		d.StatsBackend, d.AIUsageBackend, d.ForwardsBackend, d.ChallengesBackend = sb, usage, pfb, chb
+		if o.cluster != nil {
+			f, err := kube.NewImpersonatingFactory(o.cluster, "test", cfg.Groups, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Factory = f
+		}
+		if o.deps != nil {
+			o.deps(&d)
+		}
 		a, err := New(context.Background(), cfg, d)
 		if err != nil {
 			t.Fatal(err)
@@ -82,10 +119,17 @@ func newReplicaSet(t *testing.T) *replicaSet {
 		handlers = append(handlers, a.Server.Handler())
 	}
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		handlers[r.pick.Load()].ServeHTTP(w, req)
+		i := r.pick.Load()
+		if r.alternate.Load() {
+			i = r.requests.Add(1) % 2
+		}
+		handlers[i].ServeHTTP(w, req)
 	})
 	srv.Start()
 	t.Cleanup(srv.Close)
+	if o.host != "" {
+		srv.URL = origin // the Host header the server answers to
+	}
 	r.env = &env{t: t, srv: srv, origin: origin, app: r.apps[0], clock: clk, audit: out, users: signedUsers(t, r.apps[0], ub)}
 	return r
 }

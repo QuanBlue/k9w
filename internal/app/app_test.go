@@ -204,6 +204,8 @@ type client struct {
 	e      *env
 	cookie string
 	csrf   string
+	// totp is the secret enroll made for this client.
+	totp string
 }
 
 func (e *env) client() *client { return &client{e: e} }
@@ -322,6 +324,7 @@ func (c *client) enroll(name string) (string, []string) {
 	if r := c.me(); r.status != 200 {
 		t.Fatalf("me: %d %s", r.status, r.body)
 	}
+	c.totp = secret
 	return secret, conf.RecoveryCodes
 }
 

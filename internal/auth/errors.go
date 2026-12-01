@@ -32,15 +32,18 @@ var (
 	// 401: no session, or the session ended (expired, logged out, user
 	// disabled or deleted, epoch bumped). The UI shows the login page.
 	ErrUnauthenticated = &Error{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "authentication required"}
-	// 401: password accepted, TOTP code still needed.
-	ErrTOTPRequired = &Error{Status: http.StatusUnauthorized, Code: "totp_required", Message: "TOTP verification required"}
-	// 401: password accepted, TOTP enrollment required before anything else.
-	ErrEnrollRequired = &Error{Status: http.StatusUnauthorized, Code: "enroll_required", Message: "TOTP enrollment required"}
+	// 401: password accepted, the second factor (TOTP code, passkey or
+	// recovery code) still needed. The code keeps its older name.
+	ErrTOTPRequired = &Error{Status: http.StatusUnauthorized, Code: "totp_required", Message: "two-factor verification required"}
+	// 401: password accepted, a second factor must be enrolled before
+	// anything else.
+	ErrEnrollRequired = &Error{Status: http.StatusUnauthorized, Code: "enroll_required", Message: "two-factor enrollment required"}
 	// 401: the password is a temporary one; the user must choose a new one
 	// before anything else.
 	ErrPasswordChangeRequired = &Error{Status: http.StatusUnauthorized, Code: "password_change_required", Message: "a new password must be chosen"}
-	// 401: the action needs a TOTP verification within the step-up window.
-	ErrStepUpRequired = &Error{Status: http.StatusUnauthorized, Code: "stepup_required", Message: "recent TOTP verification required"}
+	// 401: the action needs a TOTP or passkey verification within the step-up
+	// window.
+	ErrStepUpRequired = &Error{Status: http.StatusUnauthorized, Code: "stepup_required", Message: "recent two-factor verification required"}
 	// 401: wrong username, password or code. Same body whatever was wrong.
 	ErrInvalidCredentials = &Error{Status: http.StatusUnauthorized, Code: "invalid_credentials", Message: "invalid credentials"}
 	// 403: X-CSRF-Token missing or wrong.
@@ -49,10 +52,24 @@ var (
 	ErrOrigin = &Error{Status: http.StatusForbidden, Code: "invalid_origin", Message: "missing or invalid Origin header"}
 	// 403: the account has a group outside the allowlist.
 	ErrGroupNotAllowed = &Error{Status: http.StatusForbidden, Code: "forbidden", Message: "account has groups that are not allowed"}
-	// 403: step-up asked for by a user without TOTP.
+	// 403: a TOTP code given for a user without TOTP.
 	ErrTOTPNotEnrolled = &Error{Status: http.StatusForbidden, Code: "totp_not_enrolled", Message: "TOTP is not enrolled for this account"}
-	// 409: enrollment confirmed for an account that already has TOTP.
-	ErrAlreadyEnrolled = &Error{Status: http.StatusConflict, Code: "already_enrolled", Message: "TOTP is already enrolled"}
+	// 409: enrollment for an account that already has a second factor.
+	ErrAlreadyEnrolled = &Error{Status: http.StatusConflict, Code: "already_enrolled", Message: "a second factor is already enrolled"}
+	// 403: passkeys cannot work at this external URL (the message says why).
+	ErrWebAuthnUnavailable = &Error{Status: http.StatusForbidden, Code: "webauthn_unavailable", Message: "passkeys cannot be used on this server"}
+	// 401: the passkey request is unknown, too old or already answered.
+	ErrChallengeExpired = &Error{Status: http.StatusUnauthorized, Code: "challenge_expired", Message: "the passkey request expired or was already used; try again"}
+	// 401: the signature counter did not move forward, so the passkey may be a copy.
+	ErrPasskeyCloned = &Error{Status: http.StatusUnauthorized, Code: "passkey_cloned", Message: "passkey refused: its signature counter went backwards, which can mean it was copied; use another method and remove it"}
+	// 409: deleting the passkey would leave no usable second factor.
+	ErrLastFactor = &Error{Status: http.StatusConflict, Code: "last_factor", Message: "this is the only second factor that works here, and this server requires one; add another passkey first"}
+
+	errNoPasskey       = &Error{Status: http.StatusConflict, Code: "no_passkey", Message: "no passkey of this account works on this server"}
+	errPasskeyExists   = &Error{Status: http.StatusConflict, Code: "passkey_exists", Message: "this passkey is already registered"}
+	errTooManyPasskeys = &Error{Status: http.StatusConflict, Code: "too_many_passkeys", Message: "the account has " + strconv.Itoa(MaxPasskeys) + " passkeys, the most it may have; delete one first"}
+	errPasskeyNotFound = &Error{Status: http.StatusNotFound, Code: "passkey_not_found", Message: "no such passkey"}
+	errInvalidLabel    = &Error{Status: http.StatusBadRequest, Code: "invalid_label", Message: "give the passkey a name of 1 to " + strconv.Itoa(maxPasskeyLabel) + " characters"}
 	// 429 with Retry-After.
 	ErrRateLimited = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many attempts, try again later"}
 	// 503: the user store cannot be read; requests fail closed.

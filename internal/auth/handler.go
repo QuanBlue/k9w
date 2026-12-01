@@ -16,16 +16,19 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// maxAuthBody bounds every auth request body.
+// maxAuthBody bounds every auth request body but those that carry what an
+// authenticator returned (maxPasskeyBody).
 const maxAuthBody = 4 << 10
 
-// Handler serves POST /api/auth/{login,totp,totp/enroll,stepup,logout,logout-all,password}.
-// Mount it at "/api/auth/". Responses are never cached.
+// Handler serves POST /api/auth/{login,totp,totp/enroll,stepup,logout,logout-all,password},
+// GET /api/auth/methods and the passkey routes under /api/auth/webauthn/
+// (webauthn_handlers.go). Mount it at "/api/auth/". Responses are never cached.
 func (s *Service) Handler() http.Handler { return http.HandlerFunc(s.serveAuth) }
 
 func (s *Service) serveAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	var h func(http.ResponseWriter, *http.Request) error
+	method, limit := http.MethodPost, int64(maxAuthBody)
+	var h authHandler
 	switch r.URL.Path {
 	case "/api/auth/login":
 		h = s.handleLogin
@@ -42,19 +45,23 @@ func (s *Service) serveAuth(w http.ResponseWriter, r *http.Request) {
 	case "/api/auth/password":
 		h = s.handlePassword
 	default:
-		WriteError(w, errNotFound)
-		return
+		if method, limit, h = s.passkeyRoute(r.URL.Path); h == nil {
+			WriteError(w, errNotFound)
+			return
+		}
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
+	if r.Method != method {
+		w.Header().Set("Allow", method)
 		WriteError(w, errMethod)
 		return
 	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		WriteError(w, errContentType)
-		return
+	if method == http.MethodPost {
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+			WriteError(w, errContentType)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBody)
 	if err := h(w, r); err != nil {
 		WriteError(w, err)
 	}
@@ -231,14 +238,9 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		s.record(u.Username, ip, audit.Login, audit.Denied)
 		return ErrGroupNotAllowed
 	}
-	st, next := stageFull, "done"
-	switch {
-	case u.MustChangePassword:
-		st, next = stageChangePw, "change_password"
-	case u.TOTP.Enabled:
-		st, next = stageTOTP, "totp"
-	case s.require2FA:
-		st, next = stageEnroll, "enroll_totp"
+	st, next := stageChangePw, "change_password"
+	if !u.MustChangePassword {
+		st, next = s.afterPassword(u)
 	}
 	p, err := newPayload(u, st, now)
 	if err != nil {
@@ -254,8 +256,33 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		s.userLim.success(name)
 	}
 	s.record(u.Username, ip, audit.Login, audit.Success)
-	writeJSON(w, http.StatusOK, map[string]string{"next": next})
+	s.writeNext(w, u, st, next)
 	return nil
+}
+
+// afterPassword is the stage that follows an accepted password: the second
+// factor of an account that has one (TOTP or a passkey), else enrollment when
+// a factor is required. An account with a factor is never offered enrollment,
+// even if its factor cannot be used on this server (a recovery code or an
+// admin reset is the way back).
+func (s *Service) afterPassword(u store.User) (stage, string) {
+	switch {
+	case u.HasSecondFactor():
+		return stageTOTP, "totp"
+	case s.require2FA:
+		return stageEnroll, "enroll_totp"
+	}
+	return stageFull, "done"
+}
+
+// writeNext answers a password step with what comes next and, for a second
+// factor or an enrollment, which methods the page can offer.
+func (s *Service) writeNext(w http.ResponseWriter, u store.User, st stage, next string) {
+	out := map[string]any{"next": next}
+	if st == stageTOTP || st == stageEnroll {
+		out["methods"] = s.methodsOf(u)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 var (
@@ -281,7 +308,13 @@ func (s *Service) pending(r *http.Request, st stage, now time.Time) (payload, er
 // accepted twice even by concurrent requests.
 func (s *Service) verifyTOTP(ctx context.Context, p payload, code string, now time.Time) (store.User, error) {
 	u, err := s.users.Update(ctx, p.User, func(u *store.User) error {
-		if u.Disabled || !p.matches(*u) || !u.TOTP.Enabled {
+		if u.Disabled || !p.matches(*u) {
+			return errStale
+		}
+		if !u.TOTP.Enabled {
+			if u.HasSecondFactor() {
+				return ErrTOTPNotEnrolled // passkeys only
+			}
 			return errStale
 		}
 		secret, err := openTOTPSecret(s.keys.TOTP, u.Username, u.TOTP.SecretEnc)
@@ -310,7 +343,7 @@ func (s *Service) verifyTOTP(ctx context.Context, p payload, code string, now ti
 // list that no longer has it.
 func (s *Service) useRecoveryCode(ctx context.Context, p payload, code string) (store.User, error) {
 	u, err := s.users.Update(ctx, p.User, func(u *store.User) error {
-		if u.Disabled || !p.matches(*u) || !u.TOTP.Enabled {
+		if u.Disabled || !p.matches(*u) || !u.HasSecondFactor() {
 			return errStale
 		}
 		rest, ok := consumeRecoveryCode(u.RecoveryCodeHashes, u.Username, code)
@@ -340,6 +373,9 @@ func (s *Service) codeError(w http.ResponseWriter, err error, user string, ip ne
 		s.record(user, ip, a, audit.Denied)
 		return ErrUnauthenticated
 	case errors.Is(err, ErrAlreadyEnrolled):
+		return err
+	case errors.Is(err, ErrTOTPNotEnrolled):
+		s.record(user, ip, a, audit.Denied)
 		return err
 	default:
 		s.log.Error("auth: updating user record", "err", err)
@@ -415,9 +451,10 @@ type enrollRequest struct {
 	Password *string `json:"password"`
 }
 
-// handleEnroll runs the two-step enrollment (B.2). It accepts a login waiting
-// for enrollment, or a full session of a user without TOTP (when 2FA is
-// optional, or was made mandatory after the session began). In both cases
+// handleEnroll runs the two-step TOTP enrollment (B.2). It accepts a login
+// waiting for enrollment, or a full session of a user without a second factor
+// (when 2FA is optional, or was made mandatory after the session began). An
+// account that has TOTP or a passkey is refused. In both cases
 // the exact Origin check protects it: such a full session cannot obtain a
 // CSRF token, because /api/me answers enroll_required. A full session alone
 // does not bind a second factor: confirming also needs the password, and
@@ -443,14 +480,12 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch p.Stage {
 	case stageEnroll:
-		u, err := s.users.Get(r.Context(), p.User)
-		switch {
-		case errors.Is(err, store.ErrNotFound), err == nil && (u.Disabled || !p.matches(u)):
-			s.clearCookie(w)
-			return ErrUnauthenticated
-		case err != nil:
-			s.log.Error("auth: reading user record", "err", err)
-			return ErrUnavailable
+		u, err := s.account(r.Context(), w, p)
+		if err != nil {
+			return err
+		}
+		if u.HasSecondFactor() {
+			return ErrAlreadyEnrolled
 		}
 	case stageFull:
 		if _, err := s.sessionFor(r.Context(), p, now, true); err != nil && !errors.Is(err, ErrEnrollRequired) {
@@ -460,7 +495,7 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return ErrUnavailable
 		}
-		if u.TOTP.Enabled {
+		if u.HasSecondFactor() {
 			return ErrAlreadyEnrolled
 		}
 	default:
@@ -523,7 +558,7 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		if u.Disabled || !p.matches(*u) {
 			return errStale
 		}
-		if u.TOTP.Enabled {
+		if u.HasSecondFactor() {
 			return ErrAlreadyEnrolled
 		}
 		if fromSession {
@@ -597,6 +632,12 @@ func (s *Service) handleStepUp(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.verifyTOTP(r.Context(), sess.p, req.Code, now); err != nil {
 		return s.codeError(w, err, sess.Username, ip, audit.StepUp, now)
 	}
+	return s.completeStepUp(w, r, sess, ip, now, "")
+}
+
+// completeStepUp follows a verified second factor of a full session: a new
+// session ID carrying the step-up. detail goes into the audit record.
+func (s *Service) completeStepUp(w http.ResponseWriter, r *http.Request, sess Session, ip netip.Addr, now time.Time, detail string) error {
 	p, err := s.rotate(r.Context(), sess.p, now)
 	if errors.Is(err, errReplaced) {
 		// No cookie is cleared: a concurrent step-up may just have set one.
@@ -611,7 +652,7 @@ func (s *Service) handleStepUp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.userLim.success(sess.Username)
-	s.record(sess.Username, ip, audit.StepUp, audit.Success)
+	s.recordDetail(sess.Username, ip, audit.StepUp, audit.Success, detail)
 	until := now.Add(StepUpWindow).UTC().Format(time.RFC3339)
 	writeJSON(w, http.StatusOK, map[string]string{"stepUpValidUntil": until})
 	return nil

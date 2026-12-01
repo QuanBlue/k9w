@@ -39,7 +39,8 @@ const (
 	// MaxAbsoluteTimeout is the longest a login can last.
 	MaxAbsoluteTimeout  = 12 * time.Hour
 	DefaultUserCacheTTL = 5 * time.Second
-	// StepUpWindow is how long a TOTP verification counts as recent (spec 8.5).
+	// StepUpWindow is how long a second-factor verification (TOTP or passkey)
+	// counts as recent (spec 8.5).
 	StepUpWindow = 15 * time.Minute
 
 	// pendingTTL limits the time between password and TOTP/enrollment.
@@ -118,6 +119,10 @@ type Service struct {
 	revoked    *store.Revocations
 	cache      *userCache
 	issuer     string
+	// rp is the WebAuthn relying party (webauthn.go); challenges are the
+	// passkey requests waiting for an answer.
+	rp         relyingParty
+	challenges *challengeStore
 	// groupsMu serialises every change that depends on the group allowlist
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
@@ -138,8 +143,8 @@ type Session struct {
 	Groups   []string // validated against the allowlist
 	// CSRFToken must be sent in X-CSRF-Token on state-changing requests.
 	CSRFToken string
-	// StepUpValidUntil is when the last TOTP verification stops counting as
-	// recent; zero when there is none within the window.
+	// StepUpValidUntil is when the last second-factor verification stops
+	// counting as recent; zero when there is none within the window.
 	StepUpValidUntil time.Time
 	// ExpiresAt is when the login ends whatever the user does (absolute
 	// timeout). IdleExpiresAt is when it ends if nothing else happens: the
@@ -282,7 +287,10 @@ func New(o Options) (*Service, error) {
 		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
 		dummyHash: dummy, ipLim: newIPLimiter(rl), userLim: newUserLimiter(rl),
 		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
-		issuer: o.Issuer,
+		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
+	}
+	if svc.rp.reason != "" {
+		svc.log.Info("auth: passkeys are not available", "reason", svc.rp.reason)
 	}
 	if o.Revocations != nil {
 		// A damaged list is replaced so that logouts keep working, but every
@@ -545,7 +553,7 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		s.log.Warn("auth: user has groups outside the allowlist", "user", u.Username, "err", err)
 		return Session{}, ErrGroupNotAllowed
 	}
-	if s.require2FA && !u.TOTP.Enabled {
+	if s.require2FA && !u.HasSecondFactor() {
 		return Session{}, ErrEnrollRequired
 	}
 	end := s.expiry(p)
@@ -664,8 +672,8 @@ func (s *Service) CheckCSRF(r *http.Request) error {
 	return s.csrfMatches(r, sess.p.SID)
 }
 
-// CheckStepUp returns nil if the cookie sess came from records a TOTP
-// verification within the last StepUpWindow, else ErrStepUpRequired. A
+// CheckStepUp returns nil if the cookie sess came from records a TOTP or
+// passkey verification within the last StepUpWindow, else ErrStepUpRequired. A
 // step-up issues a new session and revokes the old one, so a session obtained
 // before it (an open WebSocket) gets ErrUnauthenticated.
 func (s *Service) CheckStepUp(sess Session) error {

@@ -214,7 +214,7 @@ While the terminal runs, every key goes to the container, including `Esc` (vim, 
 | The process exits with code 0 (`exit`, `Ctrl-d` inside the shell) | The view closes and you return to the previous one |
 | The session ends any other way (error, non-zero exit, idle timeout, lost connection) | A banner says why. `Esc` or `Enter` goes back |
 | `Ctrl-Shift-X` | The session is closed and you return to the previous view |
-| The server needs a recent TOTP code | A "Verify it's you" dialog opens; see below |
+| The server needs a recent two-factor verification | A "Verify it's you" dialog opens; see below |
 
 A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server.
 
@@ -246,11 +246,26 @@ These are ordinary forms. `Tab` and `Enter` behave as in any web form. There are
 | Screen | Controls |
 |---|---|
 | Sign in | Username, password, `<Sign in>` |
-| Two-factor code | 6-digit code, or a link to switch to a recovery code |
-| Set up two-factor | QR code and secret, code field, `<Confirm>` |
+| Two-factor verification | `<Use passkey>` when you have one that works here, or the 6-digit code; links switch between passkey, code and recovery code |
+| Set up two-factor | QR code and secret, code field, `<Confirm>`; or, by link, a passkey name and `<Create passkey>` |
 | Recovery codes | `<Copy codes>`, a checkbox "I saved my recovery codes", `<Continue>` (enabled after the checkbox) |
-| Verify it's you (step-up) | Code field, `<Verify>`, `<Cancel>`; `Esc` cancels |
+| Verify it's you (step-up) | Code field and `<Verify>`, or `<Use passkey>`; `<Cancel>`; `Esc` cancels |
 | Cannot reach the API / Access denied | `<Retry>`; the first screen also retries by itself after 5 seconds |
+
+### My passkeys
+
+Opened with `:passkeys` or the `passkeys` button next to your name.
+
+| Key | Action |
+|---|---|
+| `j` `k` `↑` `↓` | Select |
+| `g` `G` `Home` `End` | First, last |
+| `a` | Add a passkey: a name (and your password, for an account without a second factor), then the browser's prompt |
+| `r` | Rename |
+| `d` `Ctrl-d` | Delete (asks first; your other sessions end) |
+| `Esc` | Close |
+
+Adding, renaming and deleting need a two-factor verification from the last 5 minutes.
 
 ## Command bar
 
@@ -278,6 +293,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout` | Sign out of this session (with login: local or in-cluster mode) |
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
+| `:passkeys` `:passkey` | My passkeys (with login): the keys are listed under [My passkeys](#my-passkeys) |
 | `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
@@ -315,7 +331,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `e` `Enter` | Edit the groups (the user's sessions end) |
 | `s` | Disable (asks first; sessions end) or enable |
 | `p` | New one-time password (asks first; sessions end, two-factor stays) |
-| `t` | Reset two-factor: the authenticator and recovery codes go, the user sets up a new one at the next sign-in |
+| `t` | Reset two-factor: the authenticator, the passkeys and the recovery codes go, the user sets up a new factor at the next sign-in |
 | `x` | End the user's sessions |
 | `Ctrl-d` | Delete (type the name to confirm) |
 | `v` | Groups tree / flat list |
@@ -325,7 +341,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `-` | Remove the user from the group |
 | `D` | Delete the group |
 
-Every change needs a TOTP verification from the last 5 minutes; k9w asks for the code when it is older. Your own account, marked `(*)`, cannot be changed here.
+Every change needs a two-factor verification from the last 5 minutes; k9w asks for it when it is older. Your own account, marked `(*)`, cannot be changed here.
 
 ### Clusters (`:admin clusters`, section 6)
 
@@ -343,7 +359,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
-The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
 
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
@@ -366,7 +382,7 @@ The assistant's providers, models, shared API keys, allowed groups, limits and u
 | `A` | Add every listed model that is not configured yet |
 | `c` | Check the model: one small request, shows ok and the time, or the error |
 | `l` `u` | Add a limit row for a group (`l`) or for a user (`u`) |
-| `s` `d` | Save (a TOTP verification from the last 5 minutes); discard the edits |
+| `s` `d` | Save (a two-factor verification from the last 5 minutes); discard the edits |
 | `r` | Reset to the file: drops the web configuration |
 | `Esc` | Back to the list (in a field: back to the rows); again, leave the section (asks first with [unsaved changes](#unsaved-changes)) |
 
@@ -408,7 +424,7 @@ One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`)
 | `Enter` `Space` | Edit the value (a switch toggles); `Enter` or `Esc` in the field returns to the list |
 | `r` | Remove the web value (back to flag, environment or default); again undoes |
 | `u` | Undo this row's edit |
-| `s` | Save: a summary of old and new values, an authenticator code if needed, then k9w restarts |
+| `s` | Save: a summary of old and new values, a two-factor verification if needed, then k9w restarts |
 | `d` | Discard all edits |
 | `Esc` | Back (asks first with [unsaved changes](#unsaved-changes)) |
 
@@ -464,7 +480,7 @@ The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<
 
 ## Write actions
 
-These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale, restart and the [node, image, CronJob and rollback keys](#nodes-images-cronjobs-and-rollouts); `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. With login on, each write needs a TOTP code entered in the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
+These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale, restart and the [node, image, CronJob and rollback keys](#nodes-images-cronjobs-and-rollouts); `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. With login on, each write needs a two-factor verification (a code or a passkey) from the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
 
 | Key | Where | Action |
 |---|---|---|
@@ -579,7 +595,7 @@ The panel is wide and has two tables. The summary has a row per check: STATUS (`
 | `N` | History | Sort by revision (the table is newest first) |
 | `v` | Values | Toggle between the values you supplied and all values (chart defaults merged with yours) |
 
-The values and rollback rules are those of [Write actions](#write-actions): the feature flag, a TOTP code within 15 minutes when login is on, and RBAC; a refusal shows its message in the status line. The history is read again every five seconds.
+The values and rollback rules are those of [Write actions](#write-actions): the feature flag, a two-factor verification within 15 minutes when login is on, and RBAC; a refusal shows its message in the status line. The history is read again every five seconds.
 
 Deviations from k9s, besides the general ones below:
 
@@ -652,4 +668,4 @@ The assistant reads its keys itself, because most of them mean something else wh
 
 - The theme choice is kept in the browser's local storage as `k9w.theme` (a theme name; absent means auto) and the Auto pair as `k9w.theme.auto`. Old values `light` and `dark` are read as `k9w-light` and `k9s`.
 - Feature flags decide what the server does, not what the page shows. A disabled feature is refused by the backend.
-- Step-up (a TOTP code entered in the last 15 minutes) is required for the shell and every write when login is on. A login with a recovery code does not count. In dev mode there is no login and no step-up.
+- Step-up (a TOTP code or a passkey from the last 15 minutes) is required for the shell and every write when login is on. A login with a recovery code does not count. In dev mode there is no login and no step-up.

@@ -40,7 +40,7 @@ type Authenticator interface {
 	CSRFToken(r *http.Request) string
 	// CheckCSRF reports whether r carries a valid X-CSRF-Token header.
 	CheckCSRF(r *http.Request) bool
-	// StepUp reports whether r's session has a recent TOTP step-up and until
+	// StepUp reports whether r's session has a recent two-factor step-up and until
 	// when it is valid. Exec over WebSocket calls it with the (older) upgrade
 	// request, so it must reflect that the step-up has since expired or the
 	// session ended. A step-up made after r was sent does not count.

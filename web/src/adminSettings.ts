@@ -155,7 +155,7 @@ export function settingsErrorText(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
   switch (e.code) {
     case "stepup_required":
-      return "cancelled: a change needs your authenticator code";
+      return "cancelled: a change needs a two-factor verification";
     case "admin_required":
       return "only members of k9w:admin can change the settings";
     case "nothing_to_change":

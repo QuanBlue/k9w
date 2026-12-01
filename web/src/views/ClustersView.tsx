@@ -2,7 +2,7 @@
 // table (ID NAME SERVER AUTH STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
 // monitor's snapshot fills the middle ones). Every action is a key and a toolbar button: a add,
 // e edit, x access, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
-// a recent TOTP step-up (withStepUp); the table is re-read every minute, as the monitor checks.
+// a recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
@@ -122,7 +122,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   /** What the API refusals mean for an admin, in words. */
   function adminError(what: string, e: unknown): string {
     if (e instanceof ApiError) {
-      if (e.code === "stepup_required") return `${what}: cancelled, it needs your authenticator code`;
+      if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
       if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage clusters`;
       if (e.code === "clusters_unavailable") return `${what}: ${e.message}`;
       return `${what}: ${e.message}`;
@@ -280,7 +280,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       if (e instanceof ApiError) {
         if (e.code === "invalid_cluster") return { text: e.message };
         if (e.code === "cluster_exists") return { field: "id", text: "a cluster with this id already exists" };
-        if (e.code === "stepup_required") return { text: "cancelled: saving needs your authenticator code" };
+        if (e.code === "stepup_required") return { text: "cancelled: saving needs a two-factor verification" };
       }
       return { text: errorText(e).replace(/^\d+ /, "") };
     }
@@ -299,7 +299,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       } else env.flash(`access to ${c.cluster.id} saved`);
       return null;
     } catch (e) {
-      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs your authenticator code";
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
       return errorText(e).replace(/^\d+ /, "");
     }
   }

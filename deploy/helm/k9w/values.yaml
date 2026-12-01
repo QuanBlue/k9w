@@ -16,8 +16,8 @@ image:
 imagePullSecrets: []
 
 auth:
-  # TOTP is always required; there is no setting for it. (auth.require2FA was removed: k9w
-  # refuses to start when K9W_REQUIRE_2FA=false.)
+  # A second factor (TOTP or passkey) is always required; there is no setting for it.
+  # (auth.require2FA was removed: k9w refuses to start when K9W_REQUIRE_2FA=false.)
   # The name authenticator apps show for the account: issuer:username.
   totpIssuer: k9w
   # One login lasts at most sessionAbsoluteTimeout (12h is also the cap). The idle timeout

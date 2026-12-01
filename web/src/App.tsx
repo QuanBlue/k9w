@@ -106,6 +106,13 @@ function PortForwardsMissing(): JSX.Element {
   const env = useEnv();
   return <ErrorView message={chunkText("the list of port forwards")} setView={env.setView} back={env.back} />;
 }
+// "My passkeys" (:passkeys): its own chunk too.
+const PasskeysDialog = lazy(
+  orElse(
+    () => import("./auth/passkeys/PasskeysDialog"),
+    (p: { onClose: () => void }) => <ChunkFailedDialog what="the passkey dialog" onClose={p.onClose} />,
+  ),
+);
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
 const MultiLogsView = lazy(
@@ -169,6 +176,7 @@ export function App(props: AppProps): JSX.Element {
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
+  const [passkeysOpen, setPasskeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The view being bookmarked (shift-b), as it was when the key was pressed.
@@ -583,6 +591,13 @@ export function App(props: AppProps): JSX.Element {
         }
         setPwOpen(true);
         return;
+      case "passkeys":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there are no passkeys", "warn");
+          return;
+        }
+        setPasskeysOpen(true);
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -748,7 +763,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -1009,6 +1024,11 @@ export function App(props: AppProps): JSX.Element {
                 if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
               }}
             />
+          </Suspense>
+        </Show>
+        <Show when={passkeysOpen()}>
+          <Suspense>
+            <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
           </Suspense>
         </Show>
         <Show when={themeOpen()}>

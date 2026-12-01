@@ -1,7 +1,7 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster, in ten server modes:
+kind cluster, in eleven server modes:
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -12,9 +12,12 @@ kind cluster, in ten server modes:
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
 | `dev-pf` | `serve --dev-kubeconfig --feature-port-forward --port-forward-origin=http://localhost:<port>` | `dev-pf.spec.mjs` |
 | `local-pf` | `serve --kubeconfig --users-file <tmp> --feature-port-forward --protected-namespaces k9w-e2e-pf-locked` | `local-pf.spec.mjs` |
+| `local-passkey` | `serve --kubeconfig --users-file <tmp> --feature-exec`, at `http://localhost:$E2E_PORT` | `local-passkey.spec.mjs` |
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+
+`local-passkey` signs in, enrolls, steps up and manages passkeys with Chromium's virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`: CTAP2, internal, user verification). It runs at `localhost` because browsers allow no passkeys for an IP address; the other modes stay on `127.0.0.1`, where k9w says passkeys cannot be used (checked by `local`).
 
 The cluster diagnostic of the header has a spec in three modes: `dev-diag` (the line shows a warning with CrashLoop for the `crashy` fixture, the `!` key and a click open the panel, its link opens the pod, Esc closes, narrow windows hide the line), `local-diag` (a temporary account in a group with no RBAC sees "no access" for nodes, pods and events; a temporary viewer sees the pod; both accounts are deleted afterwards) and `dev-ai-diag` ("Ask the assistant" puts the findings in the assistant's input without sending them).
 
@@ -25,7 +28,7 @@ The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#th
 ## Run
 
 ```sh
-make e2e                                   # build, then all ten modes
+make e2e                                   # build, then all eleven modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
 ```

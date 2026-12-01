@@ -12,6 +12,12 @@ package store
 //     reported once, and nothing crashes. Update refuses it (ErrIntegrity), so
 //     a tampered record is never signed; an admin deletes and recreates the
 //     account.
+//
+// A record whose format version (User.Schema) is newer than this build knows
+// is treated the same way, valid MAC or not: reading it in part would drop what
+// the newer release stored, and writing it back would sign the loss. An older
+// release fails closed on a record with passkeys for the same reason: the
+// fields it does not know break the MAC.
 
 import (
 	"context"
@@ -132,6 +138,12 @@ func (s *UserStore) decode(name string, raw []byte) (u User, bad bool, err error
 	}
 	sig := u.MAC
 	u.MAC = ""
+	if u.Schema > UserSchemaPasskeys {
+		if s.in != nil {
+			s.in.violation(name, "schema:"+sig)
+		}
+		return refused(name, u), true, nil
+	}
 	if s.in == nil {
 		return u, false, nil
 	}
@@ -145,7 +157,12 @@ func (s *UserStore) decode(name string, raw []byte) (u User, bad bool, err error
 		sig = "rollback:" + sig
 	}
 	s.in.violation(name, sig)
-	return User{Username: name, ID: u.ID, PasswordHash: u.PasswordHash, Groups: []string{}, RecoveryCodeHashes: []string{}, Disabled: true}, true, nil
+	return refused(name, u), true, nil
+}
+
+// refused is the stand-in for a record that must not be trusted.
+func refused(name string, u User) User {
+	return User{Username: name, ID: u.ID, PasswordHash: u.PasswordHash, Groups: []string{}, RecoveryCodeHashes: []string{}, Disabled: true}
 }
 
 func (in *userIntegrity) violation(name, mac string) {

@@ -93,6 +93,21 @@ test("first login of a viewer forces enrollment (QR, recovery codes), then opens
   await expect(page.locator(".info")).toContainText(new RegExp(`User:\\s*${viewer.name}`));
 });
 
+test("at an IP address passkeys are off, and the UI says why", async () => {
+  const r = await api(page, "GET", "/api/auth/webauthn/credentials");
+  expect(r.status).toBe(200);
+  expect(r.body.available).toBe(false);
+  expect(r.body.reason).toMatch(/IP address/i);
+  await command(page, "passkeys");
+  const dlg = page.locator(".dialog-passkeys");
+  await expect(dlg).toContainText("Passkeys cannot be used here");
+  await expect(dlg.getByRole("button", { name: "<Add>" })).toBeDisabled();
+  await page.keyboard.press("a");
+  await expect(page.locator(".passkey-add")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+});
+
 test("the viewer lists pods and nodes", async () => {
   expect(await names(page)).toContain("multi");
   await command(page, "no");

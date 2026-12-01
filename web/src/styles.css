@@ -315,6 +315,25 @@ body.splitting .admin-main {
   background: color-mix(in srgb, var(--kill) 18%, transparent);
   text-decoration: none;
 }
+/* Like logout, in the quiet colour. */
+.info .hdr-passkeys {
+  display: inline-block;
+  margin-left: 1ch;
+  padding: 0 0.8ch;
+  line-height: calc(var(--row-h) - 4px);
+  border: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+  border-radius: 2px;
+  background: none;
+  color: var(--dim) !important;
+  font-weight: normal;
+  text-decoration: none;
+  cursor: pointer;
+}
+.info .hdr-passkeys:hover,
+.info .hdr-passkeys:focus-visible {
+  background: color-mix(in srgb, var(--dim) 18%, transparent);
+  text-decoration: none;
+}
 .sess-end {
   color: var(--dim);
   font-weight: normal;

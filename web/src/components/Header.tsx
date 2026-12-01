@@ -44,6 +44,8 @@ export interface HeaderProps {
   nsHints: Hint[];
   hints: Hint[];
   onLogout?: () => void;
+  /** Opens "My passkeys" (:passkeys). */
+  onPasskeys?: () => void;
   /** Presses a hint's key, for mouse users. */
   onPress?: (key: string) => void;
 }
@@ -153,6 +155,11 @@ export function Header(props: HeaderProps): JSX.Element {
                 ({r()})
               </span>
             )}
+          </Show>
+          <Show when={me()?.mode === "local" && props.onPasskeys}>
+            <button type="button" class="link hdr-passkeys" onClick={() => props.onPasskeys?.()} title="My passkeys (:passkeys)">
+              passkeys
+            </button>
           </Show>
           <Show when={me()?.mode === "local" && props.onLogout}>
             <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">

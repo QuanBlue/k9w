@@ -24,6 +24,8 @@ const COMMANDS: [string, string][] = [
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],
   [":aikeys", "My API keys for the assistant (when the server has it on)"],
+  [":passwd", "Change your password (when you signed in)"],
+  [":passkeys", "My passkeys: add, rename, delete (when you signed in)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":help", "This help"],

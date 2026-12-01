@@ -133,7 +133,7 @@ func dropRetired(f *File) []string {
 
 func warnRetired(path string, gone []string) {
 	if len(gone) > 0 {
-		slog.Warn("settings: dropped keys that are no longer supported (TOTP is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"); their defaults apply", "file", path, "keys", gone)
+		slog.Warn("settings: dropped keys that are no longer supported (a second factor is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"); their defaults apply", "file", path, "keys", gone)
 	}
 }
 

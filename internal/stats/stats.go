@@ -384,7 +384,7 @@ var quiet = map[string]bool{
 	audit.TOTPVerify.String(): true, audit.RecoveryCode.String(): true, audit.UserList.String(): true,
 	audit.AITurn.String(): true, audit.AIProposal.String(): true, audit.AIProbe.String(): true,
 	audit.ClusterTest.String(): true, audit.ClusterUp.String(): true, audit.ClusterDown.String(): true,
-	audit.ExecEnd.String(): true, audit.Lockout.String(): true,
+	audit.ExecEnd.String(): true, audit.Lockout.String(): true, audit.WebAuthnLogin.String(): true,
 }
 
 // Record counts an audit event. Only its action and outcome are used.

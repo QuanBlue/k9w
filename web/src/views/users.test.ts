@@ -21,12 +21,15 @@ import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
 import { userRows, userStatus } from "./UsersView";
 
-const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, recoveryCodes: 10, disabled: false, ...o });
+const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, passkeys: 0, recoveryCodes: 10, disabled: false, ...o });
 
 describe("users view", () => {
   it("says what an account can do now", () => {
     expect(userStatus(u({}))).toBe("Active");
     expect(userStatus(u({ totp: false }))).toBe("Pending 2FA");
+    expect(userStatus(u({ totp: false, passkeys: 1 }))).toBe("Active");
+    expect(userRows([u({ totp: false, passkeys: 2 })])[0]!.cells[2]).toBe("enrolled");
+    expect(userRows([u({ totp: false })])[0]!.cells[2]).toBe("not set up");
     expect(userStatus(u({ disabled: true, totp: false }))).toBe("Disabled");
   });
 
@@ -58,6 +61,8 @@ describe("users view", () => {
     const reg = new Registry(DISCOVERY);
     for (const c of ["users", "accounts", "admin"]) expect(parseCommand(c, reg)).toEqual({ kind: "admin", section: "users" });
     for (const c of ["passwd", "password"]) expect(parseCommand(c, reg)).toEqual({ kind: "passwd" });
+    for (const c of ["passkeys", "passkey", ":PassKeys"]) expect(parseCommand(c, reg)).toEqual({ kind: "passkeys" });
+    expect(parseCommand("passkeys add", reg)).toEqual({ kind: "error", message: "usage: :passkeys" });
   });
 
   it("builds the groups tree: groups in order, members sorted, a user under each of its groups", () => {

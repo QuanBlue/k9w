@@ -164,6 +164,8 @@ export function parseRetryAfter(v: string | null, now = Date.now()): number | un
 }
 
 const STEPUP_PATH = "/api/auth/stepup";
+/** The auth calls that replace the session cookie (rotateSession). */
+const ROTATING_PATHS: ReadonlySet<string> = new Set([STEPUP_PATH, "/api/auth/webauthn/stepup/finish", "/api/auth/webauthn/credentials/delete"]);
 
 /** Fetches the CSRF token of the current cookie; false unless it is still the same account. */
 async function refreshSession(background?: boolean): Promise<boolean> {
@@ -178,11 +180,11 @@ async function refreshSession(background?: boolean): Promise<boolean> {
   }
 }
 
-// A step-up, here or in another tab, replaces the session. A request that
+// A step-up (or deleting a passkey), here or in another tab, replaces the session. A request that
 // crossed it is refused before it does anything (401, or 403 for the old CSRF
 // token), so it is repeated once with the new session.
 export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
-  const own = path === STEPUP_PATH;
+  const own = ROTATING_PATHS.has(path);
   if (rotating && !own) await rotating;
   try {
     try {
@@ -360,11 +362,25 @@ export const stopPortForward = (id: string) => request<object>(`/api/portforward
 
 export type LoginNext = "totp" | "enroll_totp" | "change_password" | "done";
 
+/** The second factors of a signed-in or half signed-in account (GET /api/auth/methods). */
+export interface AuthMethods {
+  /** An authenticator code, or a passkey that works here, can answer. */
+  totp: boolean;
+  passkey: boolean;
+  recovery: boolean;
+  /** The account has a second factor, usable at this address or not. */
+  enrolled: boolean;
+  /** Whether passkeys work on this server; reason says why not. */
+  webauthn: { available: boolean; reason?: string };
+}
+
+export const getAuthMethods = () => request<AuthMethods>("/api/auth/methods", { auth: true });
+
 export const login = (username: string, password: string) =>
-  request<{ next: LoginNext }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
+  request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
 /** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
 export const choosePassword = (current: string, next: string) =>
-  request<{ next: "totp" | "enroll_totp" }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
+  request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
 export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
 export const verifyRecovery = (recoveryCode: string) =>
   request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
@@ -374,10 +390,13 @@ export const enrollStart = () =>
 export const enrollConfirm = (code: string, password?: string) =>
   request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true });
 
-/** Verifies a TOTP code, then takes over the new session: CSRF token first, then the socket. */
-export async function stepUp(code: string): Promise<void> {
+/** Verifies a TOTP code as a step-up. */
+export const stepUp = (code: string): Promise<void> => rotateSession(STEPUP_PATH, { code });
+
+/** Runs one of ROTATING_PATHS, then takes over the new session: CSRF token first, then the socket. */
+export async function rotateSession(path: string, body: unknown): Promise<void> {
   const done = (async () => {
-    await request<object>(STEPUP_PATH, { method: "POST", body: { code }, auth: true });
+    await request<object>(path, { method: "POST", body, auth: true });
     // If this fails, the next write is answered csrf_failed and fetches it again.
     await refreshSession();
     onSessionRotated?.();
@@ -410,6 +429,8 @@ export interface AdminUser {
   groups: string[];
   /** TOTP enrolled. */
   totp: boolean;
+  /** Registered passkeys. */
+  passkeys?: number;
   recoveryCodes: number;
   disabled: boolean;
   /** Still has the temporary password an admin set. */

@@ -46,7 +46,7 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		{"another-fake-password\n", []string{"passwd", "alice", ff}, 0, "password changed"},
 		{"", []string{"disable", "alice", ff}, 0, "disabled"},
 		{"", []string{"enable", "alice", ff}, 0, "enabled"},
-		{"", []string{"reset-2fa", "alice", ff}, 0, "TOTP and recovery codes removed"},
+		{"", []string{"reset-2fa", "alice", ff}, 0, "TOTP, passkeys and recovery codes removed"},
 		{"", []string{"delete", "bob", ff}, 0, "user bob deleted"},
 		{"", []string{"delete", "bob", ff}, 1, ""},
 		{"", []string{"disable", "nobody", ff}, 1, ""},
@@ -67,7 +67,7 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	// passwd, disable and reset-2fa each bumped the epoch.
-	if u.SessionEpoch != 3 || u.Disabled || u.TOTP.Enabled {
+	if u.SessionEpoch != 3 || u.Disabled || u.HasSecondFactor() {
 		t.Fatalf("alice %+v", u)
 	}
 	if ok, _, _ := verifyPassword(u.PasswordHash, "another-fake-password"); !ok {
@@ -90,6 +90,37 @@ func TestCLILifecycleFileStore(t *testing.T) {
 	}
 	if !strings.Contains(lines[2], `"outcome":"failure"`) {
 		t.Fatalf("duplicate add not a failure: %s", lines[2])
+	}
+}
+
+func TestCLIListAndResetPasskeys(t *testing.T) {
+	ctx := context.Background()
+	users := store.NewUserStore(store.NewMemoryBackend())
+	deps := CLIDeps{Users: users, Auditor: &audit.Recorder{}, PasswordParams: testParams}
+	if err := users.Create(ctx, store.User{Username: "ann", Groups: []string{"k9w:viewer"}, RecoveryCodeHashes: []string{"a", "b"},
+		Passkeys: []store.Passkey{{ID: "one", Data: "v1:c2VhbGVk"}, {ID: "two", Data: "v1:c2VhbGVk"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r := runCLI(t, deps, "", "list")
+	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+	if r.code != 0 || len(lines) != 2 {
+		t.Fatalf("list: %d %q %q", r.code, r.stdout, r.stderr)
+	}
+	if got := strings.Join(strings.Fields(lines[0]), " "); got != "NAME GROUPS TOTP PASSKEYS RECOVERY CODES STATUS" {
+		t.Fatalf("header %q", got)
+	}
+	if got := strings.Join(strings.Fields(lines[1]), " "); got != "ann k9w:viewer no 2 2 enabled" {
+		t.Fatalf("row %q", got)
+	}
+	if strings.Contains(r.stdout, "c2VhbGVk") {
+		t.Fatalf("list shows passkey data: %q", r.stdout)
+	}
+	if r := runCLI(t, deps, "", "reset-2fa", "ann"); r.code != 0 {
+		t.Fatalf("reset-2fa: %d %q", r.code, r.stderr)
+	}
+	u, err := users.Get(ctx, "ann")
+	if err != nil || u.HasSecondFactor() || len(u.RecoveryCodeHashes) != 0 || u.SessionEpoch != 1 {
+		t.Fatalf("user %+v: %v", u, err)
 	}
 }
 

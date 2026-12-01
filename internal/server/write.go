@@ -224,7 +224,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	if !s.cfg.Dev {
 		if _, ok := s.auth.StepUp(r); !ok {
 			finish(audit.Denied)
-			writeError(w, http.StatusUnauthorized, "stepup_required", "verify a TOTP code to continue")
+			writeError(w, http.StatusUnauthorized, "stepup_required", "verify your second factor to continue")
 			return
 		}
 	}

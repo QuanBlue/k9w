@@ -34,7 +34,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
 - **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
-- **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor required. Every risky capability is opt-in and enforced by the server.
+- **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor (TOTP or passkey) required. Every risky capability is opt-in and enforced by the server.
 - **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
 - **Self-contained.** One binary, no database, no CDN assets, no telemetry. It calls the Kubernetes API servers you configure and, only if you turn on the AI assistant, your model provider.
 
@@ -67,7 +67,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 **Accounts and administration**
 
-- Local users with password and TOTP, recovery codes, idle and absolute session timeouts, `:passwd`.
+- Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
 - Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters and Statistics. In a cluster, the audit log is the latest events in memory, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
@@ -164,10 +164,10 @@ Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
 | Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |
-| Two-factor (TOTP) | **Required** (not used in dev mode) | `--require-2fa` |
+| Two-factor (TOTP or passkey) | **Required** (not used in dev mode) | `--require-2fa` |
 | Protected namespaces | k9w's own namespace in a cluster, none otherwise | `--protected-namespaces` |
 
-With login on, a write, a shell, a Secret reveal or a new port forward also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
+With login on, a write, a shell, a Secret reveal or a new port forward also needs a TOTP code or a passkey from the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
 
 **A port forward link is a credential:** whoever has it can use that pod port until the forward ends. Serve forwarded pages on a host name of their own with `--port-forward-origin`.
 
@@ -231,7 +231,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
 - **Port forwarding** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work; use `kubectl port-forward` for them.
-- **Not implemented:** OIDC, WebAuthn.
+- **Not implemented:** OIDC, passwordless sign-in.
 
 ### Footprint
 

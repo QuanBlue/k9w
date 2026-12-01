@@ -4,7 +4,7 @@ import "./legacy";
 import "./theme";
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, lastRequestAt, logout, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type Me } from "./api";
+import { ApiError, errorText, getMe, lastRequestAt, logout, SESSION_CODES, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
@@ -187,13 +187,13 @@ function Root(): JSX.Element {
           <LoginScreen dispatch={dispatch} notice={(st() as { notice?: string }).notice} />
         </Match>
         <Match when={st().s === "totp"}>
-          <TotpScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
+          <TotpScreen dispatch={dispatch} user={(st() as { user?: string }).user} methods={(st() as { methods?: AuthMethods }).methods} />
         </Match>
         <Match when={st().s === "changePw"}>
           <ChangePasswordScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
         </Match>
         <Match when={st().s === "enroll"}>
-          <EnrollScreen dispatch={dispatch} user={(st() as { user?: string }).user} />
+          <EnrollScreen dispatch={dispatch} user={(st() as { user?: string }).user} methods={(st() as { methods?: AuthMethods }).methods} />
         </Match>
         <Match when={st().s === "recovery" && (st() as { codes: string[] }).codes}>
           {(codes) => <RecoveryScreen codes={codes()} dispatch={dispatch} />}

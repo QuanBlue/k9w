@@ -25,6 +25,8 @@ export type Command =
   | { kind: "admin"; section: AdminSection }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
+  /** "My passkeys": add, rename and delete the signed-in user's passkeys. */
+  | { kind: "passkeys" }
   /** "My API keys": the person's own keys for the assistant's providers (only parsed when the assistant is on). */
   | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
@@ -41,7 +43,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
+const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
 const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
@@ -115,6 +117,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "stats" || cmd === "statistics") return { kind: "admin", section: "stats" };
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
+  if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (opts.portForward && (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward")) {
     return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };

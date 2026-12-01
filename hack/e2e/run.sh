@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
-# local mode (read-only, with the write actions, with port forwarding). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|dev-ai|dev-ai-readonly|local-ai ...]
-#   (default: all ten). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+# local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|dev-ai|dev-ai-readonly|local-ai ...]
+#   (default: all eleven). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it.
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
@@ -20,7 +20,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf dev-ai dev-ai-readonly local-ai)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-passkey dev-ai dev-ai-readonly local-ai)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -267,6 +267,12 @@ run_mode() {
   local mode="$1" rc=0
   echo "== $mode"
   export E2E_SERVER_LOG="$work/$mode.log"
+  # Passkeys need a host name: browsers have none for an IP address. localhost is the one
+  # that works over plain HTTP; the server still listens on 127.0.0.1 only.
+  local host=127.0.0.1
+  [ "$mode" != local-passkey ] || host=localhost
+  export E2E_ORIGIN="http://$host:$port"
+  export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
   helm_fixtures || { result[$mode]=1; return 0; }
   case "$mode" in
     dev-exec)
@@ -303,6 +309,10 @@ run_mode() {
       pf_fixtures || { result[$mode]=1; return 0; }
       add_users "$work/local-pf/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-port-forward --protected-namespaces k9w-e2e-pf-locked
+      ;;
+    local-passkey)
+      add_users "$work/local-passkey/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
       ;;
     dev-ai)
       start_fake || { result[$mode]=1; return 0; }

@@ -3,7 +3,7 @@
 // makes when the group is created. The Users section shows Group -> users as a tree.
 
 import type { AdminGroup, AdminUser, GroupBinding } from "./api";
-import { userStatus } from "./views/userStatus";
+import { hasSecondFactor, userStatus } from "./views/userStatus";
 import type { Col, Row } from "./ws/protocol";
 
 // ---- names ----
@@ -125,7 +125,7 @@ export function buildTree(users: readonly AdminUser[], groups: readonly AdminGro
         uid: memberUid(g.name, name),
         group: g,
         user: u,
-        cells: [u.self ? `${u.username}(*)` : u.username, "", u.totp ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
+        cells: [u.self ? `${u.username}(*)` : u.username, "", hasSecondFactor(u) ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
       });
     }
   }

@@ -2,7 +2,7 @@
 // root re-fetches /api/me. Recovery codes live only inside the "recovery"
 // state and are dropped as soon as the user confirms.
 
-import type { LoginNext, Me } from "../api";
+import type { AuthMethods, LoginNext, Me } from "../api";
 
 export type AuthState =
   | { s: "loading" }
@@ -10,8 +10,9 @@ export type AuthState =
   | { s: "login"; notice?: string; resume?: boolean }
   /** A temporary password (set by an admin) must be replaced before anything else. */
   | { s: "changePw"; user?: string }
-  | { s: "totp"; user?: string }
-  | { s: "enroll"; user?: string }
+  /** The second factor: a code, a passkey or a recovery code. methods is unknown after a reload (the screen asks). */
+  | { s: "totp"; user?: string; methods?: AuthMethods }
+  | { s: "enroll"; user?: string; methods?: AuthMethods }
   | { s: "recovery"; codes: string[] }
   | { s: "app"; me: Me }
   | { s: "error"; message: string }
@@ -23,7 +24,7 @@ export type AuthEvent =
   | { e: "me401"; code: string }
   | { e: "meFailed"; message: string }
   | { e: "denied"; message: string }
-  | { e: "login"; next: LoginNext; user?: string }
+  | { e: "login"; next: LoginNext; user?: string; methods?: AuthMethods }
   | { e: "totpOk" }
   | { e: "enrolled"; codes: string[] }
   | { e: "codesSaved" }
@@ -33,6 +34,11 @@ export type AuthEvent =
   /** "Not you?" on a half-authenticated step: the pending session is already ended; back to an empty login form. */
   | { e: "switchAccount" }
   | { e: "retry" };
+
+/** The state of a sign-in step, without keys for what is not known. */
+function step(s: "totp" | "enroll", user?: string, methods?: AuthMethods): AuthState {
+  return { s, ...(user ? { user } : {}), ...(methods ? { methods } : {}) };
+}
 
 function from401(code: string, notice?: string): AuthState {
   if (code === "totp_required") return { s: "totp" };
@@ -56,8 +62,8 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
       return { s: "denied", message: ev.message };
     case "login":
       if (ev.next === "change_password") return ev.user ? { s: "changePw", user: ev.user } : { s: "changePw" };
-      if (ev.next === "totp") return ev.user ? { s: "totp", user: ev.user } : { s: "totp" };
-      if (ev.next === "enroll_totp") return ev.user ? { s: "enroll", user: ev.user } : { s: "enroll" };
+      if (ev.next === "totp") return step("totp", ev.user, ev.methods);
+      if (ev.next === "enroll_totp") return step("enroll", ev.user, ev.methods);
       return { s: "loading" };
     case "totpOk":
       return { s: "loading" };

@@ -43,7 +43,7 @@ commands:
   passwd <name> [--temporary]                  set a new password; password from stdin
   disable <name>                               block login and end sessions
   enable <name>                                allow login again
-  reset-2fa <name>                             remove TOTP and recovery codes; end sessions
+  reset-2fa <name>                             remove TOTP, passkeys and recovery codes; end sessions
   delete <name>                                delete the user
 
 With --temporary the user must choose a new password at the first login.
@@ -268,9 +268,8 @@ func (c *cli) dispatch(a cliArgs) error {
 	case "enable":
 		return c.update(a.name, "enabled", func(u *store.User) { u.Disabled = false })
 	case "reset-2fa":
-		return c.update(a.name, "TOTP and recovery codes removed; existing sessions ended", func(u *store.User) {
-			u.TOTP = store.TOTP{}
-			u.RecoveryCodeHashes = nil
+		return c.update(a.name, "TOTP, passkeys and recovery codes removed; existing sessions ended", func(u *store.User) {
+			removeSecondFactors(u)
 			u.SessionEpoch++
 		})
 	case "delete":
@@ -336,7 +335,7 @@ func (c *cli) list() error {
 		return err
 	}
 	tw := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tGROUPS\tTOTP\tRECOVERY CODES\tSTATUS")
+	fmt.Fprintln(tw, "NAME\tGROUPS\tTOTP\tPASSKEYS\tRECOVERY CODES\tSTATUS")
 	for _, u := range us {
 		totp, status := "no", "enabled"
 		if u.TOTP.Enabled {
@@ -345,7 +344,7 @@ func (c *cli) list() error {
 		if u.Disabled {
 			status = "disabled"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", u.Username, strings.Join(u.Groups, ","), totp, len(u.RecoveryCodeHashes), status)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", u.Username, strings.Join(u.Groups, ","), totp, len(u.Passkeys), len(u.RecoveryCodeHashes), status)
 	}
 	return tw.Flush()
 }

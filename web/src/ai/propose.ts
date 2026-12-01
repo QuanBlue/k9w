@@ -82,7 +82,7 @@ export const MISMATCH_TEXT = "this proposal is no longer valid";
 export const STALE_TEXT = "the object changed after this proposal was made; ask the assistant to look again";
 
 /**
- * Runs the write (asking for a TOTP code when the server wants one) and says how it went.
+ * Runs the write (asking for a step-up when the server wants one) and says how it went.
  * force is the second confirmation of an apply that conflicted with another field manager.
  */
 export async function execute(c: Card, force = false): Promise<Result> {

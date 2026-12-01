@@ -38,7 +38,7 @@ type aiAdminAPI struct {
 const aiProbeLimitPerMinute = 20
 
 // mount adds the routes to the admin mux. Changes need the admin group,
-// Origin, CSRF and a TOTP step-up. The probes (models, check-draft) need all of
+// Origin, CSRF and a two-factor step-up. The probes (models, check-draft) need all of
 // it but the step-up while the key is typed in the request; a probe that would
 // use a stored key (check, or a typed-less providerId) needs the step-up too.
 // Every probe is rate limited and audited as ai_probe.

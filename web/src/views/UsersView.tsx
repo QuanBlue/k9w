@@ -1,6 +1,6 @@
 // :users — account and group administration for members of k9w:admin (local mode). A k9s-style
 // table: by default a tree, Group -> users (v toggles the flat list of accounts); every change
-// is a key (or a header hint, or a button) that opens a dialog. Changes need a recent TOTP
+// is a key (or a header hint, or a button) that opens a dialog. Changes need a recent two-factor
 // step-up, asked for by withStepUp. The table is re-read every few seconds, so changes made
 // with `k9w user` show up too.
 
@@ -36,7 +36,7 @@ import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
-import { userStatus } from "./userStatus";
+import { hasSecondFactor, userStatus } from "./userStatus";
 
 export { userStatus };
 
@@ -53,7 +53,7 @@ export function userRows(us: readonly AdminUser[]): Row[] {
     uid: u.username,
     ns: "",
     name: u.username,
-    cells: [u.self ? `${u.username}(*)` : u.username, u.groups.join(","), u.totp ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
+    cells: [u.self ? `${u.username}(*)` : u.username, u.groups.join(","), hasSecondFactor(u) ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
   }));
 }
 
@@ -75,7 +75,7 @@ interface Cur {
 function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "groups_managed") return `${what}: ${MANAGED_GROUPS_TEXT}`;
-    if (e.code === "stepup_required") return `${what}: cancelled, it needs your authenticator code`;
+    if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
     if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
     if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
     if (e.code === "last_group") return `${what}: that would leave the user in no group; add them to another group first`;
@@ -86,7 +86,7 @@ function adminError(what: string, e: unknown): string {
 
 /** The same refusals, as the line inside a dialog. */
 function inlineError(e: unknown): string {
-  if (e instanceof ApiError && e.code === "stepup_required") return "cancelled, it needs your authenticator code";
+  if (e instanceof ApiError && e.code === "stepup_required") return "cancelled, it needs a two-factor verification";
   return errorText(e);
 }
 
@@ -392,8 +392,8 @@ export function UsersView(): JSX.Element {
           danger: true,
           message: (
             <p>
-              Remove the authenticator and the recovery codes of <b>{u.username}</b>? Their sessions end; at the next sign-in they set up a new
-              authenticator. Do this when they lost their phone.
+              Remove the authenticator, the passkeys and the recovery codes of <b>{u.username}</b>? Their sessions end; at the next sign-in they set up a
+              second factor again. Do this when they lost their phone or security key.
             </p>
           ),
           run: () => change("reset 2FA", () => userOp(u!.username, "reset-2fa"), `${u!.username}: two-factor removed, they set it up again at the next sign-in`),

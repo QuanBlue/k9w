@@ -450,7 +450,7 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 // A store that is missing or unreadable does not stop the start: the
 // assistant then runs from its file configuration and the admin console
 // says why it cannot save.
-func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time, anp *netguard.Policy) *ai.Admin {
+func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time, anp *netguard.Policy) (*ai.Admin, error) {
 	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: groups, Logger: log, Now: now, Net: anp}
 	b, problem := aiBackend(cfg, d)
 	if b != nil {
@@ -460,6 +460,9 @@ func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			b, problem = nil, "Secret "+store.AISecretName+" does not exist; the Helm chart creates it"
+		case err != nil && cfg.Shared():
+			// No replica serves other assistant settings than the rest.
+			return nil, fmt.Errorf("reading the assistant store: %w", err)
 		case err != nil:
 			b, problem = nil, "the assistant store cannot be read: "+err.Error()
 		}
@@ -491,7 +494,7 @@ func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups
 			}
 		}
 	}
-	return adm
+	return adm, nil
 }
 
 // aiBackend is the assistant store of the mode, or why there is none.

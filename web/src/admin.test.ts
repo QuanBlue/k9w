@@ -290,4 +290,17 @@ describe("audit source note", () => {
     expect(note).toContain("kubectl -n <namespace> logs deploy/k9w");
     expect(auditSourceNote({ source: "memory" })).toContain("since this pod started:");
   });
+
+  it("names the files of a cluster, and what several replicas leave out", () => {
+    const one = auditSourceNote({ source: "file", files: 1 });
+    expect(one).toContain("Read from 1 audit file on k9w's volume");
+    expect(one).toContain("kubectl -n <namespace> logs deploy/k9w");
+    const many = auditSourceNote({ source: "file", files: 3, replica: "k9w-a", replicas: 3 });
+    expect(many).toContain("3 audit files on the volume of k9w-a");
+    expect(many).toContain("only replicas that write to this volume");
+    expect(many).toContain("logs -l app.kubernetes.io/name=k9w --prefix");
+    const memory = auditSourceNote({ source: "memory", replica: "k9w-b", replicas: 2, since: "2026-01-02T03:04:05Z" });
+    expect(memory).toContain("one replica only (k9w-b, 1 of 2)");
+    expect(memory).toContain("kept in memory");
+  });
 });

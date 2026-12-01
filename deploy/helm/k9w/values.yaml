@@ -6,6 +6,17 @@
 # forward the full path unchanged. See docs/deploy.md before sharing a host.
 externalURL: ""
 
+# Number of k9w pods, 1 to 10 (docs/deploy.md "Replicas"). 1: one pod, replaced on upgrade
+# (strategy Recreate). Above 1 the pods share sign-outs, lockouts and session activity
+# through the Secrets k9w-logins and k9w-activity (and k9w-keys), re-read the clusters and
+# assistant settings every few seconds, and are rolled one by one (RollingUpdate), with a
+# PodDisruptionBudget (minAvailable 1) and a preference for different nodes (unless
+# `affinity` is set). Assistant conversations stay in one pod: route a browser to the same
+# pod (the Service sets sessionAffinity ClientIP; behind an ingress controller or a Gateway,
+# turn its cookie affinity on). Change the number only here: never with kubectl scale or an
+# autoscaler, which would add pods that do not know they are several.
+replicaCount: 1
+
 image:
   repository: ghcr.io/quanblue/k9w
   # Defaults to the chart appVersion.
@@ -276,6 +287,12 @@ networkPolicy:
   #     ports: [6443]
   # `ports` defaults to [443, 6443].
   egressToClusters: []
+  # Egress to the audit webhook (audit.webhook.url and networkPolicy.audit.enabled).
+  # Without `to`: any address on `ports`.
+  audit:
+    enabled: false
+    to: []
+    ports: [443]
   # Egress to the kubelets, used when volumeStats.enabled: the kubelet port of the nodes.
   kubelet:
     # The node address ranges. Empty: any address, but only on volumeStats.port
@@ -308,10 +325,12 @@ securityContext:
     drop: [ALL]
 
 # A volume for the data dir (/var/lib/k9w): the audit log (audit.jsonl, rotated) and the
-# statistics of the admin console (stats.json). Off: the Audit section keeps the latest 5000
-# events of the pod in memory, the Statistics section is lost at a restart, and the full audit
-# log is the pod's standard output. The chart runs one pod (strategy Recreate), which a
-# ReadWriteOnce volume needs. A PVC created here is kept when the release is uninstalled.
+# statistics of the admin console (stats.json). Off (and audit.persistence off): the Audit
+# section keeps the latest 5000 events of the pod in memory, the Statistics section is lost
+# at a restart, and the full audit log is the pod's standard output. A PVC created here is
+# kept when the release is uninstalled. With replicaCount above 1 the volume is shared by the
+# pods, so it must be ReadWriteMany; each pod writes its own files (audit-<pod>.jsonl,
+# stats-<pod>.json) and the admin console merges them.
 persistence:
   enabled: false
   size: 1Gi
@@ -320,6 +339,36 @@ persistence:
   accessModes: [ReadWriteOnce]
   # Use this PVC instead of creating one.
   existingClaim: ""
+
+# The audit log always goes to the pod's standard output. These add other sinks.
+audit:
+  # A volume for the audit log only (/var/lib/k9w-audit/audit.jsonl, rotated at 10 MiB, one
+  # older file kept per pod); it replaces the audit.jsonl of `persistence`. The Audit section
+  # of the admin console then reads the files. With replicaCount above 1 it must be
+  # ReadWriteMany, and each pod writes audit-<pod>.jsonl.
+  persistence:
+    enabled: false
+    size: 1Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    existingClaim: ""
+  # Also POST every event to an HTTP endpoint, in batches of JSON lines
+  # (Content-Type application/x-ndjson). k9w never waits for it: events queue in memory (up
+  # to 10000), a failed request is retried with backoff, and what does not fit is dropped and
+  # counted in the pod log (stdout still has it). Open the NetworkPolicy with
+  # networkPolicy.audit.
+  webhook:
+    # https (http only for a loopback address, e.g. a sidecar). No credentials, query or
+    # fragment. Empty: no webhook.
+    url: ""
+    # A bearer token from an existing Secret (release namespace), mounted as a file; a rotated
+    # token is picked up without a restart.
+    tokenSecret:
+      name: ""
+      key: token
+    # An existing ConfigMap with the key ca.crt: the certificates trusted for the receiver
+    # instead of the system roots. Read at pod start.
+    caConfigMap: ""
 
 podAnnotations: {}
 podLabels: {}

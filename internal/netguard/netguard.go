@@ -53,8 +53,20 @@ type Policy struct {
 	// Resolver looks names up; nil is the system resolver. Tests inject one.
 	Resolver Resolver
 	// AllowFlag and DenyFlag name the options that edit Allow and Deny, for the
-	// messages ("--cluster-allow-cidrs" when empty).
+	// messages ("--cluster-allow-cidrs" when empty). AllowFlag NoOption: no
+	// option edits Allow, so the messages offer none.
 	AllowFlag, DenyFlag string
+}
+
+// NoOption as Policy.AllowFlag says that Allow cannot be edited.
+const NoOption = "-"
+
+// allowHint ends a refusal that Allow would lift.
+func (p *Policy) allowHint(prefix, suffix string) string {
+	if p != nil && p.AllowFlag == NoOption {
+		return ""
+	}
+	return prefix + p.allowFlag() + suffix
 }
 
 // Resolver is the part of *net.Resolver the policy uses.
@@ -172,11 +184,11 @@ func (p *Policy) Check(a netip.Addr) error {
 	case in(p.Allow, a):
 		return nil
 	case a.IsLoopback() && !p.AllowLoopback:
-		return &BlockedError{a, "loopback is refused when k9w runs in a cluster; allow it with " + p.allowFlag()}
+		return &BlockedError{a, "loopback is refused when k9w runs in a cluster" + p.allowHint("; allow it with ", "")}
 	}
 	for _, o := range p.Own {
 		if o.Unmap() == a {
-			return &BlockedError{a, "this is k9w's own cluster; allow it with " + p.allowFlag() + " if it is meant"}
+			return &BlockedError{a, "this is k9w's own cluster" + p.allowHint("; allow it with ", " if it is meant")}
 		}
 	}
 	return nil

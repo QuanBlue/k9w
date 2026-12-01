@@ -71,6 +71,14 @@ type Deps struct {
 	// Secret k9w-clusters). With UsersBackend set and ClustersBackend nil, an
 	// in-memory one.
 	ClustersBackend store.Backend
+	// LoginsBackend and ActivityBackend replace the stores several replicas
+	// share (Secrets k9w-logins and k9w-activity). With UsersBackend set and
+	// both nil, in-memory ones.
+	LoginsBackend   store.Backend
+	ActivityBackend store.Backend
+	// ReplicaPoll replaces how often a replica reads the cluster and assistant
+	// stores again.
+	ReplicaPoll time.Duration
 	// ClusterTest replaces the connection test of the clusters API, for tests.
 	ClusterTest func(context.Context, clusters.Credentials) clusters.TestResult
 	// ClusterRateLimit is how many calls a minute one admin may make that
@@ -118,23 +126,33 @@ type App struct {
 	monCancel context.CancelFunc
 	ai        *ai.Service // nil unless the assistant is on
 	aiAdmin   *ai.Admin   // nil in dev mode
-	auditFile *audit.File
+	sinks     *auditSinks
 	stats     *stats.Collector
+	// stopSync ends the polling of the shared stores; nil with one replica.
+	stopSync func()
 }
 
-// Close stops the assistant's turns and the watches, and closes the audit file.
+// Close stops the assistant's turns and the watches, writes what is pending and
+// closes the audit sinks.
 func (a *App) Close() {
 	if a.monCancel != nil {
 		a.monCancel()
 	}
+	if a.stopSync != nil {
+		a.stopSync()
+	}
 	if a.ai != nil {
 		a.ai.Close()
 	}
-	a.hub.Close()
-	_ = a.stats.Close()
-	if a.auditFile != nil {
-		_ = a.auditFile.Close()
+	if a.hub != nil {
+		a.hub.Close()
 	}
+	if a.Auth != nil {
+		a.Auth.Close()
+	}
+	_ = a.stats.Close()
+	// Last: everything above may still write an audit line.
+	a.sinks.close()
 }
 
 // startupTimeout bounds reading the stores at start.
@@ -173,10 +191,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		cnp.Own = append(cnp.Own, ownClusterAddrs(ctx, factory, net.DefaultResolver)...)
 	}
 	anp := aiNetPolicy(cfg, cnp.Own)
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp})
+	maxStale := time.Duration(0)
+	if cfg.Shared() {
+		maxStale = clustersMaxStale
+	}
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale})
 	a := &App{Factory: factory, Clusters: reg}
-	auditOut := d.Audit
-	auditPath := ""
 	// dataDir holds audit.jsonl and stats.json: next to the users file in local
 	// mode, --data-dir (a volume) in a cluster; empty keeps both in memory.
 	dataDir := ""
@@ -193,38 +213,24 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		dataDir = cfg.DataDir
 	}
-	if dataDir != "" {
-		auditPath = filepath.Join(dataDir, "audit.jsonl")
-		af, err := audit.OpenFile(auditPath)
-		if err != nil {
-			return nil, fmt.Errorf("audit file: %w", err)
-		}
-		a.auditFile = af
-		auditOut = io.MultiWriter(d.Audit, af)
+	sinks, err := newAuditSinks(cfg, d.Audit, dataDir, cnp.Own, log, now)
+	if err != nil {
+		return nil, err
 	}
-	var ring *audit.Ring
-	if cfg.Mode == config.ModeInCluster && dataDir == "" {
-		// A cluster has no audit file: the admin console shows the latest
-		// events of this pod from memory; the full log is the pod's stdout.
-		ring = audit.NewRing(audit.RingSize, now())
-		auditOut = io.MultiWriter(d.Audit, ring)
-	}
+	a.sinks = sinks
 	// The statistics of the admin console: every audit event is counted too.
 	statDir := dataDir
 	if cfg.Dev {
 		statDir = ""
 	}
-	coll, serr := stats.New(statDir, now, log)
+	coll, serr := newStats(cfg, statDir, now, log)
 	if serr != nil {
 		log.Warn(serr.Error())
 	}
 	a.stats = coll
-	var auditLog audit.Auditor = coll.Tee(audit.New(auditOut))
+	var auditLog audit.Auditor = coll.Tee(audit.New(sinks.out))
 	fail := func(err error) (*App, error) {
-		_ = a.stats.Close()
-		if a.auditFile != nil {
-			_ = a.auditFile.Close()
-		}
+		a.Close()
 		return nil, err
 	}
 	opts := server.Options{
@@ -245,16 +251,6 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.ai = svc
 		opts.AI = svc
 	}
-	fail = func(err error) (*App, error) {
-		_ = a.stats.Close()
-		if a.ai != nil {
-			a.ai.Close()
-		}
-		if a.auditFile != nil {
-			_ = a.auditFile.Close()
-		}
-		return nil, err
-	}
 	if cfg.Dev {
 		da, err := server.NewDevAuth()
 		if err != nil {
@@ -274,12 +270,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthHandler = svc.Handler()
 		adm := http.NewServeMux()
 		adm.Handle("/api/admin/", svc.AdminHandler())
-		switch {
-		case auditPath != "":
-			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, auditList(auditPath)))
-			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
-		case ring != nil:
-			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, auditRingList(ring)))
+		if list := auditRoute(cfg, sinks); list != nil {
+			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, list))
 			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
 		}
 		if cfg.Mode == config.ModeInCluster {
@@ -319,10 +311,14 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				},
 			}).mount(adm)
 		}
+		clustersProblem, err := a.setupClusters(ctx, cfg, d, reg, svc.GroupPolicy(), log)
+		if err != nil {
+			return fail(err)
+		}
 		(&clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
-			problem: a.setupClusters(ctx, cfg, d, reg, svc.GroupPolicy(), log),
+			problem: clustersProblem,
 		}).mount(adm)
 		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
 		if a.ai != nil {
@@ -330,7 +326,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		sa.mount(adm, svc)
 		a.stats.Start(svc.ActiveSessions)
-		a.aiAdmin = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp)
+		if a.aiAdmin, err = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp); err != nil {
+			return fail(err)
+		}
 		(&aiAdminAPI{
 			admin: a.aiAdmin, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit: newNetLimiter(aiProbeLimitPerMinute, time.Minute),
@@ -365,6 +363,13 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		opts.Audit.Record(audit.Event{Action: act, Resource: "clusters", Name: id, Outcome: out})
 	})
+	// After the callbacks above: a change another replica made closes what is
+	// open here.
+	if cfg.Shared() && !cfg.Dev {
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)
+		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
+			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
+	}
 	return a, nil
 }
 
@@ -617,12 +622,17 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, al
 	a.NoUsers = len(list) == 0
 	a.users = users
 	a.keys = keys
+	shared, err := sharedState(ctx, cfg, d)
+	if err != nil {
+		return nil, err
+	}
 	return auth.New(auth.Options{
 		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
 		Revocations:    store.NewRevocations(kb),
+		Shared:         shared,
 		AllowedGroups:  cfg.Groups,
 		TrustedProxies: cfg.TrustedProxies,
 		Auditor:        al,

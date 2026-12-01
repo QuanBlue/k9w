@@ -104,6 +104,14 @@ type stored struct {
 	// promSecret is the Prometheus secret and promBind the fingerprint of the
 	// server it was entered for (promFP).
 	promSecret, promBind string
+	// version is the backend version that was read.
+	version string
+}
+
+// version is the backend version of what is stored now.
+func (s *Store) version(ctx context.Context) (string, error) {
+	snap, err := s.b.Load(ctx)
+	return snap.Version, err
 }
 
 // load reads and opens everything. An entry that does not open or parse is
@@ -117,6 +125,7 @@ func (s *Store) load(ctx context.Context) (stored, error) {
 	out := stored{
 		shared: map[string]string{}, user: map[string]map[string]string{},
 		sharedBind: map[string]string{}, userBind: map[string]map[string]string{},
+		version: snap.Version,
 	}
 	for _, name := range sortedNames(snap.Data) {
 		raw := snap.Data[name]

@@ -1,0 +1,592 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+var errBackendDown = errors.New("test: backend down")
+
+// flaky is a Backend that can be made to fail or to report write conflicts.
+type flaky struct {
+	store.Backend
+	mu        sync.Mutex
+	down      bool
+	conflicts int
+	// failSave, if set, decides whether the n-th Save (from 1) fails.
+	failSave func(n int) bool
+	saves    int
+}
+
+func newFlaky() *flaky { return &flaky{Backend: store.NewMemoryBackend()} }
+
+func (f *flaky) set(fn func(*flaky)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
+func (f *flaky) Load(ctx context.Context) (store.Snapshot, error) {
+	f.mu.Lock()
+	down := f.down
+	f.mu.Unlock()
+	if down {
+		return store.Snapshot{}, errBackendDown
+	}
+	return f.Backend.Load(ctx)
+}
+
+func (f *flaky) Save(ctx context.Context, base store.Snapshot, data map[string][]byte) error {
+	f.mu.Lock()
+	f.saves++
+	switch {
+	case f.down || (f.failSave != nil && f.failSave(f.saves)):
+		f.mu.Unlock()
+		return errBackendDown
+	case f.conflicts > 0:
+		f.conflicts--
+		f.mu.Unlock()
+		return store.ErrConflict
+	}
+	f.mu.Unlock()
+	return f.Backend.Save(ctx, base, data)
+}
+
+// replicas are two services that share users, keys and the shared state, as two
+// pods behind one Service do.
+type replicas struct {
+	a, b                   *harness
+	keys, logins, activity *flaky
+}
+
+func newReplicas(t *testing.T, mod func(*Options)) *replicas {
+	t.Helper()
+	r := &replicas{keys: newFlaky(), logins: newFlaky(), activity: newFlaky()}
+	shared := func(o *Options) {
+		o.Revocations = store.NewRevocations(r.keys)
+		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity, LoginGap: -1}
+		// Tests send many attempts from one address.
+		o.RateLimits = RateLimits{IPBurst: 1000}
+		if mod != nil {
+			mod(o)
+		}
+	}
+	r.a = newHarness(t, shared)
+	r.b = newHarness(t, func(o *Options) {
+		shared(o)
+		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
+	})
+	r.b.users, r.b.keys, r.b.clock, r.b.backend = r.a.users, r.a.keys, r.a.clock, r.a.backend
+	t.Cleanup(r.a.svc.Close)
+	t.Cleanup(r.b.svc.Close)
+	return r
+}
+
+// on points a browser at a replica, keeping its cookie.
+func (b *browser) on(h *harness) *browser {
+	b.h = h
+	return b
+}
+
+func (b *browser) status(t *testing.T, h *harness) int {
+	t.Helper()
+	rr, _ := b.on(h).me()
+	return rr.Code
+}
+
+func TestSharedOptions(t *testing.T) {
+	base := func(mod func(*Options)) error {
+		keys, err := store.LoadOrCreateKeys(context.Background(), store.NewMemoryBackend())
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := Options{Users: store.NewUserStore(store.NewMemoryBackend()), Keys: keys, ExternalOrigin: testOrigin, PasswordParams: testParams,
+			Revocations: store.NewRevocations(store.NewMemoryBackend()),
+			Shared:      &Shared{Replicas: 3, Logins: store.NewMemoryBackend(), Activity: store.NewMemoryBackend()}}
+		mod(&o)
+		svc, err := New(o)
+		if err == nil {
+			svc.Close()
+		}
+		return err
+	}
+	if err := base(func(*Options) {}); err != nil {
+		t.Fatal(err)
+	}
+	for name, mod := range map[string]func(*Options){
+		"one replica":    func(o *Options) { o.Shared.Replicas = 1 },
+		"no revocations": func(o *Options) { o.Revocations = nil },
+		"no logins":      func(o *Options) { o.Shared.Logins = nil },
+		"no activity":    func(o *Options) { o.Shared.Activity = nil },
+	} {
+		if err := base(mod); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for n, want := range map[int]RateLimits{
+		2:  {IPBurst: 10, IPEvery: 6 * time.Second},
+		3:  {IPBurst: 7, IPEvery: 9 * time.Second},
+		10: {IPBurst: 4, IPEvery: 30 * time.Second},
+	} {
+		got := RateLimits{}.withDefaults().perReplica(n)
+		if got.IPBurst != want.IPBurst || got.IPEvery != want.IPEvery {
+			t.Errorf("%d replicas: %d every %s", n, got.IPBurst, got.IPEvery)
+		}
+	}
+}
+
+func TestSharedLogoutReachesOtherReplica(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	if code := br.status(t, r.b); code != http.StatusOK {
+		t.Fatalf("the other replica must accept the session: %d", code)
+	}
+	stolen := *br
+	if rr := br.on(r.a).post("/api/auth/logout", "{}"); rr.Code != http.StatusOK {
+		t.Fatalf("logout: %d %s", rr.Code, rr.Body)
+	}
+	c := stolen
+	if code := c.status(t, r.a); code != http.StatusUnauthorized {
+		t.Fatalf("the replica that logged out accepts the cookie: %d", code)
+	}
+	// Within the bound the other replica notices.
+	r.a.clock.Advance(revocationFresh)
+	c = stolen
+	if code := c.status(t, r.b); code != http.StatusUnauthorized {
+		t.Fatalf("the other replica accepts a logged-out cookie: %d", code)
+	}
+	if c.cookie != "" {
+		t.Error("the dead cookie was not cleared")
+	}
+	// A replica started later refuses it too.
+	late := newHarness(t, func(o *Options) {
+		o.Revocations = store.NewRevocations(r.keys)
+		o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity}
+		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
+	})
+	c = stolen
+	if code := c.status(t, late); code != http.StatusUnauthorized {
+		t.Fatalf("a new replica accepts a logged-out cookie: %d", code)
+	}
+}
+
+func TestSharedStepUp(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	old := *br
+
+	r.a.clock.Advance(20 * time.Minute)
+	if rr := br.on(r.b).post("/api/exec", "{}"); errCode(rr) != "stepup_required" {
+		t.Fatalf("exec without a step-up: %d %s", rr.Code, rr.Body)
+	}
+	rr := br.on(r.a).post("/api/auth/stepup", `{"code":"`+totpCode(t, secret, r.a.clock.Now())+`"}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("step-up: %d %s", rr.Code, rr.Body)
+	}
+	br.on(r.b).me() // new CSRF token
+	// The step-up is in the cookie: the other replica honours it.
+	if rr := br.on(r.b).post("/api/exec", "{}"); rr.Code != http.StatusOK {
+		t.Fatalf("exec on the other replica after the step-up: %d %s", rr.Code, rr.Body)
+	}
+	// The replaced cookie is dead there too, and answering it does not clear
+	// the browser's new cookie.
+	r.a.clock.Advance(revocationFresh)
+	c := old
+	req := c.on(r.b).do(http.MethodGet, "/api/me", "")
+	if req.Code != http.StatusUnauthorized {
+		t.Fatalf("replaced cookie: %d", req.Code)
+	}
+	if len(req.Result().Cookies()) != 0 {
+		t.Errorf("a replaced cookie must not clear the new one: %v", req.Result().Cookies())
+	}
+}
+
+// Two step-ups from one session on two replicas: only one may get a session,
+// even before the replicas have seen each other's revocation.
+func TestSharedStepUpOneWinner(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	r.a.clock.Advance(time.Minute)
+	br.status(t, r.b) // both replicas have a fresh copy of the list
+	first, second := *br, *br
+	if rr := first.on(r.a).post("/api/auth/stepup", `{"code":"`+totpCode(t, secret, r.a.clock.Now())+`"}`); rr.Code != http.StatusOK {
+		t.Fatalf("first: %d %s", rr.Code, rr.Body)
+	}
+	rr := second.on(r.b).post("/api/auth/stepup", `{"code":"`+totpCode(t, secret, r.a.clock.Now().Add(30*time.Second))+`"}`)
+	expect(t, rr, http.StatusUnauthorized, "unauthenticated")
+	if code := first.status(t, r.b); code != http.StatusOK {
+		t.Fatalf("the winner's session: %d", code)
+	}
+}
+
+// A logout on one replica wins over a step-up on another that has not seen it.
+func TestSharedLogoutBeatsStepUp(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	r.a.clock.Advance(time.Minute)
+	br.status(t, r.b)
+	thief := *br
+	if rr := br.on(r.a).post("/api/auth/logout", "{}"); rr.Code != http.StatusOK {
+		t.Fatalf("logout: %d", rr.Code)
+	}
+	rr := thief.on(r.b).post("/api/auth/stepup", `{"code":"`+totpCode(t, secret, r.a.clock.Now())+`"}`)
+	expect(t, rr, http.StatusUnauthorized, "unauthenticated")
+}
+
+func TestSharedLogoutAllAndDisable(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	one := r.a.browser()
+	one.fullLogin("alice", secret)
+	r.a.clock.Advance(30 * time.Second)
+	two := r.b.browser()
+	two.fullLogin("alice", secret)
+	if rr := one.on(r.a).post("/api/auth/logout-all", "{}"); rr.Code != http.StatusOK {
+		t.Fatalf("logout-all: %d %s", rr.Code, rr.Body)
+	}
+	r.a.clock.Advance(DefaultUserCacheTTL)
+	if code := two.status(t, r.b); code != http.StatusUnauthorized {
+		t.Fatalf("logout-all on the other replica: %d", code)
+	}
+}
+
+func TestSharedRevocationsUnreadable(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	br.status(t, r.b)
+	sess := wsSession(t, r.b, br)
+
+	r.keys.set(func(f *flaky) { f.down = true })
+	// Within the grace period the last copy is used.
+	r.a.clock.Advance(revocationGrace - time.Second)
+	if code := br.status(t, r.b); code != http.StatusOK {
+		t.Fatalf("within the grace period: %d", code)
+	}
+	// After it, nothing signed in is accepted, and the cookie is kept.
+	r.a.clock.Advance(2 * time.Second)
+	rr, _ := br.on(r.b).me()
+	expect(t, rr, http.StatusServiceUnavailable, "auth_unavailable")
+	if br.cookie == "" {
+		t.Fatal("an outage must not clear the cookie")
+	}
+	if err := r.b.svc.CheckStepUp(sess); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("step-up check during the outage: %v", err)
+	}
+	if _, err := r.b.svc.Revalidate(context.Background(), sess); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("revalidate during the outage: %v", err)
+	}
+	r.keys.set(func(f *flaky) { f.down = false })
+	r.a.clock.Advance(revocationRetry)
+	if code := br.status(t, r.b); code != http.StatusOK {
+		t.Fatalf("after the outage: %d", code)
+	}
+}
+
+// Many requests that find the copy old share one read.
+func TestSharedRevocationReadsAreShared(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	count := &countingBackend{Backend: r.keys.Backend}
+	r.keys.set(func(f *flaky) { f.Backend = count })
+	r.a.clock.Advance(revocationFresh)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			c := *br
+			if code := c.status(t, r.b); code != http.StatusOK {
+				t.Errorf("status %d", code)
+			}
+		})
+	}
+	wg.Wait()
+	if n := count.n(); n != 1 {
+		t.Fatalf("%d reads for 50 requests", n)
+	}
+}
+
+type countingBackend struct {
+	store.Backend
+	mu    sync.Mutex
+	loads int
+}
+
+func (c *countingBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	c.mu.Lock()
+	c.loads++
+	c.mu.Unlock()
+	return c.Backend.Load(ctx)
+}
+
+func (c *countingBackend) n() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loads
+}
+
+func TestSharedLockout(t *testing.T) {
+	r := newReplicas(t, nil)
+	r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	for i := range 5 {
+		h := []*harness{r.a, r.b}[i%2]
+		expect(t, br.on(h).login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
+	}
+	// The lockout holds on both replicas, also for the right password.
+	for _, h := range []*harness{r.a, r.b} {
+		expect(t, br.on(h).login("alice", testPassword), http.StatusTooManyRequests, "rate_limited")
+	}
+	locks := 0
+	for _, h := range []*harness{r.a, r.b} {
+		for _, e := range h.rec.Events() {
+			if e.Action == audit.Lockout {
+				locks++
+			}
+		}
+	}
+	if locks != 1 {
+		t.Errorf("%d lockout events", locks)
+	}
+	snap, _ := r.logins.Load(context.Background())
+	if doc := string(snap.Data[loginsDataKey]); doc == "" || strings.Contains(doc, "alice") {
+		t.Fatalf("the stored document must exist and name nobody: %s", doc)
+	}
+	r.a.clock.Advance(2 * time.Minute)
+	if rr := br.on(r.b).login("alice", testPassword); rr.Code != http.StatusOK {
+		t.Fatalf("after the lockout: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// A full sign-in forgets the failures on every replica.
+func TestSharedSuccessResets(t *testing.T) {
+	r := newReplicas(t, nil)
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	for range 4 {
+		expect(t, br.on(r.a).login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
+	}
+	br.on(r.b).fullLogin("alice", secret)
+	for range 4 {
+		expect(t, r.a.browser().login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
+	}
+	snap, _ := r.logins.Load(context.Background())
+	if strings.Contains(string(snap.Data[loginsDataKey]), `"a":`) {
+		t.Errorf("open attempts left behind: %s", snap.Data[loginsDataKey])
+	}
+}
+
+// Parallel guesses spread over the replicas cannot pass the lockout threshold.
+func TestSharedParallelAttempts(t *testing.T) {
+	r := newReplicas(t, func(o *Options) { o.MaxConcurrentHashes = 8 })
+	r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	tried := 0
+	for i := range 24 {
+		h := []*harness{r.a, r.b}[i%2]
+		wg.Go(func() {
+			rr := h.browser().login("alice", wrongPassword)
+			switch errCode(rr) {
+			case "invalid_credentials":
+				mu.Lock()
+				tried++
+				mu.Unlock()
+			case "rate_limited":
+			default:
+				t.Errorf("%d %s", rr.Code, rr.Body)
+			}
+		})
+	}
+	wg.Wait()
+	if tried == 0 || tried > 5 {
+		t.Fatalf("%d passwords were checked; the lockout starts after 5", tried)
+	}
+}
+
+func TestSharedLoginConflictsAndOutage(t *testing.T) {
+	r := newReplicas(t, nil)
+	r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	r.logins.set(func(f *flaky) { f.conflicts = 4 })
+	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
+		t.Fatalf("conflicts must be retried: %d %s", rr.Code, rr.Body)
+	}
+	// Without the shared state no password is checked.
+	r.logins.set(func(f *flaky) { f.down = true })
+	br := r.a.browser()
+	expect(t, br.login("alice", testPassword), http.StatusServiceUnavailable, "auth_unavailable")
+	if br.cookie != "" {
+		t.Fatal("a cookie was issued")
+	}
+}
+
+// A failure that cannot be written still counts, once its reservation expires.
+func TestSharedUnrecordedAttemptsCount(t *testing.T) {
+	r := newReplicas(t, nil)
+	r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	// Every second write fails: the reservation is written, the outcome not.
+	r.logins.set(func(f *flaky) { f.failSave = func(n int) bool { return n%2 == 0 } })
+	for range 5 {
+		expect(t, r.a.browser().login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
+	}
+	r.logins.set(func(f *flaky) { f.failSave = nil })
+	// Five open attempts: no sixth one.
+	expect(t, r.b.browser().login("alice", testPassword), http.StatusTooManyRequests, "rate_limited")
+	r.a.clock.Advance(loginReservation + time.Second)
+	// Now five failures: locked.
+	rr := r.b.browser().login("alice", testPassword)
+	if rr.Code == http.StatusOK {
+		// The lockout (1 minute from the reservations' expiry) may only just
+		// have started; it must not be over already.
+		t.Fatalf("unrecorded failures were forgotten: %s", rr.Body)
+	}
+}
+
+func TestSharedDamagedLogins(t *testing.T) {
+	r := newReplicas(t, nil)
+	r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	snap, _ := r.logins.Load(context.Background())
+	if err := r.logins.Save(context.Background(), snap, map[string][]byte{loginsDataKey: []byte("{broken")}); err != nil {
+		t.Fatal(err)
+	}
+	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	found := false
+	for _, e := range r.a.rec.Events() {
+		found = found || (e.Action == audit.IntegrityViolation && e.Resource == "logins")
+	}
+	if !found {
+		t.Fatal("no integrity event for the reset")
+	}
+}
+
+func TestSharedNamesBounded(t *testing.T) {
+	s, err := decodeLogins(nil, RateLimits{MaxEntries: 3}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(5000, 0)
+	s.admit("account", "1", now)
+	s.fail("account", "1", true, now)
+	for i := range 50 {
+		k := "name" + itoa(i)
+		if _, ok := s.admit(k, "x", now); !ok {
+			t.Fatalf("%s refused", k)
+		}
+		s.fail(k, "x", false, now)
+	}
+	raw, err := s.encode(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := decodeLogins(raw, RateLimits{MaxEntries: 3}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.l.m) > 3 || len(back.l.known) != 1 || back.l.known["account"].failures != 1 {
+		t.Fatalf("names %d, accounts %d", len(back.l.m), len(back.l.known))
+	}
+	// Nothing to remember: nothing stored.
+	later := now.Add(48 * time.Hour)
+	if raw, err = back.encode(later); err != nil || string(raw) != "{}" {
+		t.Fatalf("%s %v", raw, err)
+	}
+}
+
+// wsSession is the session a WebSocket of br's cookie holds on h.
+func wsSession(t *testing.T, h *harness, br *browser) Session {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, testOrigin+"/ws", nil)
+	name, _ := h.svc.Cookie()
+	req.AddCookie(&http.Cookie{Name: name, Value: br.cookie})
+	sess, err := h.svc.Authenticate(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+func TestSharedActivity(t *testing.T) {
+	r := newReplicas(t, func(o *Options) { o.IdleTimeout = 10 * time.Minute })
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	// The WebSocket is on B, the requests go to A.
+	ws := wsSession(t, r.b, br)
+	for range 4 {
+		r.a.clock.Advance(4 * time.Minute)
+		if code := br.status(t, r.a); code != http.StatusOK {
+			t.Fatalf("activity on A: %d", code)
+		}
+		r.a.svc.activity.flush()
+		var err error
+		if ws, err = r.b.svc.Revalidate(context.Background(), ws); err != nil {
+			t.Fatalf("B ended a session that is active on A: %v", err)
+		}
+	}
+	// With no activity anywhere it ends.
+	r.a.clock.Advance(10 * time.Minute)
+	if _, err := r.b.svc.Revalidate(context.Background(), ws); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("idle session: %v", err)
+	}
+}
+
+// If the shared activity cannot be read, a session ends as idle: never late.
+func TestSharedActivityUnreadable(t *testing.T) {
+	r := newReplicas(t, func(o *Options) { o.IdleTimeout = 10 * time.Minute })
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	ws := wsSession(t, r.b, br)
+	r.a.clock.Advance(8 * time.Minute)
+	br.status(t, r.a)
+	r.a.svc.activity.flush()
+	r.activity.set(func(f *flaky) { f.down = true })
+	r.a.clock.Advance(3 * time.Minute)
+	if _, err := r.b.svc.Revalidate(context.Background(), ws); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSharedActivityKeptWhenWritesFail(t *testing.T) {
+	r := newReplicas(t, func(o *Options) { o.IdleTimeout = 10 * time.Minute })
+	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	r.activity.set(func(f *flaky) { f.down = true })
+	br := r.a.browser()
+	br.fullLogin("alice", secret)
+	r.a.svc.activity.flush()
+	r.activity.set(func(f *flaky) { f.down = false; f.conflicts = 2 })
+	r.a.svc.Close() // writes what is pending
+	snap, _ := r.activity.Load(context.Background())
+	if n := len(decodeActivity(snap.Data[activityDataKey])); n != 1 {
+		t.Fatalf("%d sessions written", n)
+	}
+}
+
+// A session that cannot outlive the idle timeout writes no activity.
+func TestSharedNoActivityWhenIdleCannotEnd(t *testing.T) {
+	r := newReplicas(t, func(o *Options) { o.IdleTimeout = DefaultIdleTimeout })
+	if r.a.svc.activity != nil {
+		t.Fatal("activity is tracked although idle equals absolute")
+	}
+}

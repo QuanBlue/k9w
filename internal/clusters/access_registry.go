@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -33,13 +34,32 @@ func (r *Registry) rbacState(e *entry, st *accessState) (hash string, stale bool
 // migration makes from the group allowlist (every group that could use the
 // cluster keeps its role; nobody loses access). A table that does not open is
 // refused: until an administrator saves a new one, only they have access.
-// Call it with wmu held.
-func (r *Registry) loadPrimaryAccess(ctx context.Context) {
+// The error is a read or write that failed. Call it with wmu held.
+func (r *Registry) loadPrimaryAccess(ctx context.Context) error {
 	if r.store == nil {
 		r.primary.acc.Store(nil)
-		return
+		return nil
 	}
 	entries, applied, found, err := r.store.LoadPrimaryAccess(ctx)
+	if err == nil && !found {
+		seed := &accessState{entries: MigrateAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
+		written, serr := r.store.seedPrimaryAccess(ctx, seed.entries, seed.applied, r.opt.Now())
+		switch {
+		case serr != nil:
+			r.opt.Logger.Warn("clusters: cannot save the access table of the primary cluster", "reason", serr.Error())
+			r.primary.acc.Store(nil)
+			return serr
+		case written:
+			r.primarySaved = true
+			r.primary.acc.Store(seed)
+			return nil
+		}
+		// Another process saved one meanwhile: that one applies.
+		entries, applied, found, err = r.store.LoadPrimaryAccess(ctx)
+		if err == nil && !found {
+			err = errors.New("the table disappeared while it was read")
+		}
+	}
 	switch {
 	case err != nil && found:
 		r.opt.Logger.Warn("clusters: the access table of the primary cluster is refused; only administrators have access until they save one", "reason", err.Error())
@@ -47,17 +67,12 @@ func (r *Registry) loadPrimaryAccess(ctx context.Context) {
 	case err != nil:
 		r.opt.Logger.Warn("clusters: cannot read the access table of the primary cluster; the table of the group allowlist applies", "reason", err.Error())
 		r.primary.acc.Store(nil)
-	case !found:
-		seed := &accessState{entries: MigrateAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
-		if err := r.store.SavePrimaryAccess(ctx, seed.entries, seed.applied, r.opt.Now()); err != nil {
-			r.opt.Logger.Warn("clusters: cannot save the access table of the primary cluster", "reason", err.Error())
-			r.primary.acc.Store(nil)
-			return
-		}
-		r.primary.acc.Store(seed)
+		return err
 	default:
+		r.primarySaved = true
 		r.primary.acc.Store(&accessState{entries: entries, applied: applied})
 	}
+	return nil
 }
 
 // settled gives a state whose applied marker is a hash: the baseline becomes the
@@ -82,6 +97,9 @@ func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
 	return r.setAccessLocked(ctx, id, clean, nil)
 }
 
@@ -107,11 +125,22 @@ func (r *Registry) setAccessLocked(ctx context.Context, id string, clean []Acces
 	return r.adminInfo(e), nil
 }
 
-// persistAccess writes the state of e to the store.
+// persistAccess writes the state of e to the store. With a shared store it
+// fails with store.ErrConflict if someone else changed the record meanwhile.
 func (r *Registry) persistAccess(ctx context.Context, e *entry, st *accessState) error {
 	if e.primary {
-		if r.store == nil {
+		switch {
+		case r.store == nil:
 			return nil // kept in memory only
+		case r.opt.MaxStale > 0:
+			was := r.accessOf(e)
+			err := r.store.savePrimaryAccessIf(ctx, st.entries, st.applied, r.opt.Now(), func(cur []AccessEntry, applied string) bool {
+				return applied == was.applied && sameAccess(cur, was.entries)
+			})
+			if err == nil {
+				r.primarySaved = true
+			}
+			return err
 		}
 		return r.store.SavePrimaryAccess(ctx, st.entries, st.applied, r.opt.Now())
 	}
@@ -121,13 +150,24 @@ func (r *Registry) persistAccess(ctx context.Context, e *entry, st *accessState)
 	cur := e.stored
 	cur.Access, cur.RBACApplied = st.entries, st.applied
 	cur.UpdatedAt = r.opt.Now().UTC()
-	return r.store.Replace(ctx, cur)
+	return r.replace(ctx, e, cur)
+}
+
+// replace overwrites the stored cluster of e with next.
+func (r *Registry) replace(ctx context.Context, e *entry, next Stored) error {
+	if r.opt.MaxStale > 0 {
+		return r.store.replaceIf(ctx, next, func(cur Stored) bool { return r.matches(cur, e) })
+	}
+	return r.store.Replace(ctx, next)
 }
 
 // MarkApplied records that the admin applied the manifest as it is now.
 func (r *Registry) MarkApplied(ctx context.Context, id string) (AdminInfo, error) {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
 	e := r.lookup(id)
 	if e == nil {
 		return AdminInfo{}, ErrUnknown
@@ -205,6 +245,9 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
 	return r.setAccessLocked(ctx, DefaultID, table, nil)
 }
 
@@ -215,6 +258,9 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 func (r *Registry) GrantGroup(ctx context.Context, group string) error {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
 	cur := r.accessOf(r.primary).entries
 	if slices.ContainsFunc(cur, func(e AccessEntry) bool { return e.Subject == SubjectGroup && e.Name == group }) {
 		return nil
@@ -232,6 +278,9 @@ func (r *Registry) GrantGroup(ctx context.Context, group string) error {
 func (r *Registry) ForgetGroup(ctx context.Context, group string) error {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
 	var firstErr error
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
 		cur := r.accessOf(e).entries

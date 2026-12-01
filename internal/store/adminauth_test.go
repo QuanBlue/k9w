@@ -90,12 +90,16 @@ func TestRolledBackRecordIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, _ := b.Load(ctx)
-	oldRaw := old.Data["carol"] // signed, version 1, with a TOTP-less, enabled account
+	oldRaw := old.Data["carol"] // signed, first version, with a TOTP-less, enabled account
+	created, err := s.Get(ctx, "carol")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := s.Update(ctx, "carol", func(u *User) error { u.Disabled = true; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if u, _ := s.Get(ctx, "carol"); !u.Disabled || u.Ver != 2 {
+	if u, _ := s.Get(ctx, "carol"); !u.Disabled || u.Ver != created.Ver+1 {
 		t.Fatalf("%+v", u)
 	}
 
@@ -175,5 +179,35 @@ func TestRecreatedUserIsNotARollback(t *testing.T) {
 	}
 	if len(bad) != 0 {
 		t.Fatalf("violations %v", bad)
+	}
+}
+
+// Another process (a replica) that saw the old account must not take the new
+// one for a rolled-back record.
+func TestRecreatedUserSeenByAnotherProcess(t *testing.T) {
+	ctx := context.Background()
+	b := NewMemoryBackend()
+	var bad []string
+	writer, reader := signedStore(t, b, false, nil), signedStore(t, b, false, &bad)
+	if err := writer.Create(ctx, User{Username: "erin", PasswordHash: "h", Groups: []string{"g"}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := writer.Update(ctx, "erin", func(u *User) error { u.SessionEpoch++; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := reader.Get(ctx, "erin"); err != nil || u.Disabled {
+		t.Fatalf("%+v %v", u, err)
+	}
+	if err := writer.Delete(ctx, "erin"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // versions start at the creation time in ms
+	if err := writer.Create(ctx, User{Username: "erin", PasswordHash: "h", Groups: []string{"g"}}); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := reader.Get(ctx, "erin"); err != nil || u.Disabled || len(bad) != 0 {
+		t.Fatalf("%+v %v %v", u, err, bad)
 	}
 }

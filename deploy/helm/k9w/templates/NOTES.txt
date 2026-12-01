@@ -101,10 +101,44 @@ networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .
 {{- if .Values.persistence.enabled }}
 
 Persistence is ON: the audit log (audit.jsonl) and the statistics (stats.json) are kept in
-{{ .Values.persistence.existingClaim | default (printf "%s-data" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w. The pod uses strategy Recreate so that the
+{{ .Values.persistence.existingClaim | default (printf "%s-data" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w.
+{{- if gt (int .Values.replicaCount) 1 }} Each pod writes its own files there
+(audit-<pod>.jsonl, stats-<pod>.json).
+{{- else }} The pod uses strategy Recreate so that the
 new pod can mount the volume.
+{{- end }}
+{{- else if .Values.audit.persistence.enabled }}
+
+The Statistics of the admin console are lost when a pod restarts (persistence.enabled=false).
 {{- else }}
 
 Persistence is off: the Audit section of the admin console shows the latest 5000 events from
-memory and the Statistics are lost when the pod restarts. Set persistence.enabled=true to keep them.
+memory and the Statistics are lost when the pod restarts. Set audit.persistence.enabled=true
+or persistence.enabled=true to keep them.
+{{- end }}
+{{- if .Values.audit.persistence.enabled }}
+
+The audit log is also written to the volume
+{{ .Values.audit.persistence.existingClaim | default (printf "%s-audit" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w-audit.
+{{- end }}
+{{- if .Values.audit.webhook.url }}
+
+Audit events are also posted to {{ .Values.audit.webhook.url }}. Dropped events are counted
+in the pod log; stdout always has all of them.
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.audit.enabled }}
+NetworkPolicy: no rule allows egress to the webhook. Set networkPolicy.audit.enabled=true
+(and networkPolicy.audit.to / ports) or add your own rule in networkPolicy.extraEgress.
+{{- else if not .Values.networkPolicy.audit.to }}
+WARNING: networkPolicy.audit.to is empty, so egress to the webhook is open to any address on
+networkPolicy.audit.ports (networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if gt (int .Values.replicaCount) 1 }}
+
+{{ .Values.replicaCount }} replicas share sign-outs, lockouts and session activity through Secrets
+(docs/deploy.md "Replicas"). Assistant conversations stay in one pod: turn on cookie affinity
+in your ingress controller or Gateway (the Service already sets sessionAffinity ClientIP).
+Change the number with replicaCount only, never with kubectl scale or an autoscaler.
 {{- end }}

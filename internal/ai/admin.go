@@ -154,6 +154,25 @@ func (a *Admin) reloadLocked(ctx context.Context) error {
 	return err
 }
 
+// Reload applies what another process (a replica) saved, if the store changed
+// since it was read last. When the store cannot be read the configuration in
+// effect stays.
+func (a *Admin) Reload(ctx context.Context) error {
+	if a.store == nil {
+		return nil
+	}
+	v, err := a.store.version(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if v == a.cur.version {
+		return nil
+	}
+	return a.reloadLocked(ctx)
+}
+
 // adoptLocked records the endpoint of the stored keys that have none (see
 // Store.adoptBindings). A failure only means they are tried again next time.
 func (a *Admin) adoptLocked(ctx context.Context) {

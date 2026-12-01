@@ -337,8 +337,10 @@ func clusterBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 // setupClusters gives the registry its store (sealed with the key of the
 // TOTP secrets) and loads the stored clusters. A store that is missing or
 // unreadable does not stop the start: the admin console says why it cannot
-// save, and the stored clusters are not served.
-func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg *clusters.Registry, groups kube.GroupSource, log *slog.Logger) (problem string) {
+// save (problem), and the stored clusters are not served. With several
+// replicas a store that exists must be readable: err stops the start, so that
+// no replica serves other clusters than the rest.
+func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg *clusters.Registry, groups kube.GroupSource, log *slog.Logger) (problem string, err error) {
 	b, problem := clusterBackend(cfg, d)
 	var st *clusters.Store
 	if b != nil {
@@ -348,6 +350,8 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			problem = "Secret " + store.ClustersSecretName + " does not exist; the Helm chart creates it"
+		case err != nil && cfg.Shared():
+			return "", fmt.Errorf("reading the clusters store: %w", err)
 		case err != nil:
 			problem = "the clusters store cannot be read: " + err.Error()
 		default:
@@ -364,15 +368,18 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 	reg.Configure(st, groups)
 	if st == nil {
 		log.Warn("clusters cannot be saved on the web", "reason", problem)
-		return problem
+		return problem, nil
 	}
 	lctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	if err := reg.Load(lctx); err != nil {
+		if cfg.Shared() {
+			return "", fmt.Errorf("reading the stored clusters: %w", err)
+		}
 		log.Warn("the stored clusters cannot be read; none is served", "err", fmt.Sprint(err))
-		return "the stored clusters cannot be read"
+		return "the stored clusters cannot be read", nil
 	}
-	return ""
+	return "", nil
 }
 
 // connects reports whether the request carries a credential, which makes k9w

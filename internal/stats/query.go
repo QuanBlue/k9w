@@ -2,6 +2,9 @@ package stats
 
 import (
 	"fmt"
+	"iter"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 )
@@ -117,19 +120,37 @@ func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, 
 		acc[i] = &Bucket{T: first + int64(i)*stepSec}
 	}
 	res := Result{Range: rng, Step: spec.name, From: first, To: end + stepSec, Now: now.Unix(), Points: make([]Point, spec.n)}
+	// add merges the buckets that are inside the range into their points.
+	add := func(into []*Bucket, buckets iter.Seq[*Bucket]) {
+		for b := range buckets {
+			pt := b.T - ((b.T%stepSec)+stepSec)%stepSec
+			if pt < first || pt > end {
+				continue
+			}
+			merge(into[(pt-first)/stepSec], b)
+		}
+	}
 	if c != nil {
 		c.mu.Lock()
 		res.Persisted, res.Since = c.path != "", c.started.Unix()
-		for _, m := range []map[int64]*Bucket{c.hours, c.days} {
-			for t, b := range m {
-				pt := t - ((t%stepSec)+stepSec)%stepSec
-				if pt < first || pt > end {
-					continue
-				}
-				merge(acc[(pt-first)/stepSec], b)
+		add(acc, maps.Values(c.hours))
+		add(acc, maps.Values(c.days))
+		c.mu.Unlock()
+		for _, d := range c.otherDocs() {
+			part := make([]*Bucket, spec.n)
+			for i := range part {
+				part[i] = &Bucket{T: acc[i].T}
+			}
+			add(part, slices.Values(d.Hours))
+			add(part, slices.Values(d.Days))
+			for i, p := range part {
+				// Replicas run side by side, so their sessions add up, while
+				// the peaks of one replica over time do not.
+				sessions := acc[i].SessMax + p.SessMax
+				merge(acc[i], p)
+				acc[i].SessMax = sessions
 			}
 		}
-		c.mu.Unlock()
 	}
 	total := &Bucket{}
 	for i, b := range acc {

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
@@ -146,6 +147,22 @@ func (s Session) ID() string {
 	h := sha256.Sum256([]byte("k9w/session-ref/v1\x00" + s.p.SID))
 	return base64.RawURLEncoding.EncodeToString(h[:18])
 }
+
+// LoginID names the login a session belongs to. Unlike ID it stays the same
+// when a step-up replaces the session (the new session keeps the account and
+// the time of the login), and it differs for every other login, also of the
+// same account in another browser. "" for the zero Session.
+func (s Session) LoginID() string {
+	if s.p.SID == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte("k9w/login-ref/v1\x00" + s.p.UID + "\x00" + s.p.User + "\x00" + strconv.FormatInt(s.p.Issued, 10)))
+	return base64.RawURLEncoding.EncodeToString(h[:18])
+}
+
+// StepUpAt is when the session's last second-factor verification was made;
+// zero when it has none.
+func (s Session) StepUpAt() time.Time { return unixTime(s.p.StepUp) }
 
 func newSessionID() (string, error) {
 	b := make([]byte, 18)

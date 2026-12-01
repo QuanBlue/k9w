@@ -29,6 +29,13 @@ type restoreWatch struct {
 	id       string
 	paused   atomic.Bool
 	reloaded atomic.Bool
+	// holds counts the restores this server is running itself (the admin
+	// console): their request must end before the server reloads, or the
+	// reload would drop the answer and close the audit sinks under it.
+	// deferred is a reload that waits for them.
+	mu       sync.Mutex
+	holds    int
+	deferred string
 	cancel   context.CancelFunc
 	done     chan struct{}
 	once     sync.Once
@@ -85,8 +92,44 @@ func (w *restoreWatch) check(ctx context.Context) {
 			w.log.Error("restore: the state was restored; restart k9w to use it")
 			return
 		}
+		w.mu.Lock()
+		if w.holds > 0 {
+			w.deferred = "state restored from a backup"
+			w.mu.Unlock()
+			w.log.Warn("restore: the state was restored; reloading when the restore's request ends")
+			return
+		}
+		w.mu.Unlock()
 		w.log.Warn("restore: the state was restored; reloading")
 		w.reload("state restored from a backup")
+	}
+}
+
+// hold keeps the server from reloading until the returned release is called
+// (once): a restore made by this server waits for its own request. Nil w
+// holds nothing.
+func (w *restoreWatch) hold() func() {
+	if w == nil {
+		return func() {}
+	}
+	w.mu.Lock()
+	w.holds++
+	w.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			w.mu.Lock()
+			w.holds--
+			reason := ""
+			if w.holds == 0 {
+				reason, w.deferred = w.deferred, ""
+			}
+			w.mu.Unlock()
+			if reason != "" && w.reload != nil {
+				w.log.Warn("restore: the state was restored; reloading")
+				w.reload(reason)
+			}
+		})
 	}
 }
 

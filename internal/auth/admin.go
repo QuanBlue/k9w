@@ -114,10 +114,20 @@ func (s *Service) AdminActionBody(maxBody int64, h func(w http.ResponseWriter, r
 	return s.adminWith(adminMode{write: true, maxBody: maxBody}, h)
 }
 
+// AdminUpload is AdminOnly for a write whose body is a multipart/form-data
+// upload of up to maxBody bytes (a backup file), with every other check
+// unchanged: the session in k9w:admin, the Origin, the CSRF token and the
+// step-up within AdminStepUpWindow. The handler reads the parts itself.
+func (s *Service) AdminUpload(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, stepUp: true, maxBody: maxBody, multipart: true}, h)
+}
+
 // adminMode is what adminCheck requires besides the admin group.
 type adminMode struct {
 	write, stepUp bool
 	maxBody       int64
+	// multipart takes a multipart/form-data body instead of JSON.
+	multipart bool
 }
 
 func (s *Service) admin(write bool, h adminFunc) http.Handler {
@@ -151,7 +161,11 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 		if err := s.csrfMatches(r, sess.p.SID); err != nil {
 			return err
 		}
-		if r.ContentLength != 0 || r.Header.Get("Content-Type") != "" {
+		if m.multipart {
+			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "multipart/form-data" {
+				return errMultipartType
+			}
+		} else if r.ContentLength != 0 || r.Header.Get("Content-Type") != "" {
 			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 				return errContentType
 			}

@@ -78,6 +78,7 @@ var (
 	errBadRequest  = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "invalid request body"}
 	errBodyTooBig  = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: "request body too large"}
 	errContentType = &Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "Content-Type must be application/json"}
+	errMultipartType = &Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "Content-Type must be multipart/form-data"}
 	errMethod      = &Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "method not allowed"}
 	errNotFound    = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "not found"}
 	errInternal    = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error"}

@@ -172,6 +172,11 @@ var (
 	// passphrase is never logged.
 	BackupExport  = Action{"backup_export"}
 	BackupRestore = Action{"backup_restore"}
+	// BackupPreview is a backup uploaded to the admin console and checked
+	// for a restore (nothing written): Detail "sha256=<the file's>" on
+	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
+	// newer file, too large).
+	BackupPreview = Action{"backup_preview"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -183,7 +188,7 @@ func Actions() []string {
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
-		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore}
+		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

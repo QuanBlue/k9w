@@ -26,6 +26,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -119,6 +120,17 @@ type Deps struct {
 	Reload func(reason string)
 	// RestorePoll replaces how often the keys are read for a restore.
 	RestorePoll time.Duration
+	// BackupEnv replaces the installation the Backup section exports and
+	// restores (tests); nil: the data directory or the release's Secrets.
+	BackupEnv func() (*backup.Env, error)
+	// BackupSettle replaces how long a restore waits for the replicas
+	// (tests).
+	BackupSettle time.Duration
+	// BackupSafetyDir replaces where a local installation keeps the safety
+	// backup of a restore besides the download (tests).
+	BackupSafetyDir string
+	// BackupMaxUpload replaces the size limit of an uploaded backup (tests).
+	BackupMaxUpload int64
 }
 
 // App is an assembled server.
@@ -396,6 +408,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
+		benv := d.BackupEnv
+		if benv == nil {
+			benv = func() (*backup.Env, error) { return installationEnv(cfg) }
+		}
+		safetyDir := d.BackupSafetyDir
+		if safetyDir == "" && d.BackupEnv == nil && cfg.UsersFile != "" && isDir(filepath.Dir(cfg.UsersFile)) {
+			safetyDir = filepath.Dir(cfg.UsersFile)
+		}
+		newBackupAPI(&backupAPI{
+			svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
+			envFn: benv, hold: a.restore.hold, settle: d.BackupSettle, safetyDir: safetyDir, maxUpload: d.BackupMaxUpload,
+		}).mount(adm)
 		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck

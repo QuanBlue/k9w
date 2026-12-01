@@ -451,7 +451,7 @@ func safetyOpener(out string, w *where, stdout io.Writer) (func() (io.WriteClose
 	name := "k9w-safety-" + time.Now().UTC().Format("20060102-150405") + ".k9wb"
 	switch {
 	case out == "-":
-		return func() (io.WriteCloser, string, error) { return nopCloser{stdout}, "standard output", nil }, nil
+		return func() (io.WriteCloser, string, error) { return writeNopCloser{stdout}, "standard output", nil }, nil
 	case out != "":
 		name = out
 	case w.inPod:
@@ -465,9 +465,9 @@ func safetyOpener(out string, w *where, stdout io.Writer) (func() (io.WriteClose
 	}, nil
 }
 
-type nopCloser struct{ io.Writer }
+type writeNopCloser struct{ io.Writer }
 
-func (nopCloser) Close() error { return nil }
+func (writeNopCloser) Close() error { return nil }
 
 func printPreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Preview, env *backup.Env) {
 	fmt.Fprintf(out, "Backup %s\n  sha256 %s; checked: format, every part, integrity with its own keys.\n\n", label, b.FileSHA256)

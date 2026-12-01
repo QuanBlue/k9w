@@ -31,6 +31,9 @@ export interface Selectors {
 interface Sub {
   msg: SubMsg | StatsMsg;
   onFrame: (f: TableFrame | StatsFrame) => void;
+  /** Times in a row the server refused it for its rate limit, and the pending ask. */
+  refused?: number;
+  retry?: ReturnType<typeof setTimeout>;
 }
 
 export interface StreamHandlers {
@@ -65,6 +68,11 @@ const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 30_000;
 /** A connection counts as healthy once it has delivered a frame or lived this long. */
 const HEALTHY_AFTER_MS = 5_000;
+/**
+ * A subscription refused for the rate limit (it refills at 10 a second) is asked for again after
+ * these waits. The view gets the error only when the last one is refused too.
+ */
+export const RATE_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000];
 
 export function backoffDelay(attempt: number, rand: () => number = Math.random): number {
   const base = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** attempt);
@@ -259,6 +267,20 @@ export class WsClient {
     if (this.isOpen()) this.ws!.send(JSON.stringify(msg));
   }
 
+  /** Asks for a rate-limited subscription again later; false when it has used up its tries. */
+  private retrySub(id: string, sub: Sub): boolean {
+    const n = sub.refused ?? 0;
+    const wait = RATE_RETRY_MS[n];
+    if (wait === undefined) return false;
+    sub.refused = n + 1;
+    clearTimeout(sub.retry);
+    sub.retry = setTimeout(() => {
+      // Not when the view unsubscribed (or the client stopped) in the meantime.
+      if (this.subs.get(id) === sub) this.send(sub.msg);
+    }, wait);
+    return true;
+  }
+
   private connect() {
     this.setState("connecting");
     this.setRetryAt(null);
@@ -270,7 +292,11 @@ export class WsClient {
       this.setState("open");
       this.setLastError(null);
       this.healthyTimer = setTimeout(() => (this.attempt = 0), HEALTHY_AFTER_MS);
-      for (const s of this.subs.values()) this.send(s.msg);
+      for (const s of this.subs.values()) {
+        clearTimeout(s.retry);
+        s.refused = 0;
+        this.send(s.msg);
+      }
       for (const [id, s] of [...this.streams]) {
         if (!s.sent) {
           this.send(s.msg);
@@ -305,7 +331,11 @@ export class WsClient {
       }
       const sub = this.subs.get(f.id);
       if (sub) {
-        if (f.t === "err") this.subs.delete(f.id);
+        if (f.t === "err") {
+          // The rate limit passes by itself: ask again rather than leave the view in error.
+          if (f.reason === "rate_limited" && this.retrySub(f.id, sub)) return;
+          this.subs.delete(f.id);
+        } else sub.refused = 0;
         if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stats") sub.onFrame(f);
         return;
       }

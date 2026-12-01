@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- A table or Pulses tile refused by the subscription rate limit (many view or namespace
+  switches in a few seconds) is asked for again by itself instead of staying in error.
+
 ## [0.1.0] - 2026-12-01
 
 The first tagged release. Early development: no independent security review, and in-cluster

@@ -29,12 +29,23 @@ const (
 	// with their credentials sealed. Like k9w-ai it is created empty by the
 	// Helm chart and only filled by the server.
 	ClustersSecretName = "k9w-clusters"
-	// LoginsSecretName and ActivitySecretName hold what several replicas share
-	// besides the keys blob: lockouts and sign-in limits, and when sessions
-	// were last used (internal/auth). The chart creates them only when there
-	// is more than one replica.
+	// The central state that every replica shares and that survives a restart
+	// (docs/decisions/0015-central-state.md). Like the others, the chart
+	// creates them empty and the server only reads and updates them.
+	//
+	// LoginsSecretName and ActivitySecretName hold lockouts and sign-in
+	// limits, and when sessions were last used (internal/auth).
 	LoginsSecretName   = "k9w-logins"
 	ActivitySecretName = "k9w-activity"
+	// StatsSecretName holds the usage statistics (internal/stats) and
+	// AIUsageSecretName the assistant's daily token counts and cooldowns
+	// (internal/ai).
+	StatsSecretName   = "k9w-stats"
+	AIUsageSecretName = "k9w-ai-usage"
+	// ForwardsSecretName holds the open port forwards, sealed, and
+	// ChallengesSecretName the passkey requests waiting for an answer.
+	ForwardsSecretName   = "k9w-portforwards"
+	ChallengesSecretName = "k9w-challenges"
 )
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
@@ -160,24 +171,19 @@ func InClusterClustersBackend(namespace string) (*SecretBackend, error) {
 	return NewSecretBackend(cfg, namespace, ClustersSecretName)
 }
 
-// InClusterSharedBackends returns the backends of Secrets k9w-logins and
-// k9w-activity for a pod, like InClusterAIBackend. It does not check that the
-// Secrets exist.
-func InClusterSharedBackends(namespace string) (logins, activity *SecretBackend, err error) {
+// InClusterSecretBackend returns the backend of Secret name for a pod, like
+// InClusterAIBackend. It does not check that the Secret exists.
+func InClusterSecretBackend(namespace, name string) (*SecretBackend, error) {
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if namespace == "" {
 		if namespace, err = InClusterNamespace(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	if logins, err = NewSecretBackend(cfg, namespace, LoginsSecretName); err != nil {
-		return nil, nil, err
-	}
-	activity, err = NewSecretBackend(cfg, namespace, ActivitySecretName)
-	return logins, activity, err
+	return NewSecretBackend(cfg, namespace, name)
 }
 
 // secretObject holds the fields we read and write. Metadata is kept raw so a

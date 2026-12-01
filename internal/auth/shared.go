@@ -8,23 +8,26 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// Several replicas (ADR 0012). A sealed cookie is accepted by every replica,
-// so what a cookie cannot carry is shared through Kubernetes Secrets:
+// Central sign-in state (ADR 0012 and 0015). A sealed cookie is accepted by
+// every replica, so what a cookie cannot carry is kept in Kubernetes Secrets,
+// which also lets it survive a restart:
 //
 //   - revoked and replaced session IDs, in the keys blob (shared_revocations.go)
 //   - lockouts and the per-username limit (shared_logins.go)
-//   - the last activity of sessions, only when the idle timeout is shorter
-//     than the absolute one (shared_activity.go)
+//   - the last activity of sessions, for the idle timeout and the number of
+//     sessions in use (shared_activity.go)
+//   - the passkey requests waiting for an answer (webauthn_shared.go)
 //
 // Logout-all, disabling and deleting accounts and group changes are in the
-// user records, which every replica re-reads after UserCacheTTL, at most
-// sharedUserCacheTTL here. The step-up time is in the cookie. The limit per client address stays in memory and is
-// divided by the number of replicas.
+// user records, which with several replicas each reads again after
+// UserCacheTTL, at most sharedUserCacheTTL here. The step-up time is in the
+// cookie. The limit per client address stays in memory and is divided by the
+// number of replicas.
 
-// Shared makes a Service one of several replicas that share their sign-in
-// state. Options.Revocations is required with it.
+// Shared keeps the sign-in state of a Service outside the process, for one
+// replica or several. Options.Revocations is required with it.
 type Shared struct {
-	// Replicas is how many replicas run, at least 2.
+	// Replicas is how many replicas run, at least 1.
 	Replicas int
 	// Logins holds lockouts and the per-username limit (Secret k9w-logins).
 	Logins store.Backend
@@ -64,8 +67,8 @@ const (
 
 func (o *Shared) validate(revocations *store.Revocations) error {
 	switch {
-	case o.Replicas < 2:
-		return errors.New("auth: shared state is for 2 replicas or more")
+	case o.Replicas < 1:
+		return errors.New("auth: shared state needs the number of replicas")
 	case revocations == nil || o.Logins == nil || o.Activity == nil:
 		return errors.New("auth: shared state needs the revocation list and the logins and activity backends")
 	}
@@ -76,6 +79,9 @@ func (o *Shared) validate(revocations *store.Revocations) error {
 // refills n times slower and starts with a share of the burst, so that the
 // total stays about the single-replica limit however requests are spread.
 func (r RateLimits) perReplica(n int) RateLimits {
+	if n <= 1 {
+		return r
+	}
 	r.IPBurst = max(minReplicaIPBurst, (r.IPBurst+n-1)/n)
 	r.IPEvery *= time.Duration(n)
 	return r
@@ -90,7 +96,7 @@ func (s *Service) integrityReset(resource, what string) func(error) {
 }
 
 // Close writes what is still pending to the shared state. It is safe to call
-// more than once and on a single replica, where it does nothing.
+// more than once and without shared state, where it does nothing.
 func (s *Service) Close() {
 	if s.activity != nil {
 		s.activity.close()

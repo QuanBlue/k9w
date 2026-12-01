@@ -871,7 +871,7 @@ func TestInClusterMissingSecrets(t *testing.T) {
 	}
 	// Outside a pod the Secret store cannot be reached at all.
 	_, err = New(context.Background(), cfg, Deps{Factory: f, Audit: io.Discard})
-	if err == nil || !strings.Contains(err.Error(), "in-cluster user store") {
+	if err == nil || !strings.Contains(err.Error(), "unable to load in-cluster configuration") {
 		t.Fatalf("err = %v", err)
 	}
 }

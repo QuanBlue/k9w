@@ -150,10 +150,12 @@ func TestTwoReplicas(t *testing.T) {
 
 func TestReplicaStartNeedsTheSharedStores(t *testing.T) {
 	for name, break_ := range map[string]func(*Deps){
-		store.LoginsSecretName:   func(d *Deps) { d.LoginsBackend = brokenBackend{} },
-		store.ActivitySecretName: func(d *Deps) { d.ActivityBackend = brokenBackend{} },
-		"clusters store":         func(d *Deps) { d.ClustersBackend = brokenBackend{} },
-		"assistant store":        func(d *Deps) { d.AIBackend = brokenBackend{} },
+		store.LoginsSecretName:     func(d *Deps) { d.LoginsBackend = brokenBackend{} },
+		store.ActivitySecretName:   func(d *Deps) { d.ActivityBackend = brokenBackend{} },
+		store.StatsSecretName:      func(d *Deps) { d.StatsBackend = brokenBackend{} },
+		store.ChallengesSecretName: func(d *Deps) { d.ChallengesBackend = brokenBackend{} },
+		"clusters store":           func(d *Deps) { d.ClustersBackend = brokenBackend{} },
+		"assistant store":          func(d *Deps) { d.AIBackend = brokenBackend{} },
 	} {
 		cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", "", 0)
 		d.UsersBackend, d.KeysBackend, d.Audit = store.NewMemoryBackend(), store.NewMemoryBackend(), io.Discard
@@ -167,11 +169,17 @@ func TestReplicaStartNeedsTheSharedStores(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// One replica starts without them, as before.
+	// One replica needs the central state too, but starts with a clusters
+	// store it cannot read.
 	cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", "", 0)
 	cfg.Replicas = 1
 	d.UsersBackend, d.KeysBackend, d.Audit = store.NewMemoryBackend(), store.NewMemoryBackend(), io.Discard
-	d.LoginsBackend, d.ActivityBackend, d.ClustersBackend = brokenBackend{}, brokenBackend{}, brokenBackend{}
+	d.StatsBackend = brokenBackend{}
+	if a, err := New(context.Background(), cfg, d); err == nil {
+		a.Close()
+		t.Error("one replica started without its statistics Secret")
+	}
+	d.StatsBackend, d.ClustersBackend = nil, brokenBackend{}
 	a, err := New(context.Background(), cfg, d)
 	if err != nil {
 		t.Fatal(err)

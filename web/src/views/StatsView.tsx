@@ -7,7 +7,7 @@ import { errorText } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { fmtCost, fmtCount, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
-import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView } from "../stats/api";
+import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
 import { useEnv } from "./env";
 import "../stats/stats.css";
@@ -175,9 +175,7 @@ export function StatsSection(): JSX.Element {
         <Show when={v()}>
           <p class="st-note" role="note" id="stats-note">
             <span aria-hidden="true">ⓘ </span>
-            {v()!.persisted
-              ? `Counts and durations only, kept for 90 days in stats.json (since ${fmtWhen(v()!.since, "hour")} on this server).`
-              : "Counts and durations only. There is no data directory here, so these numbers are kept in memory and are lost when k9w restarts."}
+            {storeNote(v()!, fmtWhen(v()!.since, "hour"))}
           </p>
           <Show when={isEmpty(v()!)}>
             <p class="st-empty" id="stats-empty">

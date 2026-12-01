@@ -14,8 +14,8 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// When sessions were last used, for the idle timeout of several replicas. The
-// cookie carries the activity of HTTP requests to every replica; this covers a
+// When sessions were last used, for the idle timeout of several replicas and
+// for the number of sessions in use. The cookie carries the activity of HTTP requests to every replica; this covers a
 // WebSocket held by one replica while the requests of its session reach
 // others. It is written rarely and read only when a replica is about to end a
 // session as idle, so another replica's activity is seen late by up to a step
@@ -183,6 +183,23 @@ func (a *activitySync) lookup(ctx context.Context, sid string) (time.Time, bool)
 		return time.Time{}, false
 	}
 	return time.Unix(r.Seen, 0), true
+}
+
+// live returns the sessions that any replica saw within idle and that have not
+// expired; none when the activity cannot be read.
+func (a *activitySync) live(ctx context.Context, now time.Time, idle time.Duration) []string {
+	snap, err := a.b.Load(ctx)
+	if err != nil {
+		a.log.Warn("auth: cannot read the shared session activity", "err", err)
+		return nil
+	}
+	var ids []string
+	for id, r := range decodeActivity(snap.Data[activityDataKey]) {
+		if now.Unix() < r.Expires && now.Sub(time.Unix(r.Seen, 0)) < idle {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // close writes what is pending and stops writing.

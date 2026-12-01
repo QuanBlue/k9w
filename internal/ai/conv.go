@@ -338,6 +338,7 @@ func (s *Service) sweepLocked(now time.Time) {
 		}
 	}
 	s.lim.sweep(now)
+	s.usage.sweep(now)
 }
 
 // makeRoomLocked frees a place for a new conversation of key: it drops the

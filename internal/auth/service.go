@@ -89,8 +89,8 @@ type Options struct {
 	RateLimits   RateLimits
 	// Issuer is the label shown in authenticator apps (default "k9w").
 	Issuer string
-	// Shared makes this one of several replicas sharing their sign-in state;
-	// nil: the only one. Call Close at shutdown.
+	// Shared keeps the sign-in state outside the process, shared by the
+	// replicas; nil keeps it in memory. Call Close at shutdown.
 	Shared *Shared
 }
 
@@ -121,8 +121,9 @@ type Service struct {
 	userLim userGate
 	table   *sessionTable
 	revoked *store.Revocations
-	// remote and activity are the shared state of several replicas, nil with
-	// one; activity is also nil when the idle timeout cannot end a session.
+	// remote is what this replica knows of the others' sign-outs, nil unless
+	// there are several; activity is the shared session activity, nil without
+	// shared state.
 	remote   *revocationView
 	activity *activitySync
 	cache    *userCache
@@ -284,7 +285,9 @@ func New(o Options) (*Service, error) {
 			return nil, err
 		}
 		ipRL = rl.perReplica(o.Shared.Replicas)
-		o.UserCacheTTL = min(o.UserCacheTTL, sharedUserCacheTTL)
+		if o.Shared.Replicas > 1 {
+			o.UserCacheTTL = min(o.UserCacheTTL, sharedUserCacheTTL)
+		}
 	}
 	table := newSessionTable(maxSessions)
 	var first map[string]store.Revocation
@@ -315,11 +318,12 @@ func New(o Options) (*Service, error) {
 		gate.reset = svc.integrityReset("logins", "the shared sign-in limits are damaged and were reset: earlier lockouts are forgotten.")
 		gate.locked = func() { svc.record("", netip.Addr{}, audit.Lockout, audit.Denied) }
 		svc.userLim = gate
-		svc.remote = newRevocationView(o.Revocations, first, loadedAt, o.Now, o.Logger)
-		// A session that cannot outlive the idle timeout needs no activity.
-		if svc.idle < svc.absolute {
-			svc.activity = newActivitySync(sh.Activity, svc.idle, o.Now, o.Logger)
+		// Alone there is nobody whose sign-outs to learn of: the list was
+		// read at start and this process writes every change itself.
+		if sh.Replicas > 1 {
+			svc.remote = newRevocationView(o.Revocations, first, loadedAt, o.Now, o.Logger)
 		}
+		svc.activity = newActivitySync(sh.Activity, svc.idle, o.Now, o.Logger)
 	}
 	if o.Revocations != nil {
 		// A damaged list is replaced so that logouts keep working, but every

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -498,6 +499,22 @@ func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups
 }
 
 // aiBackend is the assistant store of the mode, or why there is none.
+// aiUsageBackend is where the assistant counts its usage: the central Secret in
+// a cluster, ai-usage.json in local mode, else nil, which counts in memory.
+func aiUsageBackend(cfg *config.Config, d Deps, central store.Backend) (store.Backend, string) {
+	switch {
+	case central != nil:
+		return central, ai.UsageSecret
+	case d.AIUsageBackend != nil:
+		return d.AIUsageBackend, ai.UsageSecret
+	case d.UsersBackend == nil && cfg.Mode == config.ModeLocal:
+		if p := store.DefaultAIUsageFile(cfg.UsersFile); p != cfg.UsersFile && isDir(filepath.Dir(p)) {
+			return store.NewFileBackend(p), ai.UsageFile
+		}
+	}
+	return nil, ai.UsageMemory
+}
+
 func aiBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 	switch {
 	case d.AIBackend != nil:

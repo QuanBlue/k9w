@@ -1,10 +1,7 @@
 package ai
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 )
 
@@ -41,17 +38,13 @@ const (
 // retryDelays are the waits before the retries of a retryable provider error.
 var retryDelays = []time.Duration{1 * time.Second, 3 * time.Second}
 
-// tokenDay is the tokens one identity used since 00:00 UTC of day.
-type tokenDay struct {
-	day    time.Time
-	tokens int64
-}
-
-// limiter keeps the per-identity usage counters. It is not safe for concurrent
-// use: the Service guards it with its own mutex.
+// limiter keeps the counters of this process alone: the requests per minute,
+// whose limit each replica holds a share of, and the refused messages, which
+// back the central cooldown when its store cannot be reached. Tokens and the
+// central cooldown are in the ledger. It is not safe for concurrent use: the
+// Service guards it with its own mutex.
 type limiter struct {
-	reqs   map[string][]time.Time
-	tokens map[string]*tokenDay
+	reqs map[string][]time.Time
 	// blocks are the times of the messages the input guard refused, per user;
 	// cool is the end of the cooldown of a user.
 	blocks map[string][]time.Time
@@ -59,10 +52,7 @@ type limiter struct {
 }
 
 func newLimiter() *limiter {
-	return &limiter{
-		reqs: map[string][]time.Time{}, tokens: map[string]*tokenDay{},
-		blocks: map[string][]time.Time{}, cool: map[string]time.Time{},
-	}
+	return &limiter{reqs: map[string][]time.Time{}, blocks: map[string][]time.Time{}, cool: map[string]time.Time{}}
 }
 
 // coolWait reports how long user stays in the cooldown; 0 means not at all.
@@ -132,27 +122,13 @@ func (l *limiter) noteRequest(key string, now time.Time) {
 	l.reqs[key] = append(l.prune(key, now), now)
 }
 
-// tokensToday is what key used since 00:00 UTC.
-func (l *limiter) tokensToday(key string, now time.Time) int64 {
-	d := l.tokens[key]
-	if d == nil || !d.day.Equal(utcDay(now)) {
-		return 0
+// replicaShare is this replica's share of a limit per minute that replicas
+// split: rounded up, at least 1.
+func replicaShare(limit, replicas int) int {
+	if replicas <= 1 {
+		return limit
 	}
-	return d.tokens
-}
-
-// addTokens counts the tokens of one model call.
-func (l *limiter) addTokens(key string, now time.Time, n int64) {
-	if n <= 0 {
-		return
-	}
-	day := utcDay(now)
-	d := l.tokens[key]
-	if d == nil || !d.day.Equal(day) {
-		d = &tokenDay{day: day}
-		l.tokens[key] = d
-	}
-	d.tokens += n
+	return max(1, (limit+replicas-1)/replicas)
 }
 
 // sweep forgets what can no longer matter.
@@ -168,12 +144,6 @@ func (l *limiter) sweep(now time.Time) {
 	for k := range l.cool {
 		l.coolWait(k, now)
 	}
-	day := utcDay(now)
-	for k, d := range l.tokens {
-		if !d.day.Equal(day) {
-			delete(l.tokens, k)
-		}
-	}
 }
 
 // UsageRow is one person's usage as the admin console shows it.
@@ -187,49 +157,6 @@ type UsageRow struct {
 
 // maxUsageRows bounds Service.Usage.
 const maxUsageRows = 200
-
-// rows sums the counters by user (see usageKey), most tokens first.
-func (l *limiter) rows(now time.Time) []UsageRow {
-	l.sweep(now)
-	by := map[string]*UsageRow{}
-	row := func(key string) *UsageRow {
-		user := key[2:]
-		r := by[user]
-		if r == nil {
-			r = &UsageRow{User: user}
-			by[user] = r
-		}
-		return r
-	}
-	for k, w := range l.reqs {
-		row(k).RequestsLastMinute += len(w)
-	}
-	for k := range l.tokens {
-		n := l.tokensToday(k, now)
-		if k[0] == 'o' {
-			row(k).OwnKeyTokensToday += n
-		} else {
-			row(k).TokensToday += n
-		}
-	}
-	out := make([]UsageRow, 0, len(by))
-	for _, r := range by {
-		out = append(out, *r)
-	}
-	slices.SortFunc(out, func(a, b UsageRow) int {
-		if c := cmp.Compare(b.TokensToday, a.TokensToday); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(b.OwnKeyTokensToday, a.OwnKeyTokensToday); c != 0 {
-			return c
-		}
-		return strings.Compare(a.User, b.User)
-	})
-	if len(out) > maxUsageRows {
-		out = out[:maxUsageRows]
-	}
-	return out
-}
 
 // untilMidnight is the time from now to the next 00:00 UTC.
 func untilMidnight(now time.Time) time.Duration {

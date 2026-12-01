@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"context"
 	"fmt"
 	"iter"
 	"maps"
@@ -86,9 +87,12 @@ type Result struct {
 	Points []Point `json:"points"`
 	Totals Totals  `json:"totals"`
 	Top    Top     `json:"top"`
-	// Persisted: the data is written to a file; false means it is lost at a restart.
-	Persisted bool  `json:"persisted"`
-	Since     int64 `json:"since"` // the collector started (unix seconds)
+	// Persisted: the totals survive a restart. Store says where they are
+	// ("secret", "file" or "memory"); Stale that they could not be read just now.
+	Persisted bool   `json:"persisted"`
+	Store     string `json:"store"`
+	Stale     bool   `json:"stale,omitempty"`
+	Since     int64  `json:"since"` // counting started (unix seconds)
 	// Priced is true when at least one model with usage has a price; UnpricedTokens
 	// are the tokens of models without one, which the cost leaves out.
 	Priced         bool  `json:"priced"`
@@ -99,8 +103,9 @@ type Result struct {
 func ParseRange(r string) bool { _, ok := ranges[r]; return ok }
 
 // Snapshot builds the result for range rng ("24h", "7d", "30d"). prices may be
-// nil; active is the number of sessions now.
-func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, error) {
+// nil; active is the number of sessions now. ctx bounds the read of the central
+// totals.
+func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, active int) (Result, error) {
 	spec, ok := ranges[rng]
 	if !ok {
 		return Result{}, fmt.Errorf("range: want 24h, 7d or 30d")
@@ -131,26 +136,26 @@ func (c *Collector) Snapshot(rng string, prices PriceFunc, active int) (Result, 
 		}
 	}
 	if c != nil {
+		// The central totals, plus what this process has not written yet.
+		res.Stale = c.refresh(ctx)
 		c.mu.Lock()
-		res.Persisted, res.Since = c.path != "", c.started.Unix()
+		res.Persisted, res.Store, res.Since = c.kind != KindMemory, c.kind, c.started.Unix()
+		written := uint64(0)
+		if d := c.base; d != nil {
+			add(acc, slices.Values(d.Hours))
+			add(acc, slices.Values(d.Days))
+			if d.Since != 0 {
+				res.Since = d.Since
+			}
+			written = d.Applied[c.writer].Seq
+		}
+		if b := c.pending; b != nil && b.seq > written {
+			add(acc, maps.Values(b.hours))
+			add(acc, maps.Values(b.days))
+		}
 		add(acc, maps.Values(c.hours))
 		add(acc, maps.Values(c.days))
 		c.mu.Unlock()
-		for _, d := range c.otherDocs() {
-			part := make([]*Bucket, spec.n)
-			for i := range part {
-				part[i] = &Bucket{T: acc[i].T}
-			}
-			add(part, slices.Values(d.Hours))
-			add(part, slices.Values(d.Days))
-			for i, p := range part {
-				// Replicas run side by side, so their sessions add up, while
-				// the peaks of one replica over time do not.
-				sessions := acc[i].SessMax + p.SessMax
-				merge(acc[i], p)
-				acc[i].SessMax = sessions
-			}
-		}
 	}
 	total := &Bucket{}
 	for i, b := range acc {

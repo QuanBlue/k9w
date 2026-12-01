@@ -1343,7 +1343,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 </tbody>
               </table>
             </Show>
-            <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince)}</p>
+            <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince, v()!.usageStore)}</p>
           </section>
         </div>
       </Show>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
@@ -14,8 +15,8 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// What changes when several replicas serve (--replicas above 1, in a cluster):
-// docs/decisions/0012-replicas-and-audit-sink.md.
+// The state kept outside the process in a cluster, and what changes when
+// several replicas serve (--replicas above 1): docs/decisions/0012 and 0015.
 
 const (
 	// replicaPoll is how often a replica reads the cluster and assistant
@@ -29,48 +30,88 @@ const (
 	sharedRecheckFresh = time.Second
 )
 
-// sharedState is the state of the authentication that replicas share; nil with
-// one replica. The stores must be readable now: a replica that cannot share is
-// not one that should serve.
-func sharedState(ctx context.Context, cfg *config.Config, d Deps) (*auth.Shared, error) {
-	if !cfg.Shared() {
-		return nil, nil
-	}
-	logins, activity := d.LoginsBackend, d.ActivityBackend
-	if logins == nil && activity == nil {
-		if d.UsersBackend != nil {
-			// Tests that give their own user store get in-memory ones.
-			logins, activity = store.NewMemoryBackend(), store.NewMemoryBackend()
-		} else {
-			l, a, err := store.InClusterSharedBackends("")
-			if err != nil {
-				return nil, fmt.Errorf("shared state of the replicas: %w", err)
-			}
-			logins, activity = l, a
-		}
-	}
-	if logins == nil || activity == nil {
-		return nil, fmt.Errorf("app: both shared backends must be given")
-	}
-	for name, b := range map[string]store.Backend{store.LoginsSecretName: logins, store.ActivitySecretName: activity} {
-		if _, err := b.Load(ctx); err != nil {
-			return nil, fmt.Errorf("shared state of the replicas: reading the Secret %s (the Helm chart creates it when replicaCount is above 1): %w", name, err)
-		}
-	}
-	return &auth.Shared{Replicas: cfg.Replicas, Logins: logins, Activity: activity}, nil
+// centralStores are where the state lives that every replica shares and that
+// survives a restart: Secrets of the release namespace in a cluster, whether
+// one replica serves or several. A nil field is state this process keeps by
+// itself: all of them outside a cluster, and what a feature that is off would
+// need.
+type centralStores struct {
+	logins, activity, stats, aiUsage, forwards, challenges store.Backend
 }
 
-// newStats is the statistics collector of the configuration: in a cluster the
-// directory may hold the files of other replicas and of earlier pods.
-func newStats(cfg *config.Config, dir string, now func() time.Time, log *slog.Logger) (*stats.Collector, error) {
+// centralState returns them. They must be readable now: a replica that cannot
+// reach the state of the others is not one that should serve.
+func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralStores, err error) {
 	if cfg.Mode != config.ModeInCluster {
+		return c, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	for _, s := range []struct {
+		name  string
+		used  bool
+		given store.Backend
+		to    *store.Backend
+	}{
+		{store.LoginsSecretName, true, d.LoginsBackend, &c.logins},
+		{store.ActivitySecretName, true, d.ActivityBackend, &c.activity},
+		{store.StatsSecretName, true, d.StatsBackend, &c.stats},
+		{store.AIUsageSecretName, cfg.Features.AI, d.AIUsageBackend, &c.aiUsage},
+		{store.ForwardsSecretName, cfg.Features.PortForward, d.ForwardsBackend, &c.forwards},
+		{store.ChallengesSecretName, true, d.ChallengesBackend, &c.challenges},
+	} {
+		if !s.used {
+			continue
+		}
+		b := s.given
+		switch {
+		case b != nil:
+		case d.UsersBackend != nil:
+			// Tests that give their own user store get in-memory ones.
+			b = store.NewMemoryBackend()
+		default:
+			if b, err = store.InClusterSecretBackend("", s.name); err != nil {
+				return c, fmt.Errorf("central state: Secret %s: %w", s.name, err)
+			}
+		}
+		if _, err := b.Load(ctx); err != nil {
+			return c, fmt.Errorf("central state: reading the Secret %s (the Helm chart creates it): %w", s.name, err)
+		}
+		*s.to = b
+	}
+	return c, nil
+}
+
+// auth is the sign-in state the authentication keeps centrally; nil outside a
+// cluster.
+func (c centralStores) auth(cfg *config.Config) *auth.Shared {
+	if c.logins == nil {
+		return nil
+	}
+	return &auth.Shared{Replicas: max(cfg.Replicas, 1), Logins: c.logins, Activity: c.activity}
+}
+
+// newStats is the statistics collector: its totals are in the central Secret in
+// a cluster, else in stats.json in dir (memory without one). The file an
+// earlier version kept on a cluster's data volume is added to the Secret once.
+func newStats(ctx context.Context, central store.Backend, dir string, now func() time.Time, log *slog.Logger) (*stats.Collector, error) {
+	if central == nil {
 		return stats.New(dir, now, log)
 	}
-	replica := ""
-	if cfg.Shared() {
-		replica = cfg.ReplicaName
+	c := stats.NewShared(central, now, log)
+	if dir == "" {
+		return c, nil
 	}
-	return stats.NewReplica(dir, replica, now, log)
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	added, err := c.Import(ctx, filepath.Join(dir, stats.FileName))
+	if err != nil {
+		return c, fmt.Errorf("stats: the statistics file of the data directory was not imported: %w", err)
+	}
+	if added {
+		log.Info("stats: added the statistics file of the data directory to the central statistics", "secret", store.StatsSecretName)
+	}
+	return c, nil
 }
 
 // syncReplica reads the stores of the clusters and of the assistant settings

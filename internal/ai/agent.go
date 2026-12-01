@@ -52,6 +52,8 @@ type turn struct {
 	// limiter key its usage counts against.
 	apiKey, keyKind string
 	ukey            string
+	// tokenLimit is the daily token limit of ukey, 0 without one.
+	tokenLimit int
 
 	reader Reader
 	tb     *Toolbox
@@ -173,7 +175,7 @@ func (t *turn) appendMsg(m Message, items ...Item) bool {
 func (t *turn) noteUsage(u Usage) {
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
-	t.s.lim.addTokens(t.ukey, t.s.now(), u.InputTokens+u.OutputTokens)
+	t.s.usage.addTokens(t.ukey, t.s.now(), u.InputTokens+u.OutputTokens, t.tokenLimit)
 	t.c.usage.Add(u)
 }
 

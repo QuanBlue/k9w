@@ -46,7 +46,7 @@ func TestAggregation(t *testing.T) {
 	c.Proposal("weird")
 	c.Sample(3)
 	c.Sample(2)
-	r, err := c.Snapshot("24h", price, 4)
+	r, err := c.Snapshot(t.Context(), "24h", price, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestAggregation(t *testing.T) {
 	if len(r.Points) != 24 || r.Step != "hour" || r.Points[23].Turns != 3 || r.Points[22].Turns != 0 {
 		t.Fatalf("points: %d %s %+v", len(r.Points), r.Step, r.Points[23])
 	}
-	if _, err := c.Snapshot("1y", nil, 0); err == nil {
+	if _, err := c.Snapshot(t.Context(), "1y", nil, 0); err == nil {
 		t.Fatal("bad range accepted")
 	}
 }
@@ -99,7 +99,7 @@ func TestAuditEvents(t *testing.T) {
 	ev(audit.AIPolicyRefused, audit.Denied)
 	ev(audit.AITurn, audit.Success)
 	ev(audit.Logout, audit.Success)
-	r, _ := c.Snapshot("24h", nil, 0)
+	r, _ := c.Snapshot(t.Context(), "24h", nil, 0)
 	tt := r.Totals
 	if tt.LoginsOK != 1 || tt.LoginsFailed != 2 {
 		t.Fatalf("logins %+v", tt)
@@ -130,7 +130,7 @@ func TestTeeAndNil(t *testing.T) {
 	if len(rec.Events()) != 1 {
 		t.Fatal("not forwarded")
 	}
-	if r, _ := c.Snapshot("24h", nil, 0); r.Totals.Actions != 1 {
+	if r, _ := c.Snapshot(t.Context(), "24h", nil, 0); r.Totals.Actions != 1 {
 		t.Fatalf("%+v", r.Totals)
 	}
 	var n *Collector
@@ -143,7 +143,7 @@ func TestTeeAndNil(t *testing.T) {
 	if n.Flush() != nil || n.Close() != nil || n.Persisted() {
 		t.Fatal("nil collector")
 	}
-	r, err := n.Snapshot("7d", nil, 2)
+	r, err := n.Snapshot(t.Context(), "7d", nil, 2)
 	if err != nil || len(r.Points) != 7 || r.Totals.ActiveSessions != 2 {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -158,13 +158,13 @@ func TestBucketsAndRollup(t *testing.T) {
 	}
 	ck.t = t0
 	c.mu.Lock()
-	c.rollupLocked(ck.t)
+	rollup(c.hours, c.days, ck.t)
 	nh, nd := len(c.hours), len(c.days)
 	c.mu.Unlock()
 	if nh > 9 || nh < 8 || nd < 3 {
 		t.Fatalf("hours %d days %d", nh, nd)
 	}
-	r, _ := c.Snapshot("7d", nil, 0)
+	r, _ := c.Snapshot(t.Context(), "7d", nil, 0)
 	if r.Totals.Questions != 21 || r.Totals.TokensIn != 2100 {
 		t.Fatalf("rollup lost data: %+v", r.Totals)
 	}
@@ -176,12 +176,12 @@ func TestBucketsAndRollup(t *testing.T) {
 		t.Fatalf("sum %d", sum)
 	}
 	// the last 24 h: hourly points, only the turns of that day
-	r, _ = c.Snapshot("24h", nil, 0)
+	r, _ = c.Snapshot(t.Context(), "24h", nil, 0)
 	if r.Totals.Questions != 4 {
 		t.Fatalf("24h: %d", r.Totals.Questions)
 	}
 	// 30d holds all of it too
-	if r, _ = c.Snapshot("30d", nil, 0); r.Totals.Questions != 21 || len(r.Points) != 30 {
+	if r, _ = c.Snapshot(t.Context(), "30d", nil, 0); r.Totals.Questions != 21 || len(r.Points) != 30 {
 		t.Fatalf("30d: %+v", r.Totals)
 	}
 }
@@ -231,7 +231,7 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, _ := c2.Snapshot("24h", nil, 0)
+	r, _ := c2.Snapshot(t.Context(), "24h", nil, 0)
 	if r.Totals.Questions != 1 || r.Totals.TokensOut != 6 || r.Totals.LoginsOK != 1 || r.Top.Tools[0].Name != "get_resource" || !r.Persisted {
 		t.Fatalf("%+v", r.Totals)
 	}
@@ -300,7 +300,7 @@ func TestCardinalityCaps(t *testing.T) {
 	if !users[Other] || len(users) > MaxUsers+1 || len(models) > MaxModels+1 || tools > MaxTools+1 || n > MaxPairs+2 {
 		t.Fatalf("users %d models %d tools %d pairs %d", len(users), len(models), tools, n)
 	}
-	r, _ := c.Snapshot("24h", nil, 0)
+	r, _ := c.Snapshot(t.Context(), "24h", nil, 0)
 	if r.Totals.Questions != int64(MaxUsers+50+MaxModels+10) {
 		t.Fatalf("lost questions: %d", r.Totals.Questions)
 	}

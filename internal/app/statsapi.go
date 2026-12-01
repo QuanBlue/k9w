@@ -32,7 +32,7 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 	if a.sessions != nil {
 		n = a.sessions()
 	}
-	res, err := a.c.Snapshot(rng, a.prices, n)
+	res, err := a.c.Snapshot(r.Context(), rng, a.prices, n)
 	if err != nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
 	}

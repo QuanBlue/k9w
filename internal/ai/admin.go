@@ -402,7 +402,10 @@ type AdminView struct {
 	MetricsSecret string     `json:"metricsSecret"`
 	Usage         []UsageRow `json:"usage"`
 	UsageSince    string     `json:"usageSince"`
-	File          string     `json:"file"`
+	// UsageStore is where the usage is counted: UsageSecret, UsageFile or
+	// UsageMemory.
+	UsageStore string `json:"usageStore"`
+	File       string `json:"file"`
 	// Writable is false when changes cannot be stored (see StoreProblem).
 	Writable     bool   `json:"writable"`
 	StoreProblem string `json:"storeProblem,omitempty"`
@@ -457,9 +460,11 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		}
 	}
 	since := a.created
+	v.UsageStore = UsageMemory
 	if a.svc != nil {
 		v.Usage = a.svc.Usage()
 		since = a.svc.UsageSince()
+		v.UsageStore = a.svc.UsageStore()
 	}
 	v.UsageSince = since.UTC().Format(time.RFC3339)
 	return v

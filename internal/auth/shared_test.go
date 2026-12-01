@@ -123,7 +123,7 @@ func TestSharedOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mod := range map[string]func(*Options){
-		"one replica":    func(o *Options) { o.Shared.Replicas = 1 },
+		"no replicas":    func(o *Options) { o.Shared.Replicas = 0 },
 		"no revocations": func(o *Options) { o.Revocations = nil },
 		"no logins":      func(o *Options) { o.Shared.Logins = nil },
 		"no activity":    func(o *Options) { o.Shared.Activity = nil },
@@ -585,10 +585,42 @@ func TestSharedActivityKeptWhenWritesFail(t *testing.T) {
 	}
 }
 
-// A session that cannot outlive the idle timeout writes no activity.
-func TestSharedNoActivityWhenIdleCannotEnd(t *testing.T) {
-	r := newReplicas(t, func(o *Options) { o.IdleTimeout = DefaultIdleTimeout })
-	if r.a.svc.activity != nil {
-		t.Fatal("activity is tracked although idle equals absolute")
+// The sessions in use are counted across the replicas and over a restart, each
+// once, and an ended one is not.
+func TestSharedActiveSessions(t *testing.T) {
+	r := newReplicas(t, nil)
+	one := r.a.addUser("alice", []string{"k9w:viewer"}, true)
+	two := r.a.addUser("bob", []string{"k9w:viewer"}, true)
+	a, b := r.a.browser(), r.b.browser()
+	a.fullLogin("alice", one)
+	b.fullLogin("bob", two)
+	a.status(t, r.a)
+	a.status(t, r.b) // used on both replicas: still one session
+	b.status(t, r.b)
+	r.a.svc.activity.flush()
+	r.b.svc.activity.flush()
+	if x, y := r.a.svc.ActiveSessions(), r.b.svc.ActiveSessions(); x != 2 || y != 2 {
+		t.Fatalf("active %d and %d", x, y)
+	}
+	// A replica that starts now knows them too.
+	c := newHarness(t, func(o *Options) {
+		o.Revocations = store.NewRevocations(r.keys)
+		o.Shared = &Shared{Replicas: 1, Logins: r.logins, Activity: r.activity, LoginGap: -1}
+		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
+	})
+	t.Cleanup(c.svc.Close)
+	if n := c.svc.ActiveSessions(); n != 2 {
+		t.Fatalf("after a restart: %d", n)
+	}
+	if rr := b.on(r.b).post("/api/auth/logout", "{}"); rr.Code >= 300 {
+		t.Fatalf("logout: %d %s", rr.Code, rr.Body)
+	}
+	r.a.clock.Advance(revocationFresh)
+	if x := r.a.svc.ActiveSessions(); x != 1 {
+		t.Fatalf("after a sign-out on the other replica: %d", x)
+	}
+	r.a.clock.Advance(r.a.svc.idle)
+	if x := r.a.svc.ActiveSessions(); x != 0 {
+		t.Fatalf("idle sessions count: %d", x)
 	}
 }

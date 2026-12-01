@@ -76,6 +76,8 @@ describe("the initial bundle", () => {
     "ai/store.ts",
     "ai/keys/KeysDialog.tsx",
     "ai/admin/AdminAI.tsx",
+    "views/backup/BackupSection.tsx",
+    "views/backup/api.ts",
     "editor/cm.ts",
     "term/xterm.ts",
   ])("does not include %s", (file) => {

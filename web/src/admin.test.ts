@@ -37,7 +37,9 @@ describe("admin routes", () => {
     expect(parseSection("Clusters")).toBe("clusters");
     expect(parseSection("statistics")).toBe("stats");
     expect(stepSection("clusters", 1)).toBe("stats");
-    expect(stepSection("stats", 1)).toBe("stats");
+    expect(stepSection("stats", 1)).toBe("backup");
+    expect(stepSection("backup", 1)).toBe("backup");
+    expect(parseSection("backups")).toBe("backup");
   });
   it("has a crumb for the section", () => {
     const loc = { route: adminRoute("audit"), stack: [] };
@@ -89,7 +91,8 @@ describe("admin keys", () => {
   it("1-6 jump, Tab switches focus, the section keys work", () => {
     for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
     expect(actionFor(ev("7"), views.audit)).toBe("adminSection");
-    expect(actionFor(ev("8"), views.audit)).toBeNull();
+    expect(actionFor(ev("8"), views.audit)).toBe("adminSection");
+    expect(actionFor(ev("9"), views.audit)).toBeNull();
     expect(actionFor(ev("Tab"), views.side)).toBe("adminFocus");
     expect(actionFor(ev("j"), views.side)).toBe("down");
     expect(actionFor(ev("Enter"), views.side)).toBe("select");

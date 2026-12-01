@@ -778,3 +778,13 @@ func TestNewValidation(t *testing.T) {
 		t.Fatal("defaults")
 	}
 }
+
+func TestNamespaceGroupPrefixIsReserved(t *testing.T) {
+	if _, err := NewGroupPolicy([]string{"k9w:viewer", "k9w:ns:a:admin"}); err == nil {
+		t.Fatal("a group in the namespace role prefix was allowlisted")
+	}
+	p, _ := NewGroupPolicy(nil)
+	if err := p.Validate([]string{"k9w:ns:a:admin"}); err == nil {
+		t.Fatal("a user was given a namespace role group")
+	}
+}

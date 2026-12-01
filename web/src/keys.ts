@@ -56,6 +56,7 @@ export type Action =
   | "userAdd"
   | "clusterAdd"
   | "clusterEdit"
+  | "clusterAccess"
   | "clusterTest"
   | "clusterRbac"
   | "clusterRefresh"
@@ -295,6 +296,7 @@ export const BINDINGS: readonly Binding[] = [
   // admin console, Clusters section (Enter opens the cluster: the "select" action)
   { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["x"], action: "clusterAccess", help: "Who may use the cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
   { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },

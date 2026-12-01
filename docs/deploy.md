@@ -130,6 +130,18 @@ the usage charts.
   `auth.groups` and make your own RBAC bindings. A user's groups can still be edited in
   **Users**.
 
+## Who may use a cluster: the access table
+
+Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is always cluster admin. The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
+
+In a cluster, the primary cluster is the one k9w runs in, and what k9w may impersonate and what the groups may do there is the chart's RBAC:
+
+- **Cluster-wide roles work as before.** The chart binds `k9w:viewer`, `k9w:editor` and `k9w:admin` (`rbac.defaultBindings`), so a table with viewer, editor or admin on all namespaces needs nothing more.
+- **Namespace roles need two things you provide.** Set `rbac.accessNamespaces` to the namespaces you will use (`helm upgrade --set 'rbac.accessNamespaces={team-a,team-b}'`) so that k9w may impersonate `k9w:ns:team-a:viewer` and so on, and bind those groups to roles in the namespaces. The console builds the bindings for you: `GET /api/admin/clusters/default/rbac.yaml`, or `y` on the `default` row, shows the manifest for the table as it is now (`kubectl -n team-a create rolebinding` equivalents for each listed namespace and role). Its impersonator `ClusterRole` is named `k9w-impersonator` too: apply only the bindings from it, or let it replace the chart's role if you manage the allowlist yourself.
+- **After a change in the table the console says "RBAC manifest out of date"** until you apply the manifest and press Applied. Until then the cluster does not know the new bindings.
+- **Upgrade.** The first start of a version with tables seeds them from what was in force: the `auth.groups` allowlist for the primary cluster, `allowedGroups` for each remote one (`k9w:viewer` and `k9w:editor` become viewer and editor on all namespaces, any other allowlisted group is kept as it is). Nobody loses access.
+- **Remote clusters** get their own manifest from the console (`y` on the row); in it the impersonator role names exactly the groups the table can produce.
+
 ## Values
 
 | Value | Default | Meaning |
@@ -159,6 +171,7 @@ the usage charts.
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
 | `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
+| `rbac.accessNamespaces` | `[]` | Namespaces for the [access table](#who-may-use-a-cluster-the-access-table): each adds `k9w:ns:<namespace>:viewer`, `:editor` and `:admin` to the groups the impersonate ClusterRole allows. Without it a namespace-scoped entry in the console is refused by the API server (`403`) because k9w may not impersonate its group. The chart creates no bindings for these groups |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
 | `serviceAccount.annotations` | `{}` | |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |

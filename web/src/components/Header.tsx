@@ -4,6 +4,7 @@
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
+import { roleLabel } from "../access";
 import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
@@ -145,6 +146,14 @@ export function Header(props: HeaderProps): JSX.Element {
         <dt>User:</dt>
         <dd>
           {me()?.username ?? "…"}
+          <Show when={roleLabel(me())}>
+            {(r) => (
+              <span class="hdr-role" title="Your role on this cluster: you are limited to these namespaces">
+                {" "}
+                ({r()})
+              </span>
+            )}
+          </Show>
           <Show when={me()?.mode === "local" && props.onLogout}>
             <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
               logout

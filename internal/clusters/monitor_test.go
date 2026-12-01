@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -311,7 +312,7 @@ func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	}
 	r.probe(context.Background(), r.lookup("prod"))
 	var prod Info
-	for _, i := range r.Visible([]string{"k9w:viewer"}) {
+	for _, i := range r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}) {
 		if i.ID == "prod" {
 			prod = i
 		}
@@ -328,7 +329,7 @@ func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	if prod.Server != "" {
 		t.Fatalf("a regular user sees the server URL: %+v", prod)
 	}
-	for _, i := range r.Visible([]string{AdminGroup}) {
+	for _, i := range r.Visible(kube.Identity{Username: "u", Groups: []string{AdminGroup}}) {
 		if i.ID == "prod" && i.Server == "" {
 			t.Fatalf("an administrator does not see the server URL: %+v", i)
 		}

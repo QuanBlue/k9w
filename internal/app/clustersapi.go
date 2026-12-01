@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -43,6 +44,8 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/clusters", c.svc.AdminOnlyBody(maxClusterBody, c.add))
 	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.AdminOnlyBody(maxClusterBody, c.update))
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
+	// The admin says the RBAC manifest of the cluster, as it is now, was applied.
+	adm.Handle("POST /api/admin/clusters/{id}/rbac-applied", c.svc.AdminOnly(true, c.rbacApplied))
 	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
 	// A test of a stored cluster uses its stored credential, so like the update
 	// it needs the step-up; a test of a cluster that is not saved yet carries its
@@ -96,8 +99,10 @@ type clusterBody struct {
 	ClientCert    string    `json:"clientCert"`
 	ClientKey     string    `json:"clientKey"`
 	AllowedGroups *[]string `json:"allowedGroups"`
-	Insecure      *bool     `json:"insecure"`
-	Force         bool      `json:"force"`
+	// Access is the access table (clusters.AccessEntry); it replaces allowedGroups.
+	Access   *[]clusters.AccessEntry `json:"access"`
+	Insecure *bool                   `json:"insecure"`
+	Force    bool                    `json:"force"`
 }
 
 func (b clusterBody) spec(id string) clusters.Spec {
@@ -107,7 +112,7 @@ func (b clusterBody) spec(id string) clusters.Spec {
 	return clusters.Spec{
 		ID: id, DisplayName: b.DisplayName, Kubeconfig: b.Kubeconfig, Context: b.Context, Server: b.Server,
 		CAData: b.CAData, Token: b.Token, ClientCert: b.ClientCert, ClientKey: b.ClientKey,
-		AllowedGroups: b.AllowedGroups, Insecure: b.Insecure,
+		AllowedGroups: b.AllowedGroups, Access: b.Access, Insecure: b.Insecure,
 	}
 }
 
@@ -191,19 +196,30 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 }
 
 func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := c.throttle(sess); err != nil {
-		return err
-	}
 	id := r.PathValue("id")
 	b, err := c.decode(r)
 	if err != nil {
 		return err
 	}
+	// Saving a cluster connects to it, except a change of the access table alone.
+	if !b.accessOnly() {
+		if err := c.throttle(sess); err != nil {
+			return err
+		}
+	}
 	if b.ID != "" && b.ID != id {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
 	a, err := c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
-	c.record(r, sess, audit.ClusterUpdate, auditID(id), err, detailOf(a, b.Force))
+	switch {
+	case b.accessOnly():
+		c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
+	case b.Access != nil || b.AllowedGroups != nil:
+		c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
+		c.record(r, sess, audit.ClusterUpdate, auditID(id), err, detailOf(a, b.Force))
+	default:
+		c.record(r, sess, audit.ClusterUpdate, auditID(id), err, detailOf(a, b.Force))
+	}
 	if err != nil {
 		return c.fail(w, err)
 	}
@@ -357,4 +373,83 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 		return "the stored clusters cannot be read"
 	}
 	return ""
+}
+
+// connects reports whether the request carries a credential, which makes k9w
+// connect to the cluster.
+func (b clusterBody) connects() bool {
+	return b.Kubeconfig != "" || b.Context != "" || b.Server != "" || b.CAData != "" || b.Token != "" || b.ClientCert != "" || b.ClientKey != "" || b.Insecure != nil
+}
+
+// accessOnly reports whether the request changes the access table and nothing else.
+func (b clusterBody) accessOnly() bool {
+	return (b.Access != nil || b.AllowedGroups != nil) && !b.connects() && b.DisplayName == ""
+}
+
+// auditName is a cluster id for the audit log, "default" included.
+func auditName(id string) string {
+	if id == clusters.DefaultID {
+		return id
+	}
+	return auditID(id)
+}
+
+// accessDetail summarises an access table for the audit log (at most 160
+// characters of "key=value" notes): the number of entries, those per role, the
+// namespaces, and as many entries as fit. Names that the log cannot carry are
+// shown as "?". No secret is in a table.
+func accessDetail(t []clusters.AccessEntry) string {
+	roles := map[string]int{}
+	nss := map[string]bool{}
+	for _, e := range t {
+		roles[e.Role]++
+		for _, n := range e.Namespaces {
+			nss[n] = true
+		}
+	}
+	var parts []string
+	for _, r := range []string{clusters.RoleViewer, clusters.RoleEditor, clusters.RoleAdmin, clusters.RoleCustom} {
+		if roles[r] > 0 {
+			parts = append(parts, r+":"+strconv.Itoa(roles[r]))
+		}
+	}
+	d := "entries=" + strconv.Itoa(len(t)) + " roles=" + strings.Join(parts, ",") + " ns=" + strconv.Itoa(len(nss))
+	for _, e := range t {
+		where := "all"
+		if len(e.Namespaces) > 0 {
+			where = strings.Join(e.Namespaces, ",")
+		}
+		item := " " + e.Subject + ":" + auditSafe(e.Name) + "=" + e.Role + "/" + where
+		if len(d)+len(item) > 150 {
+			d += " ..."
+			break
+		}
+		d += item
+	}
+	return d
+}
+
+// auditSafe keeps the characters the audit log accepts in a note.
+func auditSafe(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x80 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' || r == ':') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('?')
+		}
+	}
+	return b.String()
+}
+
+// rbacApplied records that the manifest of the cluster, as it is now, was applied.
+func (c *clustersAPI) rbacApplied(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	a, err := c.reg.MarkApplied(r.Context(), id)
+	c.record(r, sess, audit.ClusterRBACApplied, auditName(id), err, "manifest="+a.RBACHash)
+	if err != nil {
+		return c.clusterError(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": a})
+	return nil
 }

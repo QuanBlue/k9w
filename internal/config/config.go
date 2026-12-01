@@ -566,6 +566,9 @@ func ParseGroups(s string) ([]string, error) {
 		if strings.HasPrefix(strings.ToLower(g), "system:") {
 			return nil, fmt.Errorf("group %q is reserved by Kubernetes", g)
 		}
+		if strings.HasPrefix(g, "k9w:ns:") {
+			return nil, fmt.Errorf("group %q: the prefix \"k9w:ns:\" is reserved for the per-namespace roles of a cluster's access table", g)
+		}
 		for _, r := range g {
 			if r <= ' ' || r == 0x7f {
 				return nil, fmt.Errorf("group %q contains a space or control character", g)

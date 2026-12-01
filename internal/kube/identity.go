@@ -31,6 +31,11 @@ type Identity struct {
 	// A Factory ignores it; the cluster registry uses it to pick the Factory.
 	// It is part of Key, so watches are never shared between clusters.
 	Cluster string
+	// Member is who the account is: the groups the account itself has, before
+	// the access table of a cluster turned them into the groups that are
+	// impersonated (Groups). The cluster registry sets it. It is not part of
+	// Key (Groups already is) and never reaches a cluster.
+	Member []string
 }
 
 // DevIdentity is the identity used in dev mode.
@@ -271,7 +276,9 @@ func (f *Factory) check(id Identity) (string, []string, error) {
 		if err := checkGroupName(g); err != nil {
 			return "", nil, err
 		}
-		if !f.groupAllowed(g) {
+		// An identity the cluster registry resolved (Member set) may carry the role groups of
+		// its access table; an account's own groups must be on the allowlist.
+		if !f.groupAllowed(g) && !(id.Member != nil && roleGroup(g)) {
 			return "", nil, fmt.Errorf("%w: group %q is not in the allowlist", ErrInvalidIdentity, g)
 		}
 	}
@@ -459,9 +466,68 @@ func (c *clientCache) len() int {
 	return c.ll.Len()
 }
 
+// RoleGroups are the groups of the cluster-wide roles of a cluster's access
+// table.
+var RoleGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+
+// NSGroupPrefix starts the name of a group that holds a role in one namespace:
+// k9w:ns:<namespace>:<role>. Account groups can never start with it (the group
+// policy refuses it); only the cluster registry produces such names, from the
+// access table of a cluster.
+const NSGroupPrefix = "k9w:ns:"
+
+// NSGroup is the group of a role in one namespace.
+func NSGroup(ns, role string) string { return NSGroupPrefix + ns + ":" + role }
+
+// ParseNSGroup splits k9w:ns:<namespace>:<viewer|editor|admin>. The namespace
+// must be a DNS-1123 label.
+func ParseNSGroup(g string) (ns, role string, ok bool) {
+	rest, found := strings.CutPrefix(g, NSGroupPrefix)
+	if !found {
+		return "", "", false
+	}
+	i := strings.LastIndexByte(rest, ':')
+	if i < 0 {
+		return "", "", false
+	}
+	ns, role = rest[:i], rest[i+1:]
+	if ns == "" || !ValidNamespace(ns) || !slices.Contains([]string{"viewer", "editor", "admin"}, role) {
+		return "", "", false
+	}
+	return ns, role, true
+}
+
+// roleGroup reports whether g is a group the access table produces by itself:
+// a cluster-wide role group or a namespace role group.
+func roleGroup(g string) bool {
+	if slices.Contains(RoleGroups, g) {
+		return true
+	}
+	_, _, ok := ParseNSGroup(g)
+	return ok
+}
+
 func (f *Factory) groupAllowed(g string) bool {
 	if f.live != nil {
 		return slices.Contains(f.live.Allowed(), g)
 	}
 	return f.allowed[g]
+}
+
+// CheckUsername applies the impersonation rules for usernames.
+func CheckUsername(u string) error { return checkUsername(u) }
+
+// CheckGroupName applies the impersonation rules for group names (no system:
+// names, no spaces or control characters).
+func CheckGroupName(g string) error { return checkGroupName(g) }
+
+// AccountGroups are the groups the account itself has (Member), or Groups for an
+// identity that was not resolved for a cluster. Decisions about the account
+// (administrator, the assistant's allowed groups and limits) use these; what is
+// impersonated on a cluster is Groups.
+func (id Identity) AccountGroups() []string {
+	if id.Member != nil {
+		return id.Member
+	}
+	return id.Groups
 }

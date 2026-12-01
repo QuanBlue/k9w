@@ -49,8 +49,61 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 }
 
-func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+// meAPI answers /api/me. It is the one API that works for an account the access
+// table of the cluster gives nothing: the page needs to know who signed in (and
+// to offer the logout and the other clusters), so it answers 200 with
+// "noAccess" and nothing about the cluster. Every other API answers 403.
+func (s *Server) meAPI() http.Handler {
+	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id, err := s.auth.Identify(r)
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		r2, id2, ok := s.scopedFor(w, r, id, true)
+		if !ok {
+			return
+		}
+		if _, resolved := r2.Context().Value(scopeKey{}).(scope); !resolved {
+			s.handleMeDenied(w, r, id)
+			return
+		}
+		if s.denyPath(w, r2, id2) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r2.Context(), apiTimeout)
+		defer cancel()
+		s.handleMe(w, r2.WithContext(ctx), id2)
+	}))
+}
+
+// handleMeDenied is /api/me for an account that has no access to the cluster.
+func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	groups := id.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	mode := "local"
+	if s.cfg.Dev {
+		mode = "dev"
+	}
+	var expiresAt, idleExpiresAt string
+	if st, ok := s.auth.(sessionTimer); ok && !s.cfg.Dev {
+		if exp, idle, ok := st.SessionTimes(r); ok {
+			expiresAt = exp.UTC().Format(time.RFC3339)
+			idleExpiresAt = idle.UTC().Format(time.RFC3339)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"username": id.Username, "groups": groups, "csrfToken": s.auth.CSRFToken(r), "mode": mode, "version": s.version,
+		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
+		"features": s.cfg.Features, "inCluster": s.cfg.Mode == config.ModeInCluster,
+	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	groups := id.AccountGroups()
 	if groups == nil {
 		groups = []string{}
 	}
@@ -104,14 +157,34 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		StepUpValidUntil string          `json:"stepUpValidUntil,omitempty"`
 		BasePath         string          `json:"basePath"`
 		ClusterID        string          `json:"clusterId"`
-		AI               *aiState        `json:"ai,omitempty"`
-		ExpiresAt        string          `json:"expiresAt,omitempty"`
-		IdleExpiresAt    string          `json:"idleExpiresAt,omitempty"`
+		// Access is what the account may do on this cluster: its highest role, whether a
+		// role covers every namespace, and the namespaces of the namespace-scoped ones.
+		Access        *accessInfo `json:"access,omitempty"`
+		AI            *aiState    `json:"ai,omitempty"`
+		ExpiresAt     string      `json:"expiresAt,omitempty"`
+		IdleExpiresAt string      `json:"idleExpiresAt,omitempty"`
 		// InCluster: k9w runs in a cluster, where the settings and the group
 		// allowlist come from the Helm chart values and the audit log is kept
 		// in memory (the admin console explains it).
 		InCluster bool `json:"inCluster,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster})
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster})
+}
+
+// accessInfo is the access of an account to a cluster, for the header and the
+// namespace picker.
+type accessInfo struct {
+	Role       string            `json:"role"`
+	All        bool              `json:"all"`
+	Namespaces []string          `json:"namespaces"`
+	NSRoles    map[string]string `json:"nsRoles,omitempty"`
+}
+
+func accessOf(sc scope) *accessInfo {
+	ns := sc.grant.Namespaces
+	if ns == nil {
+		ns = []string{}
+	}
+	return &accessInfo{Role: sc.grant.Role, All: sc.grant.All, Namespaces: ns, NSRoles: sc.grant.NSRoles}
 }
 
 // sessionTimer is implemented by an Authenticator that has sessions with an
@@ -212,6 +285,13 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	// An account whose roles are all namespace-scoped may not list namespaces (the
+	// cluster says no); it is offered the namespaces its table entries name. This is
+	// for the pickers only: the cluster's RBAC is what refuses the rest.
+	if sc := requestScope(r); !id.Dev && !sc.grant.All && len(sc.grant.Namespaces) > 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"namespaces": s.visibleNamespaces(id, append([]string{}, sc.grant.Namespaces...))})
+		return
+	}
 	c, ok := s.client(w, r, id)
 	if !ok {
 		return

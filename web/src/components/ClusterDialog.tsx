@@ -1,4 +1,4 @@
-// Add or edit a cluster (Admin > Clusters): id and name, the groups that may use it, and the
+// Add or edit a cluster (Admin > Clusters): id and name (who may use it is the access table, set from the row) and the
 // credentials in one of three forms: a pasted kubeconfig (its context chosen from a list read
 // out of the paste), a token, or a client certificate. On an edit the credential fields are
 // empty and mean "keep what is stored". Test runs the connection test without saving; Save
@@ -8,7 +8,6 @@ import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JS
 import { errorText, type AdminCluster, type ClusterTest } from "../api";
 import { emptyForm, formOf, formProblems, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
 import { parseKubeconfig } from "../kubeconfig";
-import { MultiSelect } from "../views/SettingFields";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
 
@@ -31,8 +30,6 @@ const KEEP = "unchanged, leave empty to keep";
 export function ClusterDialog(props: {
   /** The cluster being edited; absent: add one. */
   cluster?: AdminCluster;
-  /** Every k9w group, for the allowed-groups list. */
-  groups: readonly string[];
   /** Runs the connection test with the form's credentials. Throws the API error. */
   onTest: (f: ClusterForm) => Promise<ClusterTest>;
   /** Saves; null when it is done (the caller closes the dialog). */
@@ -53,7 +50,6 @@ export function ClusterDialog(props: {
   const [test, setTest] = createSignal<ClusterTest | null>(null);
   const [unreachable, setUnreachable] = createSignal(false);
   const [busy, setBusy] = createSignal<"" | "test" | "save">("");
-  const [picking, setPicking] = createSignal(false);
   let first!: HTMLInputElement;
   onMount(() => first.focus());
   // Esc, the backdrop and Cancel ask first when the form differs from what it opened with.
@@ -70,8 +66,6 @@ export function ClusterDialog(props: {
       if (!i.contexts.includes(f().context)) set("context", i.current && i.contexts.includes(i.current) ? i.current : i.contexts[0]!);
     }),
   );
-
-  const groupOptions = () => [...new Set([...props.groups, ...f().allowedGroups])].sort();
 
   function clearOutcome() {
     setErrs({});
@@ -183,26 +177,9 @@ export function ClusterDialog(props: {
             <Err field="displayName" />
           </div>
 
-          <label for="cl-groups">Groups</label>
+          <span class="cl-label">Access</span>
           <div class="cl-ctl">
-            <MultiSelect
-              id="cl-groups"
-              label="allowed groups"
-              options={groupOptions()}
-              selected={f().allowedGroups}
-              required={[]}
-              disabled={false}
-              open={picking()}
-              describedBy="cl-groups-hint"
-              onFocus={() => {}}
-              onToggle={(o) => set("allowedGroups", f().allowedGroups.includes(o) ? f().allowedGroups.filter((g) => g !== o) : [...f().allowedGroups, o])}
-              onOpen={() => setPicking(true)}
-              onClose={() => setPicking(false)}
-            />
-            <div class="cl-hint" id="cl-groups-hint">
-              {f().allowedGroups.length === 0 ? "none ticked: admins only" : "only these groups (and k9w:admin) see it"}
-            </div>
-            <Err field="allowedGroups" />
+            <div class="cl-hint">{edit ? "who may use this cluster is set with the access action (x) of its row" : "a new cluster is open to administrators only: set who may use it with the access action (x) after adding it"}</div>
           </div>
 
           <span class="cl-label" id="cl-auth-label">

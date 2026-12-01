@@ -158,7 +158,8 @@
           "additionalProperties": {"type": "string", "minLength": 1}
         },
         "namespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
-        "editorClusterWide": {"type": "boolean"}
+        "editorClusterWide": {"type": "boolean"},
+        "accessNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}}
       }
     },
     "protectedNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},

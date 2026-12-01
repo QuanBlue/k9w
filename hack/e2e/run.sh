@@ -205,9 +205,14 @@ add_users() { # users file
   export E2E_VIEWER=e2e-viewer E2E_ADMIN=e2e-admin
   E2E_VIEWER_PW="e2e-$(pw)"
   E2E_ADMIN_PW="e2e-$(pw)"
-  export E2E_VIEWER_PW E2E_ADMIN_PW
+  # A third account for the access-table spec (local-write): in k9w:viewer like the viewer, until the
+  # spec's own table entries say otherwise.
+  export E2E_SCOPED=e2e-scoped
+  E2E_SCOPED_PW="e2e-$(pw)"
+  export E2E_VIEWER_PW E2E_ADMIN_PW E2E_SCOPED_PW
   printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
   printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --users-file "$1" >/dev/null
 }
 
 run_mode() {

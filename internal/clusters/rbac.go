@@ -1,19 +1,22 @@
 package clusters
 
 import (
-	"github.com/QuanBlue/k9w/internal/kube"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // RBACManifest is the YAML an admin applies to a cluster that k9w is going to
 // serve: what the credential k9w holds for it needs (impersonation, a read-only
-// look at nodes and metrics for the monitor) and the default bindings of the
-// k9w groups, the least-privilege ones of the Helm chart. groups is k9w's
-// impersonation allowlist: the only groups the credential may impersonate.
-// cluster, when not empty, names the cluster in the header.
-func RBACManifest(groups []string, cluster string) string {
+// look at nodes and metrics for the monitor) and the bindings that the access
+// table of the cluster needs (bindingsYAML). groups is k9w's impersonation
+// allowlist: the only groups the credential may impersonate. cluster, when not
+// empty, names the cluster in the header.
+func RBACManifest(groups []string, cluster string, table []AccessEntry) string {
 	groups = slices.Clone(groups)
 	slices.Sort(groups)
 	groups = slices.Compact(groups)
@@ -35,8 +38,9 @@ func RBACManifest(groups []string, cluster string) string {
 #      prefix; k9w itself prefixes every name with "k9w:". The same subject may read
 #      nodes and metrics.k8s.io nodes: k9w's monitor uses that, read-only, without
 #      impersonating anyone.
-#   3. Binds the k9w groups to roles: the cluster's own RBAC decides what each
-#      person may do, k9w adds nothing on top.
+#   3. Binds the groups that the access table of the cluster uses (k9w:admin always)
+#      to roles: the cluster's own RBAC decides what each person may do, k9w adds
+#      nothing on top. Each change of the table changes this manifest: apply it again.
 #
 # Apply it as a cluster admin:
 #   kubectl apply -f rbac.yaml
@@ -114,54 +118,88 @@ subjects:
     name: k9w-remote
     namespace: k9w-system
 `)
-	has := func(g string) bool { return slices.Contains(groups, g) }
-	if has("k9w:viewer") || has("k9w:editor") {
-		w(`---
-# The built-in "view" role: read most things, no Secrets.
-`)
-	}
-	if has("k9w:viewer") {
-		w(`apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: k9w-viewer
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: view
-subjects:
-  - apiGroup: rbac.authorization.k8s.io
-    kind: Group
-    name: "k9w:viewer"
-`)
-	}
-	if has("k9w:editor") {
-		if has("k9w:viewer") {
-			w("---\n")
+	w(bindingsYAML(table))
+	var custom []string
+	for _, e := range table {
+		if e.Role == RoleCustom {
+			custom = append(custom, strconv.Quote(e.Name))
 		}
-		w(`# Editors read everywhere (no Secrets) ...
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: k9w-editor-view
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: view
-subjects:
-  - apiGroup: rbac.authorization.k8s.io
-    kind: Group
-    name: "k9w:editor"
----
-# ... and change things only where you bind k9w-edit: the built-in "edit" role without
-# Secrets, serviceaccounts/token and impersonation. This removes the direct read of
-# Secrets, not every way to them: an editor who may create pods and use pods/exec in a
-# namespace can still read that namespace's Secrets through a pod that mounts them.
-# Bind k9w-edit only in namespaces where that is acceptable.
+	}
+	if len(custom) > 0 {
+		w("# These groups are impersonated as they are (the custom role of the access table); bind each to a role\n# (ClusterRoleBinding or RoleBinding) of your choice: " + strings.Join(custom, ", ") + "\n")
+	}
+	return b.String()
+}
+
+// managedLabel marks what the manifest creates, so that bindings of access that
+// was removed can be found and deleted.
+const managedLabel = "app.kubernetes.io/managed-by: k9w-access"
+
+// bindingsYAML is the part of the manifest that follows from the access table:
+// the cluster-wide bindings of the k9w groups that the table uses, the role
+// k9w-edit, and one RoleBinding per namespace and role. Administrators are
+// always bound.
+func bindingsYAML(table []AccessEntry) string {
+	var b strings.Builder
+	w := func(s string) { b.WriteString(s) }
+	wide := map[string]bool{}
+	perNS := map[string]map[string]bool{}
+	for _, e := range table {
+		if e.Role == RoleCustom || !validRole(e.Role) {
+			continue
+		}
+		if len(e.Namespaces) == 0 {
+			wide[e.Role] = true
+			continue
+		}
+		for _, ns := range e.Namespaces {
+			if perNS[ns] == nil {
+				perNS[ns] = map[string]bool{}
+			}
+			perNS[ns][e.Role] = true
+		}
+	}
+	anyEditor := wide[RoleEditor]
+	nss := make([]string, 0, len(perNS))
+	for ns, roles := range perNS {
+		nss = append(nss, ns)
+		anyEditor = anyEditor || roles[RoleEditor]
+	}
+	slices.Sort(nss)
+	binding := func(kind, name, ns, role, roleKind, group string) {
+		w("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: " + kind + "\nmetadata:\n  name: " + name + "\n")
+		if ns != "" {
+			w("  namespace: " + ns + "\n")
+		}
+		w("  labels:\n    " + managedLabel + "\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: " + roleKind + "\n  name: " + role + "\nsubjects:\n  - apiGroup: rbac.authorization.k8s.io\n    kind: Group\n    name: " + strconv.Quote(group) + "\n")
+	}
+	w(`---
+# Bindings of the access table of this cluster (Admin console > Clusters > access).
+# Each is labelled "` + managedLabel + `". Apply does not delete a binding that
+# the table no longer needs; list them with
+#   kubectl get clusterrolebindings,rolebindings -A -l ` + managedLabel + `
+# and delete the ones you no longer want.
+# Administrators: everything, on every cluster, in every namespace. Remove this
+# binding to keep k9w from administering this cluster.
+`)
+	binding("ClusterRoleBinding", "k9w-admin", "", "cluster-admin", "ClusterRole", AdminGroup)
+	if wide[RoleViewer] {
+		w("---\n# Viewers on all namespaces: the built-in \"view\" role (read most things, no Secrets).\n")
+		binding("ClusterRoleBinding", "k9w-viewer", "", "view", "ClusterRole", "k9w:viewer")
+	}
+	if anyEditor {
+		w(`---
+# k9w-edit: the built-in "edit" role without Secrets, serviceaccounts/token and
+# impersonation. This removes the direct read of Secrets, not every way to them:
+# an editor who may create pods and use pods/exec in a namespace can still read
+# that namespace's Secrets through a pod that mounts them. k9w itself refuses
+# non-admins in its own namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: k9w-edit
+  labels:
+    ` + managedLabel + `
 rules:
   - apiGroups: [""]
     resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
@@ -187,63 +225,62 @@ rules:
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [create, delete, deletecollection, patch, update]
-# Example: let the editors change things in the namespace "apps". One RoleBinding per
-# namespace; do not bind it in k9w's own namespace.
-#
-# ---
-# apiVersion: rbac.authorization.k8s.io/v1
-# kind: RoleBinding
-# metadata:
-#   name: k9w-editor
-#   namespace: apps
-# roleRef:
-#   apiGroup: rbac.authorization.k8s.io
-#   kind: ClusterRole
-#   name: k9w-edit
-# subjects:
-#   - apiGroup: rbac.authorization.k8s.io
-#     kind: Group
-#     name: "k9w:editor"
 `)
 	}
-	if has("k9w:admin") {
-		w(`---
-# Administrators: everything. Remove this binding to keep k9w from administering this cluster.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: k9w-admin
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-  - apiGroup: rbac.authorization.k8s.io
-    kind: Group
-    name: "k9w:admin"
-`)
+	if wide[RoleEditor] {
+		w("---\n# Editors on all namespaces: read everywhere, change things everywhere (k9w-edit).\n")
+		binding("ClusterRoleBinding", "k9w-editor-view", "", "view", "ClusterRole", "k9w:editor")
+		binding("ClusterRoleBinding", "k9w-editor-edit", "", "k9w-edit", "ClusterRole", "k9w:editor")
 	}
-	var custom []string
-	for _, g := range groups {
-		if !slices.Contains(kube.DefaultGroups, g) {
-			custom = append(custom, strconv.Quote(g))
+	if wide[RoleAdmin] {
+		// The group k9w:admin is bound above: an admin on all namespaces is the same thing.
+		w("# A table entry with the role admin on all namespaces uses the group k9w:admin, bound above.\n")
+	}
+	for _, ns := range nss {
+		roles := perNS[ns]
+		w("---\n# Namespace " + ns + ".\n")
+		if roles[RoleViewer] {
+			binding("RoleBinding", "k9w-ns-viewer", ns, "view", "ClusterRole", kube.NSGroup(ns, RoleViewer))
 		}
-	}
-	if len(custom) > 0 {
-		w("# These k9w groups may be impersonated but have no binding here; bind each to a role\n# (ClusterRoleBinding or RoleBinding) of your choice: " + strings.Join(custom, ", ") + "\n")
+		if roles[RoleEditor] {
+			binding("RoleBinding", "k9w-ns-editor-view", ns, "view", "ClusterRole", kube.NSGroup(ns, RoleEditor))
+			binding("RoleBinding", "k9w-ns-editor-edit", ns, "k9w-edit", "ClusterRole", kube.NSGroup(ns, RoleEditor))
+		}
+		if roles[RoleAdmin] {
+			binding("RoleBinding", "k9w-ns-admin", ns, "admin", "ClusterRole", kube.NSGroup(ns, RoleAdmin))
+		}
 	}
 	return b.String()
 }
 
-// RBACManifest returns the manifest for this registry's group allowlist. id,
-// when not empty, must be a stored cluster (ErrUnknown otherwise) and is named
-// in the header.
+// accessGroups are the groups the credential of k9w must be allowed to
+// impersonate: the allowlist and the groups of the table.
+func accessGroups(allowlist []string, table []AccessEntry) []string {
+	return append(slices.Clone(allowlist), tableGroups(table)...)
+}
+
+// ManifestHash identifies a manifest.
+func ManifestHash(y string) string {
+	sum := sha256.Sum256([]byte(y))
+	return hex.EncodeToString(sum[:8])
+}
+
+// manifest is the manifest of cluster id (the primary one: DefaultID) for table.
+func (r *Registry) manifest(id string, table []AccessEntry) string {
+	return RBACManifest(accessGroups(r.groupSource().Allowed(), table), id, table)
+}
+
+// RBACManifest returns the manifest for this registry's group allowlist and
+// the access table of cluster id. id, when not empty, must be a cluster
+// (ErrUnknown otherwise) and is named in the header; "" is the manifest of a
+// cluster that is not added yet (an empty table: administrators only).
 func (r *Registry) RBACManifest(id string) (string, error) {
-	if id != "" {
-		e := r.lookup(id)
-		if e == nil || e.primary {
-			return "", ErrUnknown
-		}
+	if id == "" {
+		return r.manifest("", nil), nil
 	}
-	return RBACManifest(r.groupSource().Allowed(), id), nil
+	e := r.lookup(id)
+	if e == nil {
+		return "", ErrUnknown
+	}
+	return r.manifest(id, r.accessOf(e).entries), nil
 }

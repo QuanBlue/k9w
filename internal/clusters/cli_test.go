@@ -70,7 +70,7 @@ func TestCLIAddListTestDelete(t *testing.T) {
 	// Another process (a new run) sees it, and so does the server's registry.
 	r = runCLI(t, uf, "list")
 	if r.code != 0 || !strings.Contains(r.stdout, "prod") || !strings.Contains(r.stdout, "Production") || !strings.Contains(r.stdout, remote.srv.URL) ||
-		!strings.Contains(r.stdout, "k9w:admin,k9w:editor") || strings.Contains(r.stdout, "cli-secret-token") {
+		!strings.Contains(r.stdout, "k9w:editor") || strings.Contains(r.stdout, "cli-secret-token") {
 		t.Fatalf("list: %+v", r)
 	}
 	reg, err := openRegistry(context.Background(), uf, CLIDeps{})

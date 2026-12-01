@@ -1,7 +1,7 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
-// table (ID NAME SERVER AUTH STATUS VERSION NODES CPU MEM LATENCY GROUPS UPDATED LAST ERROR; the
+// table (ID NAME SERVER AUTH STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
 // monitor's snapshot fills the middle ones). Every action is a key and a toolbar button: a add,
-// e edit, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
+// e edit, x access, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
 // a recent TOTP step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
@@ -15,15 +15,18 @@ import {
   failedTest,
   isAdmin,
   listAdminClusters,
-  listGroups,
+  markRbacApplied,
+  putClusterAccess,
   testNewCluster,
   testStoredCluster,
   updateCluster,
+  type AccessEntry,
   type AdminCluster,
   type ClusterTest,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
+import { AccessDialog } from "../components/AccessDialog";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
@@ -37,7 +40,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster; groups: string[] } | { k: "confirm"; id: string } | { k: "primary" };
+type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -193,14 +196,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     return false;
   }
 
-  async function openForm(cluster?: AdminCluster) {
-    let groups: string[] = [];
-    try {
-      groups = (await listGroups()).groups.map((g) => g.name);
-    } catch (e) {
-      env.flash(`the group list could not be read (${errorText(e)}); the groups already set stay`, "warn");
-    }
-    setDlg({ k: "form", cluster, groups });
+  function openForm(cluster?: AdminCluster) {
+    setDlg({ k: "form", cluster });
   }
 
   async function runTest(c: AdminCluster) {
@@ -227,11 +224,14 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     let c: AdminCluster | undefined;
     switch (b.action) {
       case "clusterAdd":
-        if (canWrite("add cluster")) void openForm();
+        if (canWrite("add cluster")) openForm();
         return;
       case "clusterEdit":
         if (cur()?.primary) return openPrimary();
-        if (canWrite("edit cluster") && (c = target("edit"))) void openForm(c);
+        if (canWrite("edit cluster") && (c = target("edit"))) openForm(c);
+        return;
+      case "clusterAccess":
+        if (canWrite("access") && (c = cur())) setDlg({ k: "access", cluster: c });
         return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
@@ -240,7 +240,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         load(false);
         return;
       case "clusterRbac":
-        setRbac(cur()?.primary === false ? cur()!.id : "");
+        setRbac(cur()?.id ?? "");
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
@@ -286,6 +286,37 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onAccessSave(access: AccessEntry[]): Promise<string | null> {
+    const c = dlg();
+    if (c?.k !== "access") return null;
+    try {
+      const r = await withStepUp(() => putClusterAccess(c.cluster.id, access));
+      close();
+      load(false);
+      if (r.cluster.rbacStale) {
+        env.flash(`access to ${c.cluster.id} saved; its RBAC manifest is out of date: apply it on the cluster`, "warn");
+        setRbac(c.cluster.id);
+      } else env.flash(`access to ${c.cluster.id} saved`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs your authenticator code";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
+  /** The manifest was applied on the cluster: remember it, so it stops being out of date. */
+  async function onApplied(id: string): Promise<boolean> {
+    try {
+      await withStepUp(() => markRbacApplied(id));
+      env.flash(`${id}: the RBAC manifest is recorded as applied`);
+      load(false);
+      return true;
+    } catch (e) {
+      env.flash(adminError("mark applied", e), "err");
+      return false;
+    }
+  }
+
   async function doDelete(id: string) {
     try {
       await withStepUp(() => deleteCluster(id));
@@ -312,11 +343,13 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     if (c.primary) {
       return [
         { key: "e", label: "edit", title: "Edit the kubeconfig and context (e)", onClick: go("clusterEdit") },
+        { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
         { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       ];
     }
     return [
       { key: "e", label: "edit", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
+      { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       { key: "^d", label: "delete", title: "Delete the cluster (ctrl-d)", danger: true, disabled: !writable(), onClick: go("clusterDelete") },
     ];
@@ -329,6 +362,13 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       title: writable() ? "Add a remote cluster (a)" : `Cannot add: ${problem() || "the clusters cannot be saved here"}`,
       disabled: !writable(),
       onClick: () => act({ action: "clusterAdd" } as Binding),
+    },
+    {
+      key: "x",
+      label: "access",
+      title: writable() ? "Who may use the selected cluster, with which role (x)" : `Cannot change: ${problem() || "the clusters cannot be saved here"}`,
+      disabled: !writable() || !cur(),
+      onClick: () => act({ action: "clusterAccess" } as Binding),
     },
   ];
 
@@ -365,6 +405,15 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               </Show>
               <p class="set-keyhint">? keys</p>
             </div>
+            <Show when={list().filter((x) => x.rbacStale)} keyed>
+              {(stale) => (
+                <Show when={stale.length > 0}>
+                  <div class="cl-warn cl-stale" role="status">
+                    RBAC manifest out of date: {stale.map((x) => x.id).join(", ")}. The access table changed after the manifest was applied on the cluster. Select the row and press y to view it, apply it with <code>kubectl apply -f</code>, then record it as applied.
+                  </div>
+                </Show>
+              )}
+            </Show>
             <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
               {(d) => (
                 <div class="cl-lasterr" role="status">
@@ -381,8 +430,10 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         {(d) =>
           d.k === "primary" ? (
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
+          ) : d.k === "access" ? (
+            <AccessDialog cluster={d.cluster} onSave={onAccessSave} onCancel={close} />
           ) : d.k === "form" ? (
-            <ClusterDialog cluster={d.cluster} groups={d.groups} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
+            <ClusterDialog cluster={d.cluster} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (
             <ConfirmDialog
               title="Delete cluster"
@@ -404,7 +455,13 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         }
       </Show>
       <Show when={rbac() !== null}>
-        <RbacDialog cluster={rbac() || undefined} onFlash={env.flash} onCancel={() => setRbac(null)} />
+        <RbacDialog
+          cluster={rbac() || undefined}
+          stale={!!list().find((x) => x.id === rbac())?.rbacStale}
+          onApplied={rbac() ? () => onApplied(rbac()!) : undefined}
+          onFlash={env.flash}
+          onCancel={() => setRbac(null)}
+        />
       </Show>
     </>
   );

@@ -3,13 +3,14 @@
 // nothing here has one except the form being typed.
 
 import type { AdminCluster, ClusterBody, ClusterInfo } from "./api";
+import { accessCell, rbacCell } from "./access";
 import { DEFAULT_CLUSTER, isClusterId } from "./cluster";
 import type { Col, Row } from "./ws/protocol";
 
-// AUTH, GROUPS and UPDATED are the wide columns (w): the monitor's columns need the room.
-export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "GROUPS", "UPDATED", "LAST ERROR"].map((name) => ({
+// AUTH, ACCESS and UPDATED are the wide columns (w): the monitor's columns need the room.
+export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "ACCESS", "RBAC", "UPDATED", "LAST ERROR"].map((name) => ({
   name,
-  priority: name === "AUTH" || name === "GROUPS" || name === "UPDATED" ? 1 : 0,
+  priority: name === "AUTH" || name === "ACCESS" || name === "UPDATED" ? 1 : 0,
 }));
 
 /** "3m", "5h", "2d" since an RFC 3339 time; "-" when unknown. */
@@ -72,7 +73,8 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
       pctText(c.cpuPct),
       pctText(c.memPct),
       latencyText(c),
-      c.primary ? "-" : c.allowedGroups && c.allowedGroups.length > 0 ? c.allowedGroups.join(",") : "admins only",
+      accessCell(c),
+      rbacCell(c),
       c.primary ? "-" : ago(c.updatedAt, now),
       errorText(c),
     ],
@@ -123,7 +125,6 @@ export interface ClusterForm {
   clientCert: string;
   clientKey: string;
   insecure: boolean;
-  allowedGroups: string[];
 }
 
 export const emptyForm = (): ClusterForm => ({
@@ -138,7 +139,6 @@ export const emptyForm = (): ClusterForm => ({
   clientCert: "",
   clientKey: "",
   insecure: false,
-  allowedGroups: [],
 });
 
 /** The form of an existing cluster: no credential, the server and the groups it has. */
@@ -150,7 +150,6 @@ export function formOf(c: AdminCluster): ClusterForm {
     mode: c.fromKubeconfig ? "kubeconfig" : c.authKind === "clientCert" ? "clientCert" : "token",
     server: c.server,
     insecure: !!c.insecure,
-    allowedGroups: [...(c.allowedGroups ?? [])],
   };
 }
 
@@ -161,7 +160,8 @@ const trim = (s: string) => s.trim();
  * update, a credential field that is empty is left out: the server keeps the stored one.
  */
 export function clusterBody(f: ClusterForm, edit: boolean, force = false): ClusterBody {
-  const b: ClusterBody = { allowedGroups: [...f.allowedGroups], insecure: f.insecure };
+  // The access table is not part of this form (it has its own dialog): an update must not send it.
+  const b: ClusterBody = { insecure: f.insecure };
   if (!edit) b.id = trim(f.id);
   if (trim(f.displayName) !== "") b.displayName = trim(f.displayName);
   const put = (k: "context" | "server" | "caData" | "token" | "clientCert" | "clientKey", v: string, always = false) => {
@@ -192,9 +192,9 @@ export function clusterBody(f: ClusterForm, edit: boolean, force = false): Clust
 }
 
 /** The fields of the form, as the API names them in "field: message". */
-export type FormField = "id" | "displayName" | "kubeconfig" | "context" | "server" | "caData" | "token" | "clientCert" | "clientKey" | "allowedGroups" | "insecure" | "auth";
+export type FormField = "id" | "displayName" | "kubeconfig" | "context" | "server" | "caData" | "token" | "clientCert" | "clientKey" | "access" | "insecure" | "auth";
 
-const FIELDS: readonly string[] = ["id", "displayName", "kubeconfig", "context", "server", "caData", "token", "clientCert", "clientKey", "allowedGroups", "insecure", "auth"];
+const FIELDS: readonly string[] = ["id", "displayName", "kubeconfig", "context", "server", "caData", "token", "clientCert", "clientKey", "access", "insecure", "auth"];
 
 /** An invalid_cluster message is "<field>: <text>": which field it is about, and the text. */
 export function splitFieldError(message: string): { field: FormField | null; text: string } {

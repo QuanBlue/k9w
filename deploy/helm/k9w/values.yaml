@@ -147,6 +147,11 @@ rbac:
   # Secrets, and k9w itself refuses non-admins in the release namespace (see
   # protectedNamespaces), but every other namespace becomes editable.
   editorClusterWide: false
+  # Namespaces for which k9w may impersonate the groups k9w:ns:<namespace>:<viewer|editor|admin>
+  # (the access table of Admin > Clusters, with a role in some namespaces only). The role bindings
+  # of those groups are in the manifest k9w generates for the cluster (kubectl apply -f); this only
+  # lets the ServiceAccount impersonate them. Empty: namespace-scoped access cannot be used here.
+  accessNamespaces: []
 
 # Namespaces, besides the release namespace (always protected), that only the
 # k9w:admin group may reach through k9w: no reads, writes, logs, exec or Helm for

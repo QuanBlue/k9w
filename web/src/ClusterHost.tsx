@@ -3,9 +3,9 @@
 // rebuilt (resource discovery, namespaces, lists, the header's /api/me info) and the socket is
 // closed and opened again on the new cluster, since a socket is bound to one cluster.
 
-import { createEffect, createResource, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { App } from "./App";
-import { ApiError, errorText, getMe, setClusterGoneHandler, type Me } from "./api";
+import { ApiError, errorText, getMe, listClusters, logout, setClusterGoneHandler, type ClusterInfo, type Me } from "./api";
 import { BASE } from "./base";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { Banner, Frame } from "./components/Frame";
@@ -65,7 +65,11 @@ function ClusterApp(props: ClusterHostProps & { id: string }): JSX.Element {
         </Show>
       }
     >
-      {(m) => <App router={props.router} ws={props.ws} me={m()} onLoggedOut={props.onLoggedOut} onDenied={props.onDenied} />}
+      {(m) => (
+        <Show when={!m().noAccess} fallback={<NoAccess id={props.id} me={m()} router={props.router} onLoggedOut={props.onLoggedOut} />}>
+          <App router={props.router} ws={props.ws} me={m()} onLoggedOut={props.onLoggedOut} onDenied={props.onDenied} />
+        </Show>
+      )}
     </Show>
   );
 }
@@ -100,11 +104,56 @@ export function ClusterMissing(props: { id: string; onDefault: () => void }): JS
   return (
     <Frame title={{ name: "Cluster", scope: props.id }} class="cluster-missing">
       <Banner level="err">
-        Unknown cluster "{props.id}": it does not exist, it was removed, or your groups may not use it. Nothing was sent to it.
+        Unknown cluster "{props.id}": it does not exist, it was removed, or you may not use it (the access table of the cluster does not list you). Nothing was sent to it.
       </Banner>
       <div class="cluster-gone">
         <button ref={btn} type="button" class="btn" onClick={() => props.onDefault()}>
           &lt;Back to the default cluster&gt;
+        </button>
+      </div>
+    </Frame>
+  );
+}
+
+/**
+ * Signed in, but the access table of this cluster lists neither the user nor one of its groups:
+ * nothing of the cluster is shown. The clusters the user may use are offered, and signing out.
+ */
+function NoAccess(props: { id: string; me: Me; router: Router; onLoggedOut: () => void }): JSX.Element {
+  const [open, setOpen] = createSignal<ClusterInfo[]>([]);
+  let first!: HTMLButtonElement;
+  onMount(() => {
+    first.focus();
+    listClusters({ background: true }).then(
+      (r) => setOpen(r.clusters.filter((c) => c.id !== props.id)),
+      () => {},
+    );
+  });
+  const signOut = async () => {
+    try {
+      await logout();
+    } catch {
+      // The session ends with the page anyway.
+    }
+    props.onLoggedOut();
+  };
+  return (
+    <Frame title={{ name: "Cluster", scope: props.id }} class="cluster-missing">
+      <Banner level="err">
+        {props.me.username}: you have no access to cluster "{props.id}". Ask an administrator of k9w to add you (or a group of yours) to the access table of the cluster. Nothing of it is shown.
+      </Banner>
+      <div class="cluster-gone">
+        <For each={open()}>
+          {(c) => (
+            <>
+              <button type="button" class="btn" onClick={() => props.router.navigate({ cluster: c.id, ns: "default", resource: "pods" })}>
+                &lt;Open {c.id}&gt;
+              </button>{" "}
+            </>
+          )}
+        </For>
+        <button ref={first} type="button" class="btn btn-dim" onClick={() => void signOut()}>
+          &lt;Sign out&gt;
         </button>
       </div>
     </Frame>

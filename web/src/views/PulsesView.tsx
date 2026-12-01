@@ -7,7 +7,7 @@ import type { Binding } from "../keys";
 import { getNamespaces } from "../api";
 import { Frame } from "../components/Frame";
 import { NsPicker } from "../components/NsPicker";
-import { favourites } from "../favs";
+import { favourites, namespaceLimit } from "../favs";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
 import {
   addSample,
@@ -194,7 +194,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
         </For>
       </div>
       <Show when={picking()}>
-        <NsPicker names={names()} favs={favourites()} current={nsValue} onPick={pickNs} onClose={closePicker} />
+        <NsPicker names={names()} favs={favourites()} all={namespaceLimit() === null} current={nsValue} onPick={pickNs} onClose={closePicker} />
       </Show>
     </Frame>
   );

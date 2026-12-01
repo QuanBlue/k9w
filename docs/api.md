@@ -1120,13 +1120,15 @@ of that cluster.
 ### G.2 `GET /api/clusters`
 
 Any signed-in user (in dev mode too, where only the primary cluster exists).
-The clusters the user may see: the primary one, then the stored ones that have one of the user's
-groups in `allowedGroups` (members of `k9w:admin` see all). A cluster with no `allowedGroups` is
-visible to admins only. `server` is returned to admins only; for everyone else it is empty.
+The clusters the user may see: those whose access table (G.5) lists the user or one of its groups,
+the primary one included (members of `k9w:admin` see all). A user the table does not list does not see
+the cluster at all, and its API and websocket answer `403 cluster_forbidden`. `role` is the user's
+highest role there, `all` says whether a role covers every namespace and `namespaces` lists those of the
+namespace-scoped roles. `server` is returned to admins only; for everyone else it is empty.
 
 ```jsonc
 {"clusters":[
-  {"id":"default","displayName":"kind-k9w-dev","server":"https://127.0.0.1:6443","primary":true,"status":"ok","version":"v1.34.0"},
+  {"id":"default","displayName":"kind-k9w-dev","server":"https://127.0.0.1:6443","primary":true,"status":"ok","version":"v1.34.0","role":"admin","all":true},
   {"id":"prod","displayName":"Production","server":"https://k8s.example.com:6443","primary":false,"status":"unreachable"}
 ]}
 ```
@@ -1153,7 +1155,9 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `POST /api/admin/clusters/default/test` | the primary cluster: the monitor's check run now with k9w's own credential, plus the permission to impersonate; the body is ignored. Needs a TOTP step-up. Its kubeconfig and context are the settings `kubeconfig` and `context` (`PUT /api/admin/settings`, B.10): the admin console edits them in Clusters, not in Server |
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a TOTP step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
-| `GET /api/admin/clusters/{id}/rbac.yaml` | the same, with the stored cluster's `allowedGroups` (and the cluster id in a comment); `404 unknown_cluster` |
+| `GET /api/admin/clusters/{id}/rbac.yaml` | the same, built from the cluster's access table (G.5; the cluster id in a comment); also for `default`; `404 unknown_cluster` |
+| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`). Not counted by the rate limit when it carries only `access` |
+| `POST /api/admin/clusters/{id}/rbac-applied` | body `{}`: records the cluster's current RBAC manifest as applied (`rbacStale` becomes false). Needs a step-up. Audit `cluster_rbac_applied` |
 
 ```jsonc
 // Request body of POST and PUT (unknown fields are refused: 400 bad_request)
@@ -1165,7 +1169,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "server":"https://k8s.example.com:6443", "caData":"-----BEGIN CERTIFICATE-----...",
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
- "allowedGroups":["k9w:ops"],    // empty or absent: admins only. PUT: absent keeps, [] clears
+ "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // G.5; absent: admins only. PUT: absent keeps
+ "allowedGroups":["k9w:ops"],    // the old form of access, still read: each group becomes an entry (G.5). Not together with "access"
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails
 
@@ -1176,7 +1181,10 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "fromKubeconfig":true,
  "caFingerprint":"sha256:ab12...",   // of the first CA certificate, "" without a CA
  "insecure":false,
- "allowedGroups":["k9w:ops"],
+ "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // the table, G.5
+ "allowedGroups":["k9w:ops"],    // derived: the group subjects of the table
+ "rbacStale":false,              // the access table changed after the manifest was applied on the cluster
+ "rbacHash":"3f2a9c01d4e5b678",  // of the manifest the table gives now
  "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
  // the monitor's last snapshot (G.4); absent until the first check, and never in /api/clusters
  "nodesReady":1,"nodesTotal":1,  // absent when the nodes cannot be listed
@@ -1230,16 +1238,19 @@ with a `Retry-After` header in seconds. Deleting and listing are not counted.
 **RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
 the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the
 binding to use another one), the `ClusterRole` `k9w-impersonator` (`impersonate` on `users`, and on `groups`
-limited by `resourceNames` to the groups k9w may send: the stored cluster's `allowedGroups`, or for the
-generic one the built-in ones; plus `get`/`list` of `nodes` and `metrics.k8s.io` nodes for the monitor), its
-`ClusterRoleBinding`, and default bindings of the built-in groups to the `view` role and a `k9w-edit` role
-without Secrets. A comment block says how to make a token and read the CA. It holds no credential.
+limited by `resourceNames` to the groups k9w may send: those the access table can produce, see G.5; plus
+`get`/`list` of `nodes` and `metrics.k8s.io` nodes for the monitor), its `ClusterRoleBinding`, and the bindings
+of the table: `ClusterRoleBinding`s for the cluster-wide roles (`k9w:viewer` to `view`, `k9w:editor` to `view` and a
+`k9w-edit` role without Secrets, `k9w:admin` to `cluster-admin`) and `RoleBinding`s in each listed namespace for the
+`k9w:ns:<namespace>:<role>` groups. All carry the label `app.kubernetes.io/managed-by: k9w-access`. A comment block says how to make a token and read the CA. It holds no credential.
 Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
 `RBAC YAML` in the Add dialog), with copy and download.
 
 **Audit.** `cluster_add`, `cluster_update`, `cluster_test` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
 `resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is
-logged too). `detail` on success: `auth=token groups=2` and ` force=true`.
+logged too). `detail` on success: `auth=token groups=2` and ` force=true`. `cluster_access_update` (a new table) has `detail`
+`entries=3 roles=editor:1,viewer:2 ns=2 group:ops=editor/all user:bob=viewer/team-a`, cut at 160 characters, and
+`cluster_rbac_applied` has `manifest=<hash>`.
 
 **Storage.** The secret part (server, CA, token or client key) is sealed with AES-256-GCM
 (`store.Seal`) under the same key as the TOTP secrets (`totp-key` of the keys blob), with the id,
@@ -1268,6 +1279,49 @@ credential) ends what was open on it: its watches, log streams and exec sessions
 `{"t":"err","code":404,"reason":"unknown_cluster","message":"..."}` and the exec session is closed;
 the browser then shows the same "Unknown cluster" page as for a `404 unknown_cluster`. A `PUT` that
 changes only the name or the groups leaves them open (the next session check applies the groups).
+
+### G.5 The access table
+
+Every cluster, the primary one (`default`) too, has an access table: which user or group may use it, with
+which role, in which namespaces. It is what k9w impersonates on that cluster, and the cluster's own RBAC
+enforces it.
+
+```jsonc
+{"subject":"user",         // "user" or "group"
+ "name":"bob",             // a username, or a group name (not k9w:admin, not system:..., not k9w:ns:...)
+ "role":"viewer",          // "viewer", "editor" or "admin"; "custom" only comes from the migration (below)
+ "namespaces":["team-a"]}  // empty: all namespaces; else DNS-1123 labels, at most 50
+```
+
+- **No entry, no access.** An account that no entry names has no access: the cluster is not listed for it
+  (`GET /api/clusters`, `:ctx`, the header), and every API request and websocket for it gets `403
+  cluster_forbidden` (an unknown cluster is `404 unknown_cluster`). `GET /api/me` still answers `200`, with
+  `noAccess:true` and no cluster fields, so the page can say who is signed in and offer the other clusters.
+- **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
+  are joined. The role on a cluster replaces the account's global role group there.
+- **`k9w:admin` is always cluster admin** on every cluster and namespace. It is the fixed row of the table,
+  it cannot be edited, and `access` may not contain it.
+- **What is impersonated.** Only what the table gives, never the account's other groups: a role on all
+  namespaces gives `k9w:viewer`, `k9w:editor` or `k9w:admin`; a role in a namespace gives `k9w:ns:<namespace>:<role>`.
+  The prefix `k9w:ns:` is reserved (groups with it cannot be created or allowlisted). The manifest binds these groups.
+- **`/api/me`** gains `access`: `{"role":"editor","all":false,"namespaces":["team-a"],"nsRoles":{"team-a":"editor"}}`
+  (`role` is the highest role, `all` whether a role covers every namespace). Its `groups` stay the account's own.
+- **`GET /api/namespaces`** for an account with no role on all namespaces returns the namespaces of its entries,
+  without asking the cluster. Other namespaces are refused by the cluster (`403`), whatever the page shows.
+- **Validation** (`400 invalid_cluster`, field `access`): at most 200 entries; subject, name and role as above; a
+  namespace that is not a DNS-1123 label; `custom` for anything but a group of the group allowlist on all namespaces.
+  Duplicates are merged; the table is stored sorted.
+- **The RBAC manifest follows the table.** When a change makes the manifest differ from the one last applied,
+  `rbacStale` is true until `POST .../rbac-applied`. k9w cannot reach the cluster as its admin: an administrator
+  applies the manifest (`kubectl apply -f`). Until then the cluster does not enforce the change (a removed entry stops
+  at once: k9w no longer impersonates for it; a role added or raised has no effect until its binding exists).
+- **Migration.** A store from before the table gets its tables from the old lists: the group allowlist (`groups`)
+  seeds the primary's, each remote cluster's `allowedGroups` its own. `k9w:viewer` and `k9w:editor` become viewer
+  and editor on all namespaces; `k9w:admin` is the fixed row; any other allowlisted group becomes a `custom` entry,
+  impersonated as it is, so the cluster's bindings for it keep working. Nobody loses access, and nothing is out of
+  date until the table is changed. The old `allowedGroups` of a `PUT` or `POST` is still read (and converted).
+- The primary cluster's table is stored in `clusters.json` too, as a sealed record (a changed file is refused: the
+  primary then admits administrators only). Without a store (dev mode) it is derived from the `groups` allowlist.
 
 ## Appendix H. Cluster diagnostic
 

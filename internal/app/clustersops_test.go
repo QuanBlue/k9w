@@ -210,7 +210,7 @@ func TestClusterMonitorInTheListings(t *testing.T) {
 	for _, c := range r.json()["clusters"].([]any) {
 		for k := range c.(map[string]any) {
 			switch k {
-			case "id", "displayName", "server", "primary", "status", "version":
+			case "id", "displayName", "server", "primary", "status", "version", "role", "all", "namespaces":
 			default:
 				t.Errorf("a regular user sees %q: %s", k, r.body)
 			}
@@ -266,5 +266,77 @@ func TestRemovingAClusterEndsItsStreams(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+func TestClusterAccessAPI(t *testing.T) {
+	e, root, bob := adminEnv(t)
+	remote := newFakeKube(t)
+	expect(t, bob.do("PUT", clustersPath+"/default", `{"access":[]}`), 403, "admin_required")
+	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, "")); r.status != 201 {
+		t.Fatalf("add: %d %s", r.status, r.body)
+	}
+
+	// The list carries the tables: the primary one starts as the migration of the group allowlist.
+	r := root.do("GET", clustersPath, "")
+	if r.status != 200 || !strings.Contains(string(r.body), `"access":[`) || !strings.Contains(string(r.body), `"rbacStale":false`) {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	primary := r.json()["clusters"].([]any)[0].(map[string]any)
+	if acc := primary["access"].([]any); len(acc) < 2 || acc[0].(map[string]any)["subject"] != "group" {
+		t.Fatalf("primary access %v", primary["access"])
+	}
+
+	// Validation, strictly.
+	for _, body := range map[string]string{
+		"bad namespace":   `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":["Bad_NS"]}]}`,
+		"bad role":        `{"access":[{"subject":"user","name":"bob","role":"root","namespaces":[]}]}`,
+		"bad subject":     `{"access":[{"subject":"team","name":"bob","role":"viewer","namespaces":[]}]}`,
+		"system group":    `{"access":[{"subject":"group","name":"system:masters","role":"viewer","namespaces":[]}]}`,
+		"ns role group":   `{"access":[{"subject":"group","name":"k9w:ns:a:admin","role":"viewer","namespaces":[]}]}`,
+		"the admin group": `{"access":[{"subject":"group","name":"k9w:admin","role":"viewer","namespaces":[]}]}`,
+		"both forms":      `{"access":[],"allowedGroups":[]}`,
+		"unknown field":   `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":[],"x":1}]}`,
+	} {
+		if r := root.do("PUT", clustersPath+"/prod", body); r.status != 400 {
+			t.Errorf("%s: %d %s", body, r.status, r.body)
+		}
+	}
+	expect(t, root.do("PUT", clustersPath+"/default", `{"displayName":"x"}`), 400, "invalid_cluster")
+	expect(t, root.do("PUT", clustersPath+"/nope", `{"access":[]}`), 404, "unknown_cluster")
+
+	// A good table, on a stored cluster and on the primary one.
+	good := `{"access":[{"subject":"user","name":"bob","role":"editor","namespaces":["team-b","team-a"]},{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]}`
+	for _, id := range []string{"prod", "default"} {
+		r := root.do("PUT", clustersPath+"/"+id, good)
+		if r.status != 200 {
+			t.Fatalf("%s: %d %s", id, r.status, r.body)
+		}
+		c := r.json()["cluster"].(map[string]any)
+		if c["rbacStale"] != true || len(c["access"].([]any)) != 2 {
+			t.Fatalf("%s: %v", id, c)
+		}
+		// The manifest follows, and applying it is noted.
+		y := root.do("GET", clustersPath+"/"+id+"/rbac.yaml", "")
+		for _, want := range []string{"k9w:ns:team-a:editor", "k9w:ns:team-b:editor", "name: k9w-ns-editor-edit", "namespace: team-a"} {
+			if !strings.Contains(string(y.body), want) {
+				t.Errorf("%s: the manifest lacks %q", id, want)
+			}
+		}
+		r = root.post(clustersPath+"/"+id+"/rbac-applied", "")
+		if r.status != 200 || r.json()["cluster"].(map[string]any)["rbacStale"] != false {
+			t.Fatalf("%s: %d %s", id, r.status, r.body)
+		}
+	}
+	expect(t, bob.post(clustersPath+"/prod/rbac-applied", ""), 403, "admin_required")
+
+	// Audited, with a summary and no secret.
+	log := e.audit.String()
+	if !strings.Contains(log, `"action":"cluster_access_update"`) || !strings.Contains(log, `"detail":"entries=2 roles=viewer:1,editor:1 ns=2 group:k9w:viewer=viewer/all user:bob=editor/team-a,team-b`) ||
+		!strings.Contains(log, `"action":"cluster_rbac_applied"`) {
+		t.Fatalf("not audited:\n%s", log)
+	}
+	if strings.Contains(log, clusterToken) {
+		t.Fatalf("a credential in the audit log:\n%s", log)
 	}
 }

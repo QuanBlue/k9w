@@ -42,6 +42,11 @@ rules:
     verbs: [impersonate]
     resourceNames:
       {{- toYaml .Values.auth.groups | nindent 6 }}
+      {{- range $ns := .Values.rbac.accessNamespaces }}
+      {{- range $role := list "viewer" "editor" "admin" }}
+      - {{ printf "k9w:ns:%s:%s" $ns $role | quote }}
+      {{- end }}
+      {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

@@ -243,10 +243,10 @@ export interface NsChoice {
  * read (not allowed to list namespaces), so the favourites stand in and any valid name typed in
  * the filter is offered as a row of its own.
  */
-export function nsChoices(names: readonly string[] | null, favs: readonly string[], query: string): NsChoice[] {
+export function nsChoices(names: readonly string[] | null, favs: readonly string[], query: string, allowAll = true): NsChoice[] {
   const q = query.trim().toLowerCase();
   const known = names ?? [...new Set(favs.filter((f) => f !== ""))];
-  const rows: NsChoice[] = [{ value: "", label: "all", note: "all namespaces" }, ...known.map((n) => ({ value: n, label: n }))];
+  const rows: NsChoice[] = [...(allowAll ? [{ value: "", label: "all", note: "all namespaces" }] : []), ...known.map((n) => ({ value: n, label: n }))];
   const out = rows.filter((r) => r.label.toLowerCase().includes(q));
   if (names === null && q && isNamespace(q) && q !== "all" && !known.includes(q)) out.push({ value: q, label: q, note: "typed name, not checked" });
   return out;

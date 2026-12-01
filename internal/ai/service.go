@@ -243,13 +243,15 @@ func (s *Service) Configured() bool {
 }
 
 // Allowed reports whether id may use the assistant.
-func (s *Service) Allowed(id kube.Identity) bool { return s.state().cfg.Allowed(id.Groups, id.Dev) }
+func (s *Service) Allowed(id kube.Identity) bool {
+	return s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
+}
 
 // Info is what the browser needs to offer the assistant to id: each model
 // says which key a turn of id would use, and whether it can be used at all.
 func (s *Service) Info(id kube.Identity) (Info, error) {
 	st := s.state()
-	if !st.cfg.Allowed(id.Groups, id.Dev) {
+	if !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
 	info := Info{Models: []ModelInfo{}, ReadOnly: s.opt.ReadOnly, ToolCallsPerTurn: st.cfg.toolLimit()}
@@ -431,7 +433,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	s := t.s
 	now := s.now()
 	t.st = s.state()
-	if !t.st.cfg.Allowed(t.id.Groups, t.id.Dev) {
+	if !t.st.cfg.Allowed(t.id.AccountGroups(), t.id.Dev) {
 		s.record(audit.Event{Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.FeatureDenied, Resource: "ai", Outcome: audit.Denied})
 		t.reject("forbidden", "The assistant is not available for your account.")
 		return false
@@ -518,7 +520,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	own := kind == KeyOwn
 	t.ukey = usageKey(t.id.Username, own)
 
-	lim := t.st.cfg.limitsFor(t.id.Username, t.id.Groups, own)
+	lim := t.st.cfg.limitsFor(t.id.Username, t.id.AccountGroups(), own)
 	if lim.TokensPerDay > 0 && s.lim.tokensToday(t.ukey, now) >= int64(lim.TokensPerDay) {
 		return &rejection{"rate_limited", fmt.Sprintf(
 			"The daily limit of %d tokens is used up. It resets at 00:00 UTC; try again in about %s.",

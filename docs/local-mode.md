@@ -134,6 +134,8 @@ rules:
   resourceNames: ["k9w:viewer", "k9w:editor", "k9w:admin"]
 ```
 
+With [access tables](#who-may-use-a-cluster) that name namespaces, the role groups `k9w:ns:<namespace>:<role>` must be in `resourceNames` too. The manifest the console generates for the primary cluster (`y` on the `default` row in Admin > Clusters) lists them; a cluster-admin kubeconfig needs nothing.
+
 Bind it to the user or ServiceAccount in your kubeconfig with a ClusterRoleBinding.
 
 Kubernetes cannot limit impersonated user names by prefix, so the `users` rule above allows any name. The `k9w:` prefix is enforced by k9w in code, not by RBAC. Read [security.md](security.md) for what that means.
@@ -293,15 +295,27 @@ metrics:
 
 PromQL does not know Kubernetes permissions: k9w builds each query from a fixed template and first checks that the person may list the pods (or nodes) it names. Node metrics show the load of every namespace. See [security.md](security.md#metrics-from-a-prometheus). A secret typed in the console is stored sealed with the other AI keys and is write-only.
 
+## Who may use a cluster
+
+Every cluster, `default` (your own kubeconfig) included, has an access table: which user or group may use it, with which role, in which namespaces. Open it in Admin > Clusters with `x` on a row (or its `access` button). Each entry is a user or a group, a role (`viewer`: read, not Secrets; `editor`: read and change workloads and config, not Secrets; `admin`: everything in those namespaces) and either all namespaces or a list. `k9w:admin` is the fixed first row: cluster admin on every cluster, not editable. An account that no entry names does not see the cluster; asking for it is refused with `403`.
+
+k9w impersonates what the table gives (`k9w:viewer`, `k9w:editor`, `k9w:admin`, or `k9w:ns:<namespace>:<role>` for a namespace), and the cluster's RBAC enforces it. So the cluster needs the matching bindings: the console generates them (`y`, or `GET /api/admin/clusters/<id>/rbac.yaml`), and when a change to the table makes the manifest differ from the one applied it shows **RBAC manifest out of date**. Apply it (`kubectl apply -f`) and press Applied. A removed entry stops at once, a new or raised role works once its binding is applied. `kubectl apply` leaves the bindings of removed entries; they carry `app.kubernetes.io/managed-by: k9w-access` so you can delete them.
+
+A user whose roles are all in namespaces sees only those namespaces in the picker and the favourites, starts in the first of them, and the header shows the role (`alice (editor in team-a)`). That is only a convenience: the cluster refuses everything else.
+
+On the first start of a version with tables, nothing changes for anyone: the `--groups` allowlist seeds the table of `default` (`k9w:viewer` as viewer and `k9w:editor` as editor on all namespaces, other groups as `custom`, impersonated as they are) and each remote cluster's old `allowedGroups` seeds its own. In Admin > Users, selecting a user or a group shows which clusters it reaches and with what.
+
 ## More clusters
 
-An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). An admin can restrict a cluster to some k9w groups.
+An admin can add remote Kubernetes clusters in the admin console and users switch between them. k9w connects to each directly with a kubeconfig the admin pastes (the chosen context only; `exec` and `auth-provider` plugins and file paths are refused) or a token, or a client certificate, plus the API server URL and CA. On every cluster k9w impersonates the user and their groups as it does on your own, so each cluster's RBAC decides; the credentials you give need the `impersonate` verb on `users` and `groups` there (the connection test tells you). Who may use each cluster is set per cluster in its access table (next section).
 
 The clusters are in `clusters.json` next to the users file (mode `0600`, created at the first save). The credentials in it are encrypted with the same key as the TOTP secrets (`totp-key` in the keys file), so do not replace the keys file, and a copy of `clusters.json` alone is not enough to use them. The users file must not itself be named `clusters.json`. Your own kubeconfig cluster stays the primary one, `default`; its kubeconfig and context are edited in the same section (`e` on its row), and the `add cluster (a)` button above the table adds a remote one.
 
 k9w refuses to dial some addresses (SSRF protection): always the link-local ones (`169.254.169.254`) and the unspecified ones, and by default loopback. To add a cluster on `127.0.0.1` (a kind cluster on the same machine), start k9w with `--cluster-allow-cidrs 127.0.0.0/8` (or `K9W_CLUSTER_ALLOW_CIDRS`); `--cluster-deny-cidrs` refuses more ranges. Adding, editing and testing are limited to 5 a minute per administrator. k9w checks each cluster every minute; the Clusters section shows nodes, CPU, memory, latency and the last error.
 
 From a shell, without the browser: `k9w cluster list`, `k9w cluster add --id prod --kubeconfig prod.yaml [--context C] [--groups a,b]`, `k9w cluster test <id>` (or `test --kubeconfig FILE`) and `k9w cluster delete <id>`. Give `--users-file` to name the same files the server uses; it applies the same checks and writes the same audit lines. A running k9w reads the clusters at start, so restart it after a change made this way.
+
+From a shell, `--groups a,b` fills the access table with those groups as viewer or editor on all namespaces (`k9w:viewer`, `k9w:editor`) or as custom entries; use the console for users and namespaces.
 
 In the browser an admin adds, tests, edits and deletes clusters in the admin console (`:admin clusters`, section 6). Everyone switches with `:ctx` (a picker with each cluster's status and version) or `:ctx <id>`; the address then starts with `/c/<id>/` (the primary cluster has no prefix), so several tabs can show different clusters. See [keybindings.md](keybindings.md#clusters-admin-clusters-section-6). API: [api.md](api.md#appendix-g-several-clusters).
 

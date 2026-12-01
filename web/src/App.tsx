@@ -1,7 +1,7 @@
 // The app shell once signed in: header, prompt, the active view, crumbs and
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, orElse } from "./components/ChunkFailed";
@@ -19,7 +19,8 @@ import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { drillsToPods, enterAction } from "./drill";
-import { favourites, useNamespace } from "./favs";
+import { favourites, setNamespaceLimit, useNamespace } from "./favs";
+import { restrictedNamespaces } from "./access";
 import { finishStepUp } from "./auth/stepup";
 import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
@@ -150,6 +151,21 @@ export function App(props: AppProps): JSX.Element {
   const [nsNames, setNsNames] = createSignal<string[]>([]);
   const [lastNs, setLastNs] = createSignal(route().ns === CLUSTER_NS ? "default" : route().ns);
   const cursors = new Map<string, { ns: string; name: string }>();
+  // A user whose roles are all namespace-scoped sees (and is sent to) its namespaces only. The
+  // server and the cluster refuse the others whatever the page does.
+  // Only the places the app itself sends a user to ("default", all namespaces) are moved to an allowed
+  // namespace, once; a namespace the user types is tried, and the cluster's refusal is shown.
+  let landed = false;
+  createComputed(() => {
+    const lim = restrictedNamespaces(props.me.access);
+    setNamespaceLimit(lim);
+    if (!lim) return;
+    if (!lim.includes(untrack(lastNs))) setLastNs(lim[0]!);
+    if (landed) return;
+    landed = true;
+    const r = route();
+    if ((r.ns === ALL_NS || r.ns === "default") && !lim.includes(r.ns)) router.navigate({ ...r, ns: lim[0]!, name: undefined }, { replace: true });
+  });
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   function setFlash(text: string, level: FlashLevel = "info") {

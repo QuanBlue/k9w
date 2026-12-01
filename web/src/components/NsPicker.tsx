@@ -10,6 +10,8 @@ export function NsPicker(props: {
   /** null: could not be listed; undefined: still being read. */
   names: readonly string[] | null | undefined;
   favs: readonly string[];
+  /** Offer the "all" row; false for a user limited to some namespaces. */
+  all?: boolean;
   /** The namespace in use, "" for all. */
   current: string;
   onPick: (ns: string) => void;
@@ -18,7 +20,7 @@ export function NsPicker(props: {
   let list!: HTMLDivElement;
   let filterInput!: HTMLInputElement;
   const [q, setQ] = createSignal("");
-  const rows = createMemo(() => nsChoices(props.names === undefined ? [] : props.names, props.favs, q()));
+  const rows = createMemo(() => nsChoices(props.names === undefined ? [] : props.names, props.favs, q(), props.all !== false));
   const [sel, setSel] = createSignal(props.current);
   const idx = () => rows().findIndex((r) => r.value === sel());
   const cur = () => (idx() >= 0 ? sel() : (rows()[0]?.value ?? ""));

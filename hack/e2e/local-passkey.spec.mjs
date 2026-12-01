@@ -1,0 +1,350 @@
+// Passkeys, in local mode at http://localhost (a passkey needs a host name, not an IP
+// address), with Chromium's virtual authenticator standing in for the person's device.
+// The steps build on each other, so this file runs serially.
+import { execFileSync } from "node:child_process";
+import { expect, test } from "@playwright/test";
+import { BASE, command, enroll, expectClean, loaded, names, nextTotp, NS, selectRow, serverLog, shot, signIn, signOut, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+
+test.describe.configure({ mode: "serial" });
+
+const env = (k) => {
+  const v = process.env[k];
+  if (!v) throw new Error(`${k} is not set; run hack/e2e/run.sh`);
+  return v;
+};
+const admin = { name: env("E2E_ADMIN"), pw: env("E2E_ADMIN_PW"), secret: "", recovery: [] };
+const viewer = { name: env("E2E_VIEWER"), pw: env("E2E_VIEWER_PW"), recovery: [] };
+
+/** @type {import("@playwright/test").Page} */
+let page;
+let w;
+let cdp;
+let authenticatorId;
+/** Credential IDs and private keys the authenticator made: none of them may reach the server log. */
+const secrets = new Set();
+
+async function addAuthenticator() {
+  ({ authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: false, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  }));
+}
+/** The person touches the device (or does not). */
+const presence = (enabled) => cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
+async function credentials() {
+  const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  for (const c of credentials) {
+    const id = Buffer.from(c.credentialId, "base64");
+    for (const s of [c.credentialId, id.toString("base64url"), id.toString("hex"), c.privateKey]) secrets.add(s);
+  }
+  return credentials;
+}
+
+test.beforeAll(async ({ browser }) => {
+  page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
+  w = watch(page);
+  await trackCsp(page);
+  cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await addAuthenticator();
+});
+test.afterAll(async () => page?.close());
+
+/**
+ * The server lets one address make 20 sign-in requests at once, then one every 3 s (a passkey
+ * takes two). Every step here comes from one address, much faster than a person would.
+ */
+const refill = (requests) => page.waitForTimeout(requests * 3_000);
+
+const dialog = () => page.locator(".dialog-passkeys");
+const keyRows = () => dialog().locator("[role=option]");
+const topModal = () => page.locator("[data-modal]").last();
+const usePasskey = () => page.getByRole("button", { name: "<Use passkey>" });
+const authTitle = () => page.locator(".auth-title");
+
+async function openPasskeys() {
+  await command(page, "passkeys");
+  await expect(dialog()).toBeVisible();
+  await expect(dialog().getByText("Loading…")).toHaveCount(0);
+}
+
+/** From the list: a, a name over the suggested one, Enter. */
+async function addPasskey(name) {
+  await page.keyboard.press("a");
+  await expect(page.locator("#passkey-name")).toBeFocused();
+  await page.keyboard.type(name);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".passkey-add")).toHaveCount(0);
+  await expect(dialog()).toContainText(`passkey "${name}" added`);
+}
+
+test("an account with an authenticator app adds a passkey from :passkeys and renames it", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await signIn(page, admin);
+  await expect(page.getByRole("button", { name: "Use a passkey instead" })).toBeVisible(); // enrollment offers both
+  await enroll(page, admin);
+  await loaded(page);
+
+  await openPasskeys();
+  await expect(dialog()).toContainText("No passkeys yet");
+  await expect(dialog()).toContainText("It works at localhost only.");
+  await addPasskey("laptop");
+  await expect(keyRows()).toHaveCount(1);
+  await expect(keyRows().first()).toContainText("laptop");
+  await expect(keyRows().first()).toContainText("never");
+  const made = await credentials();
+  expect(made).toHaveLength(1);
+  expect(made[0].rpId).toBe("localhost");
+  expect(made[0].isResidentCredential, "resident key discouraged").toBe(false);
+
+  // The same device cannot hold a second passkey of the account.
+  await expect(dialog().locator(".passkeys-list")).toBeFocused();
+  await page.keyboard.press("a");
+  await expect(page.locator("#passkey-name")).toHaveValue("My passkey");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".passkey-add .auth-err")).toContainText("already has a passkey");
+  await page.keyboard.press("Escape"); // nothing typed: closes at once
+  await expect(page.locator(".passkey-add")).toHaveCount(0);
+
+  // Rename with the keys; leaving with a change asks first.
+  await expect(dialog().locator(".passkeys-list")).toBeFocused();
+  await page.keyboard.press("r");
+  await expect(page.locator("#passkey-newname")).toBeFocused();
+  await page.keyboard.type("work laptop");
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Discard the changes?")).toBeVisible();
+  await page.getByRole("button", { name: "<Keep editing>" }).click();
+  await expect(page.locator("#passkey-newname")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(keyRows().first()).toContainText("work laptop");
+  await shot(page, "passkeys");
+
+  // Esc closes; the header button opens it again; a click outside closes it.
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  await page.getByRole("button", { name: "passkeys", exact: true }).click();
+  await expect(keyRows()).toHaveCount(1);
+  await page.mouse.click(5, 5);
+  await expect(dialog()).toHaveCount(0);
+  await signOut(page);
+});
+
+test("after the password the passkey is the first choice, and it signs in", async () => {
+  await signIn(page, admin);
+  await expect(authTitle()).toHaveText("Two-factor verification");
+  await expect(usePasskey()).toBeFocused();
+  await expect(page.getByRole("button", { name: "Use an authenticator code instead" })).toBeVisible();
+  await shot(page, "passkey-login");
+  await page.keyboard.press("Enter");
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await expect(page.locator(".info")).toContainText(new RegExp(`User:\\s*${admin.name}`));
+  // A passkey sign-in counts as a step-up: managing passkeys asks for nothing more.
+  await openPasskeys();
+  await expect(keyRows().first()).not.toContainText("never");
+  await page.keyboard.press("Escape");
+  await signOut(page);
+});
+
+test("a reload keeps the choice; cancel, giving up and a bad signature are explained", async () => {
+  await refill(3);
+  await signIn(page, admin);
+  await expect(usePasskey()).toBeVisible();
+  await page.reload();
+  await expect(usePasskey()).toBeFocused();
+
+  // What a browser answers when the person cancels or lets it time out.
+  await page.evaluate(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = () => {
+      navigator.credentials.get = real;
+      return Promise.reject(new DOMException("e2e", "NotAllowedError"));
+    };
+  });
+  await usePasskey().click();
+  await expect(page.locator(".auth-err")).toContainText("cancelled or timed out");
+  await expect(usePasskey()).toBeFocused();
+
+  // A request still waiting is given up when another way is chosen.
+  await presence(false);
+  await usePasskey().click();
+  await expect(page.getByRole("button", { name: "Waiting for the passkey…" })).toBeVisible();
+  await page.getByRole("button", { name: "Use an authenticator code instead" }).click();
+  await expect(page.locator("#totp-code")).toBeFocused();
+  await expect(page.locator(".auth-err")).toHaveText("");
+  await page.getByRole("button", { name: "Use a passkey instead" }).click();
+  await presence(true);
+
+  // A signature the server cannot verify.
+  await cdp.send("WebAuthn.setResponseOverrideBits", { authenticatorId, isBogusSignature: true });
+  await usePasskey().click();
+  await expect(page.locator(".auth-err")).toContainText("that passkey is not accepted");
+  await cdp.send("WebAuthn.setResponseOverrideBits", { authenticatorId, isBogusSignature: false });
+  await usePasskey().click();
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+  await signOut(page);
+});
+
+test("a recovery-code sign-in is no step-up: the shell asks, and a passkey answers", async () => {
+  await signIn(page, admin);
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.fill("#totp-recovery", admin.recovery[0]);
+  await page.press("#totp-recovery", "Enter");
+  await expect(title(page)).toContainText("Pods(");
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  await selectRow(page, pod);
+  await page.keyboard.press("s");
+  const stepup = page.locator("[data-stepup] [role=dialog]");
+  await expect(stepup).toContainText("Verify it's you");
+  await expect(stepup).toContainText("Use your passkey, or enter the code");
+  await expect(usePasskey()).toBeFocused();
+  await shot(page, "passkey-stepup");
+  // Typing a code instead needs no extra key.
+  await page.keyboard.press("1");
+  await expect(page.locator("#stepup-code")).toBeFocused();
+  await expect(page.locator("#stepup-code")).toHaveValue("1");
+  await page.keyboard.press("Backspace");
+  await usePasskey().click();
+  await expect(stepup).toHaveCount(0);
+  await waitTerm(page, /[#$]\s*$/m);
+  await page.keyboard.type("echo passkey-$((20+22))");
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /^passkey-42$/m);
+  await page.keyboard.type("exit");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await signOut(page);
+});
+
+test("a signature counter that goes backwards is refused as a possible copy", async () => {
+  await refill(5);
+  const [c] = await credentials();
+  expect(c.signCount).toBeGreaterThan(1);
+  // The same key with an older counter: what a copy of it would send.
+  await cdp.send("WebAuthn.removeCredential", { authenticatorId, credentialId: c.credentialId });
+  await cdp.send("WebAuthn.addCredential", { authenticatorId, credential: { ...c, signCount: 0 } });
+  await signIn(page, admin);
+  await usePasskey().click();
+  await expect(page.locator(".auth-err")).toContainText("signature counter went backwards");
+  await expect(authTitle()).toHaveText("Two-factor verification");
+  expect(serverLog()).toContain("possible_clone");
+  await page.getByRole("button", { name: "Use an authenticator code instead" }).click();
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await expect(title(page)).toContainText("Pods(");
+  await loaded(page);
+});
+
+test("deleting a passkey takes it off the sign-in; the session goes on", async () => {
+  await openPasskeys();
+  await page.keyboard.press("d");
+  await expect(topModal()).toContainText("Delete the passkey work laptop?");
+  await expect(topModal().getByRole("button", { name: "<Cancel>" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(keyRows()).toHaveCount(1);
+  await page.keyboard.press("Control+d");
+  await topModal().getByRole("button", { name: "<Delete>" }).click();
+  await expect(dialog()).toContainText("deleted; your other sessions have ended");
+  await expect(keyRows()).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // The replaced session still works.
+  await command(page, `cm ${NS}`);
+  await expect(title(page)).toContainText(`ConfigMaps(${NS})`);
+  await loaded(page);
+  await signOut(page);
+  await signIn(page, admin);
+  await expect(page.locator("#totp-code")).toBeFocused();
+  await expect(page.getByRole("button", { name: /passkey/i })).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch account" }).click();
+  await expect(page.locator("#login-user")).toBeVisible();
+});
+
+test("a first sign-in can enroll a passkey instead of an app", async () => {
+  await refill(5);
+  await cdp.send("WebAuthn.clearCredentials", { authenticatorId });
+  await signIn(page, viewer);
+  await expect(authTitle()).toHaveText("Set up two-factor authentication");
+  await page.getByRole("button", { name: "Use a passkey instead" }).click();
+  await expect(page.locator("#passkey-label")).toBeFocused();
+  await expect(page.locator("#passkey-label")).toHaveValue("My passkey");
+  await shot(page, "passkey-enroll");
+  await page.getByRole("button", { name: "Use an authenticator app instead" }).click();
+  await expect(page.locator("#enroll-code")).toBeVisible();
+  await page.getByRole("button", { name: "Use a passkey instead" }).click();
+  await expect(page.locator("#passkey-label")).toBeFocused();
+  await page.keyboard.type("phone");
+  await page.keyboard.press("Enter");
+  await expect(authTitle()).toHaveText("Recovery codes");
+  viewer.recovery = await page.locator(".codes li").allInnerTexts();
+  expect(viewer.recovery).toHaveLength(10);
+  await page.check(".check input");
+  await page.getByRole("button", { name: "<Continue>" }).click();
+  await loaded(page);
+  expect(await credentials()).toHaveLength(1);
+  await signOut(page);
+
+  await signIn(page, viewer);
+  await expect(usePasskey()).toBeFocused();
+  await expect(page.getByRole("button", { name: "Use an authenticator code instead" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use a recovery code" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await loaded(page);
+});
+
+test("the last second factor stays; a new device is added, then the old passkey goes", async () => {
+  await refill(5);
+  await openPasskeys();
+  await expect(dialog()).toContainText("This is your only second factor");
+  await page.keyboard.press("d");
+  await topModal().getByRole("button", { name: "<Delete>" }).click();
+  await expect(dialog().locator(".auth-err")).toContainText("only second factor");
+  await expect(keyRows()).toHaveCount(1);
+
+  // Another device.
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+  await addAuthenticator();
+  await addPasskey("security key");
+  await expect(keyRows()).toHaveCount(2);
+  await credentials();
+  await page.keyboard.press("g");
+  await expect(keyRows().first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("d");
+  await expect(topModal()).toContainText("Delete the passkey phone?");
+  await topModal().getByRole("button", { name: "<Delete>" }).click();
+  await expect(keyRows()).toHaveCount(1);
+  await expect(keyRows().first()).toContainText("security key");
+  await page.keyboard.press("Escape");
+  await signOut(page);
+  await signIn(page, viewer);
+  await usePasskey().click();
+  await loaded(page);
+});
+
+test("k9w user list counts passkeys; reset-2fa removes them and the next sign-in enrolls again", async () => {
+  const cli = (...args) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { encoding: "utf8" });
+  const list = cli("list");
+  expect(list.split("\n")[0]).toMatch(/^NAME\s+GROUPS\s+TOTP\s+PASSKEYS\s+RECOVERY CODES\s+STATUS/);
+  expect(list).toMatch(new RegExp(`${viewer.name}\\s+k9w:viewer\\s+no\\s+1\\s+10\\s+enabled`));
+  expect(cli("reset-2fa", viewer.name)).toContain("passkeys");
+  expect(cli("list")).toMatch(new RegExp(`${viewer.name}\\s+k9w:viewer\\s+no\\s+0\\s+0\\s+enabled`));
+  // The session ended with the reset.
+  await expect
+    .poll(async () => {
+      await page.reload();
+      return page.locator("#login-user").count();
+    }, { timeout: 30_000, intervals: [2_000] })
+    .toBe(1);
+  await signIn(page, viewer);
+  await expect(authTitle()).toHaveText("Set up two-factor authentication");
+});
+
+test("the audit log names the actions and holds no credential ID or key", async () => {
+  const log = serverLog();
+  for (const action of ["webauthn_register", "webauthn_login", "webauthn_rename", "webauthn_delete", "stepup"]) expect(log).toContain(action);
+  expect(log).toContain("method=passkey");
+  expect(secrets.size).toBeGreaterThan(8);
+  for (const s of secrets) expect(log.includes(s), "a credential ID or private key in the server log").toBe(false);
+  for (const pw of [admin.pw, viewer.pw]) expect(log).not.toContain(pw);
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409)/]);
+});

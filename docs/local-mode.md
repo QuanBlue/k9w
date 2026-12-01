@@ -338,6 +338,18 @@ k9w serve ... --ignore-settings                             # start once without
 
 `--ignore-settings` also turns off editing settings in the UI (the routes answer 501). Settings changes are in the audit log as `settings_change`, `settings_confirm` and `settings_rollback`.
 
+## Backup and restore
+
+`k9w backup --users-file users.json` writes everything in the directory that matters (keys,
+accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json`, the conversations and
+`settings.json`; not the audit log) into one encrypted file, `k9w-backup-<UTC time>.k9wb`, mode
+`0600`; the passphrase (at least 16 characters) is asked twice. `k9w restore --users-file
+users.json --in FILE` checks it, shows what changes (`--dry-run` stops there), asks you to type
+`restore`, saves the current state as `k9w-safety-<time>.k9wb` next to the users file, and
+replaces everything; a running server pauses for a few seconds and reloads by itself, and
+everyone signs in again. A backup of a cluster restores here and the other way round
+([deploy.md](deploy.md#backup), [ADR 0016](decisions/0016-backup-restore.md)).
+
 ## Reset and clean up
 
 To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `clusters.json` and `audit.jsonl` where present (keep the audit log if you need it). Sessions held by browsers stop working, because their key is gone.

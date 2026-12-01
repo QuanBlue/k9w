@@ -65,6 +65,15 @@ describe("auth state machine", () => {
     expect(run([{ e: "me", me: me("local") }], after).s).toBe("app");
   });
 
+  it("keeps the account's second factors for the next screen", () => {
+    const methods = { totp: false, passkey: true, recovery: true, enrolled: true, webauthn: { available: true } };
+    const start = [{ e: "me401", code: "unauthenticated" }] as const;
+    expect(run([...start, { e: "login", next: "totp", user: "alice", methods }])).toEqual({ s: "totp", user: "alice", methods });
+    expect(run([...start, { e: "login", next: "enroll_totp", methods }])).toEqual({ s: "enroll", methods });
+    // After a reload nothing is known: the screen asks the server.
+    expect(run([{ e: "me401", code: "totp_required" }])).toEqual({ s: "totp" });
+  });
+
   it("login without 2FA: done -> loading", () => {
     expect(run([{ e: "me401", code: "unauthenticated" }, { e: "login", next: "done" }]).s).toBe("loading");
   });

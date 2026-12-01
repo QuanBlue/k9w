@@ -1,10 +1,12 @@
-// Login, TOTP, enrollment (QR generated client-side) and recovery codes.
+// Login, the second factor (code, passkey, recovery code), enrollment (QR generated
+// client-side; passkeys in PasskeyEnroll.tsx) and recovery codes.
 // Secrets never leave component memory: inputs are uncontrolled, read once
 // on submit and cleared right after; nothing goes to storage.
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { chunkText, orElse } from "../components/ChunkFailed";
 import { DialogBox, Hints } from "../components/MenuBox";
-import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, login, logout, stepUp, verifyRecovery, verifyTotp } from "../api";
+import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, type AuthMethods } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
@@ -13,7 +15,52 @@ import { MIN_PASSWORD } from "../components/AccountDialogs";
 
 type Dispatch = (e: AuthEvent) => void;
 
-function useRateLimit() {
+// The passkey code is its own chunk, fetched when a passkey is used.
+const passkeys = () => import("./webauthn");
+const PasskeyEnroll = lazy(
+  orElse(
+    () => import("./PasskeyEnroll"),
+    () => <p class="auth-err" role="alert">{chunkText("the passkey form")}</p>,
+  ),
+);
+
+/** One passkey request at a time; leaving (or choosing another way) cancels the browser's prompt. */
+function usePasskeyRequest() {
+  let current: AbortController | undefined;
+  const [waiting, setWaiting] = createSignal(false);
+  const cancel = () => {
+    current?.abort();
+    current = undefined;
+    setWaiting(false);
+  };
+  onCleanup(cancel);
+  return {
+    waiting,
+    cancel,
+    /** Runs `use`; done is true when it succeeded, error is set when it failed, both are unset when cancelled. */
+    async run(use: (m: Awaited<ReturnType<typeof passkeys>>, signal: AbortSignal) => Promise<void>): Promise<{ done?: true; error?: { ex: unknown; text: string } }> {
+      cancel();
+      const ac = (current = new AbortController());
+      setWaiting(true);
+      let m: Awaited<ReturnType<typeof passkeys>> | undefined;
+      try {
+        m = await passkeys();
+        await use(m, ac.signal);
+        return { done: true };
+      } catch (ex) {
+        if (ac.signal.aborted) return {};
+        return { error: { ex, text: m ? m.passkeyError(ex, "get") : chunkText("the passkey code") } };
+      } finally {
+        if (current === ac) {
+          current = undefined;
+          setWaiting(false);
+        }
+      }
+    },
+  };
+}
+
+export function useRateLimit() {
   const [until, setUntil] = createSignal(0);
   const [now, setNow] = createSignal(Date.now());
   const t = setInterval(() => setNow(Date.now()), 500);
@@ -94,7 +141,7 @@ function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; 
   );
 }
 
-function ErrLine(props: { text: string | null; wait?: number }): JSX.Element {
+export function ErrLine(props: { text: string | null; wait?: number }): JSX.Element {
   return (
     <div class="auth-err" role="alert" aria-live="assertive">
       <Show when={props.wait && props.wait > 0} fallback={props.text ?? ""}>
@@ -149,7 +196,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
     try {
       const r = await login(u, p);
       p = "";
-      props.dispatch({ e: "login", next: r.next, user: u });
+      props.dispatch({ e: "login", next: r.next, user: u, methods: r.methods });
     } catch (ex) {
       p = "";
       rl.note(ex);
@@ -168,7 +215,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
           <span>
             <kbd>&lt;tab&gt;</kbd> next field · <kbd>&lt;enter&gt;</kbd> sign in
           </span>
-          <span class="auth-2fa">two-factor (TOTP) required</span>
+          <span class="auth-2fa">two-factor required</span>
         </>
       }
     >
@@ -191,92 +238,169 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
   );
 }
 
-export function TotpScreen(props: { dispatch: Dispatch; user?: string }): JSX.Element {
-  let input!: HTMLInputElement;
-  const [recovery, setRecovery] = createSignal(false);
+type Factor = "passkey" | "code" | "recovery";
+
+const preferred = (m: AuthMethods | undefined): Factor => (m?.passkey ? "passkey" : m && !m.totp ? "recovery" : "code");
+
+export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?: AuthMethods }): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  let passkeyButton: HTMLButtonElement | undefined;
+  const [methods, setMethods] = createSignal(props.methods);
+  const [mode, setMode] = createSignal<Factor>(preferred(props.methods));
   const [code, setCode] = createSignal("");
   const [err, setErr] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const rl = useRateLimit();
-  onMount(() => input.focus());
+  const passkey = usePasskeyRequest();
+  let alive = true;
+  let chosen = false;
+  onCleanup(() => (alive = false));
+  const focus = () => queueMicrotask(() => alive && (mode() === "passkey" ? passkeyButton : input)?.focus());
+  onMount(() => {
+    focus();
+    if (props.methods) return;
+    // The page was reloaded: ask what this account can use.
+    void getAuthMethods()
+      .then((m) => {
+        if (!alive) return;
+        setMethods(m);
+        // Unless the person has started something already.
+        if (chosen || code() !== "" || busy()) return;
+        setMode(preferred(m));
+        focus();
+      })
+      .catch(() => {}); // the code form stays; submitting it says what is wrong
+  });
+
+  const gone = (ex: unknown) => {
+    if (!(ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated")) return false;
+    props.dispatch({ e: "me401", code: "unauthenticated" });
+    return true;
+  };
+
+  async function usePasskey() {
+    if (passkey.waiting() || rl.wait() > 0) return;
+    setErr(null);
+    const r = await passkey.run((m, signal) => m.passkeyLogin(signal));
+    if (r.done) return props.dispatch({ e: "totpOk" });
+    if (!r.error) return;
+    rl.note(r.error.ex);
+    if (gone(r.error.ex)) return;
+    setErr(r.error.text);
+    focus(); // the button was disabled while waiting
+  }
 
   async function submit(e?: Event) {
     e?.preventDefault();
+    if (mode() === "passkey") return usePasskey();
     if (busy() || rl.wait() > 0) return;
-    let v = recovery() ? input.value.trim() : code();
-    if (recovery()) input.value = "";
-    if (!recovery() && v.length !== CODE_LENGTH) {
+    const recovery = mode() === "recovery";
+    let v = recovery ? input!.value.trim() : code();
+    if (recovery) input!.value = "";
+    if (!recovery && v.length !== CODE_LENGTH) {
       setErr("enter the 6-digit code from your authenticator app");
-      input.focus();
+      input!.focus();
       return;
     }
-    if (recovery() && v === "") {
+    if (recovery && v === "") {
       setErr("enter one of your recovery codes");
-      input.focus();
+      input!.focus();
       return;
     }
     setBusy(true);
     setErr(null);
     try {
-      await (recovery() ? verifyRecovery(v) : verifyTotp(v));
+      await (recovery ? verifyRecovery(v) : verifyTotp(v));
       v = "";
       props.dispatch({ e: "totpOk" });
     } catch (ex) {
       v = "";
       setCode("");
       rl.note(ex);
-      if (ex instanceof ApiError && ex.status === 401 && ex.code === "unauthenticated") {
-        props.dispatch({ e: "me401", code: "unauthenticated" });
-        return;
-      }
+      if (gone(ex)) return;
       setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid" : errorText(ex));
-      input.focus();
+      input?.focus();
     } finally {
       setBusy(false);
     }
   }
 
-  function toggle() {
-    setRecovery(!recovery());
+  function choose(m: Factor) {
+    chosen = true;
+    passkey.cancel();
+    setMode(m);
     setErr(null);
     setCode("");
-    queueMicrotask(() => input.focus());
+    focus();
   }
+
+  /** The account has a second factor, but nothing here can answer except a recovery code. */
+  const stranded = () => {
+    const m = methods();
+    return !!m && m.enrolled && !m.totp && !m.passkey;
+  };
 
   return (
     <AuthBox title="Two-factor verification">
-      <form class="auth-form" onSubmit={submit}>
-        <Show
-          when={recovery()}
-          fallback={
-            <>
-              <label for="totp-code">Authenticator code</label>
-              <CodeInput
-                ref={(el) => (input = el)}
-                id="totp-code"
-                value={code()}
-                onValue={(v) => {
-                  setCode(v);
-                  setErr(null);
-                  if (v.length === CODE_LENGTH) void submit();
-                }}
-                onShort={() => setErr("enter the 6-digit code")}
-                invalid={!!err()}
-                busy={busy()}
-              />
-            </>
-          }
-        >
-          <label for="totp-recovery">Recovery code</label>
-          <input ref={input} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
+      <form class="auth-form" onSubmit={(e) => void submit(e)}>
+        <Show when={stranded()}>
+          <p class="auth-help">
+            Your passkeys cannot be used at this address{methods()!.webauthn.reason ? `: ${methods()!.webauthn.reason}` : ""}. Enter a recovery code, or ask an
+            administrator to reset your two-factor sign-in.
+          </p>
         </Show>
-        <ErrLine text={err()} wait={rl.wait()} />
-        <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || (!recovery() && code().length !== CODE_LENGTH)}>
-          {busy() ? "Verifying…" : "<Verify>"}
-        </button>
-        <button type="button" class="link" onClick={toggle}>
-          {recovery() ? "Use an authenticator code instead" : "Use a recovery code"}
-        </button>
+        <Switch>
+          <Match when={mode() === "passkey"}>
+            <p class="auth-help">Use your passkey: fingerprint, face, screen lock or security key.</p>
+            <ErrLine text={err()} wait={rl.wait()} />
+            <button ref={passkeyButton} type="button" class="btn btn-primary" disabled={passkey.waiting() || rl.wait() > 0} onClick={() => void usePasskey()}>
+              {passkey.waiting() ? "Waiting for the passkey…" : "<Use passkey>"}
+            </button>
+          </Match>
+          <Match when={mode() === "recovery"}>
+            <label for="totp-recovery">Recovery code</label>
+            <input ref={(el) => (input = el)} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
+            <ErrLine text={err()} wait={rl.wait()} />
+            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
+              {busy() ? "Verifying…" : "<Verify>"}
+            </button>
+          </Match>
+          <Match when={mode() === "code"}>
+            <label for="totp-code">Authenticator code</label>
+            <CodeInput
+              ref={(el) => (input = el)}
+              id="totp-code"
+              value={code()}
+              onValue={(v) => {
+                setCode(v);
+                setErr(null);
+                if (v.length === CODE_LENGTH) void submit();
+              }}
+              onShort={() => setErr("enter the 6-digit code")}
+              invalid={!!err()}
+              busy={busy()}
+            />
+            <ErrLine text={err()} wait={rl.wait()} />
+            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
+              {busy() ? "Verifying…" : "<Verify>"}
+            </button>
+          </Match>
+        </Switch>
+        <Show when={mode() !== "passkey" && methods()?.passkey}>
+          <button type="button" class="link" onClick={() => choose("passkey")}>
+            Use a passkey instead
+          </button>
+        </Show>
+        <Show when={mode() !== "code" && methods()?.totp !== false}>
+          <button type="button" class="link" onClick={() => choose("code")}>
+            Use an authenticator code instead
+          </button>
+        </Show>
+        <Show when={mode() !== "recovery"}>
+          <button type="button" class="link" onClick={() => choose("recovery")}>
+            Use a recovery code
+          </button>
+        </Show>
         <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
       </form>
     </AuthBox>
@@ -313,7 +437,7 @@ export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string 
       const r = await choosePassword(c, n);
       c = n = "";
       cur.value = next.value = again.value = "";
-      props.dispatch({ e: "login", next: r.next, user: props.user });
+      props.dispatch({ e: "login", next: r.next, user: props.user, methods: r.methods });
     } catch (ex) {
       c = n = "";
       rl.note(ex);
@@ -361,8 +485,12 @@ export function groupSecret(s: string): string {
   return s.replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
 }
 
-export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.Element {
+export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods?: AuthMethods }): JSX.Element {
   let input!: HTMLInputElement;
+  // An authenticator app is the first choice; a passkey when this server and browser allow it.
+  const [way, setWay] = createSignal<"totp" | "passkey">("totp");
+  const [methods, setMethods] = createSignal(props.methods);
+  const offerPasskey = () => !!methods()?.webauthn.available && typeof PublicKeyCredential === "function";
   let pass: HTMLInputElement | undefined;
   const [code, setCode] = createSignal("");
   const [needsPassword, setNeedsPassword] = createSignal(false);
@@ -397,7 +525,19 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
       setErr(errorText(ex));
     }
   }
-  onMount(() => void startEnroll());
+  onMount(() => {
+    void startEnroll();
+    if (!props.methods)
+      void getAuthMethods()
+        .then((m) => alive && setMethods(m))
+        .catch(() => {});
+  });
+  function useApp() {
+    setWay("totp");
+    setErr(null);
+    setCode("");
+    queueMicrotask(() => input?.focus());
+  }
 
   /** The secret without the blocks, for pasting into an authenticator app. */
   async function copySecret() {
@@ -455,8 +595,26 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
 
   return (
     <AuthBox title="Set up two-factor authentication" wide>
+      <Show
+        when={way() === "totp"}
+        fallback={
+          <>
+            <p class="auth-help">
+              This server requires a second factor. Name this passkey, then confirm with your fingerprint, face, screen lock or security key.
+            </p>
+            <Suspense fallback={<p class="auth-help" role="status">Loading…</p>}>
+              <PasskeyEnroll dispatch={props.dispatch}>
+                <button type="button" class="link" onClick={useApp}>
+                  Use an authenticator app instead
+                </button>
+                <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} />
+              </PasskeyEnroll>
+            </Suspense>
+          </>
+        }
+      >
       <p class="auth-help">
-        This server requires a TOTP authenticator. Scan the code with your app (or type the secret), then enter the 6-digit code it shows.
+        This server requires a second factor. Scan the code with your authenticator app (or type the secret), then enter the 6-digit code it shows.
       </p>
       <div class="enroll">
         <div class="qr-box">
@@ -511,6 +669,11 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
           <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
             {busy() ? "Confirming…" : "<Confirm>"}
           </button>
+          <Show when={offerPasskey()}>
+            <button type="button" class="link" disabled={busy()} onClick={() => setWay("passkey")}>
+              Use a passkey instead
+            </button>
+          </Show>
           <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
           <Show when={err() && !secret()}>
             <button type="button" class="link" onClick={() => void startEnroll()}>
@@ -519,6 +682,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string }): JSX.
           </Show>
         </form>
       </div>
+      </Show>
     </AuthBox>
   );
 }
@@ -605,26 +769,59 @@ export function DeniedScreen(props: { message: string; onRetry: () => void }): J
   );
 }
 
-/** Modal for stepup_required: posts the code, then the caller retries. */
+/** Modal for stepup_required: a code or a passkey, then the caller retries. */
 export function StepUpDialog(): JSX.Element {
-  let input!: HTMLInputElement;
+  let input: HTMLInputElement | undefined;
+  let passkeyButton: HTMLButtonElement | undefined;
+  let cancelButton!: HTMLButtonElement;
   const [code, setCode] = createSignal("");
   const [err, setErr] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  // Unknown until the server answers: the code field is there at once.
+  const [methods, setMethods] = createSignal<AuthMethods>();
+  const hasCode = () => methods()?.totp !== false;
+  const hasPasskey = () => !!methods()?.passkey;
   const rl = useRateLimit();
+  const passkey = usePasskeyRequest();
   const prevFocus = document.activeElement as HTMLElement | null;
-  onMount(() => input.focus());
-  onCleanup(() => prevFocus?.focus?.());
+  let alive = true;
+  onMount(() => {
+    input!.focus();
+    void getAuthMethods()
+      .then((m) => {
+        if (!alive) return;
+        setMethods(m);
+        // A passkey is the first choice, unless a code is being typed.
+        if (code() === "") queueMicrotask(() => alive && (passkeyButton ?? input ?? cancelButton).focus());
+      })
+      .catch(() => {});
+  });
+  onCleanup(() => {
+    alive = false;
+    prevFocus?.focus?.();
+  });
+
+  async function usePasskey() {
+    if (busy() || passkey.waiting() || rl.wait() > 0) return;
+    setErr(null);
+    const r = await passkey.run((m, signal) => m.passkeyStepUp(signal));
+    if (r.done) return finishStepUp(true);
+    if (!r.error || !alive) return;
+    rl.note(r.error.ex);
+    setErr(r.error.text);
+    passkeyButton?.focus();
+  }
 
   async function submit(e?: Event) {
     e?.preventDefault();
-    if (busy() || rl.wait() > 0) return;
+    if (!hasCode() || busy() || rl.wait() > 0) return;
     let v = code();
     if (v.length !== CODE_LENGTH) {
       setErr("enter the 6-digit code from your authenticator app");
-      input.focus();
+      input!.focus();
       return;
     }
+    passkey.cancel();
     setBusy(true);
     setErr(null);
     try {
@@ -636,16 +833,23 @@ export function StepUpDialog(): JSX.Element {
       setCode("");
       rl.note(ex);
       setErr(ex instanceof ApiError && ex.code === "invalid_credentials" ? "that code is not valid" : errorText(ex));
-      input.focus();
+      input?.focus();
     } finally {
       setBusy(false);
     }
   }
 
+  const help = () => {
+    if (hasPasskey()) return hasCode() ? "Use your passkey, or enter the code from your authenticator app." : "Use your passkey.";
+    if (hasCode()) return "Enter the code from your authenticator app.";
+    const why = methods()?.webauthn.reason;
+    return `No second factor of this account works at this address${why ? ` (${why})` : ""}. Ask an administrator to reset your two-factor sign-in.`;
+  };
+
   return (
     <div class="overlay menu-backdrop menu-page" role="dialog" aria-modal="true" aria-labelledby="stepup-title" onMouseDown={(e) => e.target === e.currentTarget && finishStepUp(false)}>
       <DialogBox title="Verify it's you" titleId="stepup-title" class="dialog-auth" foot={<Hints items={[["enter", "verify"], ["esc", "cancel"]]} />}>
-        <p class="auth-help">This action needs a recent two-factor verification. Enter the code from your authenticator app.</p>
+        <p class="auth-help">This action needs a recent two-factor verification. {help()}</p>
         <form
           class="auth-form"
           onSubmit={submit}
@@ -654,29 +858,40 @@ export function StepUpDialog(): JSX.Element {
               e.preventDefault();
               e.stopPropagation();
               finishStepUp(false);
+            } else if (e.target === passkeyButton && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              input?.focus(); // typing a code: the digit goes into the field
             }
           }}
         >
-          <label for="stepup-code">Code</label>
-          <CodeInput
-            ref={(el) => (input = el)}
-            id="stepup-code"
-            value={code()}
-            onValue={(v) => {
-              setCode(v);
-              setErr(null);
-              if (v.length === CODE_LENGTH) void submit();
-            }}
-            onShort={() => setErr("enter the 6-digit code")}
-            invalid={!!err()}
-            busy={busy()}
-          />
+          <Show when={hasPasskey()}>
+            <button ref={passkeyButton} type="button" class="btn stepup-passkey" disabled={busy() || passkey.waiting() || rl.wait() > 0} onClick={() => void usePasskey()}>
+              {passkey.waiting() ? "Waiting for the passkey…" : "<Use passkey>"}
+            </button>
+          </Show>
+          <Show when={hasCode()}>
+            <label for="stepup-code">Code</label>
+            <CodeInput
+              ref={(el) => (input = el)}
+              id="stepup-code"
+              value={code()}
+              onValue={(v) => {
+                setCode(v);
+                setErr(null);
+                if (v.length === CODE_LENGTH) void submit();
+              }}
+              onShort={() => setErr("enter the 6-digit code")}
+              invalid={!!err()}
+              busy={busy()}
+            />
+          </Show>
           <ErrLine text={err()} wait={rl.wait()} />
           <div class="row">
-            <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
-              {busy() ? "Verifying…" : "<Verify>"}
-            </button>
-            <button type="button" class="btn btn-dim" onClick={() => finishStepUp(false)}>
+            <Show when={hasCode()}>
+              <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
+                {busy() ? "Verifying…" : "<Verify>"}
+              </button>
+            </Show>
+            <button ref={cancelButton} type="button" class="btn btn-dim" onClick={() => finishStepUp(false)}>
               &lt;Cancel&gt;
             </button>
           </div>

@@ -293,7 +293,7 @@ describe("the server's refusals", () => {
     expect(aiErrorText(e(501, "ai_unavailable", "no store in dev mode"))).toBe("no store in dev mode");
     expect(aiErrorText(e(400, "invalid_key", "too long"))).toMatch(/refused: too long/);
     expect(aiErrorText(e(403, "user_keys_disabled"))).toMatch(/own key/);
-    expect(aiErrorText(e(401, "stepup_required"))).toMatch(/authenticator/);
+    expect(aiErrorText(e(401, "stepup_required"))).toMatch(/two-factor/);
     expect(aiErrorText(e(500, "boom", "x"))).toBe("500 x");
     expect(aiErrorText(new Error("net"))).toBe("net");
   });

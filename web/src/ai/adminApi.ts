@@ -1,6 +1,6 @@
 // REST calls of the AI admin page and of the personal keys (phase 6 contract). Writes go
 // through withStepUp like the settings writes: a 401 stepup_required asks for an
-// authenticator code once and repeats the call. Keys travel only in the body of PUT.
+// second factor once and repeats the call. Keys travel only in the body of PUT.
 
 import { request } from "../api";
 import { withStepUp } from "../auth/stepup";

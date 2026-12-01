@@ -67,6 +67,13 @@ const KeysDialog = lazy(
     (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
   ),
 );
+// "My passkeys" (:passkeys): its own chunk too.
+const PasskeysDialog = lazy(
+  orElse(
+    () => import("./auth/passkeys/PasskeysDialog"),
+    (p: { onClose: () => void }) => <ChunkFailedDialog what="the passkey dialog" onClose={p.onClose} />,
+  ),
+);
 type AiMode = "off" | "panel" | "full";
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
@@ -110,6 +117,7 @@ export function App(props: AppProps): JSX.Element {
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
+  const [passkeysOpen, setPasskeysOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The clusters the user may use (GET /api/clusters): the header's status and the :ctx picker.
@@ -504,6 +512,13 @@ export function App(props: AppProps): JSX.Element {
         }
         setPwOpen(true);
         return;
+      case "passkeys":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there are no passkeys", "warn");
+          return;
+        }
+        setPasskeysOpen(true);
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -652,7 +667,7 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -849,6 +864,11 @@ export function App(props: AppProps): JSX.Element {
                 if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
               }}
             />
+          </Suspense>
+        </Show>
+        <Show when={passkeysOpen()}>
+          <Suspense>
+            <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
           </Suspense>
         </Show>
         <Show when={themeOpen()}>

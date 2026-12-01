@@ -1,0 +1,59 @@
+/* "My passkeys" dialog (:passkeys) */
+.passkeys {
+  outline: none;
+}
+.passkeys-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 6px 0 2px;
+  border: 1px solid var(--input-border);
+  outline: none;
+}
+.passkeys-list:focus-visible {
+  border-color: var(--title);
+}
+.passkeys-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17ch 17ch;
+  gap: 0 1.5ch;
+  padding: 0 8px;
+  line-height: var(--row-h);
+  white-space: nowrap;
+  color: var(--text);
+  cursor: pointer;
+}
+.passkeys-head {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  color: var(--info-label);
+  font-weight: bold;
+  cursor: default;
+}
+.passkeys-row.passkeys-sel {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.passkeys-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.passkeys-unusable:not(.passkeys-sel) {
+  color: var(--dim);
+}
+.passkeys .row {
+  flex-wrap: wrap;
+}
+.passkeys .auth-notice:empty {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .passkeys-row {
+    grid-template-columns: minmax(0, 1fr) 17ch;
+  }
+  .passkeys-row > :nth-child(2) {
+    display: none;
+  }
+}

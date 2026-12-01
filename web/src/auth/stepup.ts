@@ -1,4 +1,4 @@
-// Step-up (recent TOTP) requests. Callers await requestStepUp(); the root
+// Step-up (a recent two-factor verification) requests. Callers await requestStepUp(); the root
 // renders the dialog while one is pending. Concurrent requests share it.
 
 import { createSignal } from "solid-js";
@@ -16,7 +16,7 @@ export function requestStepUp(): Promise<boolean> {
   });
 }
 
-/** Called by the dialog: true after a successful POST /api/auth/stepup, false on cancel. */
+/** Called by the dialog: true after a successful step-up (code or passkey), false on cancel. */
 export function finishStepUp(ok: boolean) {
   const w = waiters;
   waiters = [];

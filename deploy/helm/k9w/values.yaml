@@ -8,13 +8,15 @@ externalURL: ""
 
 # Number of k9w pods, 1 to 10 (docs/deploy.md "Replicas"). 1: one pod, replaced on upgrade
 # (strategy Recreate). However many run, k9w keeps its state in Secrets the chart creates
-# (sign-ins, statistics, assistant budgets, port forwards, passkey requests), so a restart
-# loses at most about 30 seconds of counts. Above 1 the pods are rolled one by one
+# (sign-ins, statistics, assistant budgets and conversations, port forwards, passkey
+# requests), so a restart loses at most about 30 seconds of counts and a running assistant
+# turn. Above 1 the pods are rolled one by one
 # (RollingUpdate), with a PodDisruptionBudget (minAvailable 1) and a preference for
 # different nodes (unless `affinity` is set); they re-read the clusters and assistant
-# settings every few seconds, divide the assistant's requests per minute between them, and
-# keep no audit file (persistence and audit.persistence must be off). Assistant
-# conversations and shells stay in one pod: route a browser to the same pod (the Service
+# settings every few seconds, each count the assistant's requests per minute against the
+# whole limit, and keep no audit file (persistence and audit.persistence must be off). Any
+# pod continues an assistant conversation; WebSockets (shells, a running turn) stay in one
+# pod: route a browser to the same pod (the Service
 # sets sessionAffinity ClientIP; behind an ingress controller or a Gateway, turn its cookie
 # affinity on). Change the number only here: never with kubectl scale or an autoscaler,
 # which would add pods that do not know they are several.

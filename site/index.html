@@ -342,7 +342,7 @@ mkdir -p ~/.config/k9w
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. An admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those their groups may use. Users are impersonated on every cluster, so that cluster's RBAC applies.</p></details>
     <details><summary>Does the AI assistant send my data anywhere?</summary><p>Only if an operator turns it on. Then the cluster data it reads for you, within your permissions, is sent to the model provider an admin configured. Secret values are masked; the filter for other credentials is best effort. With the assistant off, nothing goes to a model provider.</p></details>
-    <details><summary>What is not there yet?</summary><p>Port forwarding, OIDC, WebAuthn and image signing are not implemented. k9w runs as a single replica. A cluster install has no audit log view, web settings or custom groups. Write actions are tested in Chromium only.</p></details>
+    <details><summary>What is not there yet?</summary><p>Port forwarding, OIDC, WebAuthn and image signing are not implemented. A cluster install has no web settings or custom groups. Write actions are tested in Chromium only.</p></details>
     <details><summary>Which keys differ from k9s?</summary><p>A few, where browsers reserve shortcuts: <kbd>w</kbd> toggles wide columns and <kbd>Ctrl-Shift-X</kbd> closes a shell. The <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">key reference</a> lists them all.</p></details>
   </div>
 </section>

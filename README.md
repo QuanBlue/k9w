@@ -64,8 +64,9 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - Local users with password and TOTP, recovery codes, idle and absolute session timeouts, `:passwd`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
-- Admin console (`:admin`): Users, Audit log, Security, Server, AI and Clusters. Audit log, Security, Server and creating groups work in [local mode](docs/local-mode.md) only.
+- Admin console (`:admin`): Users, Audit log, Security, Server, AI and Clusters. In a cluster Security and Server are read-only and creating groups is for [local mode](docs/local-mode.md).
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
+- In a cluster: [several replicas](docs/deploy.md#replicas) without a database, and an [audit log](docs/deploy.md#audit-log) kept on a volume or sent to a webhook.
 
 **AI assistant** (off by default)
 
@@ -160,7 +161,7 @@ Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy
 | Two-factor (TOTP) | **Required** (not used in dev mode) | `--require-2fa` |
 | Protected namespaces | k9w's own namespace in a cluster, none otherwise | `--protected-namespaces` |
 
-With login on, a write, a shell or a Secret reveal also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
+With login on, a write, a shell or a Secret reveal also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (in local mode also to `audit.jsonl`; a volume and a webhook are optional).
 
 **The AI assistant sends cluster data you can read (YAML, events, logs, metrics, Helm releases) to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. Cost limits are off by default.
 
@@ -189,6 +190,9 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--session-idle-timeout` | `30m` | End idle sessions |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--replicas` | `1` | In a cluster: how many replicas run; above 1 they share the sign-in state through Secrets. The chart sets it from `replicaCount` |
+| `--audit-file` | none | In a cluster: also write the audit log to this file on a volume |
+| `--audit-webhook-url` | none | Also post audit events to this `https` URL; `--audit-webhook-token-file`, `--audit-webhook-ca-file` |
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
 | `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](docs/security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
@@ -214,8 +218,8 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 ## Project status
 
 - **No tagged release.** `ghcr.io/quanblue/k9w:edge` (linux/amd64 and linux/arm64) is published from the default branch. The chart's default tag does not exist yet.
-- **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
-- **One replica only:** rate limits, lockouts and some session state live in memory.
+- **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started unless a volume is set (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
+- **One replica by default.** [Several replicas](docs/deploy.md#replicas) are new: tested by unit tests and an integration test against a kind API server, not under load or with node failures. Assistant conversations and budgets are per replica, and the per-address sign-in limit is approximate ([limits](docs/security.md#replicas)).
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
 - **Not implemented:** port forwarding, OIDC, WebAuthn, image signing.

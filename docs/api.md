@@ -352,17 +352,24 @@ Editable keys (anything else is `400 unknown_setting`):
 
 ### B.8 Audit log
 
-Local and in-cluster mode, admin group, read only. In local mode the log is also kept in
-`audit.jsonl` next to the users file (rotated to `audit.jsonl.1` above 10 MiB) and the
-routes read it: `"source":"file"`. A pod has no file: the routes serve the latest 5000
-events kept in memory since the pod started, with `"source":"memory"` and `"since"` (RFC 3339,
-when the pod started collecting). Same filters and paging; a restart clears the list and
-each replica has its own; the full log is the pod's standard output. With `persistence.enabled`
-in the chart (a data dir) a pod has the file too and answers like local mode.
+Local and in-cluster mode, admin group, read only. `source` says what the routes read.
+
+- **Local mode:** `audit.jsonl` next to the users file (rotated to `audit.jsonl.1` above
+  10 MiB): `"source":"file"`.
+- **In a cluster without an audit file:** the latest 5000 events the pod kept in memory:
+  `"source":"memory"` with `"since"` (RFC 3339, when the pod started collecting). A restart
+  clears them and each replica has its own; the full log is the pod's standard output.
+- **In a cluster with a file** (`--audit-file`, or a data dir): `"source":"file"` with
+  `"files"`, the number of files read. The answer merges by time the file and the
+  `audit-<pod>.jsonl` files next to it, with their rotations (the 32 written last); a file that
+  cannot be read is left out, and `500 audit_unavailable` means none could.
+
+With several replicas (`--replicas`) every answer also has `"replica"` (the pod that answered)
+and `"replicas"`. Filters and paging are the same in all cases.
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, files?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
 ### B.8a Statistics
@@ -763,7 +770,10 @@ in order:
   the subscription limit nor the exec limit. The `id` of a finished turn may be used again.
 - Without the feature: `{"t":"err","code":403,"reason":"feature_disabled","message":"the assistant is not enabled on this server"}`.
   A user who may not use the assistant gets a `done` with `end:"error"`, `code:"forbidden"`.
-- Conversations live in server memory only and end with the session (F.5).
+- Conversations live in server memory only and end with the session (F.5). With several
+  replicas each has its own: an `ask` naming a conversation the replica does not hold ends with
+  `end:"error"`, `code:"not_found"`, and the page drops it, so that the next question starts a
+  new one.
 
 ### F.2 Endpoints
 
@@ -837,7 +847,8 @@ Prompts, answers and tool results are never logged.
 
 A successful `POST /api/auth/logout` or `/api/auth/logout-all` ends the user's
 conversations and stops their turns. The server also drops idle conversations and keeps a
-bounded number in total.
+bounded number in total. With several replicas this happens on the replica that handles the
+logout; the others keep theirs, out of reach without a session, until they are idle.
 
 ### F.6 AI settings (admin)
 

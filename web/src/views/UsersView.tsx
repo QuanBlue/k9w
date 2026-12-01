@@ -132,8 +132,7 @@ export function UsersView(): JSX.Element {
     want = undefined;
     // Not in a batch: the cols frame must empty the grid before the rows come, or its rows keep the old signals.
     if (tree()) {
-      // The tree order is the table's default order: a column sort would scramble it.
-      if (m.sort().col !== "") m.clear(false);
+      // A column sort keeps the tree: groups sort among themselves, users within their group (Row.parent).
       m.apply({ id: "", t: "cols", cols: TREE_COLS });
       m.apply({ id: "", t: "rows", rows: treeRows(treeData()) });
     } else {
@@ -259,7 +258,6 @@ export function UsersView(): JSX.Element {
   }
 
   function act(b: Binding) {
-    if (b.action.startsWith("sort") && tree()) return env.flash("the groups tree keeps its order; press v for the flat list, which sorts", "warn");
     if (tableKeys(env, m, b)) return;
     if (env.me.inCluster && isGroupAction(b.action)) return env.flash(MANAGED_GROUPS_TEXT, "warn");
     let u: AdminUser | undefined;
@@ -445,7 +443,6 @@ export function UsersView(): JSX.Element {
     const g = t.group;
     return [
       { key: "m", label: "add member", title: "Add members to the group (m)", onClick: go("groupMembers") },
-      { key: t.open ? "h" : "l", label: t.open ? "fold" : "unfold", title: t.open ? "Collapse (h)" : "Expand (l)", onClick: go(t.open ? "collapse" : "expand") },
       {
         key: "D",
         label: "delete",

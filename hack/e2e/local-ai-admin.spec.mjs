@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { acceptNotice, ask, fake, gotoList, idle, prom, ui } from "./ai-lib.mjs";
-import { api, BASE, command, enroll, expectClean, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { adminFocus, ADMIN_SECTIONS, api, BASE, command, enroll, expectClean, expectTabKeepsSection, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -951,6 +951,50 @@ test("tab cycles the panes: admin sidebar, content, assistant, and round again (
   await input.fill("/quit");
   await page.keyboard.press("Enter");
   await expect(page.locator(".ai-dock")).toHaveCount(0);
+});
+
+test("tab keeps the section in every admin section while the assistant panel is open", async () => {
+  test.setTimeout(120_000);
+  const { page } = adm;
+  await command(page, "admin");
+  await expect(page.locator("#admin-side")).toBeVisible();
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
+  for (const id of ADMIN_SECTIONS) await expectTabKeepsSection(page, id, { assistant: true });
+  // And with the panel closed again, in the AI section where the sidebar selection got stuck.
+  await page.locator(".ai-input").fill("/quit");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ai-dock")).toHaveCount(0);
+  await expectTabKeepsSection(page, "ai");
+});
+
+test("the sidebar keeps the keyboard when the AI section finishes loading: j and k go on through the sections, none sticks", async () => {
+  const { page } = adm;
+  await page.goto(`${BASE}/ns/_/admin/users`);
+  await expect(page.locator("#side-users")).toHaveClass(/active/);
+  await page.locator("#admin-side").focus();
+  await expect.poll(() => adminFocus(page)).toBe("sidebar");
+  // The AI section reads its settings from the server and used to take the focus when they arrived.
+  for (const id of ["audit", "security", "server", "ai"]) {
+    await page.keyboard.press("j");
+    await expect(page.locator(`#side-${id}`)).toHaveClass(/active/);
+  }
+  await expect(page.locator("#aiadmin-list")).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(await adminFocus(page)).toBe("sidebar");
+  await page.keyboard.press("j");
+  await expect(page.locator("#side-clusters")).toHaveClass(/active/);
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
+  await expect(page.locator("#side-server")).toHaveClass(/active/);
+  // The same with the number key from the sidebar, and a reload straight into the section.
+  await page.keyboard.press("5");
+  await expect(page.locator("#aiadmin-list")).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(await adminFocus(page)).toBe("sidebar");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => adminFocus(page)).toBe("content");
+  await expect(page.locator("#side-ai")).toHaveClass(/active/);
 });
 
 test("no console errors and no CSP violations in the admin's page", async () => {

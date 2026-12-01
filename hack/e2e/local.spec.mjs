@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, editUserRecord, expectClean, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -610,6 +610,100 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
 });
 
+test("admin console: Tab cycles sidebar and content in every section without changing the section or flickering", async () => {
+  test.setTimeout(120_000);
+  for (const id of ADMIN_SECTIONS) await expectTabKeepsSection(page, id);
+});
+
+test("admin console: the users table fits its pane, has no fold button, and a sort keeps every member under its group", async () => {
+  test.setTimeout(120_000);
+  await page.goto(`${BASE}/ns/_/admin/users`);
+  await loaded(page, 2);
+  const grid = page.locator("#main-grid");
+  const fits = async (what) => {
+    const m = await grid.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, left: el.scrollLeft }));
+    expect(m.sw, `the users table is wider than its pane (${what})`).toBeLessThanOrEqual(m.cw);
+    expect(m.left).toBe(0);
+  };
+  const table = () =>
+    page.locator("#main-grid .tbody [role=row]").evaluateAll((rs) =>
+      rs.map((r) => ({ key: r.dataset.key, cells: [...r.querySelectorAll("[role=gridcell]")].map((c) => c.innerText) })),
+    );
+  // Every member row sits directly under its own group row (data-key u:<group>/<user>, g:<group>).
+  const expectTree = (rs, what) => {
+    expect(rs.length, what).toBeGreaterThan(2);
+    let group = null;
+    for (const r of rs) {
+      expect(r.cells[0].trim(), `${what}: empty NAME cell of ${r.key}`).not.toBe("");
+      if (r.key.startsWith("g:")) {
+        expect(r.cells[0], what).toMatch(/^[▾▸] /);
+        expect(rs.filter((x) => x.key === r.key), `${what}: ${r.key} twice`).toHaveLength(1);
+        group = r.key.slice(2);
+      } else {
+        expect(r.key.startsWith("u:" + group + "/"), `${what}: ${r.key} under the group ${group}`).toBe(true);
+        expect(r.cells[0], what).not.toMatch(/^[▾▸]/);
+      }
+    }
+  };
+
+  await fits("loaded");
+  // The buttons of a group row: add member and delete, no fold or unfold; they stay clear of the STATUS cell.
+  await grid.locator(".tbody [role=row]", { hasText: "k9w:viewer (" }).click();
+  await expect(page.locator(".tr.sel .adm-row-acts")).toBeVisible();
+  await expect(page.locator(".adm-ra", { hasText: /^(fold|unfold)$/ })).toHaveCount(0);
+  const clear = await page.evaluate(() => {
+    const row = document.querySelector(".tr.sel");
+    const acts = row.querySelector(".adm-row-acts").getBoundingClientRect();
+    const status = row.querySelector("[role=gridcell]:nth-child(5)").getBoundingClientRect();
+    return { actsLeft: acts.left, statusRight: status.right };
+  });
+  expect(clear.actsLeft).toBeGreaterThanOrEqual(clear.statusRight - 1);
+  // The user rows have the most buttons: they fit too.
+  await grid.locator(".tbody [role=row]", { hasText: viewer.name }).first().click();
+  await fits("a user row selected");
+  await expect(page.locator(".tr.sel .adm-row-acts")).toBeVisible();
+
+  const header = (name) => grid.locator("[role=columnheader]", { hasText: new RegExp("^" + name) });
+  const base = await table();
+  expectTree(base, "default order");
+  for (const col of ["NAME", "ACCESS", "2FA", "RECOVERY CODES", "STATUS"]) {
+    for (const dir of ["ascending", "descending"]) {
+      await header(col).click();
+      await expect(header(col)).toHaveAttribute("aria-sort", dir);
+      const rs = await table();
+      expectTree(rs, `${col} ${dir}`);
+      expect(rs.map((r) => r.key).sort()).toEqual(base.map((r) => r.key).sort());
+      await fits(`${col} ${dir}`);
+    }
+  }
+  // By name the groups are in name order, and so are the members of each group.
+  await header("NAME").click();
+  await expect(header("NAME")).toHaveAttribute("aria-sort", "ascending");
+  const named = await table();
+  const groups = named.filter((r) => r.key.startsWith("g:")).map((r) => r.key.slice(2));
+  expect(groups).toEqual([...groups].sort((a, b) => a.localeCompare(b, "en", { numeric: true })));
+  for (const g of groups) {
+    const members = named.filter((r) => r.key.startsWith("u:" + g + "/")).map((r) => r.key.slice(("u:" + g + "/").length));
+    expect(members).toEqual([...members].sort((a, b) => a.localeCompare(b, "en", { numeric: true })));
+  }
+  // The keys sort too (shift-n), and a refresh of the table (every 5 s) keeps the sort and the tree.
+  await grid.focus();
+  await page.keyboard.press("Shift+N");
+  await expect(header("NAME")).toHaveAttribute("aria-sort", "descending");
+  await page.waitForTimeout(6000);
+  await expect(header("NAME")).toHaveAttribute("aria-sort", "descending");
+  expectTree(await table(), "after a refresh");
+  await fits("after a refresh");
+  await page.locator(".tr.sel").first().scrollIntoViewIfNeeded();
+  await xshot(page, "users-sorted-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "solarized-light"));
+  await xshot(page, "users-sorted-solarized-light");
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  // The address jumps above left the remembered namespace: the later tests list namespaced objects.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+});
+
 test("admin console: the audit log lists earlier events newest first; search and the outcome filter narrow it", async () => {
   await command(page, "audit");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
@@ -1087,10 +1181,11 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await expect(grp(group)).toHaveAttribute("aria-selected", "true");
   expect(kubectl("get", "rolebinding", bindingName, "-n", NS, "-o", "jsonpath={.roleRef.name}")).toBe("view");
 
-  // Fold and unfold with the row button.
-  await btn(grp(group), "fold").click();
+  // Fold and unfold with the keys (there is no fold button).
+  await expect(btn(grp(group), "fold")).toHaveCount(0);
+  await page.keyboard.press("h");
   await expect(grp(group)).toContainText("▸");
-  await btn(grp(group), "unfold").click();
+  await page.keyboard.press("l");
   await expect(grp(group)).toContainText("▾");
 
   // Add member, with the key and from the row: the same dialog; cancel.

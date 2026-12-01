@@ -132,7 +132,11 @@ export function buildTree(users: readonly AdminUser[], groups: readonly AdminGro
   return out;
 }
 
-/** Table rows of a tree. name is a sort key, so the table's default order is the tree order. */
+/**
+ * Table rows of a tree. name is a sort key, so the table's default order is the tree order. A sort by a
+ * column keeps the tree: a user row names its group row as parent, and the cells a sort compares are
+ * the plain names (no fold mark, no member count).
+ */
 export function treeRows(tree: readonly TreeRow[]): Row[] {
   let gi = -1;
   let ui = 0;
@@ -141,7 +145,9 @@ export function treeRows(tree: readonly TreeRow[]): Row[] {
       gi++;
       ui = 0;
     } else ui++;
-    return { uid: t.uid, ns: "", name: `${String(gi).padStart(4, "0")}.${String(ui).padStart(5, "0")}`, cells: t.cells };
+    const name = `${String(gi).padStart(4, "0")}.${String(ui).padStart(5, "0")}`;
+    if (t.kind === "group") return { uid: t.uid, ns: "", name, cells: t.cells, sortText: { 0: t.group.name } };
+    return { uid: t.uid, ns: "", name, cells: t.cells, parent: groupUid(t.group.name), sortText: { 0: t.user.username } };
   });
 }
 

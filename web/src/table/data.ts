@@ -126,12 +126,26 @@ export class TableData {
 
   private sortKey(r: Row): string | number {
     if (this.sortIdx < 0) return 0;
-    return sortValue(this.sort.col, cellText(r.cells[this.sortIdx]));
+    return sortValue(this.sort.col, r.sortText?.[this.sortIdx] ?? cellText(r.cells[this.sortIdx]));
   }
 
   private compare = (a: string, b: string): number => {
     const ra = this.rows.get(a)!;
     const rb = this.rows.get(b)!;
+    // A tree: members sort among themselves under their parent, parents among themselves.
+    const pa = ra.parent !== undefined ? this.rows.get(ra.parent) : undefined;
+    const pb = rb.parent !== undefined ? this.rows.get(rb.parent) : undefined;
+    if (pa || pb) {
+      const ta = pa ?? ra;
+      const tb = pb ?? rb;
+      if (ta !== tb) return this.compareFlat(ta.uid, tb.uid, ta, tb);
+      if (!pa) return -1; // the parent first
+      if (!pb) return 1;
+    }
+    return this.compareFlat(a, b, ra, rb);
+  };
+
+  private compareFlat(a: string, b: string, ra: Row, rb: Row): number {
     if (this.sortIdx >= 0) {
       let c = compareValues(this.sk.get(a)!, this.sk.get(b)!);
       if (this.sort.desc) c = -c;
@@ -139,7 +153,7 @@ export class TableData {
     }
     const c = naturalCompare(key(ra), key(rb));
     return this.sortIdx < 0 && this.sort.desc ? -c : c;
-  };
+  }
 
   /** Insert or replace a row. Returns true when it was appended unsorted. */
   private put(r: Row, ch: Change, sorted: boolean): boolean {

@@ -660,7 +660,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           id="aiadmin-list"
           ref={(el) => {
             list = el;
-            focusList();
+            // The list is made when the settings arrive from the server, which may be long after the section
+            // opened: it takes the focus only if nobody else has it (not the sidebar the admin is stepping
+            // through, not a dialog, not another control that the admin has gone to).
+            queueMicrotask(() => {
+              const a = document.activeElement;
+              if (document.querySelector("[data-modal]") || (a && a !== document.body && !a.closest(".admin-main"))) return;
+              el.focus({ preventScroll: true });
+            });
           }}
           class="aia set-list"
           classList={{ "aia-ro": ro() }}

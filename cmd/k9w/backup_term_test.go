@@ -13,9 +13,9 @@ import (
 // What a backup names cannot drive the terminal: escape sequences, carriage
 // returns and text-reordering controls are shown escaped.
 func TestTermSafe(t *testing.T) {
-	in := "https://k9w.example\x1b]0;owned\x07/\r\nns‮txt.exe\tok"
+	in := "https://k9w.example\x1b]0;owned\x07/\r\nns\u202etxt.exe\tok"
 	got := termSafe(in)
-	for _, bad := range []string{"\x1b", "\x07", "\r", "‮"} {
+	for _, bad := range []string{"\x1b", "\x07", "\r", "\u202e"} {
 		if strings.Contains(got, bad) {
 			t.Fatalf("%q kept %q", got, bad)
 		}

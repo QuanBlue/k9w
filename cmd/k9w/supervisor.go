@@ -164,15 +164,10 @@ func emptyFile() *settings.File {
 	return &settings.File{Version: settings.Version, Values: map[string]string{}}
 }
 
-// candidates lists the settings to try, best first: what is on disk, then the
-// previous values of a pending change, then the settings the running app has,
-// and at the very first start no settings at all.
-func (s *supervisor) candidates(cur *generation) []candidate {
-	return s.candidatesFrom(cur, true)
-}
-
-// candidatesFrom is candidates; without fallback the settings of the running
-// app are not among them (after a restore they are the replaced ones).
+// candidatesFrom lists the settings to try, best first: what is on disk, then
+// the previous values of a pending change, then (with fallback) the settings
+// the running app has, and at the very first start no settings at all. After a
+// restore there is no fallback: the running app's settings are the replaced ones.
 func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate {
 	if s.store == nil {
 		return []candidate{{file: emptyFile()}}

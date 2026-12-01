@@ -21,7 +21,7 @@ change flags, chart values or the API.
   (`l`); bookmarks of views (`Shift-b`, `:bm`).
 - Several replicas in a cluster (Helm `replicaCount`, up to 10), without a database: sign-outs,
   lockouts, settings, statistics, the assistant's daily token limits, port forwards and passkey
-  requests hold on every replica. Assistant conversations stay on one replica.
+  requests hold on every replica.
 - Audit sinks: a webhook (`--audit-webhook-url`) and, with one replica, a file on a volume
   (`--audit-file`, Helm `audit.persistence`).
 
@@ -37,6 +37,16 @@ change flags, chart values or the API.
   base or your own manifests, create them before the new version starts.
 - Local mode keeps the assistant's usage counters in `ai-usage.json`, so a daily token limit
   holds over a restart.
+- Assistant conversations are stored encrypted ([ADR 0014](docs/decisions/0014-central-conversations.md)):
+  in 16 Secrets `k9w-conv-0` … `k9w-conv-15` (chart and Kustomize create them; hand-written
+  manifests must add them and the Role names, see docs/deploy.md), sealed with a new `conv-key`
+  in `k9w-keys`; in local mode in a `conversations/` directory. Any replica continues a
+  conversation and confirms its proposal, and a restart keeps it. Kept 7 days without use, 10
+  per account, 256 KiB each compressed. Two tabs that change one conversation: the older one
+  gets `conflict` and reloads. A plain logout keeps them; sign-out everywhere, deleting or
+  disabling an account, a second-factor reset and revoke-sessions delete them. Admins see the
+  count and size per account and can delete them (`ai_conversations_delete`), never the
+  content.
 - With several replicas the chart refuses data and audit volumes, and the Audit page shows the
   recent events of one replica and where the full log goes.
 

@@ -1,6 +1,6 @@
 # 0008 — AI assistant
 
-Status: accepted
+Status: accepted (decision c and "No persistent history" superseded by [0014](0014-central-conversations.md))
 Date: 2026-11-29
 
 ## Context

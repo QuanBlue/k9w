@@ -327,13 +327,13 @@ What the chart does when `ai.enabled=true`:
 Notes:
 
 - **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
-- **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are in the pod's memory and end with it.
+- **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are stored encrypted in the Secrets `k9w-conv-0` … `k9w-conv-15` (key `conv-key` in `k9w-keys`) for up to 7 days without use, at most 10 per user; any replica continues them and a restart keeps them ([ADR 0014](decisions/0014-central-conversations.md)).
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
-- **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 1 MiB (long ones are compacted before that), and at most 100 exist; the `192Mi` limit needs no change.
+- **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 1 MiB (long ones are compacted before that), and a pod keeps at most 100 in memory; the `192Mi` limit needs no change.
 
 ### Metrics (Prometheus)
 
@@ -546,11 +546,12 @@ several, and needs no database and no volume.
 | `k9w-activity` | Sessions in use and when they were last used | no |
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
+| `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | no |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
 at most two statistics updates and six usage updates a minute from a pod that has something to
 count (more near a daily token limit), a write per sign-in attempt, per port forward made or
-ended and per passkey step.
+ended and per passkey step, and about one per finished assistant turn (to the conversation's shard).
 
 ## Upgrade and uninstall
 
@@ -561,13 +562,25 @@ helm uninstall k9w -n k9w
 
 With one replica the Deployment uses `strategy: Recreate`: the old pod stops before the new
 one starts, so a short outage on every upgrade is expected. Sessions, lockouts, statistics,
-token budgets and port forwards survive it; assistant conversations, open shells and the limit
-per client address start over. With [several replicas](#replicas) the pods are replaced one by
+token budgets, port forwards and assistant conversations survive it (a turn that is running is
+lost); open shells and the limit per client address start over. With [several replicas](#replicas) the pods are replaced one by
 one and there is no outage.
 
 Upgrading from a release without the newer Secrets: `helm upgrade` creates them and extends the
 Role in the same step. With Kustomize, apply the whole new base. A `stats.json` on a
 [data volume](#persistence) is added to `k9w-stats` at the first start.
+
+**Hand-written manifests.** A release with stored assistant conversations needs the Secrets
+`k9w-conv-0` … `k9w-conv-15` (empty, type `Opaque`) and `get`/`update` on them in the Role,
+when the assistant is on. Without them a pod with the assistant on does not start. Copy them from
+`deploy/kustomize/base/install.yaml`, or create them:
+
+```sh
+for i in $(seq 0 15); do kubectl -n k9w create secret generic k9w-conv-$i; done
+```
+
+and add `k9w-conv-0` … `k9w-conv-15` to the `resourceNames` of the Role rule for the other
+k9w Secrets. `conv-key` is added to `k9w-keys` at the first start.
 
 The Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
 a new install in the same namespace (Helm or Kustomize) uses the same accounts, keys and
@@ -576,6 +589,7 @@ clusters. To delete them:
 ```sh
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
   k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
+kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 ```
 
 ## Backup
@@ -584,7 +598,8 @@ All state is in [the Secrets](#where-k9w-keeps-its-data). Back up the first four
 users Secret without its keys Secret has TOTP secrets and passkeys nobody can decrypt, and the
 same holds for the API keys in `k9w-ai` and the cluster credentials in `k9w-clusters`, which
 are sealed with keys in `k9w-keys`. Add `k9w-stats` to keep the statistics. The others hold
-only recent counts, lockouts, session times, port forwards and passkey requests.
+only recent counts, lockouts, session times, port forwards and passkey requests, and assistant
+conversations (unreadable without the `k9w-keys` they were sealed with).
 
 ```sh
 kubectl -n k9w get secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-stats -o yaml > k9w-backup.yaml   # contains key material
@@ -714,18 +729,17 @@ Above 1 the chart:
 - refuses `persistence.enabled` and `audit.persistence.enabled`.
 
 Read the guarantees and limits in [security.md](security.md#replicas) first. In short: accounts,
-sign-outs, lockouts, statistics, token budgets, port forwards and passkey requests are shared,
-and an admin sees one set of totals; assistant conversations and the audit page's recent events
+sign-outs, lockouts, statistics, token budgets, port forwards, passkey requests and assistant
+conversations are shared, and an admin sees one set of totals; the audit page's recent events
 belong to one replica.
 
 ### Keep a browser on one replica
 
-Assistant conversations live in one pod, and open tables and shells are one WebSocket to one
-pod. The Service's `ClientIP` affinity works only where the Service picks the pod: most
+Open tables, shells and an assistant turn that is running are one WebSocket to one pod. The Service's `ClientIP` affinity works only where the Service picks the pod: most
 ingress controllers and Gateways send to pod addresses themselves, often from few addresses.
-Turn their cookie affinity on. Without it everything still works, except that a follow-up
-question may reach a pod without the conversation (the page says so, and the next question
-starts a new one) and a confirmed proposal may be refused.
+Turn their cookie affinity on. Without it everything still works: a reconnecting socket may
+reach another pod, which reads the conversation from its Secret, so a follow-up question and a
+confirmed proposal work on any pod.
 
 ingress-nginx (see [its status](#ingress-nginx-status)):
 

@@ -94,6 +94,12 @@ sharing a session, and that is all it does. The e2e check for two instances on o
 confirms both halves: separate sessions, and a page of one instance reading the other's
 `/api/me` with the other's cookie.
 
+The same applies to what k9w keeps in the browser's local storage. Bookmarks (`:bm`) are
+names and k9w addresses: no object data, Secret values or tokens, but they do show names of
+namespaces, resources and filters to anyone with the same browser profile, any k9w account
+used in it, and any script of the same origin. Opening a bookmark is opening a link: the
+server and Kubernetes check it as the signed-in user.
+
 Use a dedicated host (`https://k9w.example.com`) when shells, Secret reveal or write actions
 are enabled, or when the other applications on the shared host are not trusted as much as
 k9w itself.
@@ -554,7 +560,7 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 - Only resources discovery lists are read or written; the API server path verbs `watch` and `proxy` are refused as resource names, and a read must return the requested object, so Secret masking cannot be bypassed through another API path.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints.
-- WebSocket: one frame at most 68 KiB (64 KiB for the `ai` payload of an assistant turn, plus its envelope); the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 8 subscriptions (logs count) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
+- WebSocket: one frame at most 68 KiB (64 KiB for the `ai` payload of an assistant turn, plus its envelope); the send queue is capped at 512 frames or 4 MiB, after which the client is dropped; 12 subscriptions (log streams count and may go 20 past that, 32 in all: [ADR 0011](decisions/0011-aggregated-logs.md)) and 2 shells per connection; 16 connections per user and 256 per process; 64 watches per user and 512 per process, lingering ones included; `sub` messages limited to a burst of 50, then 10 per second per connection; a ping every 30 s. The watch budgets count watches, not bytes.
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
 - Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... k9w is served under <base>/` on every request.
 

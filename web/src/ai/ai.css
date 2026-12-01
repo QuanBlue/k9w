@@ -113,9 +113,18 @@
   gap: 4px;
 }
 .ai-fresh {
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
-  padding-bottom: 8vh;
+  overflow-y: auto;
+  gap: 6px;
+  padding: 8px 0 4vh;
+}
+/* the command list floats above the input: it must not be clipped or scroll the welcome screen */
+.ai-fresh.ai-popup {
+  overflow: visible;
+}
+.ai-fresh.ai-popup .ai-more {
+  visibility: hidden;
 }
 .ai-fresh .ai-log {
   display: none;
@@ -126,9 +135,11 @@
 .ai-fresh > .ai-inputrow,
 .ai-fresh > .ai-welcome-meta,
 .ai-fresh > .ai-welcome-keys,
-.ai-fresh > .ai-foot {
-  /* about two thirds of a wide pane, all of a narrow one */
-  width: min(100%, max(84ch, 66%));
+.ai-fresh > .ai-foot,
+.ai-fresh > .ai-more {
+  /* one centred column: all of a narrow pane, at most 108ch of a wide one */
+  width: min(100%, 108ch);
+  flex: none;
 }
 .ai-fresh > .ai-inputrow {
   padding-top: 8px;
@@ -139,8 +150,9 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
-  max-width: min(100%, max(84ch, 66%));
+  margin-bottom: 14px;
+  max-width: min(100%, 90ch);
+  flex: none;
   text-align: center;
 }
 .ai-welcome .ai-logo {
@@ -166,10 +178,89 @@
   font-weight: normal;
   margin-left: 1.5ch;
 }
+.ai-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 4ch;
+  margin-top: 18px;
+}
+.ai-more-full {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ai-more-full > .ai-sug {
+  grid-column: 1 / -1;
+}
+.ai-sec-h {
+  margin: 0 0 4px;
+  font: inherit;
+  font-weight: bold;
+  color: var(--title);
+  border-bottom: 1px solid var(--sep);
+  padding-bottom: 2px;
+}
+.ai-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 38ch), 1fr));
+  gap: 6px 2ch;
+}
+.ai-sug-card {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  column-gap: 1ch;
+  align-items: start;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 5%, var(--bg));
+  border: 1px solid var(--sep);
+  padding: 4px 1ch;
+  cursor: pointer;
+}
+.ai-sug-card:hover,
+.ai-sug-card:focus-visible {
+  border-color: var(--border-focus);
+  background: color-mix(in srgb, var(--cursor-bg) 22%, var(--bg));
+  outline: none;
+}
+.ai-sug-n {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.ai-rec {
+  display: flex;
+  justify-content: space-between;
+  gap: 2ch;
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0 1ch;
+  text-align: left;
+  cursor: pointer;
+}
+.ai-rec:hover,
+.ai-rec:focus-visible {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+  outline: none;
+}
+.ai-rec:hover .ai-dim,
+.ai-rec:focus-visible .ai-dim {
+  color: inherit;
+}
+.ai-rec-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-rec-ago {
+  flex: none;
+}
 .ai-tip {
-  margin-top: 36px;
-  max-width: min(84ch, 100%);
-  text-align: center;
+  padding: 0 1ch;
+  text-align: left;
 }
 .ai-tip-dot {
   color: var(--pending);
@@ -797,19 +888,12 @@
 
 /* the one-time notice and the model list */
 /* The model list and the history: a box floating in the middle, over what stays behind it. */
+/* It is a MenuBox (components/menu.css) over the pane: backdrop, title in the border, footer. */
 .ai-models {
-  position: absolute;
-  top: 18%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(72ch, calc(100% - 4ch));
-  max-height: 60%;
-  overflow-y: auto;
-  z-index: 6;
-  background: var(--panel-bg);
-  border: 1px solid var(--border-focus);
-  padding: 4px 0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --menu-w: min(72ch, 100%);
+}
+.ai-menu-list {
+  outline: none;
 }
 
 /* context chip, input, footnote */
@@ -898,12 +982,44 @@
   right: 0;
   bottom: calc(100% + 2px);
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border-focus);
+  box-shadow: 0 -6px 20px color-mix(in srgb, #000 40%, transparent);
+  padding-top: calc(var(--row-h) / 2 + 4px);
+}
+.ai-slash-list {
   max-height: calc(var(--row-h) * 12 + 4px);
   overflow: hidden auto;
-  background: color-mix(in srgb, var(--text) 15%, var(--bg));
-  border-left: 2px solid var(--border-focus);
-  box-shadow: 0 -2px 8px rgb(0 0 0 / 35%);
   padding: 2px 0;
+}
+.ai-slash > .menu-title {
+  position: absolute;
+  top: calc(var(--row-h) / -2);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg);
+  padding: 0 6px;
+  color: var(--title);
+  font-weight: bold;
+  white-space: nowrap;
+}
+.ai-slash > .menu-title .mt-count {
+  color: var(--title-hl);
+}
+.ai-slash > .menu-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 2ch;
+  border-top: 1px solid var(--sep);
+  color: var(--dim);
+  padding: 2px 1ch;
+}
+.ai-slash .menu-hint b {
+  color: var(--menu-key);
+  font-weight: normal;
 }
 .ai-slash-row,
 .ai-help-row {

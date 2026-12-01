@@ -3,6 +3,7 @@
 
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { GUIDE, guideLang, inline, LANGS, saveGuideLang, type Block, type Lang } from "./content";
+import { parts } from "./style";
 
 type HintId = "scroll" | "section" | "tab" | "jump" | "lang" | "keys" | "close";
 
@@ -38,9 +39,24 @@ const UI: Record<Lang, { title: string; contents: string; side: string; hints: R
 };
 const HINT_ORDER: HintId[] = ["scroll", "section", "tab", "jump", "lang", "keys", "close"];
 
+/** Words of a key, command or value, each coloured by what it is (style.ts). */
+function Words(props: { text: string }): JSX.Element {
+  return <For each={parts(props.text)}>{(w) => (w.kind === "gap" ? w.text : <span class={`gk gk-${w.kind}`}>{w.text}</span>)}</For>;
+}
+
 function Text(props: { text: string }): JSX.Element {
   return (
-    <For each={inline(props.text)}>{(part) => (part.code ? <code class="guide-code">{part.text}</code> : part.text)}</For>
+    <For each={inline(props.text)}>
+      {(part) =>
+        part.code ? (
+          <code class="guide-code">
+            <Words text={part.text} />
+          </code>
+        ) : (
+          part.text
+        )
+      }
+    </For>
   );
 }
 
@@ -70,7 +86,9 @@ function BlockView(props: { block: Block }): JSX.Element {
               <For each={x().keys}>
                 {([k, d]) => (
                   <tr>
-                    <td class="help-keys">{k}</td>
+                    <td class="help-keys">
+                      <Words text={k} />
+                    </td>
                     <td><Text text={d} /></td>
                   </tr>
                 )}
@@ -233,7 +251,7 @@ export function Guide(props: GuideProps): JSX.Element {
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
   return (
-    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="guide-title" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+    <div class="overlay menu-backdrop menu-page" role="dialog" aria-modal="true" aria-labelledby="guide-title" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
       <div class="dialog dialog-help dialog-guide" lang={lang()}>
         <div class="dialog-title guide-title" id="guide-title">
           {ui().title}

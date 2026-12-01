@@ -42,6 +42,9 @@ export function Prompt(props: PromptProps): JSX.Element {
   }
 
   return (
+    <>
+      {/* Dims the view behind the prompt; a click on it leaves the prompt (the input blurs). */}
+      <div class="prompt-scrim" aria-hidden="true" data-menu="" />
     <div class={props.kind === ":" ? "prompt prompt-cmd" : "prompt prompt-filter"} role="search">
       <span class="prompt-sigil" aria-hidden="true">
         {props.kind === ":" ? ">" : "/"}
@@ -95,5 +98,6 @@ export function Prompt(props: PromptProps): JSX.Element {
         </span>
       </Show>
     </div>
+    </>
   );
 }

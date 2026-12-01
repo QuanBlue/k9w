@@ -6,6 +6,7 @@ import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { Banner, Frame } from "../components/Frame";
+import { Hint, Hints, MenuBox } from "../components/MenuBox";
 import { ago } from "../clusters";
 import { Logo } from "../components/Logo";
 import type { Registry } from "../resources";
@@ -17,6 +18,7 @@ import { spinnerFrame, statusDetail, summaryHover, textHover, toolBrief, toolHov
 import { cardRoute, toolLink } from "./links";
 import { keyNote, UNAVAILABLE, usable } from "./models";
 import { exportName, toMarkdown } from "./exportmd";
+import { rotate, starters } from "./suggest";
 import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
 import { deleteConversation, listConversations } from "./api";
 import { Markdown } from "./Markdown";
@@ -36,9 +38,13 @@ export type Mode = "panel" | "full";
 const TIPS = [
   "The row selected in the view goes with your question as context; x drops it.",
   "Every change is a proposal: nothing happens until you confirm it with y.",
-  "ctrl-l starts a new conversation.",
+  "ctrl-l starts a new conversation; /history brings an old one back.",
   "Ask about a failing pod: it reads the events and logs for you.",
   "tab goes back to the view and keeps the panel open.",
+  "Select text in an answer and press q to quote it in your next message.",
+  "/ lists the commands; /compact summarises the older turns to free the context window.",
+  "shift-tab switches to the next model, ctrl-o lists them.",
+  "/goal pins what you are after; /ns limits the conversation to a namespace.",
 ];
 
 export interface ConversationProps {
@@ -111,6 +117,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [hist, setHist] = createSignal<ConversationSummary[]>([]);
   const [histAt, setHistAt] = createSignal(0);
   const [histErr, setHistErr] = createSignal("");
+  /** The last conversations, shown on the welcome screen. */
+  const [recent, setRecent] = createSignal<ConversationSummary[]>([]);
   const [inside, setInside] = createSignal(false);
   /** Quoted text held for the next question (cite.ts). */
   const [quotes, setQuotes] = createSignal<string[]>([]);
@@ -148,7 +156,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
    */
   function clickToInput(e: MouseEvent) {
     const t = e.target as HTMLElement | null;
-    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash")) return;
+    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash, [data-menu]")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim() !== "") return;
     if (picking() || histOpen() || s().waiting === "proposal") return;
@@ -294,6 +302,14 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }),
   );
 
+  // The model list and the history scroll with the keys: the chosen row stays in view.
+  createEffect(
+    on([picking, pickAt, histOpen, histAt, hist], () => {
+      if (!picking() && !histOpen()) return;
+      queueMicrotask(() => root?.querySelector(".ai-models .picker-item.sel")?.scrollIntoView({ block: "nearest" }));
+    }),
+  );
+
   /** A line under the transcript, from the UI itself. */
   function say(kind: Local["kind"], text: string) {
     setLocals((l) => [...l, { kind, text }]);
@@ -373,6 +389,37 @@ export function Conversation(props: ConversationProps): JSX.Element {
     } catch (e) {
       setHist([]);
       setHistErr("cannot read the conversations: " + String(e instanceof Error ? e.message : e));
+    }
+  }
+
+  /** The latest few conversations for the welcome screen; quiet when they cannot be read. */
+  async function loadRecent() {
+    try {
+      const r = await listConversations();
+      const list = (r.conversations ?? []).filter((c) => c.id !== s().conv).sort((a, b) => (a.updated < b.updated ? 1 : -1));
+      setRecent(list);
+    } catch {
+      setRecent([]);
+    }
+  }
+  async function openRecent(c: ConversationSummary) {
+    try {
+      await st.open(c.id);
+      setLocals([]);
+      setStick(true);
+    } catch (e) {
+      say("err", "cannot open that conversation: " + String(e instanceof Error ? e.message : e));
+    }
+    focusInput();
+  }
+  /** A starter question goes into the input (never sent by itself), with the caret at its end. */
+  function fillInput(text: string) {
+    setDraft(text);
+    if (input) {
+      input.value = text;
+      autosize();
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(text.length, text.length);
     }
   }
 
@@ -601,6 +648,11 @@ export function Conversation(props: ConversationProps): JSX.Element {
       waiting: s().waiting,
       options: question()?.options.length ?? 0,
     };
+    // alt-1..6 on the welcome screen fills the input with that starter question.
+    if (fresh() && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-6]$/.test(e.code)) {
+      const q = starts()[Number(e.code.slice(5)) - 1];
+      if (q) return (consume(), fillInput(q));
+    }
     const cmd = aiKey(e, ks);
     if (!cmd) return;
     consume();
@@ -709,7 +761,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const model = () => st.model();
 
   /** The server is read-only: a small badge, the sentence is its tooltip. On the welcome screen it sits on the model line above the input. */
-  /** What the status line's "data goes to" means; shown as its tooltip (there is no notice to accept). */
+  /** Where the data goes and what is filtered; the tooltip of the model name and part of /help (there is no notice to accept). */
   function dataNote(m: { provider: string; redact: boolean }): string {
     return (
       `The assistant sends cluster data that you can read (YAML, events, logs, metrics) to ${m.provider} to answer your questions. ` +
@@ -957,7 +1009,10 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
   /** No message yet: the welcome screen (not while the model list is open). */
   // The model list and the history float over it: the welcome screen stays behind them.
   const fresh = () => s().items.length === 0 && !s().running && locals().length === 0;
-  const tip = TIPS[Math.floor(Math.random() * TIPS.length)];
+  const tipFrom = Math.floor(Math.random() * TIPS.length);
+  const tips = () => rotate(TIPS, tipFrom, props.mode === "full" ? 3 : 1);
+  const starts = createMemo(() => starters(chip(), props.mode === "full" ? 6 : 3));
+  createEffect(on(() => fresh() && ready(), (v) => v && void loadRecent()));
 
   // ctrl-e, not z: the input has the focus most of the time, and there z is just a letter.
   const frameHint = () => (props.mode === "panel" ? "<ctrl-e> Full screen" : "<ctrl-e> Panel");
@@ -983,17 +1038,15 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 <Show when={model()} fallback={<span>no model is configured on this server</span>}>
                   {(m) => (
                     <>
-                      <span title={dataNote(m())}>
-                        data goes to: <b>{m().provider}</b>
-                      </span>
+                      <button type="button" class="link ai-model" tabindex="-1" title={`Choose the model (m)
+
+${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPicking(true)}>
+                        {m().label}
+                      </button>
                       {" · "}
                       <span>
                         secret filter: <b classList={{ "ai-on": m().redact, "ai-off": !m().redact }}>{m().redact ? "on" : "off"}</b>
                       </span>
-                      {" · "}
-                      <button type="button" class="link ai-model" tabindex="-1" title="Choose the model (m)" onMouseDown={(e) => e.preventDefault()} onClick={() => setPicking(true)}>
-                        {m().label}
-                      </button>
                       <Show when={!fresh()}>
                         <ReadOnlyBadge />
                       </Show>
@@ -1013,7 +1066,15 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
               </Show>
 
               <Show when={histOpen()}>
-                <div class="ai-models ai-hist" role="listbox" aria-label="Conversations">
+                <MenuBox
+                  layer="pane"
+                  title="Conversations"
+                  count={hist().length}
+                  class="ai-models ai-hist"
+                  onClose={() => (setHistOpen(false), focusInput())}
+                  foot={<Hints items={[["j/k", "move"], ["enter", "open"], ["d", "delete"], ["esc", "back"]]} />}
+                >
+                <div class="ai-menu-list" role="listbox" aria-label="Conversations">
                   <Show when={histErr()}>
                     <div class="ai-note">{histErr()}</div>
                   </Show>
@@ -1022,44 +1083,67 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                   </Show>
                   <For each={hist()}>
                     {(c, i) => (
-                      <div role="option" class="picker-item ai-model-item ai-hist-item" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())}>
-                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span> {c.id === s().conv ? "* " : ""}
-                        {visible(c.title || "(untitled)")} <span class="picker-note">{ago(c.updated)} ago</span>
+                      <div role="option" class="picker-item ai-model-item ai-hist-item mi-row" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())}>
+                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span>
+                        <span class="mi-main">
+                          {c.id === s().conv ? "* " : ""}
+                          {visible(c.title || "(untitled)")}
+                        </span>
+                        <span class="picker-note mi-side">{ago(c.updated)} ago</span>
                       </div>
                     )}
                   </For>
-                  <div class="dialog-foot">&lt;j/k&gt; move · &lt;enter&gt; open · &lt;d&gt; delete · &lt;esc&gt; back</div>
                 </div>
+                </MenuBox>
               </Show>
 
               <Show when={picking()}>
-                <div class="ai-models" role="listbox" aria-label="Models">
+                <MenuBox
+                  layer="pane"
+                  title="Models"
+                  count={info()?.models.length ?? 0}
+                  class="ai-models"
+                  onClose={() => (setPicking(false), focusInput())}
+                  foot={
+                    <>
+                      <Hint k="j/k">move</Hint>
+                      <Hint k="enter">select</Hint>
+                      <Show when={offerKeys()}>
+                        <Hint k="a">my API keys (:aikeys)</Hint>
+                      </Show>
+                      <Hint k="esc">back</Hint>
+                    </>
+                  }
+                >
+                <div class="ai-menu-list" role="listbox" aria-label="Models">
                   <For each={info()?.models ?? []}>
                     {(m, i) => (
                       <div
                         role="option"
-                        class="picker-item ai-model-item"
+                        class="picker-item ai-model-item mi-row"
                         classList={{ sel: pickAt() === i(), "ai-model-off": !usable(m) }}
                         aria-selected={pickAt() === i()}
                         aria-disabled={!usable(m)}
                         title={usable(m) ? undefined : UNAVAILABLE}
                         onClick={() => choose(i())}
                       >
-                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span> {s().model === m.ref ? "* " : ""}
-                        {m.label} <span class="picker-note">{m.provider}</span>
-                        <Show when={keyNote(m)}>
-                          <span class="picker-note ai-model-key">{" · " + keyNote(m)}</span>
-                        </Show>
-                        <Show when={!usable(m)}>
-                          <span class="ai-model-why">{" · " + UNAVAILABLE}</span>
-                        </Show>
+                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span>
+                        <span class="mi-main">
+                          {s().model === m.ref ? "* " : ""}
+                          {m.label}
+                          <Show when={keyNote(m)}>
+                            <span class="picker-note ai-model-key">{" · " + keyNote(m)}</span>
+                          </Show>
+                          <Show when={!usable(m)}>
+                            <span class="ai-model-why">{" · " + UNAVAILABLE}</span>
+                          </Show>
+                        </span>
+                        <span class="picker-note mi-side">{m.provider}</span>
                       </div>
                     )}
                   </For>
-                  <div class="dialog-foot">
-                    &lt;j/k&gt; move · &lt;enter&gt; select · <Show when={offerKeys()}>&lt;a&gt; my API keys (:aikeys) · </Show>&lt;esc&gt; back
-                  </div>
                 </div>
+                </MenuBox>
               </Show>
 
                 {/* A new conversation starts on a welcome screen: the logo, then the input in
@@ -1097,6 +1181,9 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                               )}
                             </For>
                             <div class="ai-dim">//text sends a message that starts with a slash</div>
+                            <Show when={model()}>
+                              <div class="ai-dim ai-help-data">Data: {dataNote(model()!)}</div>
+                            </Show>
                           </div>
                         }
                       >
@@ -1132,7 +1219,11 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 <div class="ai-inputrow">
                 {/* The command list floats over what is above the input: nothing moves or hides. */}
                 <Show when={popup()}>
-                  <div ref={slashEl} class="ai-slash" role="listbox" aria-label="Commands">
+                  <div class="ai-slash">
+                  <div class="menu-title dialog-title" aria-hidden="true">
+                    <span class="mt-name">Commands</span>(<span class="mt-count">{sugg().length}</span>)
+                  </div>
+                  <div ref={slashEl} class="ai-slash-list" role="listbox" aria-label="Commands">
                     <For each={sugg()}>
                       {(x, i) => (
                         <div
@@ -1150,6 +1241,10 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                         </div>
                       )}
                     </For>
+                  </div>
+                  <div class="menu-foot dialog-foot" aria-hidden="true">
+                    <Hints items={[["up/down", "move"], ["tab", "complete"], ["enter", "run"], ["esc", "close"]]} />
+                  </div>
                   </div>
                 </Show>
                   <span class="ai-prompt" aria-hidden="true">
@@ -1177,12 +1272,49 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                     <b>/</b> commands <b>shift-tab</b> model <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
                   </div>
                 </Show>
-                <Show when={fresh()}>
-                  <div class="ai-tip">
-                    <span class="ai-tip-dot" aria-hidden="true">
-                      ●
-                    </span>{" "}
-                    <b>Tip</b> <span class="ai-dim">{tip}</span>
+                <Show when={fresh() && model()}>
+                  <div class="ai-more" classList={{ "ai-more-full": props.mode === "full" }}>
+                    <section class="ai-sec ai-sug" aria-label="Suggested questions">
+                      <h3 class="ai-sec-h">Try asking</h3>
+                      <div class="ai-cards">
+                        <For each={starts()}>
+                          {(q, i) => (
+                            <button type="button" class="ai-sug-card" tabindex="-1" title={`Fill the input (alt-${i() + 1})`} onMouseDown={(e) => e.preventDefault()} onClick={() => fillInput(q)}>
+                              <span class="ai-sug-n" aria-hidden="true">{i() + 1}</span>
+                              <span class="ai-sug-t">{q}</span>
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </section>
+                    <Show when={recent().length > 0}>
+                      <section class="ai-sec ai-recent" aria-label="Recent conversations">
+                        <h3 class="ai-sec-h">Recent conversations</h3>
+                        <For each={recent().slice(0, props.mode === "full" ? 4 : 2)}>
+                          {(c) => (
+                            <button type="button" class="ai-rec" title="Open this conversation" onClick={() => void openRecent(c)}>
+                              <span class="ai-rec-t">{visible(c.title || "(untitled)")}</span>
+                              <span class="ai-dim ai-rec-ago">{ago(c.updated)} ago</span>
+                            </button>
+                          )}
+                        </For>
+                      </section>
+                    </Show>
+                    <section class="ai-sec ai-tips" aria-label="Tips">
+                      <Show when={props.mode === "full"}>
+                        <h3 class="ai-sec-h">Good to know</h3>
+                      </Show>
+                      <For each={tips()}>
+                        {(t) => (
+                          <div class="ai-tip">
+                            <span class="ai-tip-dot" aria-hidden="true">
+                              ●
+                            </span>{" "}
+                            <span class="ai-dim">{t}</span>
+                          </div>
+                        )}
+                      </For>
+                    </section>
                   </div>
                 </Show>
                 <CiteButton root={() => logEl} onCite={cite} />

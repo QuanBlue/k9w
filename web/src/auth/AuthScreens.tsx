@@ -3,6 +3,7 @@
 // on submit and cleared right after; nothing goes to storage.
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, login, logout, stepUp, verifyRecovery, verifyTotp } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
@@ -642,11 +643,8 @@ export function StepUpDialog(): JSX.Element {
   }
 
   return (
-    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="stepup-title">
-      <div class="dialog dialog-auth">
-        <div class="dialog-title" id="stepup-title">
-          Verify it's you
-        </div>
+    <div class="overlay menu-backdrop menu-page" role="dialog" aria-modal="true" aria-labelledby="stepup-title" onMouseDown={(e) => e.target === e.currentTarget && finishStepUp(false)}>
+      <DialogBox title="Verify it's you" titleId="stepup-title" class="dialog-auth" foot={<Hints items={[["enter", "verify"], ["esc", "cancel"]]} />}>
         <p class="auth-help">This action needs a recent two-factor verification. Enter the code from your authenticator app.</p>
         <form
           class="auth-form"
@@ -683,7 +681,7 @@ export function StepUpDialog(): JSX.Element {
             </button>
           </div>
         </form>
-      </div>
+      </DialogBox>
     </div>
   );
 }

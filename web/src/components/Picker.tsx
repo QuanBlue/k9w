@@ -2,6 +2,7 @@
 
 import { createSignal, For, onCleanup, onMount, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
+import { Hints, MenuBox } from "./MenuBox";
 
 export interface PickItem {
   value: string;
@@ -35,11 +36,7 @@ export function Picker(props: { title: string; items: PickItem[]; onPick: (v: st
   });
   onCleanup(() => document.removeEventListener("keydown", onKey));
   return (
-    <div class="picker-wrap">
-      <div class="dialog picker">
-        <div class="dialog-title" id="picker-title">
-          {props.title}
-        </div>
+    <MenuBox title={props.title} titleId="picker-title" modal onClose={props.onCancel} class="picker" foot={<Hints items={[["enter", "select"], ["esc", "back"]]} />}>
         <div
           ref={el}
           class="picker-list"
@@ -64,8 +61,6 @@ export function Picker(props: { title: string; items: PickItem[]; onPick: (v: st
             )}
           </For>
         </div>
-        <div class="dialog-foot">&lt;enter&gt; select · &lt;esc&gt; back</div>
-      </div>
-    </div>
+    </MenuBox>
   );
 }

@@ -28,6 +28,7 @@ import {
 import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
+import { DialogBox } from "../components/MenuBox";
 import { useEnv } from "./env";
 import { DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import type { SettingsStore } from "./settingsStore";
@@ -580,11 +581,8 @@ function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restar
   onMount(() => btn?.focus());
   const safeUrl = () => (props.r.url && /^https?:\/\//i.test(props.r.url) ? props.r.url : undefined);
   return (
-    <div class="overlay" data-modal="" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text">
-      <div class="dialog dialog-confirm" classList={{ "dialog-danger": props.r.failed }}>
-        <div class="dialog-title" id="restart-title">
-          {props.r.moved ? "k9w moves" : props.r.failed ? "k9w did not answer" : "k9w is restarting…"}
-        </div>
+    <div class="overlay menu-backdrop menu-page" data-modal="" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text">
+      <DialogBox title={props.r.moved ? "k9w moves" : props.r.failed ? "k9w did not answer" : "k9w is restarting…"} titleId="restart-title" class="dialog-confirm" danger={props.r.failed}>
         <div class="confirm-msg" id="restart-text">
           <p>{props.r.text}</p>
           <Show when={props.r.moved}>
@@ -630,7 +628,7 @@ function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restar
             </button>
           </div>
         </Show>
-      </div>
+      </DialogBox>
     </div>
   );
 }

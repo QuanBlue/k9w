@@ -5,6 +5,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { autoPair, previewTheme, setTheme, themePref, type AutoPair } from "../theme";
 import { THEMES, themeById } from "../themes";
+import { Hints, MenuBox } from "./MenuBox";
 
 type Row = { group: string } | { id: string };
 
@@ -128,11 +129,17 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
 
   return (
-    <div class="overlay overlay-clear" role="dialog" aria-modal="true" aria-labelledby="theme-title" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
-      <div class="dialog picker theme-picker">
-        <div class="dialog-title" id="theme-title">
-          Themes
-        </div>
+    <MenuBox
+      title="Themes"
+      count={ids().length}
+      titleId="theme-title"
+      modal
+      overlay
+      clear
+      class="picker theme-picker"
+      onClose={cancel}
+      foot={<Hints items={[["j/k", "preview"], ["/", "filter"], ["enter", "keep"], ["a", "use for auto"], ["esc", "cancel"]]} />}
+    >
         <input
           ref={filterInput}
           class="theme-filter"
@@ -181,8 +188,6 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
             <div class="picker-note">  no theme matches "{q()}"</div>
           </Show>
         </div>
-        <div class="dialog-foot">&lt;j/k&gt; preview · &lt;/&gt; filter · &lt;enter&gt; keep · &lt;a&gt; use for auto · &lt;esc&gt; cancel</div>
-      </div>
-    </div>
+    </MenuBox>
   );
 }

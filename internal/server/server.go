@@ -108,6 +108,10 @@ type Options struct {
 	Logger   *slog.Logger
 	// Version is the k9w version reported by /api/me.
 	Version string
+	// Paused reports that a restore of the state is writing (ADR 0016):
+	// every request but /healthz is answered 503 restore_in_progress. Nil:
+	// never.
+	Paused func() bool
 	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
 	// (docs/api.md B.2); the CSRF middleware skips that prefix. Required
 	// outside dev mode.
@@ -362,6 +366,8 @@ func New(o Options) (*Server, error) {
 	h = s.limitBody(h)
 	// Proxied requests of a port forward stop here.
 	h = s.routePortForward(h)
+	// A restore pauses everything, port forwards included.
+	h = pauseForRestore(o.Paused, h)
 	h = s.checkHost(h)
 	// Everything inside sees root-relative paths.
 	h = mountBase(o.Config.BasePath, h)
@@ -482,4 +488,22 @@ func contentSecurityPolicy(c *config.Config) string {
 		"form-action 'self'",
 		"frame-ancestors 'none'",
 	}, "; ")
+}
+
+// pauseForRestore answers 503 while paused reports a restore in progress
+// (ADR 0016): nothing reads or writes a state that is being replaced. The
+// liveness probe still answers, so the pod is not restarted meanwhile.
+func pauseForRestore(paused func() bool, next http.Handler) http.Handler {
+	if paused == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if paused() && r.URL.Path != "/healthz" {
+			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Cache-Control", "no-store")
+			writeError(w, http.StatusServiceUnavailable, "restore_in_progress", "a restore of k9w's state is in progress; try again in a minute")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

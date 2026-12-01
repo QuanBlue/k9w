@@ -60,6 +60,9 @@ type supervisor struct {
 	exitTimeout    time.Duration // drain time at exit
 
 	restartc chan string
+	// rekey, if set, reads the keys again before a restart (a restore may
+	// have replaced them).
+	rekey func()
 
 	mu        sync.Mutex
 	startedAt time.Time
@@ -371,6 +374,9 @@ func (s *supervisor) run(ctx context.Context, stop func()) int {
 // restart replaces cur by a new generation. If nothing can start, cur stays.
 func (s *supervisor) restart(ctx context.Context, cur *generation, reason string) *generation {
 	s.log.Info("restarting", "reason", reason)
+	if s.rekey != nil {
+		s.rekey()
+	}
 	next, err := s.start(ctx, cur)
 	if err != nil {
 		s.log.Error("restart failed; the running server stays", "err", err)

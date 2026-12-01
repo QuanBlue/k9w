@@ -1461,7 +1461,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.fill("#cl-id", "alias");
   await page.fill("#cl-kc", primaryKubeconfig);
   await dialog().getByRole("button", { name: "<Add>" }).click();
-  await stepUpIfAsked(flash());
+  // The refusal shows in the dialog, not in a flash: wait for that (a flash seen here would be a stale one).
+  await stepUpIfAsked(dialog().getByText(/already the primary cluster/));
   await expect(dialog()).toContainText(/already the primary cluster/, { timeout: 15_000 });
   await page.keyboard.press("Escape"); // typed input: asks first
   await expect(dialog().last()).toContainText("Discard the changes?");

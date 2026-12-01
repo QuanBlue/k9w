@@ -298,6 +298,9 @@ export const adminFocus = (page) =>
 export async function expectTabKeepsSection(page, id, { assistant = false } = {}) {
   if (assistant) {
     // A reload would close the panel: switch with the mouse, then put the keyboard on the sidebar.
+    // By way of another section, so this one is mounted anew: its periodic refresh (Users: every
+    // 5 s) then falls after the keys below, not among them.
+    await page.locator(`#side-${ADMIN_SECTIONS.find((s) => s !== id)}`).click();
     await page.locator(`#side-${id}`).click();
     await page.locator("#admin-side").focus();
   } else {

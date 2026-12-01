@@ -43,6 +43,12 @@ const (
 	// Open sockets, per user and for the whole process.
 	defaultMaxConnsPerUser = 16
 	defaultMaxConns        = 256
+	// DefaultLogHeadroom is how many log streams a connection may hold beyond
+	// MaxSubs: the aggregated logs of a workload follow up to 20 containers
+	// (web/src/logs/aggregate.ts) and also watch its pods (ADR 0011). Table
+	// subscriptions do not get these slots.
+	DefaultLogHeadroom = 20
+
 	// Sub and logs operations of one identity, shared by all its connections: a
 	// burst, then a steady rate. Each new subscription can cost the API server a
 	// full list.
@@ -57,9 +63,12 @@ type Handler struct {
 	Origin string
 	// Identify authenticates the upgrade request.
 	Identify func(*http.Request) (kube.Identity, error)
-	// MaxSubs is the per-connection limit on subscriptions plus log streams.
+	// MaxSubs is the per-connection limit on subscriptions. Log streams count
+	// against it too, and may go LogHeadroom past it.
 	MaxSubs int
-	Logger  *slog.Logger
+	// LogHeadroom is the room only log streams have beyond MaxSubs (default 0).
+	LogHeadroom int
+	Logger      *slog.Logger
 
 	// Streams opens logs and exec. Nil answers both with 501.
 	Streams StreamerFunc
@@ -287,6 +296,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h: h, ws: c, hub: h.Hub, id: id, maxSubs: h.MaxSubs, cancel: cancel, ctx: ctx, req: r,
 		out:     make(chan outFrame, sendQueueLen),
 		space:   make(chan struct{}, 1),
+		gate:    make(chan struct{}, 1),
 		subs:    map[string]*Sub{},
 		streams: map[string]*ioStream{},
 		log:     log,
@@ -387,6 +397,7 @@ type conn struct {
 	out    chan outFrame
 	queued atomic.Int64
 	space  chan struct{} // signalled after each write
+	gate   chan struct{} // held by the one stream that is queueing a frame
 	drop   sync.Once
 
 	mu      sync.Mutex
@@ -660,6 +671,14 @@ func (c *conn) release(id string) {
 	}
 }
 
+// logHeadroom is the room log streams have beyond maxSubs.
+func (c *conn) logHeadroom() int {
+	if c.h == nil {
+		return 0
+	}
+	return max(c.h.LogHeadroom, 0)
+}
+
 // countsLocked returns subscriptions plus log streams, and exec sessions.
 func (c *conn) countsLocked() (subsAndLogs, execs int) {
 	subsAndLogs = len(c.subs)
@@ -749,7 +768,7 @@ func (c *conn) register(s *Sub) bool {
 		st.cancel()
 	}
 	old := c.subs[s.ID]
-	if n, _ := c.countsLocked(); old == nil && n >= c.maxSubs {
+	if n, _ := c.countsLocked(); old == nil && (len(c.subs) >= c.maxSubs || n >= c.maxSubs+c.logHeadroom()) {
 		c.mu.Unlock()
 		c.enqueue(errFrame(s.ID, http.StatusTooManyRequests, "too many subscriptions on this connection"))
 		return false

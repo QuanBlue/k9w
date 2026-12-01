@@ -259,7 +259,7 @@ func New(o Options) (*Server, error) {
 		return nil
 	}
 	wsh := &ws.Handler{
-		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions,
+		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
 		Identify: s.identifyScoped, Logger: o.Logger,
 		Streams:     ws.ClusterStreams(s.clusters.FactoryFor),
 		ExecEnabled: o.Config.Features.Exec,

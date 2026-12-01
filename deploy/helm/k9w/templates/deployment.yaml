@@ -14,8 +14,9 @@
 {{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl (the data dir), one pod only. */ -}}
 {{- $persist := .Values.persistence.enabled -}}
 {{- /* The audit sinks besides stdout: a volume of its own at /var/lib/k9w-audit, and a webhook. */ -}}
-{{- $auditPersist := .Values.audit.persistence.enabled -}}
-{{- $hook := .Values.audit.webhook -}}
+{{- /* Nil-safe: with `helm upgrade --reuse-values` from an older chart there is no `audit`. */ -}}
+{{- $auditPersist := ((.Values.audit).persistence).enabled -}}
+{{- $hook := (.Values.audit).webhook | default dict -}}
 {{- $hookToken := and $hook.url (not (empty $hook.tokenSecret.name)) -}}
 {{- $hookCA := and $hook.url (not (empty $hook.caConfigMap)) -}}
 {{- /* Above one pod the pods are rolled one by one and told how many they are. */ -}}

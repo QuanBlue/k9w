@@ -118,7 +118,7 @@ has the whole audit log, which is their stdout and the webhook.
 */}}
 {{- define "k9w.checkReplicas" -}}
 {{- if gt (int .Values.replicaCount) 1 -}}
-{{- if .Values.audit.persistence.enabled -}}
+{{- if ((.Values.audit).persistence).enabled -}}
 {{- fail "audit.persistence: an audit file is for one replica; with replicaCount above 1 the full audit log is the stdout of the pods and audit.webhook" -}}
 {{- end -}}
 {{- if .Values.persistence.enabled -}}

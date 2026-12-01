@@ -103,6 +103,9 @@ bad audit-webhook-userinfo "url" "${url[@]}" --set audit.webhook.url=https://use
 bad audit-webhook-strict "networkPolicy.audit.to is empty" "${url[@]}" --set audit.webhook.url=https://logs.example.com --set networkPolicy.audit.enabled=true \
   --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 bad audit-unknown-key "additional properties" "${url[@]}" --set audit.webhook.token=x
+# `helm upgrade --reuse-values` from a chart that had none of these keys.
+good older-values "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=null
+good older-values-replicas "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=3
 bad replicas-zero "replicaCount" "${url[@]}" --set replicaCount=0
 bad replicas-too-many "replicaCount" "${url[@]}" --set replicaCount=11
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys

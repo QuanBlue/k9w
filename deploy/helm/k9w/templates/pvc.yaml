@@ -1,5 +1,5 @@
 {{- /* The volumes k9w creates: the data dir (persistence) and the audit log (audit.persistence). */ -}}
-{{- range $suffix, $v := dict "data" .Values.persistence "audit" .Values.audit.persistence }}
+{{- range $suffix, $v := dict "data" .Values.persistence "audit" ((.Values.audit).persistence | default dict) }}
 {{- if and $v.enabled (not $v.existingClaim) }}
 ---
 apiVersion: v1

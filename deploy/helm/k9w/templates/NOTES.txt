@@ -121,18 +121,18 @@ strategy Recreate so that the new pod can mount the volume.
 
 The Audit section of the admin console shows the latest 5000 events of the pod that answers.
 The full audit log is the stdout of the pods (kubectl logs -l app.kubernetes.io/name=k9w
---prefix){{ if .Values.audit.webhook.url }} and the webhook{{ else }}; set audit.webhook.url to collect it in one place{{ end }}.
-{{- else if not .Values.audit.persistence.enabled }}
+--prefix){{ if ((.Values.audit).webhook).url }} and the webhook{{ else }}; set audit.webhook.url to collect it in one place{{ end }}.
+{{- else if not ((.Values.audit).persistence).enabled }}
 
 The Audit section of the admin console shows the latest 5000 events from memory; the full
 log is the pod's stdout. Set audit.persistence.enabled=true to keep it on a volume.
 {{- end }}
-{{- if .Values.audit.persistence.enabled }}
+{{- if ((.Values.audit).persistence).enabled }}
 
 The audit log is also written to the volume
 {{ .Values.audit.persistence.existingClaim | default (printf "%s-audit" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w-audit.
 {{- end }}
-{{- if .Values.audit.webhook.url }}
+{{- if ((.Values.audit).webhook).url }}
 
 Audit events are also posted to {{ .Values.audit.webhook.url }}. Dropped events are counted
 in the pod log; stdout always has all of them.

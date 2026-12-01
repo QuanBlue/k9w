@@ -1,0 +1,887 @@
+{
+  "date": "2026-12-01T08:13:59Z",
+  "commit": "3d098aec51d7",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 5 225H",
+    "cores": 12,
+    "memGiB": 17.6,
+    "kernel": "6.18.33.2-microsoft-standard-WSL2",
+    "loadAvgAtStart": "19.46 26.00 20.10",
+    "platform": "linux/amd64"
+  },
+  "versions": {
+    "go": "go1.27.4",
+    "k9w": "k9w 3d098ae (commit 3d098aec51d7, built 2026-12-01T08:13:24Z)",
+    "kubernetes": "v1.36.1",
+    "kwokctl": "kwokctl version v0.8.0 go1.27.4 (linux/amd64)",
+    "podsPerListPage": "100"
+  },
+  "settings": {
+    "steadySeconds": 60,
+    "port": 9106
+  },
+  "presets": [
+    {
+      "name": "small",
+      "nodes": 10,
+      "pods": 1000,
+      "namespaces": 5,
+      "churnPerSec": 2,
+      "setupSeconds": 7.6,
+      "podObjectBytes": 8372,
+      "scenarios": [
+        {
+          "viewers": 1,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 31.1,
+          "steadyRssMiB": 37.3,
+          "peakRssMiB": 41.1,
+          "cpuPercent": 0.9,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 42.8,
+            "p95": 42.8,
+            "max": 42.8
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 517,
+            "p95": 517,
+            "max": 517
+          },
+          "warmFirstRowsMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "warmFullTableMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rowsInFirstSnapshot": 1000,
+          "watchLatencyMs": {
+            "n": 28,
+            "p50": 112.5,
+            "p95": 210.2,
+            "max": 261.8
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 11.4,
+            "p95": 37.5,
+            "max": 74.2
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 16434,
+          "wsFramesPerSecPerViewer": 2.68,
+          "diffByteShare": 1,
+          "maxFrameBytes": 234302,
+          "churnCreatedPerSec": 2,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 0.5,
+            "total": 10,
+            "perSec": 19.24,
+            "byKind": {
+              "list pods": 10
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 7,
+            "perSec": 0.12,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "19.13 15.84 16.35",
+          "loadAvgAtEnd": "11.41 14.36 15.81"
+        },
+        {
+          "viewers": 10,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 31.4,
+          "steadyRssMiB": 36.9,
+          "peakRssMiB": 42.1,
+          "cpuPercent": 1.7,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 118.3,
+            "p95": 118.3,
+            "max": 118.3
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 901.9,
+            "p95": 901.9,
+            "max": 901.9
+          },
+          "warmFirstRowsMs": {
+            "n": 9,
+            "p50": 17.1,
+            "p95": 21.6,
+            "max": 21.6
+          },
+          "warmFullTableMs": {
+            "n": 9,
+            "p50": 17.2,
+            "p95": 21.7,
+            "max": 21.7
+          },
+          "rowsInFirstSnapshot": 1000,
+          "watchLatencyMs": {
+            "n": 270,
+            "p50": 113.5,
+            "p95": 399.6,
+            "max": 456.7
+          },
+          "probeCreateMs": {
+            "n": 27,
+            "p50": 13.8,
+            "p95": 340.6,
+            "max": 343.1
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 16517.8,
+          "wsFramesPerSecPerViewer": 2.6,
+          "diffByteShare": 1,
+          "maxFrameBytes": 234640,
+          "churnCreatedPerSec": 2,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 1,
+            "total": 11,
+            "perSec": 11.43,
+            "byKind": {
+              "list pods": 10,
+              "watch pods": 1
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 7,
+            "perSec": 0.12,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "11.41 15.57 16.58",
+          "loadAvgAtEnd": "12.66 15.05 16.32"
+        },
+        {
+          "viewers": 50,
+          "mode": "accounts",
+          "users": 5,
+          "idleRssMiB": 33.5,
+          "steadyRssMiB": 59.9,
+          "peakRssMiB": 65.9,
+          "cpuPercent": 3,
+          "coldFirstRowsMs": {
+            "n": 5,
+            "p50": 62.6,
+            "p95": 68.9,
+            "max": 68.9
+          },
+          "coldFullTableMs": {
+            "n": 5,
+            "p50": 866.7,
+            "p95": 930.1,
+            "max": 930.1
+          },
+          "warmFirstRowsMs": {
+            "n": 45,
+            "p50": 27.9,
+            "p95": 46.3,
+            "max": 55.1
+          },
+          "warmFullTableMs": {
+            "n": 45,
+            "p50": 28,
+            "p95": 46.3,
+            "max": 55.2
+          },
+          "rowsInFirstSnapshot": 1000,
+          "watchLatencyMs": {
+            "n": 1400,
+            "p50": 114.9,
+            "p95": 203.3,
+            "max": 232.3
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 8.9,
+            "p95": 36.1,
+            "max": 41.7
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 16378.6,
+          "wsFramesPerSecPerViewer": 2.35,
+          "diffByteShare": 1,
+          "maxFrameBytes": 234962,
+          "churnCreatedPerSec": 2,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 1,
+            "total": 60,
+            "perSec": 58.33,
+            "byKind": {
+              "list pods": 50,
+              "list pods.metrics.k8s.io": 5,
+              "watch pods": 5
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 23,
+            "perSec": 0.38,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 20
+            }
+          },
+          "loadAvgAtStart": "5.88 10.55 13.67",
+          "loadAvgAtEnd": "11.63 10.87 13.51"
+        }
+      ]
+    },
+    {
+      "name": "medium",
+      "nodes": 50,
+      "pods": 5000,
+      "namespaces": 20,
+      "churnPerSec": 5,
+      "setupSeconds": 25.1,
+      "podObjectBytes": 8372,
+      "scenarios": [
+        {
+          "viewers": 1,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 31,
+          "steadyRssMiB": 50.6,
+          "peakRssMiB": 53.1,
+          "cpuPercent": 2.1,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 29.8,
+            "p95": 29.8,
+            "max": 29.8
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 1180.1,
+            "p95": 1180.1,
+            "max": 1180.1
+          },
+          "warmFirstRowsMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "warmFullTableMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rowsInFirstSnapshot": 5000,
+          "watchLatencyMs": {
+            "n": 28,
+            "p50": 95.9,
+            "p95": 213,
+            "max": 259.7
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 9.7,
+            "p95": 97.9,
+            "max": 129.1
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 81346.8,
+          "wsFramesPerSecPerViewer": 4.97,
+          "diffByteShare": 1,
+          "maxFrameBytes": 1173866,
+          "churnCreatedPerSec": 4.9,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 1.2,
+            "total": 50,
+            "perSec": 42.33,
+            "byKind": {
+              "list pods": 50
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 7,
+            "perSec": 0.12,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "5.98 9.23 12.53",
+          "loadAvgAtEnd": "8.08 9.08 12.21"
+        },
+        {
+          "viewers": 10,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 31,
+          "steadyRssMiB": 60.4,
+          "peakRssMiB": 66.3,
+          "cpuPercent": 2.3,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 36.7,
+            "p95": 36.7,
+            "max": 36.7
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 1810,
+            "p95": 1810,
+            "max": 1810
+          },
+          "warmFirstRowsMs": {
+            "n": 9,
+            "p50": 77.2,
+            "p95": 90.1,
+            "max": 90.1
+          },
+          "warmFullTableMs": {
+            "n": 9,
+            "p50": 96.4,
+            "p95": 129.8,
+            "max": 129.8
+          },
+          "rowsInFirstSnapshot": 5000,
+          "watchLatencyMs": {
+            "n": 280,
+            "p50": 104.9,
+            "p95": 210.6,
+            "max": 214.7
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 8.6,
+            "p95": 20.7,
+            "max": 21
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 80121.3,
+          "wsFramesPerSecPerViewer": 5,
+          "diffByteShare": 1,
+          "maxFrameBytes": 1174438,
+          "churnCreatedPerSec": 5,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 1.9,
+            "total": 51,
+            "perSec": 26.21,
+            "byKind": {
+              "list pods": 50,
+              "watch pods": 1
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 7,
+            "perSec": 0.12,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "5.87 8.21 11.46",
+          "loadAvgAtEnd": "7.96 8.29 11.25"
+        },
+        {
+          "viewers": 50,
+          "mode": "accounts",
+          "users": 5,
+          "idleRssMiB": 32.4,
+          "steadyRssMiB": 133.8,
+          "peakRssMiB": 148.8,
+          "cpuPercent": 6.8,
+          "coldFirstRowsMs": {
+            "n": 5,
+            "p50": 83,
+            "p95": 90.1,
+            "max": 90.1
+          },
+          "coldFullTableMs": {
+            "n": 5,
+            "p50": 1735.4,
+            "p95": 1790.4,
+            "max": 1790.4
+          },
+          "warmFirstRowsMs": {
+            "n": 45,
+            "p50": 142.2,
+            "p95": 204.9,
+            "max": 207
+          },
+          "warmFullTableMs": {
+            "n": 45,
+            "p50": 143,
+            "p95": 205.3,
+            "max": 207.4
+          },
+          "rowsInFirstSnapshot": 5000,
+          "watchLatencyMs": {
+            "n": 1400,
+            "p50": 121.2,
+            "p95": 197,
+            "max": 206.7
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 8.5,
+            "p95": 18.3,
+            "max": 19.7
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 79480.2,
+          "wsFramesPerSecPerViewer": 5,
+          "diffByteShare": 1,
+          "maxFrameBytes": 1166413,
+          "churnCreatedPerSec": 5,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 2,
+            "total": 260,
+            "perSec": 128.32,
+            "byKind": {
+              "list pods": 250,
+              "list pods.metrics.k8s.io": 5,
+              "watch pods": 5
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 23,
+            "perSec": 0.38,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 1,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 20
+            }
+          },
+          "loadAvgAtStart": "5.99 7.80 10.60",
+          "loadAvgAtEnd": "8.08 8.30 10.59"
+        }
+      ]
+    },
+    {
+      "name": "large",
+      "nodes": 200,
+      "pods": 20000,
+      "namespaces": 50,
+      "churnPerSec": 20,
+      "setupSeconds": 67.5,
+      "podObjectBytes": 8372,
+      "scenarios": [
+        {
+          "viewers": 1,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 32.9,
+          "steadyRssMiB": 93.9,
+          "peakRssMiB": 111.8,
+          "cpuPercent": 5.9,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 28.7,
+            "p95": 28.7,
+            "max": 28.7
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 6456.7,
+            "p95": 6456.7,
+            "max": 6456.7
+          },
+          "warmFirstRowsMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "warmFullTableMs": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          },
+          "rowsInFirstSnapshot": 20000,
+          "watchLatencyMs": {
+            "n": 27,
+            "p50": 93.5,
+            "p95": 197.9,
+            "max": 211.1
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 7.2,
+            "p95": 16.8,
+            "max": 58.8
+          },
+          "probeEventsMissed": 1,
+          "wsBytesPerSecPerViewer": 321301.1,
+          "wsFramesPerSecPerViewer": 7.6,
+          "diffByteShare": 0.02,
+          "maxFrameBytes": 117844,
+          "churnCreatedPerSec": 19.6,
+          "viewerDrops": {
+            "connection lost": 5
+          },
+          "viewerDropsInWindow": 4,
+          "serverSlowClientDrops": 5,
+          "apiRequestsWhileLoading": {
+            "seconds": 6.5,
+            "total": 201,
+            "perSec": 31.12,
+            "byKind": {
+              "list pods": 200,
+              "watch pods": 1
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 10,
+            "perSec": 0.17,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 4,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "5.77 8.45 10.40",
+          "loadAvgAtEnd": "6.19 7.80 10.00"
+        },
+        {
+          "viewers": 10,
+          "mode": "dev",
+          "users": 1,
+          "idleRssMiB": 33,
+          "steadyRssMiB": 102.6,
+          "peakRssMiB": 126.4,
+          "cpuPercent": 12.3,
+          "coldFirstRowsMs": {
+            "n": 1,
+            "p50": 40,
+            "p95": 40,
+            "max": 40
+          },
+          "coldFullTableMs": {
+            "n": 1,
+            "p50": 6644.3,
+            "p95": 6644.3,
+            "max": 6644.3
+          },
+          "warmFirstRowsMs": {
+            "n": 9,
+            "p50": 46.8,
+            "p95": 131.7,
+            "max": 131.7
+          },
+          "warmFullTableMs": {
+            "n": 9,
+            "p50": 331.1,
+            "p95": 334,
+            "max": 334
+          },
+          "rowsInFirstSnapshot": 20000,
+          "watchLatencyMs": {
+            "n": 260,
+            "p50": 166.8,
+            "p95": 340.1,
+            "max": 465.6
+          },
+          "probeCreateMs": {
+            "n": 27,
+            "p50": 32.8,
+            "p95": 247.6,
+            "max": 433.2
+          },
+          "probeEventsMissed": 10,
+          "wsBytesPerSecPerViewer": 323877.8,
+          "wsFramesPerSecPerViewer": 7.53,
+          "diffByteShare": 0.03,
+          "maxFrameBytes": 117813,
+          "churnCreatedPerSec": 19,
+          "viewerDrops": {
+            "closed 1008 client too slow": 43,
+            "connection lost": 7
+          },
+          "viewerDropsInWindow": 40,
+          "serverSlowClientDrops": 50,
+          "apiRequestsWhileLoading": {
+            "seconds": 7,
+            "total": 201,
+            "perSec": 28.79,
+            "byKind": {
+              "list pods": 200,
+              "watch pods": 1
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 10,
+            "perSec": 0.17,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 4,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 4
+            }
+          },
+          "loadAvgAtStart": "5.78 7.56 9.85",
+          "loadAvgAtEnd": "13.66 9.90 10.49"
+        },
+        {
+          "viewers": 50,
+          "mode": "accounts",
+          "users": 5,
+          "idleRssMiB": 34.5,
+          "steadyRssMiB": 229.4,
+          "peakRssMiB": 438.8,
+          "cpuPercent": 40.9,
+          "coldFirstRowsMs": {
+            "n": 5,
+            "p50": 94.9,
+            "p95": 101.6,
+            "max": 101.6
+          },
+          "coldFullTableMs": {
+            "n": 5,
+            "p50": 15642.5,
+            "p95": 15995.7,
+            "max": 15995.7
+          },
+          "warmFirstRowsMs": {
+            "n": 45,
+            "p50": 3129.3,
+            "p95": 3535.4,
+            "max": 3569
+          },
+          "warmFullTableMs": {
+            "n": 45,
+            "p50": 3196.7,
+            "p95": 3578.1,
+            "max": 3815.2
+          },
+          "rowsInFirstSnapshot": 20000,
+          "watchLatencyMs": {
+            "n": 1320,
+            "p50": 108,
+            "p95": 457.2,
+            "max": 11906
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 9.9,
+            "p95": 403.8,
+            "max": 588.7
+          },
+          "probeEventsMissed": 80,
+          "wsBytesPerSecPerViewer": 321447.6,
+          "wsFramesPerSecPerViewer": 7.26,
+          "diffByteShare": 0.03,
+          "maxFrameBytes": 117142,
+          "churnCreatedPerSec": 17.6,
+          "viewerDrops": {
+            "closed 1008 client too slow": 219,
+            "connection lost": 25
+          },
+          "viewerDropsInWindow": 200,
+          "serverSlowClientDrops": 244,
+          "apiRequestsWhileLoading": {
+            "seconds": 19.8,
+            "total": 1010,
+            "perSec": 50.96,
+            "byKind": {
+              "list pods": 1000,
+              "list pods.metrics.k8s.io": 5,
+              "watch pods": 5
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 26,
+            "perSec": 0.43,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 4,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 20
+            }
+          },
+          "loadAvgAtStart": "5.91 8.24 9.82",
+          "loadAvgAtEnd": "9.58 9.15 10.01"
+        }
+      ],
+      "browser": {
+        "browser": "chromium 159.0.8154.6 headless",
+        "defaultOrder": {
+          "idle": {
+            "longTasks": {
+              "count": 0,
+              "maxMs": 0,
+              "totalMs": 0
+            },
+            "mainThread": {
+              "jsHeapMiB": 32.5,
+              "layoutMs": 114.9,
+              "scriptMs": 1619,
+              "styleMs": 58.4,
+              "taskMs": 2691.6
+            },
+            "seconds": 40,
+            "socketDrops": 3
+          },
+          "jump": {
+            "fps": 27.8,
+            "frameMs": {
+              "max": 100.1,
+              "p50": 33.3,
+              "p95": 66.6,
+              "p99": 83.4
+            },
+            "frames": 223,
+            "framesOver33ms": 81,
+            "longTasks": {
+              "count": 13,
+              "maxMs": 98,
+              "totalMs": 868
+            },
+            "mainThread": {
+              "jsHeapMiB": 46.5,
+              "layoutMs": 2158,
+              "scriptMs": 2307.9,
+              "styleMs": 633.5,
+              "taskMs": 7968.3
+            },
+            "rowsPerFrame": 100
+          },
+          "scroll": {
+            "fps": 58.9,
+            "frameMs": {
+              "max": 33.4,
+              "p50": 16.7,
+              "p95": 16.8,
+              "p99": 33.3
+            },
+            "frames": 472,
+            "framesOver33ms": 2,
+            "longTasks": {
+              "count": 0,
+              "maxMs": 0,
+              "totalMs": 0
+            },
+            "mainThread": {
+              "jsHeapMiB": 31.7,
+              "layoutMs": 823.3,
+              "scriptMs": 824.8,
+              "styleMs": 179,
+              "taskMs": 6320.2
+            },
+            "rowsPerFrame": 3
+          }
+        },
+        "load": {
+          "domRows": 46,
+          "firstRowsMs": 1257,
+          "fullTableMs": 12918,
+          "longTasks": {
+            "count": 3,
+            "maxMs": 104,
+            "totalMs": 246
+          }
+        },
+        "loadAvgAtEnd": "10.85 9.29 9.81",
+        "loadAvgAtStart": "5.89 8.00 9.51",
+        "pageErrors": [],
+        "rows": 20000,
+        "serverPeakRssMiB": 113.9,
+        "serverSlowClientDrops": 7,
+        "sockets": {
+          "closed": 7,
+          "opened": 8
+        },
+        "sortedByCpu": {
+          "idle": {
+            "longTasks": {
+              "count": 1,
+              "maxMs": 67,
+              "totalMs": 67
+            },
+            "mainThread": {
+              "jsHeapMiB": 31.6,
+              "layoutMs": 224.8,
+              "scriptMs": 3135.3,
+              "styleMs": 84.5,
+              "taskMs": 4490.8
+            },
+            "seconds": 40,
+            "socketDrops": 3
+          },
+          "scroll": {
+            "fps": 57.8,
+            "frameMs": {
+              "max": 50,
+              "p50": 16.7,
+              "p95": 16.8,
+              "p99": 33.4
+            },
+            "frames": 463,
+            "framesOver33ms": 3,
+            "longTasks": {
+              "count": 0,
+              "maxMs": 0,
+              "totalMs": 0
+            },
+            "mainThread": {
+              "jsHeapMiB": 35.5,
+              "layoutMs": 762.3,
+              "scriptMs": 1010.7,
+              "styleMs": 187.1,
+              "taskMs": 6217.7
+            },
+            "rowsPerFrame": 3
+          },
+          "sortMs": 198
+        },
+        "viewport": "1600x900"
+      }
+    }
+  ]
+}

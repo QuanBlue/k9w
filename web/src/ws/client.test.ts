@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { backoffDelay, RATE_RETRY_MS, WsClient, wsURL } from "./client";
+import { backoffDelay, RATE_RETRY_MS, SLOW_RETRY_MS, WsClient, wsURL } from "./client";
 import { decodeBinary, encodeBinary, type TableFrame } from "./protocol";
 
 class FakeWS {
@@ -120,6 +120,28 @@ describe("WsClient", () => {
     ws.recv(limited);
     vi.advanceTimersByTime(RATE_RETRY_MS[0]!);
     expect(ws.sent).toHaveLength(3);
+  });
+
+  it("asks again for a sub ended as too slow, a bounded number of times", () => {
+    const c = make();
+    const got: string[] = [];
+    c.subscribe("v1/pods", "x", (f) => got.push(f.t));
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const slow = { id: "1", t: "err", code: 503, reason: "client_too_slow", message: "narrow the view" };
+    for (const wait of SLOW_RETRY_MS) {
+      ws.recv({ id: "1", t: "cols", cols: [] }); // frames in between do not reset the count
+      ws.recv(slow);
+      vi.advanceTimersByTime(wait);
+    }
+    expect(ws.sent).toHaveLength(1 + SLOW_RETRY_MS.length);
+    expect(ws.sent.at(-1)).toEqual(ws.sent[0]);
+    expect(got).toEqual(SLOW_RETRY_MS.map(() => "cols"));
+    ws.recv(slow);
+    expect(got.at(-1)).toEqual("err");
+    vi.advanceTimersByTime(60_000);
+    expect(ws.sent).toHaveLength(1 + SLOW_RETRY_MS.length);
   });
 
   it("gives the view the rate limit error after the last try", () => {

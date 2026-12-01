@@ -182,12 +182,18 @@ describe(":theme", () => {
 });
 
 describe(":pulses", () => {
-  it("opens the dashboard by its three names and takes no argument", () => {
+  it("opens the dashboard by its three names, in the current namespace", () => {
     for (const w of ["pulses", "pulse", "pu", "PU"]) expect(parseCommand(w, reg)).toEqual({ kind: "pulses" });
-    expect(parseCommand("pulses all", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
   });
-  it("completes", () => {
+  it("takes a namespace or all", () => {
+    expect(parseCommand("pulses all", reg)).toEqual({ kind: "pulses", ns: "" });
+    expect(parseCommand("pu kube-system", reg)).toEqual({ kind: "pulses", ns: "kube-system" });
+    expect(parseCommand("pulses Bad_Name", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("invalid namespace") });
+    expect(parseCommand("pulses a b", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
+  });
+  it("completes, the namespaces too", () => {
     expect(completions("pul", reg, [])).toEqual(expect.arrayContaining(["pulse", "pulses"]));
+    expect(completions("pulses ku", reg, ["kube-system", "default"])).toEqual(["pulses kube-system"]);
   });
 });
 

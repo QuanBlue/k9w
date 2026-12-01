@@ -89,19 +89,22 @@ type Config struct {
 	Context string
 	// UsersFile is the file-backed user store (local mode only).
 	UsersFile string
-	// DataDir is a directory for audit.jsonl and stats.json in a cluster (--data-dir,
-	// a mounted volume); empty keeps both in memory. Local mode uses the directory of UsersFile.
+	// DataDir is a directory for audit.jsonl in a cluster (--data-dir, a mounted
+	// volume); empty keeps the latest events in memory. Several replicas write no
+	// audit file. A stats.json found there is added once to the statistics in the
+	// Secret k9w-stats. Local mode uses the directory of UsersFile.
 	DataDir string
 	// AuditFile is a file the audit log is also written to (--audit-file,
-	// in-cluster only, on a mounted volume). It wins over DataDir for the audit log.
+	// in-cluster only, on a mounted volume, one replica only). It wins over
+	// DataDir for the audit log.
 	AuditFile string
 	// AuditWebhook posts the audit log to an HTTP endpoint (--audit-webhook-url).
 	AuditWebhook AuditWebhook
 	// Replicas is how many replicas of k9w run (--replicas). With more than one,
 	// the sign-in state is shared through Secrets (docs/security.md, "Replicas").
 	Replicas int
-	// ReplicaName names this replica in file names and in the audit view: the pod
-	// name (POD_NAME), else the host name.
+	// ReplicaName names this replica in the audit view: the pod name (POD_NAME),
+	// else the host name.
 	ReplicaName string
 	// AIConfig is the assistant configuration file (--ai-config). It is read
 	// later by the app, not here. Ignored unless Features.AI is on.
@@ -278,12 +281,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
-		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster: writable directory (a volume) for the audit log and the statistics of the admin console; empty keeps them in memory (env K9W_DATA_DIR)")
-		auditFile   = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster: file on a volume the audit log is also written to, as JSON lines; with several replicas the pod name is added to the file name (env K9W_AUDIT_FILE)")
+		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster, one replica: writable directory (a volume) for the audit log; empty keeps the latest events in memory (env K9W_DATA_DIR)")
+		auditFile   = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster, one replica: file on a volume the audit log is also written to, as JSON lines (env K9W_AUDIT_FILE)")
 		hookURL     = fs.String("audit-webhook-url", env("K9W_AUDIT_WEBHOOK_URL", ""), "also post audit events, as batches of JSON lines, to this https URL (http only for loopback) (env K9W_AUDIT_WEBHOOK_URL)")
 		hookToken   = fs.String("audit-webhook-token-file", env("K9W_AUDIT_WEBHOOK_TOKEN_FILE", ""), "file with the bearer token sent to --audit-webhook-url (env K9W_AUDIT_WEBHOOK_TOKEN_FILE)")
 		hookCA      = fs.String("audit-webhook-ca-file", env("K9W_AUDIT_WEBHOOK_CA_FILE", ""), "file with the CA certificates that sign the certificate of --audit-webhook-url, instead of the system roots (env K9W_AUDIT_WEBHOOK_CA_FILE)")
-		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; above 1 the sign-in state (lockouts, revoked sessions, idle times) is shared through Secrets. Set it to the real number of replicas (env K9W_REPLICAS)")
+		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
@@ -611,6 +614,9 @@ func (c *Config) validateAudit() error {
 		}
 		if !path.IsAbs(f) || path.Clean(f) != f || f == "/" {
 			return fmt.Errorf("--audit-file %q: need the absolute path of a file, without . or .. parts", f)
+		}
+		if c.Shared() {
+			return errors.New("--audit-file is for one replica: with several the full log is the pods' stdout and --audit-webhook-url")
 		}
 	}
 	w := c.AuditWebhook

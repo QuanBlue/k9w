@@ -22,14 +22,22 @@ func TestReplicaFlags(t *testing.T) {
 	if err != nil || c.Replicas != 1 || c.Shared() || c.ReplicaName != "k9w-7d9-abcde" || c.AuditFile != "" || c.AuditWebhook.URL != "" {
 		t.Fatalf("defaults: %v %+v", err, c)
 	}
-	c, err = inCluster([]string{"--replicas=3", "--audit-file=/var/lib/k9w-audit/audit.jsonl",
-		"--audit-webhook-url=https://logs.example.com:8443/in", "--audit-webhook-token-file=/t", "--audit-webhook-ca-file=/ca"}, nil)
-	if err != nil || !c.Shared() || c.Replicas != 3 || c.AuditFile == "" || c.AuditWebhook.TokenFile != "/t" || c.AuditWebhook.CAFile != "/ca" {
+	c, err = inCluster([]string{"--replicas=3", "--audit-webhook-url=https://logs.example.com:8443/in",
+		"--audit-webhook-token-file=/t", "--audit-webhook-ca-file=/ca"}, nil)
+	if err != nil || !c.Shared() || c.Replicas != 3 || c.AuditWebhook.TokenFile != "/t" || c.AuditWebhook.CAFile != "/ca" {
 		t.Fatalf("flags: %v %+v", err, c)
 	}
-	c, err = inCluster(nil, map[string]string{"K9W_REPLICAS": "2", "K9W_AUDIT_FILE": "/a/audit.jsonl"})
-	if err != nil || c.Replicas != 2 || c.AuditFile != "/a/audit.jsonl" {
+	c, err = inCluster([]string{"--audit-file=/var/lib/k9w-audit/audit.jsonl"}, nil)
+	if err != nil || c.AuditFile != "/var/lib/k9w-audit/audit.jsonl" {
+		t.Fatalf("one replica: %v %+v", err, c)
+	}
+	c, err = inCluster(nil, map[string]string{"K9W_REPLICAS": "2"})
+	if err != nil || c.Replicas != 2 {
 		t.Fatalf("env: %v %+v", err, c)
+	}
+	// Several replicas keep no audit file, however it is asked for.
+	if _, err := inCluster([]string{"--replicas=2"}, map[string]string{"K9W_AUDIT_FILE": "/a/audit.jsonl"}); err == nil || !strings.Contains(err.Error(), "one replica") {
+		t.Fatalf("audit file with two replicas: %v", err)
 	}
 	for name, args := range map[string][]string{
 		"no replicas":              {"--replicas=0"},

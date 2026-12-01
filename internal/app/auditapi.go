@@ -22,42 +22,41 @@ func writeAuditJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// auditRead answers a query; extra are fields of this answer.
-type auditRead func(q audit.Query) (events []audit.Entry, more bool, extra map[string]any, err error)
+// auditRead answers a query.
+type auditRead func(q audit.Query) (events []audit.Entry, more bool, err error)
 
 // auditRoute serves GET /api/admin/audit from what the sinks keep; nil: there
-// is nothing to read. "source" says what is read: "file" or "memory". With
-// several replicas the answer also names the one that gave it ("replica") and
-// their number ("replicas").
+// is nothing to read. "source" says what is read: "file" or "memory". In a
+// cluster the answer says so ("cluster"), and names the host the log is also
+// posted to ("webhook"). With several replicas it names the one that gave it
+// ("replica") and their number ("replicas").
 func auditRoute(cfg *config.Config, s *auditSinks) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	meta := map[string]any{}
+	if cfg.Mode == config.ModeInCluster {
+		meta["cluster"] = true
+		// The host only: a path may hold a token.
+		if u, err := config.ParseWebhookURL(cfg.AuditWebhook.URL); err == nil {
+			meta["webhook"] = u.Host
+		}
+	}
 	if cfg.Shared() {
 		meta["replica"], meta["replicas"] = cfg.ReplicaName, cfg.Replicas
 	}
 	switch {
 	case s.ring != nil:
 		// A cluster without an audit file: the events this pod kept in memory,
-		// "since" it started collecting. The full log is the pod's stdout.
+		// "since" it started collecting.
 		meta["source"], meta["since"] = "memory", s.ring.Since().UTC().Format(time.RFC3339)
-		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
+		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
 			events, more := s.ring.Query(q)
-			return events, more, nil, nil
+			return events, more, nil
 		}, meta)
 	case s.path == "":
 		return nil
 	}
 	meta["source"] = "file"
-	if cfg.Mode != config.ModeInCluster {
-		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
-			events, more, err := audit.Read(s.path, q)
-			return events, more, nil, err
-		}, meta)
-	}
-	// In a cluster the volume may hold the files of other replicas and of
-	// earlier pods: they are merged by time. "files" is how many were read.
-	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, map[string]any, error) {
-		events, more, files, err := audit.ReadReplicas(s.path, q)
-		return events, more, map[string]any{"files": files}, err
+	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
+		return audit.Read(s.path, q)
 	}, meta)
 }
 
@@ -79,7 +78,7 @@ func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter,
 			}
 			q.Before = t
 		}
-		events, more, extra, err := read(q)
+		events, more, err := read(q)
 		if err != nil {
 			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}
 		}
@@ -88,7 +87,6 @@ func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter,
 		}
 		out := map[string]any{"events": events, "more": more}
 		maps.Copy(out, meta)
-		maps.Copy(out, extra)
 		writeAuditJSON(w, out)
 		return nil
 	}

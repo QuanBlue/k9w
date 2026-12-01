@@ -30,17 +30,16 @@ func (brokenBackend) Save(context.Context, store.Snapshot, map[string][]byte) er
 	return errors.New("the API server is away")
 }
 
-// replicaSet is two in-cluster apps on the same stores and audit volume,
-// behind one address: pick chooses the one that answers, like a load balancer.
+// replicaSet is two in-cluster apps on the same stores, behind one address:
+// pick chooses the one that answers, like a load balancer.
 type replicaSet struct {
 	*env
-	apps  []*App
-	pick  atomic.Int32
-	audit string // the audit file flag
+	apps []*App
+	pick atomic.Int32
 }
 
 // replicaConfig is the configuration and the dependencies of replica i of two.
-func replicaConfig(t *testing.T, origin, addr, auditFile string, i int) (*config.Config, Deps) {
+func replicaConfig(t *testing.T, origin, addr string, i int) (*config.Config, Deps) {
 	t.Helper()
 	args := []string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin,
 		"--listen", addr, "--session-idle-timeout=30m", "--cluster-allow-cidrs=127.0.0.0/8"}
@@ -49,7 +48,7 @@ func replicaConfig(t *testing.T, origin, addr, auditFile string, i int) (*config
 		t.Fatal(err)
 	}
 	cfg.Mode, cfg.UsersFile = config.ModeInCluster, ""
-	cfg.Replicas, cfg.ReplicaName, cfg.AuditFile = 2, []string{"k9w-a", "k9w-b"}[i], auditFile
+	cfg.Replicas, cfg.ReplicaName = 2, []string{"k9w-a", "k9w-b"}[i]
 	fk := newFakeKube(t)
 	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: fk.srv.URL}, "test", cfg.Groups, 0)
 	if err != nil {
@@ -61,7 +60,7 @@ func replicaConfig(t *testing.T, origin, addr, auditFile string, i int) (*config
 
 func newReplicaSet(t *testing.T) *replicaSet {
 	t.Helper()
-	r := &replicaSet{audit: filepath.Join(t.TempDir(), "audit.jsonl")}
+	r := &replicaSet{}
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
 	origin := "http://" + addr
@@ -71,7 +70,7 @@ func newReplicaSet(t *testing.T) *replicaSet {
 	out := &syncBuffer{}
 	var handlers []http.Handler
 	for i := range 2 {
-		cfg, d := replicaConfig(t, origin, addr, r.audit, i)
+		cfg, d := replicaConfig(t, origin, addr, i)
 		d.UsersBackend, d.KeysBackend, d.LoginsBackend, d.ActivityBackend = ub, kb, lb, act
 		d.AIBackend, d.ClustersBackend, d.Audit, d.Now = aib, cb, out, clk.Now
 		a, err := New(context.Background(), cfg, d)
@@ -95,24 +94,17 @@ func TestTwoReplicas(t *testing.T) {
 	r := newReplicaSet(t)
 	c := adminClient(t, r.env) // enrolls on the first replica
 
-	// The session works on the other one, whose admin console reads the files
-	// of both.
+	// The session works on the other one, whose admin console shows the events
+	// of that replica and says so.
 	r.pick.Store(1)
 	if res := c.me(); res.status != 200 {
 		t.Fatalf("%d %s", res.status, res.body)
 	}
-	res := c.do(http.MethodGet, "/api/admin/audit?user=root", "")
+	res := c.do(http.MethodGet, "/api/admin/audit", "")
 	m := res.json()
-	if res.status != 200 || m["source"] != "file" || m["replica"] != "k9w-b" || m["replicas"] != float64(2) || m["files"] != float64(2) {
+	if res.status != 200 || m["source"] != "memory" || m["cluster"] != true || m["since"] == nil ||
+		m["replica"] != "k9w-b" || m["replicas"] != float64(2) || m["webhook"] != nil {
 		t.Fatalf("%d %s", res.status, res.body)
-	}
-	if events, _ := m["events"].([]any); len(events) == 0 {
-		t.Fatalf("the events of the first replica are missing: %s", res.body)
-	}
-	for _, name := range []string{"audit-k9w-a.jsonl", "audit-k9w-b.jsonl"} {
-		if _, err := os.Stat(filepath.Join(filepath.Dir(r.audit), name)); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	// A cluster added on one replica is served by the other.
@@ -157,7 +149,7 @@ func TestReplicaStartNeedsTheSharedStores(t *testing.T) {
 		"clusters store":           func(d *Deps) { d.ClustersBackend = brokenBackend{} },
 		"assistant store":          func(d *Deps) { d.AIBackend = brokenBackend{} },
 	} {
-		cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", "", 0)
+		cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", 0)
 		d.UsersBackend, d.KeysBackend, d.Audit = store.NewMemoryBackend(), store.NewMemoryBackend(), io.Discard
 		d.LoginsBackend, d.ActivityBackend = store.NewMemoryBackend(), store.NewMemoryBackend()
 		break_(&d)
@@ -171,7 +163,7 @@ func TestReplicaStartNeedsTheSharedStores(t *testing.T) {
 	}
 	// One replica needs the central state too, but starts with a clusters
 	// store it cannot read.
-	cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", "", 0)
+	cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", 0)
 	cfg.Replicas = 1
 	d.UsersBackend, d.KeysBackend, d.Audit = store.NewMemoryBackend(), store.NewMemoryBackend(), io.Discard
 	d.StatsBackend = brokenBackend{}
@@ -192,8 +184,8 @@ func TestAuditFileOfOneReplica(t *testing.T) {
 
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
-	cfg, d := replicaConfig(t, "http://"+addr, addr, file, 0)
-	cfg.Replicas = 1
+	cfg, d := replicaConfig(t, "http://"+addr, addr, 0)
+	cfg.Replicas, cfg.AuditFile = 1, file
 	ub := store.NewMemoryBackend()
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	out := &syncBuffer{}
@@ -209,7 +201,7 @@ func TestAuditFileOfOneReplica(t *testing.T) {
 	one := &env{t: t, srv: srv, origin: "http://" + addr, app: a, clock: clk, audit: out, users: signedUsers(t, a, ub)}
 	c := adminClient(t, one)
 	m := c.do(http.MethodGet, "/api/admin/audit", "").json()
-	if m["source"] != "file" || m["files"] != float64(1) || m["replicas"] != nil || m["since"] != nil {
+	if m["source"] != "file" || m["cluster"] != true || m["replicas"] != nil || m["since"] != nil {
 		t.Fatalf("%v", m)
 	}
 	// The file has the name given, and what stdout has.
@@ -235,7 +227,8 @@ func TestAuditWebhookGetsTheLog(t *testing.T) {
 		got.Write(b)
 	}))
 	defer hook.Close()
-	e := newEnv(t, "--audit-webhook-url", hook.URL)
+	// A secret in the path of the URL is not shown to the console.
+	e := newEnv(t, "--audit-webhook-url", hook.URL+"/in/s3cret")
 	c := adminClient(t, e)
 	if res := c.me(); res.status != 200 {
 		t.Fatalf("%d", res.status)

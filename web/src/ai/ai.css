@@ -147,8 +147,9 @@
 .ai-side-foot {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  column-gap: 1.5ch;
+  gap: 0.6ch;
+  white-space: nowrap;
+  overflow: hidden;
   border-top: 1px solid var(--sep);
   padding-top: 2px;
   font-size: 0.85em;

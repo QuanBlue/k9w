@@ -231,8 +231,8 @@ body {
   outline: none;
   position: relative;
   z-index: 1;
-  /* Idle: a dotted line in the border colour; hover, drag and focus make it solid. */
-  background: repeating-linear-gradient(to bottom, var(--border) 0 2px, transparent 2px 6px) center / 1px 100% no-repeat;
+  /* Idle: nothing drawn (the gap between the frames is enough); hover and drag show the line. */
+  background: none;
 }
 .splitter:hover,
 .splitter.dragging,
@@ -433,6 +433,13 @@ body.splitting .admin-main {
 }
 .logo-col > .logo {
   margin: 0;
+  transition: color 0.3s;
+}
+.logo.logo-warn {
+  color: var(--pending);
+}
+.logo.logo-crit {
+  color: var(--error);
 }
 .logo-col > .sess-end {
   line-height: var(--row-h);

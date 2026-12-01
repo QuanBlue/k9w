@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, askText, columnWidths, findingRows, listRoute, objectRoute, problemParts, scopeOf, summaryLine, summaryRows, type DiagReport, type DiagSection, type Sev } from "./diag";
+import { ago, askText, logoState, columnWidths, findingRows, listRoute, objectRoute, problemParts, scopeOf, summaryLine, summaryRows, type DiagReport, type DiagSection, type Sev } from "./diag";
 import type { ApiResource } from "./api";
 import { Registry } from "./resources";
 
@@ -226,5 +226,15 @@ describe("findingRows", () => {
 describe("columnWidths", () => {
   it("is the longest of header and cells plus the gap, up to the cap", () => {
     expect(columnWidths(["A", "NAME", "X"], [["abc", "n", ""], ["", "a-very-long-name", "yy"]], [5, 8, 0])).toEqual([5, 10, 2]);
+  });
+});
+
+describe("logoState", () => {
+  it("red when the cluster is unreachable, whatever the diagnostic says", () => {
+    expect(logoState("unreachable", null)).toBe("logo-crit");
+  });
+  it("nothing known: the normal colour", () => {
+    expect(logoState("ok", null)).toBe("");
+    expect(logoState(undefined, null)).toBe("");
   });
 });

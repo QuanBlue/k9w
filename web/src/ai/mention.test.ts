@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Registry } from "../resources";
-import { accept, activeToken, findMentions, fuzzy, kindEntries, objectEntries, pieces, stageOf, tokens } from "./mention";
+import { accept, activeToken, findMentions, fuzzy, kindEntries, nsEntries, objectEntries, pieces, stageOf, tokens } from "./mention";
 
 const reg = new Registry([
   { group: "", version: "v1", resource: "pods", kind: "Pod", shortNames: ["po"], namespaced: true, verbs: ["get", "list"] },
@@ -135,5 +135,36 @@ describe("accept", () => {
     const tok = activeToken(text, text.length)!;
     const r = accept(text, tok, { label: "web", hint: "a", desc: "", insert: "@deployment/a/web", final: true });
     expect(r).toEqual({ text: "why @deployment/a/web ", caret: 22 });
+  });
+});
+
+describe("other namespaces", () => {
+  it("* in the namespace place lists every namespace", () => {
+    expect(stageOf("pod/*/we", reg, "ns1")).toMatchObject({ stage: "obj", ns: "", q: "we", nsTyped: true });
+  });
+  it("under @kind/: all namespaces, then the other namespaces that match", () => {
+    const st = stageOf("pod/ku", reg, "ns1");
+    if (!st || st.stage !== "obj") throw new Error("stage");
+    const rows = nsEntries(st, ["ns1", "kube-system", "kube-public", "default"], reg);
+    expect(rows.map((r) => r.insert)).toEqual(["@pod/kube-system/", "@pod/kube-public/"]);
+    expect(rows.every((r) => !r.final)).toBe(true);
+    const all = stageOf("pod/", reg, "ns1");
+    if (!all || all.stage !== "obj") throw new Error("stage");
+    const r2 = nsEntries(all, ["ns1", "default"], reg);
+    expect(r2.map((r) => r.insert)).toEqual(["@pod/*/", "@pod/default/"]);
+  });
+  it("none once a namespace is typed, and none for a cluster-wide kind", () => {
+    const st = stageOf("pod/default/", reg, "ns1");
+    if (!st || st.stage !== "obj") throw new Error("stage");
+    expect(nsEntries(st, ["default", "x"], reg)).toEqual([]);
+    const n = stageOf("node/", reg, "ns1");
+    if (!n || n.stage !== "obj") throw new Error("stage");
+    expect(nsEntries(n, ["default"], reg)).toEqual([]);
+  });
+  it("accepting a namespace row keeps the token open for the objects", () => {
+    const text = "why @pod/ku";
+    const tok = activeToken(text, text.length)!;
+    const next = accept(text, tok, { label: "ns kube-system", hint: "", desc: "", insert: "@pod/kube-system/", final: false });
+    expect(next.text).toBe("why @pod/kube-system/");
   });
 });

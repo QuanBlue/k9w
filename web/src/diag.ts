@@ -357,3 +357,11 @@ export function createDiag(scope: () => string, cluster: () => string | undefine
   });
   return { report, failed, refresh: () => void read() };
 }
+
+/** The logo's class for the cluster's state ("" when all is well or nothing is known). */
+export function logoState(status: string | undefined, diag: DiagReport | null): string {
+  if (status === "unreachable") return "logo-crit";
+  if (!diag) return "";
+  const l = summaryLine(diag).level;
+  return l === "crit" ? "logo-crit" : l === "warn" ? "logo-warn" : "";
+}

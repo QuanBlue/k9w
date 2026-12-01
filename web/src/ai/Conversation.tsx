@@ -27,7 +27,7 @@ import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
 import { CiteButton, CiteChips, CitedText } from "./CiteChip";
 import { ctxLabel, ctxTitle, ctxWarn, usageLabel, usageTitle } from "./context";
-import { accept, activeToken, findMentions, fuzzy, kindEntries, MAX_MENTIONS, objectEntries, pieces, stageOf, type Entry } from "./mention";
+import { accept, activeToken, findMentions, fuzzy, kindEntries, MAX_MENTIONS, nsEntries, objectEntries, pieces, stageOf, type Entry } from "./mention";
 import type { TableFrame } from "../ws/protocol";
 import { confirmBlock } from "./propose";
 import { visible } from "./safe";
@@ -355,7 +355,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
     const st = mstage();
     const r = props.reg();
     if (!st || !r || popDismissed()) return [];
-    return st.stage === "kind" ? kindEntries(r, st.q) : objectEntries(st, objs(), r);
+    // The objects of the namespace, then the other namespaces to go to ("@pod/kube-system/").
+    return st.stage === "kind" ? kindEntries(r, st.q) : [...objectEntries(st, objs(), r), ...nsEntries(st, props.namespaces?.() ?? [], r)];
   });
   const mopen = () => !popDismissed() && mrows().length + (mstage()?.stage === "obj" ? 1 : 0) > 0;
   const menuKind = (): "slash" | "mention" | "" => (sugg().length > 0 ? "slash" : mopen() ? "mention" : "");
@@ -1270,8 +1271,8 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 <div class="ai-dim ai-side-empty">no match</div>
               </Show>
             </div>
-            <div class="ai-side-foot ai-dim">
-              <span><b>j/k</b> move</span> <span><b>enter</b> open</span> <span><b>/</b> filter</span> <span><b>tab</b> input</span>
+            <div class="ai-side-foot ai-dim" title="j/k move · enter open · / filter · tab back to the input">
+              <b>j/k</b> <b>↵</b> open <b>/</b> filter
             </div>
           </nav>
         </Show>

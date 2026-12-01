@@ -9,7 +9,7 @@ import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
 import { DiagLineView } from "./Diag";
-import type { DiagReport } from "../diag";
+import { logoState, type DiagReport } from "../diag";
 import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEnd";
 
 export interface Hint {
@@ -183,7 +183,9 @@ export function Header(props: HeaderProps): JSX.Element {
       <span class="sr-only">k9w</span>
       {/* The logo, and under it how long the login has left, counting down. */}
       <div class="logo-col">
-        <Logo />
+        {/* Like k9s, the logo takes the colour of the cluster's state: orange with warnings, red when the
+            cluster is unreachable or the diagnostic finds something critical. */}
+        <Logo class={logoState(props.cluster?.status, props.diag ?? null)} />
         <Show when={me()?.mode === "local" && sessionEnd()}>
           {(end) => (
             <span

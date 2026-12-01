@@ -147,9 +147,12 @@ export interface Entry {
 }
 
 /** What the text after "@" asks for: the kinds, or the objects of one kind. */
-export type Stage = { stage: "kind"; q: string } | { stage: "obj"; res: ResourceInfo; ns: string; q: string } | null;
+export type Stage = { stage: "kind"; q: string } | { stage: "obj"; res: ResourceInfo; ns: string; q: string; nsTyped?: boolean } | null;
 
-/** "pod/" and "deploy/ns/na": the kind, the namespace to list ("" = all) and what is typed of the name. */
+/** "*" in the namespace place of a token being typed: every namespace ("@pod/" then "*" then "/"). */
+export const ALL_NS_MARK = "*";
+
+/** "pod/", "deploy/ns/na" and "pod/<star>/na": the kind, the namespace to list ("" = all) and what is typed of the name. */
 export function stageOf(query: string, reg: Resolver, defaultNs: string): Stage {
   if (!query.includes("/")) return { stage: "kind", q: query };
   const parts = query.split("/");
@@ -158,7 +161,7 @@ export function stageOf(query: string, reg: Resolver, defaultNs: string): Stage 
   const res = hit.ok;
   if (res.namespaced) {
     if (parts.length === 2) return { stage: "obj", res, ns: defaultNs, q: parts[1]! };
-    if (parts.length === 3 && parts[1] !== "") return { stage: "obj", res, ns: parts[1]!, q: parts[2]! };
+    if (parts.length === 3 && parts[1] !== "") return { stage: "obj", res, ns: parts[1] === ALL_NS_MARK ? "" : parts[1]!, q: parts[2]!, nsTyped: true };
     return null;
   }
   return parts.length === 2 ? { stage: "obj", res, ns: "", q: parts[1]! } : null;
@@ -206,6 +209,22 @@ export function objectEntries(st: { res: ResourceInfo; ns: string; q: string }, 
       insert: scoped ? `@${k}/${o.ns}/${o.name}` : `@${k}/${o.name}`,
       final: true,
     }));
+}
+
+/**
+ * Rows to go to another namespace, under the objects of a namespaced kind typed as "@kind/...": "all
+ * namespaces" and the namespaces whose name matches what is typed (all of them when nothing is).
+ * Accepting one rewrites the token to "@kind/<ns>/" (or "@kind/*\/") and lists that namespace.
+ */
+export function nsEntries(st: { res: ResourceInfo; ns: string; q: string; nsTyped?: boolean }, namespaces: readonly string[], reg: Resolver): Entry[] {
+  if (!st.res.namespaced || st.nsTyped) return [];
+  const k = kindToken(st.res, reg);
+  const out: Entry[] = [];
+  if (st.ns && fuzzy(st.q, "all namespaces") >= 0) out.push({ label: "all namespaces", hint: "*", desc: "namespace", insert: `@${k}/${ALL_NS_MARK}/`, final: false });
+  for (const ns of rank(namespaces.filter((n) => n !== st.ns), st.q, (n) => [n])) {
+    out.push({ label: `ns ${ns}`, hint: "→", desc: "namespace", insert: `@${k}/${ns}/`, final: false });
+  }
+  return out.slice(0, MAX_ENTRIES);
 }
 
 /** The text and caret after accepting an entry for the "@..." at tok. */

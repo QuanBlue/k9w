@@ -85,7 +85,8 @@ spec:
     # The audit webhook (audit.webhook.url and networkPolicy.audit.enabled). Without `to`,
     # any address on these ports.
     - ports:
-        {{- range $np.audit.ports }}
+        {{- /* --reuse-values from an older chart has no ports: 443, never an empty list (any port). */}}
+        {{- range ($np.audit.ports | default (list 443)) }}
         - port: {{ . }}
           protocol: TCP
         {{- end }}

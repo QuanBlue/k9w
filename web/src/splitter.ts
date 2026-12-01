@@ -45,20 +45,3 @@ export function saveFrac(key: string, frac: number | null): void {
     /* private mode: the width lasts until the page closes */
   }
 }
-
-/**
- * The width after a key: arrows move the divider by `step` (Left makes the sized pane wider
- * when it is on the right: `edge` "end"), Home and End go to the smallest and the largest.
- * Null for any other key.
- */
-export function splitKey(key: string, cur: number, min: number, max: number, step: number, edge: "start" | "end"): number | null {
-  const grow = edge === "end" ? "ArrowLeft" : "ArrowRight";
-  const shrink = edge === "end" ? "ArrowRight" : "ArrowLeft";
-  let w: number;
-  if (key === grow) w = cur + step;
-  else if (key === shrink) w = cur - step;
-  else if (key === "Home") w = min;
-  else if (key === "End") w = max;
-  else return null;
-  return Math.max(min, Math.min(max, w));
-}

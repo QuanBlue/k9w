@@ -1,11 +1,11 @@
 // A draggable divider between two panes that sit side by side in a flex row (its parent). It
 // sizes the pane next to it (before the handle: edge "start", after it: "end") by setting
 // the CSS variable `cssVar` on the parent; the stylesheet reads it as that pane's width.
-// Pointer events (mouse and touch), arrows, Home/End, a double click for the default.
-// The handle is focusable by click only (tabindex -1): Tab belongs to panes.ts.
+// Pointer events (mouse and touch) and a double click for the default. No keyboard: the
+// handle never takes the focus, so keys keep going to the table or the assistant.
 
 import { onCleanup, onMount, type JSX } from "solid-js";
-import { clampSplit, loadFrac, saveFrac, splitKey, splitRange } from "../splitter";
+import { clampSplit, loadFrac, saveFrac, splitRange } from "../splitter";
 
 export interface SplitterProps {
   /** The localStorage key of the saved width. */
@@ -84,7 +84,6 @@ export function Splitter(props: SplitterProps): JSX.Element {
     if (e.button !== 0) return;
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
-    handle.focus({ preventScroll: true });
     drag = { x: e.clientX, w: geometry().cur };
     document.body.classList.add("splitting");
     handle.classList.add("dragging");
@@ -104,22 +103,9 @@ export function Splitter(props: SplitterProps): JSX.Element {
     if (g.total > 0) saveFrac(props.storeKey, g.cur / g.total);
     refit();
   };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const g = geometry();
-    const r = splitRange(g.total, g.overhead, g.minS, g.minO);
-    const w = splitKey(e.key, g.cur, r.min, r.max, e.shiftKey ? g.ch * 10 : g.ch * 2, props.edge);
-    if (w === null) return;
-    // The app's own keys (the arrows move the cursor of a table) do not see these.
-    e.preventDefault();
-    e.stopPropagation();
-    set(w, true);
-  };
-
   onMount(() => {
     restore();
     aria();
-    handle.addEventListener("keydown", onKey);
     const ro = new ResizeObserver(() => {
       if (!drag) restore();
       aria();
@@ -128,7 +114,6 @@ export function Splitter(props: SplitterProps): JSX.Element {
     onCleanup(() => {
       ro.disconnect();
       document.body.classList.remove("splitting");
-      handle.removeEventListener("keydown", onKey);
     });
   });
 
@@ -139,7 +124,7 @@ export function Splitter(props: SplitterProps): JSX.Element {
       role="separator"
       aria-orientation="vertical"
       aria-label={props.label}
-      tabindex="-1"
+      onMouseDown={(e) => e.preventDefault()} // no focus: the keys stay where they were
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}

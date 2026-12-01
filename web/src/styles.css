@@ -231,7 +231,8 @@ body {
   outline: none;
   position: relative;
   z-index: 1;
-  background: linear-gradient(var(--sep), var(--sep)) center / 1px 100% no-repeat;
+  /* Idle: a dotted line in the border colour; hover, drag and focus make it solid. */
+  background: repeating-linear-gradient(to bottom, var(--border) 0 2px, transparent 2px 6px) center / 1px 100% no-repeat;
 }
 .splitter:hover,
 .splitter.dragging,
@@ -2469,7 +2470,9 @@ button.link:hover {
 .admin-side {
   flex: none;
   width: var(--side-w, 26ch);
-  min-width: 16ch;
+  /* The longest item (arrow, number, "Statistics", arrow, spaces) and "Tab ⇄ content" fit at this
+     width: the Splitter's minimum for the sidebar is the same 22 columns. */
+  min-width: 22ch;
   flex-direction: column;
 }
 .admin-main {
@@ -2495,15 +2498,24 @@ button.link:hover {
 .side-item:hover {
   background: color-mix(in srgb, var(--menu-key) 18%, transparent);
 }
+.side-item {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .side-mark {
+  flex: none;
   visibility: hidden;
   color: var(--title);
 }
 .side-num {
+  flex: none;
   color: var(--menu-num);
 }
 .side-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .side-item.active {
   font-weight: bold;
@@ -2522,6 +2534,9 @@ button.link:hover {
   color: var(--cursor-fg);
 }
 .side-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: auto 0 0;
   padding: 0 1ch;
   color: var(--dim);

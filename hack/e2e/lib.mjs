@@ -341,8 +341,7 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
 
 /**
  * The draggable divider (web/src/components/Splitter.tsx): drag by +200px moves the sized pane by
- * about 200px, a reload keeps it, a double click restores the default, the arrows, Home and End
- * work, and the handle is seen idle and hovered in a dark and a light theme.
+ * about 200px, a reload keeps it, a double click restores the default, the handle takes no focus, and the handle is seen idle and hovered in a dark and a light theme.
  * `grows` is the sign of a +x drag on the pane (-1: a pane on the right gets narrower).
  * `reopen` brings the page back to where the divider is after a reload.
  */
@@ -381,23 +380,17 @@ export async function exerciseSplitter(page, { handle, pane, key, grows, reopen,
   await expect(h).toBeVisible();
   expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(3);
 
-  // The arrows move it (the handle has the focus after a click), Home and End go to the ends.
+  // Clicking it takes no focus, and the keys stay where they were.
+  const before = await page.evaluate(() => document.activeElement?.className ?? "");
   await h.click();
-  await expect(h).toBeFocused();
-  const w2 = await width();
-  await page.keyboard.press(grows > 0 ? "ArrowRight" : "ArrowLeft");
-  const w3 = await width();
-  expect(w3).toBeGreaterThan(w2);
-  await page.keyboard.press(grows > 0 ? "ArrowLeft" : "ArrowRight");
-  expect(Math.abs((await width()) - w2)).toBeLessThanOrEqual(2);
-  await page.keyboard.press("Home");
+  expect(await page.evaluate(() => document.activeElement?.className ?? "")).toBe(before);
+  await expect(h).not.toHaveAttribute("tabindex");
   const min = Number(await h.getAttribute("aria-valuemin"));
-  expect(Math.abs((await width()) - min)).toBeLessThanOrEqual(2);
-  await page.keyboard.press("End");
   const max = Number(await h.getAttribute("aria-valuemax"));
-  expect(Math.abs((await width()) - max)).toBeLessThanOrEqual(2);
   expect(max).toBeGreaterThan(min);
-  // Drags and keys never take the other side below its minimum.
+  await drag(3000 * grows);
+  expect(Math.abs((await width()) - max)).toBeLessThanOrEqual(2);
+  // A drag never takes the other side below its minimum.
   await drag(-3000 * grows);
   expect(Math.abs((await width()) - min)).toBeLessThanOrEqual(2);
 

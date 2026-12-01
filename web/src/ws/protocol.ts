@@ -13,6 +13,10 @@ export interface Row {
   ns: string;
   name: string;
   cells: unknown[];
+  /** A tree row (the users view): the uid of the row it hangs under. A sort keeps it right below that row. */
+  parent?: string;
+  /** What a sort compares instead of the cell text, by column index (a tree row's cell may carry a fold mark). */
+  sortText?: Record<number, string>;
 }
 
 export interface SubMsg {

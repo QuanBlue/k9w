@@ -4,7 +4,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AGE_COLS, liveAge } from "./age";
 import { formatCell, usedClass } from "./format";
-import { columnTemplate, isNumericCol } from "./layout";
+import { columnTemplate, fitWidths, isNumericCol } from "./layout";
 import { ROW_H, type TableModel } from "./model";
 import { rowState } from "./status";
 import { createWheelStepper } from "./wheel";
@@ -60,13 +60,12 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   const template = createMemo(() => {
     const w = m.widths();
     const { avail, ch } = room();
-    const t = columnTemplate(
-      m.visibleCols().map((ci) => w[ci] ?? 0),
-      avail,
-      ch,
-    );
     // Two characters of space between the last cell and the buttons.
-    return t && actsW() > 0 ? `${t} ${actsW() + Math.ceil(2 * ch)}px` : t;
+    const reserve = actsW() > 0 ? actsW() + Math.ceil(2 * ch) : 0;
+    // A table with row buttons fits its frame: the widest columns give way (their text ends in an ellipsis).
+    const nat = m.visibleCols().map((ci) => w[ci] ?? 0);
+    const t = columnTemplate(props.rowActions ? fitWidths(nat, avail, ch, reserve) : nat, Math.max(0, avail - reserve), ch);
+    return t && reserve > 0 ? `${t} ${reserve}px` : t;
   });
   const cellExtra = (col: string, text: string) => [usedClass(col, text), props.cellClass?.(col, text)].filter(Boolean).join(" ");
   const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
@@ -205,6 +204,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                         <div
                           role="gridcell"
                           class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text())}`.trimEnd()}
+                          title={props.rowActions && text().length > 12 ? text() : undefined}
                         >
                           {text()}
                         </div>

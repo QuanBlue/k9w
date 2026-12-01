@@ -267,3 +267,65 @@ export async function signOut(page) {
   await command(page, "logout");
   await expect(page.locator("#login-user")).toBeVisible();
 }
+
+export const ADMIN_SECTIONS = ["users", "audit", "security", "server", "ai", "clusters", "stats"];
+
+/** Where the keyboard is in the admin console: the sidebar, the section, the assistant. */
+export const adminFocus = (page) =>
+  page.evaluate(() => {
+    const a = document.activeElement;
+    if (!a) return "none";
+    if (a.classList.contains("ai-input") || a.closest(".ai-dock")) return "assistant";
+    if (a.closest(".admin-side")) return "sidebar";
+    if (a.closest(".admin")) return "content";
+    return `other ${a.tagName}.${a.className}#${a.id}`;
+  });
+
+/**
+ * Opens an admin section and presses Tab round the panes (sidebar, content, and the assistant when its panel
+ * is open) twice: the section never changes (not the sidebar's active item, not the address, not a single
+ * navigation) and nothing in the sidebar flickers (no change of its classes while the keys are pressed).
+ */
+export async function expectTabKeepsSection(page, id, { assistant = false } = {}) {
+  if (assistant) {
+    // A reload would close the panel: switch with the mouse, then put the keyboard on the sidebar.
+    await page.locator(`#side-${id}`).click();
+    await page.locator("#admin-side").focus();
+  } else {
+    await page.goto(`${BASE}/ns/_/admin/${id}`);
+  }
+  await expect(page.locator(`#side-${id}`)).toHaveClass(/active/);
+  await expect(title(page)).toBeVisible();
+  // Let the section settle (its data loads and takes the focus), then watch.
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    window.__tabWatch = { changes: 0, nav: 0, remounts: [] };
+    // The section itself must not be rebuilt by a Tab either (a flicker): no node added to or removed from it.
+    new MutationObserver((ms) => {
+      for (const m of ms) if (m.addedNodes.length + m.removedNodes.length > 0) window.__tabWatch.remounts.push((m.target.className || m.target.nodeName) + " +" + m.addedNodes.length + " -" + m.removedNodes.length);
+    }).observe(document.querySelector(".admin-main"), { subtree: true, childList: true });
+    const side = document.querySelector(".admin-side");
+    new MutationObserver((ms) => {
+      for (const m of ms) if (m.type === "attributes" || m.type === "childList") window.__tabWatch.changes++;
+    }).observe(side, { subtree: true, attributes: true, attributeFilter: ["class", "aria-selected"], childList: true });
+    for (const k of ["pushState", "replaceState"]) {
+      const f = history[k].bind(history);
+      history[k] = (...a) => (window.__tabWatch.nav++, f(...a));
+    }
+  });
+  const url = page.url();
+  const order = assistant ? ["sidebar", "content", "assistant"] : ["sidebar", "content"];
+  const start = await adminFocus(page);
+  let at = order.indexOf(start);
+  for (let i = 0; i < order.length * 2; i++) {
+    await page.keyboard.press("Tab");
+    at = (at + 1) % order.length;
+    await expect.poll(() => adminFocus(page), { message: `Tab ${i + 1} in ${id}` }).toBe(order[at]);
+    await page.waitForTimeout(250);
+    await expect(page.locator(`#side-${id}`)).toHaveClass(/active/);
+    await expect(page.locator(".admin-side .side-item.active")).toHaveCount(1);
+    expect(page.url()).toBe(url);
+  }
+  const w = await page.evaluate(() => window.__tabWatch);
+  expect(w, `the sidebar of ${id} changed or navigated while Tab was pressed`).toEqual({ changes: 0, nav: 0, remounts: [] });
+}

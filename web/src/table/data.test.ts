@@ -145,3 +145,39 @@ describe("parseFrame", () => {
     expect(parseFrame('{"id":"1","t":"cols"}')).toBeNull();
   });
 });
+
+describe("TableData: a tree keeps its members under their parent when sorted", () => {
+  const tcols: TableFrame = { id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "STATUS", priority: 0 }] };
+  // cells carry fold marks and counts; sortText has the plain names
+  const g = (n: string, i: number, status: string): Row => ({ uid: `g:${n}`, ns: "", name: `${String(i).padStart(4, "0")}.00000`, cells: [`▾ ${n} (2)`, status], sortText: { 0: n } });
+  const m = (grp: string, gi: number, n: string, k: number, status: string): Row => ({
+    uid: `u:${grp}/${n}`,
+    ns: "",
+    name: `${String(gi).padStart(4, "0")}.${String(k).padStart(5, "0")}`,
+    cells: [n, status],
+    parent: `g:${grp}`,
+  });
+  const rows = [g("b", 0, "Bound"), m("b", 0, "zed", 1, "Active"), m("b", 0, "amy", 2, "Disabled"), g("a", 1, "No binding"), m("a", 1, "kim", 1, "Pending 2FA")];
+  const uids = (d: TableData) => d.order.join(" ");
+  const load = () => {
+    const d = new TableData();
+    d.apply(tcols);
+    d.apply({ id: "1", t: "rows", rows });
+    return d;
+  };
+  it("sorts groups among themselves and members within a group, by name", () => {
+    const d = load();
+    expect(uids(d)).toBe("g:b u:b/zed u:b/amy g:a u:a/kim"); // the given order
+    d.setSort({ col: "NAME", desc: false });
+    expect(uids(d)).toBe("g:a u:a/kim g:b u:b/amy u:b/zed");
+    d.setSort({ col: "NAME", desc: true });
+    expect(uids(d)).toBe("g:b u:b/zed u:b/amy g:a u:a/kim");
+  });
+  it("by another column, members stay under their group", () => {
+    const d = load();
+    d.setSort({ col: "STATUS", desc: false });
+    expect(uids(d)).toBe("g:b u:b/zed u:b/amy g:a u:a/kim"); // Bound < No binding; Active < Disabled
+    d.setSort({ col: "STATUS", desc: true });
+    expect(uids(d)).toBe("g:a u:a/kim g:b u:b/amy u:b/zed");
+  });
+});

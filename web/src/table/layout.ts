@@ -32,3 +32,30 @@ export function columnTemplate(widths: readonly number[], availPx: number, chPx:
     })
     .join(" ");
 }
+
+/** The narrowest a column is squeezed to by fitWidths (characters, without the gap). */
+export const MIN_FIT_CH = 8;
+
+/**
+ * Natural widths (characters) squeezed so that the columns, their gaps and reservePx fit in availPx: the
+ * widest column gives way first (the first column last) (its text is cut with an ellipsis). Columns narrower than MIN_FIT_CH stay
+ * as they are; when even that does not fit, the table scrolls sideways. Before the frame is measured
+ * (availPx or chPx 0) nothing changes.
+ */
+export function fitWidths(widths: readonly number[], availPx: number, chPx: number, reservePx = 0): number[] {
+  const out = [...widths];
+  if (chPx <= 0 || availPx <= 0 || out.length === 0) return out;
+  const room = Math.floor((availPx - reservePx) / chPx);
+  let over = out.reduce((a, w) => a + w + GAP_CH, 0) - room;
+  // The first column (the name) gives way last: the others are squeezed to the minimum before it is.
+  for (const from of [1, 0]) {
+    while (over > 0) {
+      let at = -1;
+      for (let i = from; i < out.length; i++) if (out[i]! > MIN_FIT_CH && (at < 0 || out[i]! > out[at]!)) at = i;
+      if (at < 0) break;
+      out[at]!--;
+      over--;
+    }
+  }
+  return out;
+}

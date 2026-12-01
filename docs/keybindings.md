@@ -238,7 +238,7 @@ In a cluster only **Users**, **AI**, **Clusters** and **Statistics** work. The A
 
 ### Users (`:users`, section 1)
 
-There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the top right), and `/` filters the table. The selected or hovered row shows small buttons: for a user groups, passwd, 2fa, signout, enable/disable, remove (from the group in the tree) and delete; for a group add member, fold/unfold and delete. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
+There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the top right), and `/` filters the table. The selected or hovered row shows small buttons: for a user groups, passwd, 2fa, signout, enable/disable, remove (from the group in the tree) and delete; for a group add member and delete (fold with `h` `l`). The table fits the pane: long ACCESS text ends in an ellipsis (the full text is the tooltip). A column header click or `N` `S` sorts the tree: groups among themselves and the users inside each group, so a user always stays under its group. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
 
 | Key | Action |
 |---|---|

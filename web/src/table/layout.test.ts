@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnTemplate, GAP_CH, isNumericCol } from "./layout";
+import { columnTemplate, fitWidths, GAP_CH, isNumericCol, MIN_FIT_CH } from "./layout";
 
 describe("column widths", () => {
   it("shares the leftover width equally across the columns", () => {
@@ -32,5 +32,27 @@ describe("numeric columns are right-aligned", () => {
     for (const n of ["NAME", "READY", "STATUS", "IP", "NODE", "AGE", "ROLE", "TAINTS"]) {
       expect(isNumericCol({ name: n, priority: 0, type: "string" }), n).toBe(false);
     }
+  });
+});
+
+describe("fitting columns into the frame", () => {
+  const sum = (w: number[]) => w.reduce((a, x) => a + x + GAP_CH, 0);
+  it("squeezes the widest column first", () => {
+    const w = fitWidths([20, 48, 6, 14, 12], 100 * 8, 8, 0);
+    expect(sum(w)).toBeLessThanOrEqual(100);
+    expect(w[0]).toBe(20);
+    expect(w[1]).toBeLessThan(48);
+    expect(w[4]).toBe(12);
+  });
+  it("keeps room for the row buttons", () => {
+    const w = fitWidths([20, 48, 6], 100 * 8, 8, 30 * 8);
+    expect(sum(w)).toBeLessThanOrEqual(70);
+  });
+  it("leaves columns that already fit, and the unmeasured frame, alone", () => {
+    expect(fitWidths([10, 10], 1000, 8)).toEqual([10, 10]);
+    expect(fitWidths([60, 60], 0, 0)).toEqual([60, 60]);
+  });
+  it("never goes below the minimum width", () => {
+    expect(fitWidths([30, 30, 30], 10 * 8, 8).every((x) => x >= MIN_FIT_CH)).toBe(true);
   });
 });

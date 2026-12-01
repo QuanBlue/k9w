@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -419,9 +420,10 @@ func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, sess aut
 // the CLI are removed).
 type aiUsers struct {
 	store.Users
-	admin     func() *ai.Admin
-	assistant func() *ai.Service
-	log       *slog.Logger
+	admin func() *ai.Admin
+	// ended deletes the stored conversations of an account.
+	ended func(ctx context.Context, name string)
+	log   *slog.Logger
 }
 
 func (u aiUsers) dropKeys(ctx context.Context, name string) {
@@ -448,13 +450,13 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 	if err := u.Users.Delete(ctx, name); err != nil {
 		return err
 	}
+	// The account is gone: what follows ends even if the admin's request
+	// is cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
 	u.dropKeys(ctx, name)
-	if u.assistant != nil {
-		if s := u.assistant(); s != nil {
-			if err := s.DeleteUser(ctx, name); err != nil {
-				u.log.Error("assistant: cannot delete the conversations of an account", "user", name, "err", err)
-			}
-		}
+	if u.ended != nil {
+		u.ended(ctx, name)
 	}
 	return nil
 }
@@ -585,16 +587,66 @@ func (a *App) storeConversations(cfg *config.Config, d Deps, central []store.Bac
 }
 
 // deleteConversations is what the authentication calls when an account is
-// disabled, has its second factors reset or signs out everywhere.
+// deleted, disabled, has its second factors reset or signs out everywhere. It
+// deletes through the assistant when it is on; when it is off, or that fails,
+// from the shards alone (no key is needed to delete), like `k9w user`. It
+// runs to the end even if the request that caused it is cancelled.
 func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string) {
 	return func(ctx context.Context, name string) {
-		if a.ai == nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if a.ai != nil {
+			err := a.ai.DeleteUser(ctx, name)
+			if err == nil {
+				return
+			}
+			log.Warn("assistant: cannot delete the conversations of an account; trying without the assistant", "user", name, "err", err)
+		}
+		if a.convShards == nil {
 			return
 		}
-		if err := a.ai.DeleteUser(ctx, name); err != nil {
+		shards, err := a.convShards()
+		if err == nil && shards != nil {
+			_, err = ai.DeleteStoredOwner(ctx, shards, name)
+		}
+		switch {
+		case err == nil:
+		case a.ai == nil && errors.Is(err, store.ErrNotFound):
+			// The assistant is off and the Secrets were never created.
+		default:
 			log.Error("assistant: cannot delete the conversations of an account", "user", name, "err", err)
 		}
 	}
+}
+
+// conversationShards finds the shards of the stored conversations for a
+// deletion: the ones in use, else the conversation Secrets (in a cluster) or
+// the conversations directory (local mode, when it exists); nil when there
+// are none.
+func conversationShards(cfg *config.Config, d Deps, central []store.Backend) ([]store.Backend, error) {
+	switch {
+	case central != nil:
+		return central, nil
+	case d.ConvBackends != nil:
+		return d.ConvBackends, nil
+	case d.UsersBackend != nil:
+		return nil, nil // tests with their own user store
+	case cfg.Mode == config.ModeLocal:
+		if cfg.UsersFile == "" {
+			return nil, nil
+		}
+		dir := store.DefaultConvDir(cfg.UsersFile)
+		if _, err := os.Stat(dir); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		return store.ConvFileBackends(dir)
+	case cfg.Mode == config.ModeInCluster:
+		return store.InClusterConvBackends("")
+	}
+	return nil, nil
 }
 
 // conversations answers how many conversations each account has stored and

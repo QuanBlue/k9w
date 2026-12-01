@@ -23,8 +23,9 @@ A scheduled backup needs three things the manual one does not:
    vectors), `PutObject`, `GetObject`, `HeadObject`, `DeleteObject` and `ListObjectsV2`. It
    supports path-style and virtual-hosted addressing, https with an optional CA bundle, and http
    only when explicitly allowed. AWS S3, MinIO, Ceph RGW, Cloudflare R2 and GCS (interoperability
-   API with HMAC keys) all speak this subset. We do not use the AWS SDK: it would add about 10 MB
-   to a binary that is 50 MB, plus a large dependency tree to audit, for six calls.
+   API with HMAC keys) all speak this subset. We do not use the AWS SDK (several MB and a large dependency tree to audit, for six
+   calls): the whole of P5 (client, X25519, scheduler, API, CLI) adds 356 KiB (+1.0 %) to the
+   38 MB stripped binary.
    - **One PUT, no multipart.** A backup is built in memory anyway: export takes a consistent
      snapshot of Secrets, and those Secrets total at most a few tens of MiB, since each Secret is
      at most 1 MiB and there are about 30 of them. A single PUT allows up to 5 GiB, is atomic (no

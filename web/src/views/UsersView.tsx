@@ -14,13 +14,16 @@ import {
   errorText,
   groupMembers,
   isAdmin,
+  listAdminClusters,
   listGroups,
   listUsers,
   patchUser,
   userOp,
+  type AdminCluster,
   type AdminGroup,
   type AdminUser,
 } from "../api";
+import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
@@ -94,6 +97,8 @@ export function UsersView(): JSX.Element {
   const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
+  /** The clusters with their access tables, for the read-only "reach" line; empty when they could not be read. */
+  const [clusters, setClusters] = createSignal<AdminCluster[]>([]);
   /** The groups with members and bindings; null when they could not be read (then the flat list shows). */
   const [glist, setGlist] = createSignal<AdminGroup[] | null>(null);
   const [wantTree, setWantTree] = createSignal(true);
@@ -124,6 +129,14 @@ export function UsersView(): JSX.Element {
     return t.kind === "group" ? { group: t.group } : { user: t.user, group: t.group };
   };
   const selected = (): AdminUser | undefined => cur()?.user;
+
+  /** Which clusters, with which role and namespaces, the account (or the group) under the cursor reaches. */
+  const reachLine = (): string => {
+    const c = cur();
+    if (!c || clusters().length === 0) return "";
+    if (c.user) return `${c.user.username}: ${reachSummary(clusters(), c.user.username, c.user.groups)}`;
+    return c.group ? `group ${c.group.name}: ${groupReachSummary(clusters(), c.group.name)}` : "";
+  };
 
   /** Puts the table in step with the data and the mode, keeping the cursor on its row. */
   function rebuild(prev?: { uid?: string; user?: string }) {
@@ -160,6 +173,8 @@ export function UsersView(): JSX.Element {
     const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true }> = env.me.inCluster
       ? Promise.resolve({ managed: true })
       : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
+    // Only for the reach line: a failure leaves it empty, it is not an error of this view.
+    listAdminClusters({ background }).then((r) => alive && setClusters(r.clusters), () => {});
     Promise.all([listUsers({ background }), readGroups])
       .then(([r, g]) => {
         if (!alive) return;
@@ -480,7 +495,18 @@ export function UsersView(): JSX.Element {
         label={tree() ? "Groups and their users" : "User accounts"}
         error={err()}
         cellClass={cellClass}
-        bar={<p class="set-keyhint">? keys</p>}
+        bar={
+          <>
+            <p class="set-keyhint">? keys</p>
+            <Show when={reachLine()}>
+              {(t) => (
+                <div class="us-reach" role="status" aria-label="Clusters reached">
+                  <b>Clusters:</b> {t()}
+                </div>
+              )}
+            </Show>
+          </>
+        }
         rowActions={(uid) => <RowActions label="Row actions" items={rowItems(uid)} />}
         onActivate={() => act({ action: "select" } as Binding)}
       />

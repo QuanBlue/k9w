@@ -8,11 +8,16 @@ import { Modal } from "./Dialogs";
 export function RbacDialog(props: {
   /** The stored cluster the manifest is for; absent: the generic manifest. */
   cluster?: string;
+  /** The manifest changed since it was last applied: say so, and offer to record that it was applied. */
+  stale?: boolean;
+  /** Records that the manifest was applied (the caller asks for the step-up); resolves true when it is stored. */
+  onApplied?: () => Promise<boolean>;
   onCancel: () => void;
   onFlash?: (text: string, kind?: "info" | "warn" | "err") => void;
 }): JSX.Element {
   const [text, setText] = createSignal("");
   const [err, setErr] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
   let close!: HTMLButtonElement;
   onMount(() => {
     close.focus();
@@ -33,18 +38,30 @@ export function RbacDialog(props: {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const applied = async () => {
+    setBusy(true);
+    const ok = await props.onApplied!();
+    setBusy(false);
+    if (ok) props.onCancel();
+  };
   return (
     <Modal title={props.cluster ? `RBAC YAML for ${props.cluster}` : "RBAC YAML"} onCancel={props.onCancel}>
       <div class="rbac">
         <p class="cl-hint">
           Apply this to the cluster (<code>kubectl apply -f {file()}</code>) as an admin of it, then use the ServiceAccount token or certificate subject it names. k9w impersonates its users and groups; the cluster's RBAC decides what each may do.
         </p>
+        <Show when={props.stale}>
+          <div class="cl-warn" role="alert">
+            The RBAC manifest is out of date: the access table changed after the manifest was last applied, so the cluster does not enforce it yet. Copy or download this manifest and run{" "}
+            <code>kubectl apply -f {file()}</code> as an admin of the cluster (applying adds and changes bindings but never removes one: delete the bindings of removed entries yourself, they carry the label <code>app.kubernetes.io/managed-by=k9w-access</code>). Then choose Applied.
+          </div>
+        </Show>
         <Show when={err()}>
           <div class="cl-err" role="alert">
             {err()}
           </div>
         </Show>
-        <pre class="rbac-yaml" tabindex="0" aria-label="RBAC manifest">
+        <pre class="rbac-yaml" classList={{ "rbac-short": !!props.stale }} tabindex="0" aria-label="RBAC manifest">
           {text() || (err() ? "" : "loading…")}
         </pre>
         <div class="row">
@@ -54,6 +71,11 @@ export function RbacDialog(props: {
           <button type="button" class="btn" disabled={!text()} onClick={download}>
             &lt;Download&gt;
           </button>
+          <Show when={props.stale && props.onApplied}>
+            <button type="button" class="btn" disabled={!text() || busy()} title="Record that this manifest is applied on the cluster" onClick={() => void applied()}>
+              &lt;Applied&gt;
+            </button>
+          </Show>
           <button ref={close} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
             &lt;Close&gt;
           </button>

@@ -21,6 +21,28 @@ type scope struct {
 	factory *kube.Factory
 	info    clusters.Info
 	id      kube.Identity
+	// grant is what the account may do on the cluster (the access table).
+	grant clusters.Grant
+}
+
+// errNoClusterAccess is the answer for a cluster that exists but whose access
+// table gives the account nothing.
+var errNoClusterAccess = &AuthError{Status: http.StatusForbidden, Code: "cluster_forbidden", Message: "you have no access to this cluster"}
+var errUnknownCluster = &AuthError{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
+
+// resolve turns the account of id into its identity on the cluster id names:
+// the groups that are impersonated come from the access table of that cluster
+// alone (see clusters.Registry.Resolve), so every client, watch and cache keyed
+// by the identity follows the table.
+func (s *Server) resolve(id kube.Identity) (clusters.Resolved, error) {
+	res, err := s.clusters.Resolve(id)
+	switch {
+	case errors.Is(err, clusters.ErrNoAccess):
+		return res, errNoClusterAccess
+	case err != nil:
+		return res, errUnknownCluster
+	}
+	return res, nil
 }
 
 var errConflictingCluster = errors.New("the cluster is named twice, differently")
@@ -42,6 +64,12 @@ func clusterSelector(r *http.Request) (string, error) {
 // request context. A cluster that does not exist and one the user's groups may
 // not see answer the same 404. It writes the error itself.
 func (s *Server) scoped(w http.ResponseWriter, r *http.Request, id kube.Identity) (*http.Request, kube.Identity, bool) {
+	return s.scopedFor(w, r, id, false)
+}
+
+// scopedFor is scoped. With lenient, a cluster the account has no access to is
+// not an error: the request comes back without a scope (see meAPI).
+func (s *Server) scopedFor(w http.ResponseWriter, r *http.Request, id kube.Identity, lenient bool) (*http.Request, kube.Identity, bool) {
 	sel, err := clusterSelector(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -51,12 +79,16 @@ func (s *Server) scoped(w http.ResponseWriter, r *http.Request, id kube.Identity
 		sel = ""
 	}
 	id.Cluster = sel
-	f, info, err := s.clusters.Cluster(id)
+	res, err := s.resolve(id)
+	if err == errNoClusterAccess && lenient {
+		return r, id, true
+	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "unknown_cluster", "unknown cluster")
+		writeAuthError(w, err)
 		return r, id, false
 	}
-	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope{factory: f, info: info, id: id})), id, true
+	id = res.Identity
+	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope{factory: res.Factory, info: res.Info, id: id, grant: res.Grant})), id, true
 }
 
 // requestScope is the scope scoped stored in r.
@@ -68,7 +100,7 @@ func requestScope(r *http.Request) scope {
 // handleClusters lists the clusters the user may see.
 func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	_ = r
-	writeJSON(w, http.StatusOK, map[string]any{"clusters": s.clusters.Visible(id.Groups)})
+	writeJSON(w, http.StatusOK, map[string]any{"clusters": s.clusters.Visible(id)})
 }
 
 // identifyScoped is Identify for the WebSocket: the identity carries the
@@ -83,7 +115,11 @@ func (s *Server) identifyScoped(r *http.Request) (kube.Identity, error) {
 		sel = ""
 	}
 	id.Cluster = sel
-	return id, nil
+	res, err := s.resolve(id)
+	if err != nil {
+		return kube.Identity{}, err
+	}
+	return res.Identity, nil
 }
 
 // CloseCluster ends every watch, log stream and shell open on a cluster that

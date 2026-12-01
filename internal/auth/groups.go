@@ -46,6 +46,9 @@ func checkGroupName(g string) error {
 	if isReserved(g) {
 		return fmt.Errorf("group %q: %w", g, errReservedGroup)
 	}
+	if strings.HasPrefix(g, "k9w:ns:") {
+		return fmt.Errorf("group %q: the prefix \"k9w:ns:\" is reserved for the per-namespace roles of a cluster's access table", g)
+	}
 	return nil
 }
 

@@ -47,6 +47,29 @@ export interface Me {
   expiresAt?: string;
   /** RFC 3339: the login ends then if nothing else happens (idle timeout), never after expiresAt. */
   idleExpiresAt?: string;
+  /** What this account may do on the selected cluster (the cluster's access table). Absent in dev mode. */
+  access?: MeAccess;
+  /** The access table gives this account nothing on the selected cluster: no other field of the cluster is set. */
+  noAccess?: boolean;
+}
+
+/** The highest role of the account, whether a role covers every namespace, and the namespaces of its namespace-scoped roles. */
+export interface MeAccess {
+  role: AccessRole | "custom";
+  all: boolean;
+  namespaces: string[];
+  nsRoles?: Record<string, AccessRole>;
+}
+
+export type AccessRole = "viewer" | "editor" | "admin";
+
+/** One row of the access table of a cluster. */
+export interface AccessEntry {
+  subject: "user" | "group";
+  name: string;
+  role: AccessRole | "custom";
+  /** Empty: all namespaces. */
+  namespaces: string[];
 }
 
 export interface ApiResource {
@@ -175,7 +198,7 @@ export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
     }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) onSessionLost?.(e.code);
-    if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster" && isClusterScoped(path)) onClusterGone?.(currentCluster());
+    if (e instanceof ApiError && ((e.status === 404 && e.code === "unknown_cluster") || (e.status === 403 && e.code === "cluster_forbidden")) && isClusterScoped(path)) onClusterGone?.(currentCluster());
     throw e;
   }
 }
@@ -504,6 +527,10 @@ export interface ClusterInfo {
   primary: boolean;
   status: ClusterStatus;
   version?: string;
+  /** What the signed-in user may do on it. */
+  role?: string;
+  all?: boolean;
+  namespaces?: string[];
 }
 
 export const listClusters = (o: { background?: boolean } = {}) => request<{ clusters: ClusterInfo[] }>("/api/clusters", o);
@@ -516,6 +543,11 @@ export interface AdminCluster extends ClusterInfo {
   caFingerprint?: string;
   insecure?: boolean;
   allowedGroups?: string[];
+  /** The access table: who may use the cluster, with which role and in which namespaces. */
+  access?: AccessEntry[];
+  /** The RBAC manifest changed since the admin last said it was applied. */
+  rbacStale?: boolean;
+  rbacHash?: string;
   createdAt?: string;
   updatedAt?: string;
   // The monitor's last snapshot (absent until the first check).
@@ -541,6 +573,7 @@ export interface ClusterBody {
   clientCert?: string;
   clientKey?: string;
   allowedGroups?: string[];
+  access?: AccessEntry[];
   insecure?: boolean;
   force?: boolean;
 }
@@ -559,6 +592,10 @@ export const listAdminClusters = (o: { background?: boolean } = {}) =>
   request<{ clusters: AdminCluster[]; writable: boolean; storeProblem?: string }>("/api/admin/clusters", o);
 export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster }>("/api/admin/clusters", { method: "POST", body });
 export const updateCluster = (id: string, body: ClusterBody) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body });
+/** Saves the access table of a cluster (the primary one is "default"); step-up needed. */
+export const putClusterAccess = (id: string, access: AccessEntry[]) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body: { access } });
+/** Says the RBAC manifest of the cluster, as it is now, was applied. */
+export const markRbacApplied = (id: string) => request<{ cluster: AdminCluster }>(`${clusterPath(id)}/rbac-applied`, { method: "POST", body: {} });
 export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });
 /** Tests the credentials of an add form. */
 export const testNewCluster = (body: ClusterBody) => request<ClusterTest>("/api/admin/clusters/test", { method: "POST", body });

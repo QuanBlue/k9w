@@ -230,7 +230,7 @@ func TestStoreRoundTripAndTampering(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	secret := "super-secret-token-value"
-	c := Stored{ID: "prod", DisplayName: "Production", AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
+	c := Stored{ID: "prod", DisplayName: "Production", Access: []AccessEntry{{Subject: SubjectGroup, Name: "k9w:ops", Role: RoleViewer, Namespaces: []string{}}}, CreatedAt: now, UpdatedAt: now,
 		Creds: Credentials{Server: "https://prod.example.com:6443", Token: secret, CAData: "-----BEGIN CERTIFICATE-----\n"}}
 	// An unparsable CA is refused when it is read back, so use a real one here.
 	f := newFakeAPI(t, true)
@@ -250,7 +250,7 @@ func TestStoreRoundTripAndTampering(t *testing.T) {
 		t.Fatalf("the non-secret fields should stay readable: %s", raw)
 	}
 	got, err := st.Load(ctx)
-	if err != nil || len(got) != 1 || got[0].Creds.Token != secret || got[0].DisplayName != "Production" || got[0].AllowedGroups[0] != "k9w:ops" {
+	if err != nil || len(got) != 1 || got[0].Creds.Token != secret || got[0].DisplayName != "Production" || got[0].Access[0].Name != "k9w:ops" {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
 
@@ -380,7 +380,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	if _, err := r.Update(ctx, "nope", Spec{DisplayName: "x"}, false); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("update of an unknown cluster: %v", err)
 	}
-	if _, err := r.Update(ctx, DefaultID, Spec{DisplayName: "x"}, false); !errors.Is(err, ErrUnknown) {
+	if _, err := r.Update(ctx, DefaultID, Spec{DisplayName: "x"}, false); !errors.As(err, &inv) {
 		t.Fatalf("update of the primary cluster: %v", err)
 	}
 
@@ -410,7 +410,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 
 func TestVisibility(t *testing.T) {
 	remote := newFakeAPI(t, true)
-	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}, Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
 	ctx := context.Background()
 	ops, viewers, none := []string{"k9w:ops"}, []string{"k9w:viewer"}, []string{}
 	// An empty or missing allowedGroups is not "everyone": it is administrators only.
@@ -421,7 +421,7 @@ func TestVisibility(t *testing.T) {
 	}
 	ids := func(groups []string) string {
 		var s []string
-		for _, i := range r.Visible(groups) {
+		for _, i := range r.Visible(kube.Identity{Username: "u", Groups: groups}) {
 			s = append(s, i.ID)
 		}
 		return strings.Join(s, ",")
@@ -432,7 +432,7 @@ func TestVisibility(t *testing.T) {
 	if got := ids([]string{"k9w:viewer", "k9w:ops"}); got != "default,ops-only,viewers" {
 		t.Fatalf("ops sees %s", got)
 	}
-	if got := ids(nil); got != "default" {
+	if got := ids(nil); got != "" {
 		t.Fatalf("a user without groups sees %s", got)
 	}
 	if got := ids([]string{"k9w:admin"}); got != "default,empty,ops-only,unset,viewers" {
@@ -446,8 +446,8 @@ func TestVisibility(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("viewer on %q: %v, want ok=%v", cluster, err, ok)
 		}
-		if err != nil && !errors.Is(err, ErrUnknown) {
-			t.Errorf("viewer on %q: %v is not ErrUnknown", cluster, err)
+		if err != nil && !errors.Is(err, ErrUnknown) && !errors.Is(err, ErrNoAccess) {
+			t.Errorf("viewer on %q: %v is neither ErrUnknown nor ErrNoAccess", cluster, err)
 		}
 	}
 	// The dev identity has the primary cluster only.
@@ -465,7 +465,7 @@ func TestHealthIsCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := func() Info {
-		for _, i := range r.Visible([]string{"k9w:viewer"}) {
+		for _, i := range r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}) {
 			if i.ID == "prod" {
 				return i
 			}
@@ -539,7 +539,7 @@ func TestNoStore(t *testing.T) {
 	if err := r.Remove(context.Background(), "a"); !errors.Is(err, ErrNoStore) {
 		t.Fatal(err)
 	}
-	if got := r.Visible(nil); len(got) != 1 || !got[0].Primary || got[0].ID != DefaultID || got[0].DisplayName != "primary-ctx" {
+	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}); len(got) != 1 || !got[0].Primary || got[0].ID != DefaultID || got[0].DisplayName != "primary-ctx" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -559,7 +559,7 @@ func TestConcurrentUse(t *testing.T) {
 				return
 			}
 			for range 20 {
-				r.Visible([]string{"k9w:viewer"})
+				r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}})
 				_, _ = r.FactoryFor(kube.Identity{Username: "u", Cluster: id})
 				r.Admin()
 			}

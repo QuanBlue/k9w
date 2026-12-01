@@ -38,7 +38,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
 4. for `local` and `local-write`, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
-   (`k9w:admin`) with random `e2e-…` passwords in a temp users file, removed on
+   (`k9w:admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
    exit;
 5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, and a ServiceAccount with the minimal stats role); `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the hostPath one `n/a`;
 6. fails a mode whose server output (logs and audit lines) contains any of

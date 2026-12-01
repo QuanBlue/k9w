@@ -60,6 +60,11 @@ type groupsAPI struct {
 	// k9w creates the bindings with its own credential, so what the admin may
 	// bind is asked of the API server in their name (checkBind).
 	asUser func(kube.Identity) (kubernetes.Interface, error)
+	// grant and forget keep the access tables of the clusters in step with the
+	// allowlist: a group that is created can use the primary cluster (its bindings
+	// decide what it may do); a group that is deleted leaves every table. Nil: none.
+	grant  func(ctx context.Context, group string) error
+	forget func(ctx context.Context, group string) error
 	log    *slog.Logger
 }
 
@@ -398,6 +403,11 @@ func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGrou
 		undo()
 		return groupsErr(http.StatusBadRequest, "invalid_group", err.Error())
 	}
+	if g.grant != nil {
+		if err := g.grant(r.Context(), req.Name); err != nil {
+			g.log.Warn("groups: cannot give the new group access to the primary cluster", "group", req.Name, "err", err.Error())
+		}
+	}
 	return nil
 }
 
@@ -508,6 +518,11 @@ func (g *groupsAPI) doRemove(r *http.Request, name string) error {
 	}
 	if err := g.policy.Set(next); err != nil {
 		return groupsErr(http.StatusInternalServerError, "invalid_group", err.Error())
+	}
+	if g.forget != nil {
+		if err := g.forget(r.Context(), name); err != nil {
+			g.log.Warn("groups: cannot remove the deleted group from the access tables", "group", name, "err", err.Error())
+		}
 	}
 	return nil
 }

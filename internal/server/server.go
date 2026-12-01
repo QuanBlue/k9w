@@ -286,7 +286,7 @@ func New(o Options) (*Server, error) {
 	s.ws = wsh
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/me", s.api(s.handleMe))
+	mux.Handle("/api/me", s.meAPI())
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/diag", s.api(s.handleDiag))
@@ -336,11 +336,11 @@ type identityKey struct{}
 func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identifyScoped(r)
+		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) {
+			writeAuthError(w, err)
+			return
+		}
 		if err == nil {
-			if _, err := s.clusters.FactoryFor(id); err != nil {
-				writeError(w, http.StatusNotFound, "unknown_cluster", "unknown cluster")
-				return
-			}
 			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id.Key()))
 		}
 		next.ServeHTTP(w, r)

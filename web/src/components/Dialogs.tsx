@@ -8,7 +8,7 @@ import { DialogBox, Hints } from "./MenuBox";
 
 const HINT_ESC = [["tab", "next"], ["esc", "cancel"]] as const;
 
-export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean; foot?: JSX.Element }): JSX.Element {
+export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean; foot?: JSX.Element; class?: string }): JSX.Element {
   let el!: HTMLDivElement;
   const prev = document.activeElement as HTMLElement | null;
   onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));
@@ -42,7 +42,7 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
         moveBetweenButtons(el, e);
       }}
     >
-      <DialogBox title={props.title} titleId="modal-title" class="dialog-confirm" danger={props.danger} foot={props.foot ?? <Hints items={HINT_ESC} />}>
+      <DialogBox title={props.title} titleId="modal-title" class={`dialog-confirm ${props.class ?? ""}`} danger={props.danger} foot={props.foot ?? <Hints items={HINT_ESC} />}>
         {props.children}
       </DialogBox>
     </div>

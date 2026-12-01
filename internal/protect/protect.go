@@ -82,7 +82,7 @@ func (p *Policy) IsProtected(ns string) bool {
 // IsAdmin reports whether id may reach protected namespaces. The dev
 // identity (the local kubeconfig user, no accounts) counts as admin.
 func IsAdmin(id kube.Identity) bool {
-	return id.Dev || slices.Contains(id.Groups, AdminGroup)
+	return id.Dev || slices.Contains(id.AccountGroups(), AdminGroup)
 }
 
 // Message is the answer to a request for protected namespace ns.

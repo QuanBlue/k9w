@@ -1474,7 +1474,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
     return;
   }
 
-  // Add: the kubeconfig is pasted, its context offered from the paste, the groups chosen, the connection tested.
+  // Add: the kubeconfig is pasted, its context offered from the paste, the connection tested; who may use the cluster is set afterwards.
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add cluster");
   await page.fill("#cl-id", "Bad_Id");
@@ -1485,12 +1485,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.fill("#cl-kc", kubeconfig);
   await expect(page.locator("#cl-ctx")).toHaveValue(ctxName);
   await expect(page.locator("#cl-ctx option")).toHaveText([`${ctxName} (current)`]);
-  await page.locator("#cl-groups").click();
-  await page.locator(".set-opt", { hasText: "k9w:viewer" }).click();
-  await page.locator(".set-opt", { hasText: "k9w:admin" }).click();
-  await page.keyboard.press("Escape"); // closes the list, not the dialog
-  await expect(dialog()).toBeVisible();
-  await expect(page.locator("#cl-groups")).toContainText("k9w:viewer");
+  await expect(dialog()).toContainText("set who may use it with the access action (x) after adding it");
   await page.screenshot({ path: "/tmp/clusters-dialog.png" });
   await dialog().getByRole("button", { name: "<Test>" }).click();
   await expect(dialog().locator(".cl-test")).toContainText("ok");
@@ -1503,10 +1498,10 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toHaveCount(0);
   await expect(row(page, id)).toHaveCount(1);
   await expect(row(page, id)).toContainText("Same kind");
-  await page.keyboard.press("w"); // wide: AUTH and UPDATED
-  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/SERVER.*AUTH.*STATUS.*GROUPS.*UPDATED.*LAST ERROR/);
+  await page.keyboard.press("w"); // wide: AUTH, ACCESS and UPDATED
+  expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/SERVER.*AUTH.*STATUS.*ACCESS.*RBAC.*UPDATED.*LAST ERROR/);
   await expect(row(page, id)).toContainText("kubeconfig (cert)");
-  await expect(row(page, id)).toContainText("k9w:admin,k9w:viewer");
+  await expect(row(page, id)).toContainText("admins only");
   await page.keyboard.press("w");
   await expect(row(page, id)).toContainText("https://127.0.0.1");
   await row(page, id).click();
@@ -1517,6 +1512,21 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(row(page, id).getByRole("gridcell", { name: /^\d+ms$/ })).toBeVisible();
   await page.screenshot({ path: "/tmp/clusters-admin.png" });
   await page.screenshot({ path: "/tmp/clusters-monitor.png" });
+
+  // Access: k9w:viewer as a viewer on all namespaces; the row says so, and the manifest is out of date.
+  await page.keyboard.press("x");
+  await expect(dialog()).toContainText(`Access to ${id}`);
+  await dialog().getByRole("button", { name: "<Add entry>" }).click();
+  await page.selectOption('[aria-label="row 1 subject"]', "group");
+  await page.fill('[aria-label="row 1 name"]', "k9w:viewer");
+  await dialog().getByRole("button", { name: "<Save>" }).click();
+  await stepUpIfAsked(flash());
+  await expect(flash()).toContainText(`access to ${id} saved`);
+  await expect(dialog()).toContainText("RBAC manifest is out of date"); // the manifest opens over the table
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  await expect(row(page, id)).toContainText("1 entry");
+  await expect(row(page, id)).toContainText("out of date");
 
   // Test again from the table (the key), and an edit leaves the credentials empty.
   await page.keyboard.press("t");

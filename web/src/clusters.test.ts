@@ -13,7 +13,11 @@ const prod: AdminCluster = {
   primary: false,
   status: "unreachable",
   authKind: "token",
-  allowedGroups: ["k9w:ops", "k9w:dev"],
+  access: [
+    { subject: "group", name: "k9w:ops", role: "editor", namespaces: [] },
+    { subject: "user", name: "bob", role: "viewer", namespaces: ["team-a"] },
+  ],
+  rbacStale: true,
   updatedAt: "2026-01-01T00:00:00Z",
 };
 
@@ -26,15 +30,15 @@ describe("status label", () => {
 describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
-    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-", "-", "-", "-", "-", "-"]);
-    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "-", "-", "-", "-", "k9w:ops,k9w:dev", "2h", "-"]);
+    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "-", "-", "-", "-", "2 entries (1 in namespaces)", "out of date", "2h", "-"]);
     expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
   });
 
   it("says all for a cluster without groups, and colours the status", () => {
-    const row = clusterRows([{ ...prod, allowedGroups: [], fromKubeconfig: true, authKind: "clientCert" }])[0]!;
+    const row = clusterRows([{ ...prod, access: [], rbacStale: false, fromKubeconfig: true, authKind: "clientCert" }])[0]!;
     expect(row.cells.slice(3, 6)).toEqual(["kubeconfig (cert)", "unreachable", "-"]);
-    expect(row.cells[10]).toBe("admins only");
+    expect(row.cells.slice(10, 12)).toEqual(["admins only", "ok"]);
     expect([statusClass("ok"), statusClass("unreachable"), statusClass("unknown"), statusClass("x")]).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
   });
 
@@ -99,13 +103,12 @@ describe("the picker filter", () => {
 });
 
 describe("the request body", () => {
-  const f = () => ({ ...emptyForm(), id: " prod ", displayName: "Production", allowedGroups: ["k9w:ops"] });
+  const f = () => ({ ...emptyForm(), id: " prod ", displayName: "Production" });
 
   it("an add with a kubeconfig carries it with the context", () => {
     expect(clusterBody({ ...f(), kubeconfig: "apiVersion: v1\n", context: "kind-a" }, false)).toEqual({
       id: "prod",
       displayName: "Production",
-      allowedGroups: ["k9w:ops"],
       insecure: false,
       kubeconfig: "apiVersion: v1\n",
       context: "kind-a",
@@ -116,7 +119,6 @@ describe("the request body", () => {
     expect(clusterBody({ ...f(), mode: "token", server: "https://x", caData: "CA", token: "T", kubeconfig: "ignored", clientCert: "ignored" }, false)).toEqual({
       id: "prod",
       displayName: "Production",
-      allowedGroups: ["k9w:ops"],
       insecure: false,
       server: "https://x",
       caData: "CA",
@@ -125,7 +127,6 @@ describe("the request body", () => {
     expect(clusterBody({ ...f(), mode: "clientCert", server: "https://x", clientCert: "C", clientKey: "K", token: "ignored" }, false, true)).toEqual({
       id: "prod",
       displayName: "Production",
-      allowedGroups: ["k9w:ops"],
       insecure: false,
       server: "https://x",
       clientCert: "C",
@@ -136,15 +137,16 @@ describe("the request body", () => {
 
   it("an update leaves empty credentials out, so the server keeps them, and never sends the id", () => {
     const e = formOf(prod);
-    expect(clusterBody(e, true)).toEqual({ displayName: "Production", allowedGroups: ["k9w:ops", "k9w:dev"], insecure: false, server: "https://k8s.example.com:6443" });
+    expect(clusterBody(e, true)).toEqual({ displayName: "Production", insecure: false, server: "https://k8s.example.com:6443" });
     expect(clusterBody({ ...e, token: "NEW" }, true)).toMatchObject({ token: "NEW" });
     // A context without a new kubeconfig is not sent: the server refuses it.
     expect(clusterBody({ ...formOf({ ...prod, fromKubeconfig: true }), context: "x" }, true)).toEqual({
       displayName: "Production",
-      allowedGroups: ["k9w:ops", "k9w:dev"],
       insecure: false,
     });
-    expect(clusterBody({ ...e, allowedGroups: [] }, true).allowedGroups).toEqual([]);
+    // The access table has its own dialog: an update of the connection never carries it.
+    expect(clusterBody(e, true)).not.toHaveProperty("allowedGroups");
+    expect(clusterBody(e, true)).not.toHaveProperty("access");
   });
 });
 

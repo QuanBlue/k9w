@@ -34,7 +34,19 @@ export function useNamespace(ns: string) {
   }
 }
 
-/** Index 0 = "" (all namespaces), 1 = default, then recents. */
+// The namespaces a user whose roles are all namespace-scoped is limited to; null: no limit. The
+// server refuses the others anyway (the cluster's RBAC does), this only keeps them out of the lists.
+const [limit, setLimit] = createSignal<string[] | null>(null);
+export const namespaceLimit = limit;
+export const setNamespaceLimit = (ns: string[] | null): void => {
+  const cur = limit();
+  if (cur === ns || (cur && ns && cur.join() === ns.join())) return;
+  setLimit(ns);
+};
+
+/** Index 0 = "" (all namespaces), 1 = default, then recents; for a limited user only its namespaces. */
 export function favourites(): string[] {
-  return ["", "default", ...recent()];
+  const lim = limit();
+  if (!lim) return ["", "default", ...recent()];
+  return [...new Set([...lim, ...recent().filter((n) => lim.includes(n))])];
 }

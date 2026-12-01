@@ -103,6 +103,12 @@ var (
 	ClusterAdd    = Action{"cluster_add"}
 	ClusterUpdate = Action{"cluster_update"}
 	ClusterRemove = Action{"cluster_remove"}
+	// ClusterAccessUpdate is the access table of a cluster saved in the admin console
+	// (Resource "clusters", Name the cluster id or "default", Detail a summary:
+	// "entries=3 roles=viewer:2,editor:1 ns=4 user:bob=editor/k9w-e2e ..."). ClusterRBACApplied
+	// is the admin saying the manifest of the cluster was applied (Detail "manifest=<hash>").
+	ClusterAccessUpdate = Action{"cluster_access_update"}
+	ClusterRBACApplied  = Action{"cluster_rbac_applied"}
 	// ClusterTest is a connection test an admin ran from the console (Resource
 	// "clusters", Name the cluster id or empty for a cluster not saved yet,
 	// Detail "stored=true" when the stored credentials were used). The
@@ -147,7 +153,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterTest, AIProbe, ClusterDown, ClusterUp,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused}
 	out := make([]string, len(all))
 	for i, a := range all {

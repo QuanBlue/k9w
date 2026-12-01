@@ -16,12 +16,21 @@ import (
 
 // Stored is one cluster as the store keeps it.
 type Stored struct {
-	ID            string
-	DisplayName   string
+	ID          string
+	DisplayName string
+	// AllowedGroups is the old allowlist: read from records written before the access
+	// table, and written as the group names of the table (for older versions).
 	AllowedGroups []string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Creds         Credentials
+	// Access is the access table (see access.go). A record written before it has
+	// the migration of AllowedGroups here, with RBACApplied set to AppliedBaseline.
+	Access []AccessEntry
+	// RBACApplied is the hash of the manifest the admin last said was applied
+	// (ManifestHash), or AppliedBaseline: the manifest of the table as it is now is
+	// what the cluster has been running with (a table made by the migration).
+	RBACApplied string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Creds       Credentials
 }
 
 // Store keeps the stored clusters in a store.Backend (the file clusters.json
@@ -52,7 +61,8 @@ type Store struct {
 
 const (
 	entryPrefix     = "cluster."
-	recordVersion   = 2
+	recordVersion   = 3
+	v2Version       = 2
 	legacyVersion   = 1
 	migratedKey     = "meta.integrity"
 	maxStoreRetries = 10
@@ -73,16 +83,19 @@ func NewStore(b store.Backend, key []byte, log *slog.Logger) (*Store, error) {
 }
 
 type record struct {
-	V             int       `json:"v"`
-	ID            string    `json:"id"`
-	DisplayName   string    `json:"displayName"`
-	Server        string    `json:"server"`
-	Insecure      bool      `json:"insecure,omitempty"`
-	AuthKind      string    `json:"authKind"`
-	CAFingerprint string    `json:"caFingerprint,omitempty"`
-	AllowedGroups []string  `json:"allowedGroups"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	V             int      `json:"v"`
+	ID            string   `json:"id"`
+	DisplayName   string   `json:"displayName"`
+	Server        string   `json:"server"`
+	Insecure      bool     `json:"insecure,omitempty"`
+	AuthKind      string   `json:"authKind"`
+	CAFingerprint string   `json:"caFingerprint,omitempty"`
+	AllowedGroups []string `json:"allowedGroups"`
+	// Access and RBACApplied are new in version 3; both are bound to the credentials.
+	Access      []AccessEntry `json:"access,omitempty"`
+	RBACApplied string        `json:"rbacApplied,omitempty"`
+	CreatedAt   time.Time     `json:"createdAt"`
+	UpdatedAt   time.Time     `json:"updatedAt"`
 	// Sealed is the Credentials as JSON, sealed.
 	Sealed []byte `json:"sealed"`
 }
@@ -92,9 +105,8 @@ func aadLegacy(id, server string, insecure bool) []byte {
 	return []byte("k9w/cluster/v1\x00" + id + "\x00" + server + "\x00" + fmt.Sprint(insecure))
 }
 
-// aad is the additional data of version 2: every plaintext field of the record,
-// in a fixed order, JSON encoded so that no field can run into the next.
-func aad(r record) []byte {
+// aadV2 is the additional data of version 2 records.
+func aadV2(r record) []byte {
 	groups := r.AllowedGroups
 	if groups == nil {
 		groups = []string{}
@@ -106,18 +118,31 @@ func aad(r record) []byte {
 	return append([]byte("k9w/cluster/v2\x00"), b...)
 }
 
+// aad is the additional data of version 3 (the fields of version 2, the access table and the applied manifest): every plaintext field of the record,
+// in a fixed order, JSON encoded so that no field can run into the next.
+func aad(r record) []byte {
+	groups := r.AllowedGroups
+	if groups == nil {
+		groups = []string{}
+	}
+	b, _ := json.Marshal([]any{
+		r.ID, r.DisplayName, r.Server, r.Insecure, r.AuthKind, r.CAFingerprint, groups,
+		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		normalAccess(r.Access), r.RBACApplied,
+	})
+	return append([]byte("k9w/cluster/v3\x00"), b...)
+}
+
 func (s *Store) encode(c Stored) ([]byte, error) {
 	plain, err := json.Marshal(c.Creds)
 	if err != nil {
 		return nil, err
 	}
-	groups := c.AllowedGroups
-	if groups == nil {
-		groups = []string{}
-	}
+	groups := groupNames(c.Access)
 	r := record{
 		V: recordVersion, ID: c.ID, DisplayName: c.DisplayName, Server: c.Creds.Server, Insecure: c.Creds.Insecure,
 		AuthKind: c.Creds.AuthKind(), CAFingerprint: c.Creds.Fingerprint(), AllowedGroups: groups,
+		Access: normalAccess(c.Access), RBACApplied: c.RBACApplied,
 		CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
 	}
 	if r.Sealed, err = store.Seal(s.key, aad(r), plain); err != nil {
@@ -133,7 +158,7 @@ func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, er
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Stored{}, false, errors.New("not valid JSON")
 	}
-	if (r.V != recordVersion && r.V != legacyVersion) || name != entryPrefix+r.ID || ValidID(r.ID) != nil {
+	if (r.V != recordVersion && r.V != v2Version && r.V != legacyVersion) || name != entryPrefix+r.ID || ValidID(r.ID) != nil {
 		return Stored{}, false, errors.New("unexpected record")
 	}
 	legacy := r.V == legacyVersion
@@ -141,8 +166,11 @@ func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, er
 		return Stored{}, false, errors.New("an unsigned (version 1) record after the migration; it may have been put back by hand")
 	}
 	ad := aad(r)
-	if legacy {
+	switch r.V {
+	case legacyVersion:
 		ad = aadLegacy(r.ID, r.Server, r.Insecure)
+	case v2Version:
+		ad = aadV2(r)
 	}
 	plain, err := store.Open(s.key, ad, r.Sealed)
 	if err != nil {
@@ -161,7 +189,13 @@ func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, er
 	if err := c.validate(); err != nil {
 		return Stored{}, false, err
 	}
-	return Stored{ID: r.ID, DisplayName: r.DisplayName, AllowedGroups: r.AllowedGroups, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Creds: c}, legacy, nil
+	st := Stored{ID: r.ID, DisplayName: r.DisplayName, AllowedGroups: r.AllowedGroups, Access: r.Access, RBACApplied: r.RBACApplied, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Creds: c}
+	if r.V < recordVersion {
+		// Before the access table: the allowed groups, as the table that gives them the role they had.
+		st.Access, st.RBACApplied = MigrateAccess(r.AllowedGroups), AppliedBaseline
+	}
+	st.Access = normalAccess(st.Access)
+	return st, r.V < recordVersion, nil
 }
 
 // Load reads every cluster. An entry that does not parse or decrypt is left
@@ -209,8 +243,9 @@ func (s *Store) mutate(ctx context.Context, fn func(data map[string][]byte) erro
 	return store.ErrConflict
 }
 
-// Migrate rewrites every version 1 record as version 2 (the whole record bound
-// to its credentials) and writes the marker that makes the store refuse version
+// Migrate rewrites every record older than version 3 as version 3 (the whole record
+// bound to its credentials, with the access table made from its allowed groups)
+// and writes the marker that makes the store refuse version
 // 1 records from then on. It returns how many records it rewrote. Records that
 // do not open are left alone. Call it once at start, before Load.
 func (s *Store) Migrate(ctx context.Context) (int, error) {
@@ -281,6 +316,77 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 			return ErrUnknown
 		}
 		delete(data, entryPrefix+id)
+		return nil
+	})
+}
+
+// normalAccess is the table with namespaces that are never nil, so that it
+// encodes the same way every time.
+func normalAccess(in []AccessEntry) []AccessEntry {
+	if in == nil {
+		return []AccessEntry{}
+	}
+	return cloneAccess(in)
+}
+
+// primaryAccessKey is the entry that holds the access table of the primary
+// cluster (the one k9w runs in): it has no cluster.<id> record of its own.
+const primaryAccessKey = "access.default"
+
+// accessRecord is the primary cluster's access table. The table is not secret,
+// but it decides who may do what, so it is bound with AES-GCM like the clusters
+// are: a table edited in the store does not open and is refused at load.
+type accessRecord struct {
+	V           int           `json:"v"`
+	Access      []AccessEntry `json:"access"`
+	RBACApplied string        `json:"rbacApplied,omitempty"`
+	UpdatedAt   time.Time     `json:"updatedAt"`
+	Sealed      []byte        `json:"sealed"`
+}
+
+func aadAccess(r accessRecord) []byte {
+	b, _ := json.Marshal([]any{normalAccess(r.Access), r.RBACApplied, r.UpdatedAt.UTC().Format(time.RFC3339Nano)})
+	return append([]byte("k9w/cluster-access/v1\x00default\x00"), b...)
+}
+
+// ErrAccessTampered is returned by LoadPrimaryAccess for a record that does not
+// open.
+var ErrAccessTampered = errors.New("the access table of the primary cluster does not open; it may have been edited by hand")
+
+// LoadPrimaryAccess reads the access table of the primary cluster. found is
+// false when none was saved yet.
+func (s *Store) LoadPrimaryAccess(ctx context.Context) (entries []AccessEntry, applied string, found bool, err error) {
+	snap, err := s.b.Load(ctx)
+	if err != nil {
+		return nil, "", false, err
+	}
+	raw, ok := snap.Data[primaryAccessKey]
+	if !ok {
+		return nil, "", false, nil
+	}
+	var r accessRecord
+	if json.Unmarshal(raw, &r) != nil || r.V != 1 {
+		return nil, "", true, ErrAccessTampered
+	}
+	if _, err := store.Open(s.key, aadAccess(r), r.Sealed); err != nil {
+		return nil, "", true, ErrAccessTampered
+	}
+	return normalAccess(r.Access), r.RBACApplied, true, nil
+}
+
+// SavePrimaryAccess stores the access table of the primary cluster.
+func (s *Store) SavePrimaryAccess(ctx context.Context, entries []AccessEntry, applied string, now time.Time) error {
+	r := accessRecord{V: 1, Access: normalAccess(entries), RBACApplied: applied, UpdatedAt: now.UTC()}
+	var err error
+	if r.Sealed, err = store.Seal(s.key, aadAccess(r), []byte("k9w-access")); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		data[primaryAccessKey] = raw
 		return nil
 	})
 }

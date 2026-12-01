@@ -302,6 +302,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			}
 			(&groupsAPI{
 				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log,
+				grant: reg.GrantGroup, forget: reg.ForgetGroup,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil

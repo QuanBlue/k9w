@@ -34,6 +34,12 @@ type Info struct {
 	Primary     bool   `json:"primary"`
 	Status      string `json:"status"`
 	Version     string `json:"version,omitempty"`
+	// Role and Namespaces are what the signed-in user may do here: the highest role
+	// they hold, and the namespaces of their namespace-scoped roles (the role then
+	// holds there only; "all" is true when a role covers every namespace).
+	Role       string   `json:"role,omitempty"`
+	All        bool     `json:"all,omitempty"`
+	Namespaces []string `json:"namespaces,omitempty"`
 }
 
 // hideServer blanks the API server URL of every cluster for a user who is not
@@ -50,13 +56,19 @@ type AdminInfo struct {
 	Info
 	// Health is the latest monitor snapshot (docs/api.md, appendix G).
 	Health
-	AuthKind       string    `json:"authKind"`
-	FromKubeconfig bool      `json:"fromKubeconfig"`
-	CAFingerprint  string    `json:"caFingerprint"`
-	Insecure       bool      `json:"insecure"`
-	AllowedGroups  []string  `json:"allowedGroups"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	AuthKind       string `json:"authKind"`
+	FromKubeconfig bool   `json:"fromKubeconfig"`
+	CAFingerprint  string `json:"caFingerprint"`
+	Insecure       bool   `json:"insecure"`
+	// AllowedGroups are the group subjects of Access (the old field).
+	AllowedGroups []string `json:"allowedGroups"`
+	// Access is the access table; RBACStale: the manifest changed since the admin
+	// last applied it (RBACHash is the hash of the manifest as it is now).
+	Access    []AccessEntry `json:"access"`
+	RBACStale bool          `json:"rbacStale"`
+	RBACHash  string        `json:"rbacHash"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 // Options of New.
@@ -97,6 +109,9 @@ type entry struct {
 	primary bool
 	stored  Stored // empty for the primary cluster
 	factory *kube.Factory
+	// acc is the access table; the primary entry has none until one is saved (the
+	// table of the migration then applies).
+	acc atomic.Pointer[accessState]
 
 	mu        sync.Mutex
 	status    string
@@ -244,16 +259,23 @@ func (r *Registry) Load(ctx context.Context) error {
 			r.opt.Logger.Warn("clusters: skipping a stored cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
 			continue
 		}
+		// A custom entry of a group that left the allowlist grants nothing: it is dropped.
+		c.Access = slices.DeleteFunc(slices.Clone(c.Access), func(e AccessEntry) bool {
+			return e.Role == RoleCustom && !slices.Contains(r.groupSource().Allowed(), e.Name)
+		})
 		next[c.ID] = newEntry(c, f)
 	}
 	r.mu.Lock()
 	r.entries = next
 	r.mu.Unlock()
+	r.loadPrimaryAccess(ctx)
 	return nil
 }
 
 func newEntry(c Stored, f *kube.Factory) *entry {
-	return (&entry{id: c.ID, stored: c, factory: f, status: StatusUnknown}).startLife()
+	e := (&entry{id: c.ID, stored: c, factory: f, status: StatusUnknown}).startLife()
+	e.acc.Store(&accessState{entries: normalAccess(c.Access), applied: c.RBACApplied})
+	return e
 }
 
 func (r *Registry) groupSource() kube.GroupSource {
@@ -276,22 +298,6 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 	return f, nil
 }
 
-// visible reports whether a user in groups may see e. The primary cluster is
-// visible to everyone; a stored one to the members of k9w:admin and of its
-// allowedGroups. An empty allowedGroups therefore means administrators only
-// (fail closed): forgetting to pick a group never exposes a cluster.
-func visible(e *entry, groups []string) bool {
-	if e.primary || slices.Contains(groups, AdminGroup) {
-		return true
-	}
-	for _, g := range e.stored.AllowedGroups {
-		if slices.Contains(groups, g) {
-			return true
-		}
-	}
-	return false
-}
-
 func (r *Registry) lookup(clusterID string) *entry {
 	if clusterID == "" || clusterID == DefaultID {
 		return r.primary
@@ -301,25 +307,66 @@ func (r *Registry) lookup(clusterID string) *entry {
 	return r.entries[clusterID]
 }
 
-// FactoryFor returns the factory of the cluster id.Cluster names ("" or
-// "default": the primary one). ErrUnknown if there is no such cluster or the
-// user's groups may not see it. The dev identity only has the primary one.
-func (r *Registry) FactoryFor(id kube.Identity) (*kube.Factory, error) {
-	e := r.lookup(id.Cluster)
-	if e == nil || (!e.primary && (id.Dev || !visible(e, id.Groups))) {
-		return nil, ErrUnknown
-	}
-	return e.factory, nil
+// ErrNoAccess is returned for a cluster that exists but whose access table gives
+// the account nothing. The server answers 403.
+var ErrNoAccess = errors.New("clusters: no access to this cluster")
+
+// Resolved is a cluster as one account may use it.
+type Resolved struct {
+	Factory *kube.Factory
+	Info    Info
+	// Identity is the account's identity on this cluster: Groups are the groups to
+	// impersonate, computed from the access table alone (the account's other
+	// groups are not passed on), and Member keeps the account's own groups. Every
+	// cache and watch keyed by Identity.Key follows a change of the table at once.
+	Identity kube.Identity
+	Grant    Grant
 }
 
-// Cluster returns the factory, display name and id of the cluster the
-// identity names, for answering /api/me.
-func (r *Registry) Cluster(id kube.Identity) (*kube.Factory, Info, error) {
+// Resolve is the one place where an account becomes an identity on a cluster.
+// id carries the account (Username, Groups = the account's own groups, or
+// Member, once resolved) and the cluster (Cluster; "" or "default" is the
+// primary one). ErrUnknown: no such cluster (or the dev identity on a stored
+// one); ErrNoAccess: the table gives the account nothing there. The dev identity
+// has the primary cluster and nothing is impersonated.
+func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	e := r.lookup(id.Cluster)
-	if e == nil || (!e.primary && (id.Dev || !visible(e, id.Groups))) {
-		return nil, Info{}, ErrUnknown
+	if e == nil {
+		return Resolved{}, ErrUnknown
 	}
-	return e.factory, hideServer(r.info(e, false), id.Groups), nil
+	if id.Dev {
+		if !e.primary {
+			return Resolved{}, ErrUnknown
+		}
+		return Resolved{Factory: e.factory, Info: r.info(e, false), Identity: id, Grant: Grant{All: true, Role: RoleAdmin}}, nil
+	}
+	member := id.Member
+	if member == nil {
+		member = id.Groups
+	}
+	g := Compute(r.accessOf(e).entries, id.Username, member, r.groupSource().Allowed())
+	if g.None() {
+		return Resolved{}, ErrNoAccess
+	}
+	out := id
+	out.Member = slices.Clone(member)
+	if out.Member == nil {
+		out.Member = []string{}
+	}
+	out.Groups = slices.Clone(g.Groups)
+	info := hideServer(r.info(e, false), out.Member)
+	info.Role, info.All, info.Namespaces = g.Role, g.All, slices.Clone(g.Namespaces)
+	return Resolved{Factory: e.factory, Info: info, Identity: out, Grant: g}, nil
+}
+
+// FactoryFor returns the factory of the cluster id.Cluster names ("" or
+// "default": the primary one), ErrUnknown or ErrNoAccess (see Resolve).
+func (r *Registry) FactoryFor(id kube.Identity) (*kube.Factory, error) {
+	res, err := r.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	return res.Factory, nil
 }
 
 func (r *Registry) info(e *entry, refresh bool) Info {
@@ -331,15 +378,22 @@ func (r *Registry) info(e *entry, refresh bool) Info {
 	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Status: e.status, Version: e.version}
 }
 
-// Visible lists the clusters a user in groups may see, the primary one first.
-// The status is the cached result of the last health check; a stale one is
-// refreshed in the background.
-func (r *Registry) Visible(groups []string) []Info {
-	out := []Info{hideServer(r.info(r.primary, true), groups)}
-	for _, e := range r.sorted() {
-		if visible(e, groups) {
-			out = append(out, hideServer(r.info(e, true), groups))
+// Visible lists the clusters the account may use, the primary one first when it
+// may. The status is the cached result of the last health check; a stale one is
+// refreshed in the background. The dev identity has the primary cluster only.
+func (r *Registry) Visible(id kube.Identity) []Info {
+	var out []Info
+	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
+		id := id
+		id.Cluster = e.id
+		if res, err := r.Resolve(id); err == nil {
+			info := res.Info
+			info.Status, info.Version = r.info(e, true).Status, r.info(e, false).Version
+			out = append(out, info)
 		}
+	}
+	if out == nil {
+		out = []Info{}
 	}
 	return out
 }
@@ -387,6 +441,10 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	e.mu.Lock()
 	a.Health = e.health
 	e.mu.Unlock()
+	st := r.accessOf(e)
+	a.Access = cloneAccess(st.entries)
+	a.AllowedGroups = groupNames(st.entries)
+	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
 		return a
 	}
@@ -394,10 +452,6 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.FromKubeconfig = e.stored.Creds.FromKubeconfig
 	a.CAFingerprint = e.stored.Creds.Fingerprint()
 	a.Insecure = e.stored.Creds.Insecure
-	a.AllowedGroups = slices.Clone(e.stored.AllowedGroups)
-	if a.AllowedGroups == nil {
-		a.AllowedGroups = []string{}
-	}
 	a.CreatedAt, a.UpdatedAt = e.stored.CreatedAt, e.stored.UpdatedAt
 	return a
 }
@@ -525,11 +579,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
-	groups := []string{}
-	if spec.AllowedGroups != nil {
-		if groups, err = cleanGroups(*spec.AllowedGroups); err != nil {
-			return AdminInfo{}, err
-		}
+	table, _, err := r.accessFromSpec(spec)
+	if err != nil {
+		return AdminInfo{}, err
 	}
 	creds, err := resolve(spec, nil)
 	if err != nil {
@@ -547,7 +599,7 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 		return AdminInfo{}, err
 	}
 	now := r.opt.Now().UTC()
-	st := Stored{ID: spec.ID, DisplayName: name, AllowedGroups: groups, CreatedAt: now, UpdatedAt: now, Creds: creds}
+	st := Stored{ID: spec.ID, DisplayName: name, Access: table, RBACApplied: ManifestHash(r.manifest(spec.ID, table)), CreatedAt: now, UpdatedAt: now, Creds: creds}
 	f, err := r.build(st)
 	if err != nil {
 		return AdminInfo{}, invalid("server", "%v", err)
@@ -566,6 +618,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 // Update changes a stored cluster. Credential fields the spec leaves out keep
 // their stored value; the factory is rebuilt.
 func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool) (AdminInfo, error) {
+	if id == DefaultID {
+		return r.updatePrimary(ctx, spec)
+	}
 	if r.store == nil {
 		return AdminInfo{}, ErrNoStore
 	}
@@ -576,6 +631,8 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, ErrUnknown
 	}
 	st := old.stored
+	oldAcc := r.accessOf(old)
+	st.Access, st.RBACApplied = oldAcc.entries, oldAcc.applied
 	if spec.DisplayName != "" {
 		name, err := cleanDisplayName(spec.DisplayName, id)
 		if err != nil {
@@ -583,12 +640,13 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		}
 		st.DisplayName = name
 	}
-	if spec.AllowedGroups != nil {
-		g, err := cleanGroups(*spec.AllowedGroups)
-		if err != nil {
-			return AdminInfo{}, err
-		}
-		st.AllowedGroups = g
+	table, given, err := r.accessFromSpec(spec)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	if given {
+		st.RBACApplied = r.settled(old, oldAcc)
+		st.Access = table
 	}
 	creds, err := resolve(spec, &st.Creds)
 	if err != nil {
@@ -621,7 +679,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if changed {
 		// The old credentials are gone: what is open with them ends.
 		r.gone(id)
-	} else if !sameGroups(old.stored.AllowedGroups, st.AllowedGroups) {
+	} else if !sameAccess(oldAcc.entries, st.Access) {
 		// Users that lost access must not keep what they have open.
 		r.accessChanged(id)
 	}
@@ -648,19 +706,6 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 	stopEntry(old)
 	r.gone(id)
 	return nil
-}
-
-// sameGroups reports whether a and b hold the same groups, in any order.
-func sameGroups(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, g := range a {
-		if !slices.Contains(b, g) {
-			return false
-		}
-	}
-	return true
 }
 
 // OnAccessChange sets the function called, with the cluster id, after the

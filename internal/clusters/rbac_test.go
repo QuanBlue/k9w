@@ -37,8 +37,14 @@ func find(docs []doc, kind, name string) doc {
 	return nil
 }
 
+// wideTable has every role on all namespaces.
+var wideTable = []AccessEntry{
+	{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}},
+	{Subject: SubjectGroup, Name: "k9w:editor", Role: RoleEditor, Namespaces: []string{}},
+}
+
 func TestRBACManifest(t *testing.T) {
-	y := RBACManifest([]string{"k9w:viewer", "k9w:editor", "k9w:admin"}, "")
+	y := RBACManifest([]string{"k9w:viewer", "k9w:editor", "k9w:admin"}, "", wideTable)
 	docs := parse(t, y)
 
 	role := find(docs, "ClusterRole", "k9w-impersonator")
@@ -121,9 +127,8 @@ func TestRBACManifest(t *testing.T) {
 			}
 		}
 	}
-	// The editors' RoleBinding is an example, commented out.
-	if find(docs, "RoleBinding", "k9w-editor") != nil || !strings.Contains(y, "# kind: RoleBinding") {
-		t.Error("the RoleBinding example is not a comment")
+	if roleOf("k9w-editor-edit", "k9w:editor") != "k9w-edit" {
+		t.Error("editors on all namespaces are not bound to k9w-edit")
 	}
 	for _, want := range []string{"kubectl -n k9w-system create token k9w-remote", "kubernetes.io/service-account-token", "kubectl apply -f rbac.yaml"} {
 		if !strings.Contains(y, want) {
@@ -134,7 +139,7 @@ func TestRBACManifest(t *testing.T) {
 
 func TestRBACManifestFollowsTheGroupAllowlist(t *testing.T) {
 	// Only the groups k9w may impersonate are named; custom groups have no binding.
-	y := RBACManifest([]string{"k9w:viewer", "ops", "ops"}, "prod")
+	y := RBACManifest([]string{"k9w:viewer", "ops", "ops"}, "prod", []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}})
 	docs := parse(t, y)
 	role := find(docs, "ClusterRole", "k9w-impersonator")
 	for _, r := range role["rules"].([]any) {
@@ -142,16 +147,16 @@ func TestRBACManifestFollowsTheGroupAllowlist(t *testing.T) {
 			t.Errorf("resourceNames %v", names)
 		}
 	}
-	if find(docs, "ClusterRoleBinding", "k9w-admin") != nil || find(docs, "ClusterRole", "k9w-edit") != nil {
-		t.Error("bindings for groups k9w does not use")
+	if find(docs, "ClusterRole", "k9w-edit") != nil || find(docs, "ClusterRoleBinding", "k9w-editor-edit") != nil || find(docs, "ClusterRoleBinding", "k9w-admin") == nil {
+		t.Error("bindings for roles the table does not use, or no binding of the administrators")
 	}
 	if find(docs, "ClusterRoleBinding", "k9w-viewer") == nil || !strings.Contains(y, "ops") || !strings.Contains(y, "k9w cluster: prod") {
 		t.Errorf("\n%s", y)
 	}
 	// An allowlist with nothing in it is still valid YAML.
-	parse(t, RBACManifest(nil, ""))
+	parse(t, RBACManifest(nil, "", nil))
 	// A hostile group name cannot break out of its string.
-	parse(t, RBACManifest([]string{"a\"b: c\n- x"}, ""))
+	parse(t, RBACManifest([]string{"a\"b: c\n- x"}, "", nil))
 }
 
 func TestRegistryRBACManifest(t *testing.T) {
@@ -170,7 +175,7 @@ func TestRegistryRBACManifest(t *testing.T) {
 	if y, err = r.RBACManifest("prod"); err != nil || !strings.Contains(y, "k9w cluster: prod") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := r.RBACManifest(DefaultID); !errors.Is(err, ErrUnknown) {
-		t.Fatal("the primary cluster has no manifest of its own")
+	if y, err = r.RBACManifest(DefaultID); err != nil || !strings.Contains(y, "k9w-viewer") {
+		t.Fatalf("the primary cluster has a manifest too: %v: %s", err, y)
 	}
 }

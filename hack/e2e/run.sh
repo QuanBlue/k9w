@@ -201,13 +201,21 @@ declare -A result
 pw() { head -c 18 /dev/urandom | base64 | tr -d '/+=' ; }
 
 add_users() { # users file
+  # One directory per mode: the clusters store (with the sealed access table of the primary cluster) and the
+  # keys sit next to the users file, so a mode must not see another mode's.
+  mkdir -p "$(dirname "$1")"
   export E2E_USERS_FILE="$1" E2E_BIN="$bin"
   export E2E_VIEWER=e2e-viewer E2E_ADMIN=e2e-admin
   E2E_VIEWER_PW="e2e-$(pw)"
   E2E_ADMIN_PW="e2e-$(pw)"
-  export E2E_VIEWER_PW E2E_ADMIN_PW
+  # A third account for the access-table spec (local-write): in k9w:viewer like the viewer, until the
+  # spec's own table entries say otherwise.
+  export E2E_SCOPED=e2e-scoped
+  E2E_SCOPED_PW="e2e-$(pw)"
+  export E2E_VIEWER_PW E2E_ADMIN_PW E2E_SCOPED_PW
   printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
   printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --users-file "$1" >/dev/null
 }
 
 run_mode() {
@@ -233,11 +241,11 @@ run_mode() {
       start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-secret-reveal
       ;;
     local)
-      add_users "$work/users.json"
+      add_users "$work/local/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-write)
-      add_users "$work/users-write.json"
+      add_users "$work/local-write/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-secret-reveal --cluster-allow-cidrs 127.0.0.0/8
       ;;
     dev-ai)
@@ -250,9 +258,9 @@ run_mode() {
       ;;
     local-ai)
       start_fake || { result[$mode]=1; return 0; }
-      add_users "$work/users-ai.json"
+      add_users "$work/local-ai/users.json"
       # E2E_SEED_STATS=1: 60 days of made-up usage in stats.json, to look at the Statistics charts.
-      [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work"
+      [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work/local-ai"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
       ;;
     *)

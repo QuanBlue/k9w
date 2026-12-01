@@ -231,7 +231,7 @@ func TestStoreBindsThePlaintextFields(t *testing.T) {
 	st, _ := NewStore(b, testKey(1), slogTo(&logs))
 	f := newFakeAPI(t, true)
 	now := time.Now().UTC().Truncate(time.Second)
-	c := Stored{ID: "prod", DisplayName: "Production", AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
+	c := Stored{ID: "prod", DisplayName: "Production", Access: []AccessEntry{{Subject: SubjectGroup, Name: "k9w:ops", Role: RoleViewer, Namespaces: []string{"a"}}}, CreatedAt: now, UpdatedAt: now,
 		Creds: Credentials{Server: "https://prod.example.com:6443", Token: "t", CAData: f.ca()}}
 	if err := st.Create(ctx, c); err != nil {
 		t.Fatal(err)
@@ -241,6 +241,10 @@ func TestStoreBindsThePlaintextFields(t *testing.T) {
 	for name, tampered := range map[string]string{
 		"allowedGroups widened": strings.Replace(raw, `"allowedGroups":["k9w:ops"]`, `"allowedGroups":["k9w:viewer"]`, 1),
 		"allowedGroups emptied": strings.Replace(raw, `"allowedGroups":["k9w:ops"]`, `"allowedGroups":[]`, 1),
+		"role widened":          strings.Replace(raw, `"role":"viewer"`, `"role":"admin"`, 1),
+		"namespaces widened":    strings.Replace(raw, `"namespaces":["a"]`, `"namespaces":[]`, 1),
+		"subject changed":       strings.Replace(raw, `"subject":"group"`, `"subject":"user"`, 1),
+		"manifest marker":       strings.Replace(raw, `"createdAt"`, `"rbacApplied":"x","createdAt"`, 1),
 		"display name":          strings.Replace(raw, "Production", "Staging", 1),
 		"created":               strings.Replace(raw, now.Format(time.RFC3339), now.Add(-time.Hour).Format(time.RFC3339), 1),
 		"insecure":              strings.Replace(raw, `"authKind":"token"`, `"insecure":true,"authKind":"token"`, 1),
@@ -264,7 +268,7 @@ func TestStoreBindsThePlaintextFields(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// An update re-binds the new values.
-	c.AllowedGroups = []string{"k9w:viewer"}
+	c.Access = []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}
 	c.UpdatedAt = now.Add(time.Minute)
 	if err := st.Replace(ctx, c); err != nil {
 		t.Fatal(err)
@@ -296,7 +300,7 @@ func TestStoreMigratesVersion1RecordsOnce(t *testing.T) {
 		t.Fatalf("migrated %d: %v", n, err)
 	}
 	snap, _ = b.Load(ctx)
-	if !strings.Contains(string(snap.Data["cluster.prod"]), `"v":2`) || len(snap.Data[migratedKey]) == 0 {
+	if !strings.Contains(string(snap.Data["cluster.prod"]), `"v":3`) || len(snap.Data[migratedKey]) == 0 {
 		t.Fatalf("not migrated: %s", snap.Data["cluster.prod"])
 	}
 	if got, err := st.Load(ctx); err != nil || len(got) != 1 || got[0].AllowedGroups[0] != "k9w:ops" {
@@ -325,7 +329,7 @@ func TestEmptyAllowedGroupsMeansAdministratorsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := []string{"k9w:viewer", "k9w:editor", "k9w:ops"}
-	if _, err := r.FactoryFor(kube.Identity{Username: "u", Groups: groups, Cluster: "prod"}); !errors.Is(err, ErrUnknown) {
+	if _, err := r.FactoryFor(kube.Identity{Username: "u", Groups: groups, Cluster: "prod"}); !errors.Is(err, ErrNoAccess) {
 		t.Fatalf("a cluster without allowedGroups is open: %v", err)
 	}
 	if _, err := r.FactoryFor(kube.Identity{Username: "root", Groups: []string{AdminGroup}, Cluster: "prod"}); err != nil {
@@ -335,21 +339,21 @@ func TestEmptyAllowedGroupsMeansAdministratorsOnly(t *testing.T) {
 	if _, err := r.FactoryFor(kube.Identity{Username: "u", Groups: groups}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.Visible(groups); len(got) != 1 || got[0].ID != DefaultID {
+	if got := r.Visible(kube.Identity{Username: "u", Groups: groups}); len(got) != 1 || got[0].ID != DefaultID {
 		t.Fatalf("%+v", got)
 	}
 }
 
 func TestServerURLsAreHiddenFromUsers(t *testing.T) {
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
-	if got := r.Visible([]string{"k9w:viewer"}); got[0].Server != "" {
+	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}); got[0].Server != "" {
 		t.Fatalf("the primary server is shown to a viewer: %+v", got[0])
 	}
-	if got := r.Visible([]string{AdminGroup}); got[0].Server == "" {
+	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{AdminGroup}}); got[0].Server == "" {
 		t.Fatalf("an admin does not see the primary server: %+v", got[0])
 	}
-	if _, info, err := r.Cluster(kube.Identity{Username: "v", Groups: []string{"k9w:viewer"}}); err != nil || info.Server != "" {
-		t.Fatalf("%+v %v", info, err)
+	if res, err := r.Resolve(kube.Identity{Username: "v", Groups: []string{"k9w:viewer"}}); err != nil || res.Info.Server != "" {
+		t.Fatalf("%+v %v", res.Info, err)
 	}
 }
 

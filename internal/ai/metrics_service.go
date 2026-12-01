@@ -30,7 +30,7 @@ func (s *Service) metricsFor(st *state, id kube.Identity) *MetricsSource {
 	return &MetricsSource{
 		client: cl,
 		Raw:    pc.AllowRawPromQL,
-		Admin:  id.Dev || slices.Contains(id.Groups, adminGroup),
+		Admin:  id.Dev || slices.Contains(id.AccountGroups(), adminGroup),
 		Now:    s.now,
 	}
 }

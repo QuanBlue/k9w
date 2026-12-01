@@ -664,3 +664,9 @@ func TestVolumeStatsFlags(t *testing.T) {
 		t.Errorf("in-cluster service account: %v", err)
 	}
 }
+
+func TestParseGroupsRefusesNamespaceRoleGroups(t *testing.T) {
+	if _, err := ParseGroups("k9w:viewer,k9w:ns:a:admin"); err == nil {
+		t.Fatal("accepted")
+	}
+}

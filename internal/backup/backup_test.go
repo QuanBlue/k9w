@@ -651,7 +651,7 @@ func TestOlderSchemaIsMigrated(t *testing.T) {
 // resign signs u with key the way a signed store does.
 func resign(t *testing.T, key []byte, u store.User) []byte {
 	t.Helper()
-	out, err := store.RestampUsers(map[string][]byte{u.Username: mustJSON(t, u)}, nil, key, time.Unix(0, 0))
+	out, err := store.RestampUsers(map[string][]byte{u.Username: mustJSON(t, u)}, nil, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func TestPartialFailureReportsWhatWasWritten(t *testing.T) {
 	if r.LockReleased {
 		t.Fatal("a half-written state must stay locked")
 	}
-	if _, locked := store.ActiveRestoreLock(load(t, dst.Backends[PartKeys]), time.Now()); !locked {
+	if _, locked := store.ReadRestoreLock(load(t, dst.Backends[PartKeys])); !locked {
 		t.Fatal("no lock")
 	}
 	if len(al.ev) != 1 || al.ev[0].Outcome != audit.Failure {
@@ -801,22 +801,56 @@ func TestLockRefusesASecondRestore(t *testing.T) {
 	file, _ := export(t, src, ExportOptions{})
 	dst := clusterEnv("b")
 	seed(t, dst, "b")
-	if err := takeLock(ctx, dst.Backends[PartKeys], store.RestoreLock{ID: "other", Until: time.Now().Add(time.Minute), By: "alice"}, time.Now()); err != nil {
+	// Another host took it; even if that host's clock is well behind ours (an
+	// absolute expiry would be over), the lock stands within the margin.
+	other := store.RestoreLock{ID: "other", TTLSeconds: 60, At: time.Now().Add(-3 * time.Minute), By: "alice"}
+	if err := takeLock(ctx, dst.Backends[PartKeys], other, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &memSafety{}, nil))
 	if !errors.Is(err, ErrLocked) || !strings.Contains(err.Error(), "alice") {
 		t.Fatalf("err %v", err)
 	}
-	// An expired lock does not stop anyone.
+	// An abandoned lock (past TTL and the clock margin) does not stop anyone.
 	if err := releaseLock(ctx, dst.Backends[PartKeys], ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := takeLock(ctx, dst.Backends[PartKeys], store.RestoreLock{ID: "old", Until: time.Now().Add(-time.Minute)}, time.Now()); err != nil {
+	old := store.RestoreLock{ID: "old", TTLSeconds: 60, At: time.Now().Add(-time.Minute - store.LockSkew - time.Second)}
+	if err := takeLock(ctx, dst.Backends[PartKeys], old, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A write a replica made just before it saw the lock (during the settle wait)
+// is in the safety backup: it is read after the wait.
+func TestSafetyBackupIsTakenAfterTheSettleWait(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	file, _ := export(t, src, ExportOptions{})
+	dst := clusterEnv("b")
+	sd := seed(t, dst, "b")
+	var s memSafety
+	opts := restoreOpts(t, &s, nil)
+	waits := 0
+	opts.Sleep = func(context.Context, time.Duration) error {
+		waits++
+		if waits == 1 {
+			if err := sd.users.Create(ctx, store.User{Username: "late", PasswordHash: "h", Groups: []string{"k9w:viewer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	}
+	if _, err := Restore(ctx, open(t, file), dst, opts); err != nil {
+		t.Fatal(err)
+	}
+	sb := open(t, s.buf.Bytes())
+	if _, ok := sb.Parts[PartUsers]["late"]; !ok {
+		t.Fatal("a write made during the settle wait is in neither the restored state nor the safety backup")
 	}
 }
 

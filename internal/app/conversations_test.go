@@ -65,16 +65,20 @@ func aiReplicas(t *testing.T) *replicaSet {
 	t.Helper()
 	return newReplicaSet(t, replicaOptions{
 		args: []string{"--feature-ai", "--ai-config=/unused/ai.yaml"},
-		deps: func(d *Deps) {
-			y := "providers:\n  - id: p\n    type: openai\n    apiKeyEnv: K\n    models:\n      - {id: m}\n"
-			cfg, err := ai.ParseConfig([]byte(y), func(string) string { return "fake-key" }, func(string) ([]byte, error) { return nil, errors.New("no files") })
-			if err != nil {
-				t.Fatal(err)
-			}
-			d.AIConfig = cfg
-			d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return meteredProvider{}, nil }
-		},
+		deps: func(d *Deps) { aiDeps(t, d) },
 	})
+}
+
+// aiDeps gives replicas an assistant with a fake provider.
+func aiDeps(t *testing.T, d *Deps) {
+	t.Helper()
+	y := "providers:\n  - id: p\n    type: openai\n    apiKeyEnv: K\n    models:\n      - {id: m}\n"
+	cfg, err := ai.ParseConfig([]byte(y), func(string) string { return "fake-key" }, func(string) ([]byte, error) { return nil, errors.New("no files") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.AIConfig = cfg
+	d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return meteredProvider{}, nil }
 }
 
 // A conversation begun on one replica is continued on the other, and on a

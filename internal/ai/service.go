@@ -242,6 +242,33 @@ func (s *Service) ModelPrice(ref string) (in, out float64, ok bool) {
 	return 0, 0, false
 }
 
+// DropUnsaved cancels every running turn and forgets every cached
+// conversation without saving it: a restore is replacing the state, and what
+// is unsaved was sealed with the keys it replaces (the stores refuse it
+// anyway). A later Close has nothing left to save. It returns how many
+// conversations had unsaved changes or a running turn.
+func (s *Service) DropUnsaved() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.convs {
+		if c.saveTimer != nil {
+			c.saveTimer.Stop()
+		}
+		if c.dirty || c.running {
+			n++
+		}
+		c.dirty = false
+		s.dropLocked(c)
+	}
+	for _, c := range s.running {
+		if c.cancel != nil {
+			c.cancel()
+		}
+	}
+	return n
+}
+
 // Close stops running turns, saves the conversations with unsaved changes and
 // drops every conversation.
 func (s *Service) Close() {

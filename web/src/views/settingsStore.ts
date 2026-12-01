@@ -42,7 +42,7 @@ export interface SettingsStore {
   /** The changes the summary dialog asks about. */
   summary: Accessor<Change[] | null>;
   /** Opens the summary; `then` runs once the save went through and k9w is back (not when it is cancelled or refused). */
-  requestSave(then?: () => void): void;
+  requestSave(then?: () => void, cancelled?: () => void): void;
   cancelSummary(): void;
   applySummary(): Promise<void>;
   restart: Accessor<RestartInfo | null>;
@@ -144,12 +144,14 @@ export function createSettingsStore(env: Env): SettingsStore {
   });
 
   let afterSave: (() => void) | undefined;
+  let afterCancel: (() => void) | undefined;
   let retry: { prev: string | undefined; info: Omit<RestartInfo, "failed"> } | undefined;
 
   async function applySummary() {
     const cs = summary();
     if (!cs) return;
     const after = afterSave;
+    afterCancel = undefined;
     afterSave = undefined;
     setSummary(null);
     setBusy(true);
@@ -212,17 +214,20 @@ export function createSettingsStore(env: Env): SettingsStore {
     error,
     busy,
     summary,
-    requestSave(then) {
+    requestSave(then, cancelled) {
       if (readOnly()) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
       const cs = changes();
       if (cs.length === 0) return env.flash("nothing to save: no setting was changed", "warn");
       setError(null);
       afterSave = then;
+      afterCancel = cancelled;
       setSummary(cs);
     },
     cancelSummary: () => {
-      afterSave = undefined;
+      const c = afterCancel;
+      afterSave = afterCancel = undefined;
       setSummary(null);
+      c?.();
     },
     applySummary,
     restart,

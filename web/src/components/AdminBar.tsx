@@ -52,3 +52,12 @@ export function RowActions(props: { label: string; items: BarItem[] }): JSX.Elem
     </span>
   );
 }
+
+/** The buttons of a table's toolbar (above the rows): the label and the key, "add cluster (a)". */
+export function ToolbarActions(props: { label: string; items: BarItem[] }): JSX.Element {
+  return (
+    <span class="adm-toolbar-acts" role="group" aria-label={props.label}>
+      <For each={props.items.filter((i) => !i.hidden)}>{(it) => <Btn it={{ ...it, label: it.key ? `${it.label} (${it.key})` : it.label, title: it.title }} cls="adm-ra adm-tb" />}</For>
+    </span>
+  );
+}

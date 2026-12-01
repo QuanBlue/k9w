@@ -592,3 +592,16 @@ func TestIdentityKeyIncludesCluster(t *testing.T) {
 		t.Fatal("unstable key")
 	}
 }
+
+// The primary cluster can be tested like the others (Admin > Clusters > test): with k9w's own
+// credential, and without any spec. Here it points at a closed port.
+func TestTestPrimary(t *testing.T) {
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
+	res, err := r.Test(context.Background(), DefaultID, Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.OK || res.Error == "" || res.Warnings == nil {
+		t.Fatalf("an unreachable primary must fail with an error: %+v", res)
+	}
+}

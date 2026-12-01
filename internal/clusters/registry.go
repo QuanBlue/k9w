@@ -427,6 +427,9 @@ func (r *Registry) refreshIfStale(e *entry) {
 // be used to send the stored token to another server.
 func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, error) {
 	var base *Credentials
+	if id == DefaultID {
+		return r.testPrimary(ctx)
+	}
 	if id != "" {
 		e := r.lookup(id)
 		if e == nil || e.primary {
@@ -444,6 +447,50 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 	res := r.test(ctx, c)
 	if r.isHome(ctx, res) {
 		res.Warnings = append(res.Warnings, ErrHomeCluster.Error())
+	}
+	return res, nil
+}
+
+// testPrimary checks the primary cluster now, with k9w's own credential (the
+// kubeconfig or the ServiceAccount it started with): the same probe the monitor
+// runs, plus the permission to impersonate. The primary has no stored
+// credentials, so the request's spec plays no part.
+func (r *Registry) testPrimary(ctx context.Context) (TestResult, error) {
+	e := r.primary
+	if e == nil || e.factory == nil {
+		return TestResult{}, ErrUnknown
+	}
+	r.probe(ctx, e)
+	e.mu.Lock()
+	status, version, lastErr := e.status, e.version, e.health.LastError
+	e.mu.Unlock()
+	res := TestResult{Warnings: []string{}}
+	if status != StatusOK {
+		res.Error = "cannot reach the API server"
+		if lastErr != "" {
+			res.Error += ": " + lastErr
+		}
+		return res, nil
+	}
+	res.OK, res.Version = true, version
+	cs, err := e.factory.OwnClientset()
+	if err != nil {
+		res.Warnings = append(res.Warnings, "cannot check the permission to impersonate")
+		return res, nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	res.CanImpersonate = true
+	for _, resource := range []string{"users", "groups"} {
+		ok, err := canDo(tctx, cs, "impersonate", resource)
+		switch {
+		case err != nil:
+			res.Warnings = append(res.Warnings, "cannot check the permission to impersonate "+resource+": "+errorClass(err))
+			res.CanImpersonate = false
+		case !ok:
+			res.Warnings = append(res.Warnings, "k9w's own credentials may not impersonate "+resource+"; users get errors until they get the impersonate verb")
+			res.CanImpersonate = false
+		}
 	}
 	return res, nil
 }

@@ -230,6 +230,9 @@ describe("settings edits", () => {
       ["access", ["groups"]],
     ]);
     expect(groupsOf("server", all).map((g) => g.group)).toEqual(["features", "network"]);
+    // The primary cluster's connection is edited in Admin > Clusters, not listed here.
+    const kc = set({ key: "kubeconfig", group: "network", kind: "string" });
+    expect(groupsOf("server", [...all, kc, set({ key: "context", group: "network", kind: "string" })]).flatMap((g) => g.items.map((s) => s.key))).toEqual(["read-only", "listen"]);
   });
 
   it("describes values, durations, deadlines and origins", () => {

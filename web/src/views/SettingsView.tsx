@@ -226,7 +226,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       </Show>
       <Show when={props.section === "server" && !st.readOnly()}>
         <p class="set-note">
-          <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies, kubeconfig, context) restart k9w and roll back unless confirmed within 60 s.
+          <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies) restart k9w and roll back unless confirmed within 60 s.
         </p>
       </Show>
       <div

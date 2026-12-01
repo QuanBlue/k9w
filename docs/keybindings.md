@@ -261,13 +261,13 @@ Every change needs a TOTP verification from the last 5 minutes; k9w asks for the
 
 ### Clusters (`:admin clusters`, section 6)
 
-The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, GROUPS (`all` when none are set) and UPDATED. LAST ERROR is (shortened; the selected row's full error and its age show on a line under the table's top). The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. There is no toolbar (press `?` to see the keys); the selected or hovered row has `open`, `edit`, `test` and `delete` buttons. A double click opens the cluster. The primary cluster can be opened only. When the clusters cannot be stored, the page shows why and the write keys are disabled.
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, GROUPS (`all` when none are set) and UPDATED. LAST ERROR is (shortened; the selected row's full error and its age show on a line under the table's top). The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. The toolbar above the table has an `add cluster (a)` button (disabled, with the reason as its tooltip, when the clusters cannot be stored); press `?` to see the other keys. The selected or hovered row has `edit`, `test` and `delete` buttons; the primary cluster has `edit` and `test` only (it cannot be deleted). A double click opens the cluster. Editing the primary cluster changes the kubeconfig path and context k9w runs with (below). When the clusters cannot be stored, the page shows why and the write keys are disabled.
 
 | Key | Action |
 |---|---|
 | `a` | Add a cluster: the form below |
-| `e` | Edit the cluster (credentials stay unless you fill them) |
-| `t` | Test the connection of the cluster: version, whether the credentials can impersonate, warnings |
+| `e` | Edit the cluster (credentials stay unless you fill them). On the primary cluster: its kubeconfig path and context, saved as settings (summary, restart, confirm within 60 s or roll back); in a cluster it says that k9w uses its in-cluster service account and the Helm chart owns it |
+| `t` | Test the connection of the cluster (the primary included): version, whether the credentials can impersonate, warnings |
 | `y` | RBAC YAML: the manifest to apply on the cluster (the selected one's groups, or the generic one), in a dialog with `Copy` and `Download`. The Add dialog has the same `RBAC YAML` button |
 | `Ctrl-d` | Delete (type the id to confirm); users with the cluster open get `Unknown cluster` |
 | `r` | Read the clusters and their status again |
@@ -327,7 +327,7 @@ Columns TIME (local), USER, ACTION, RESOURCE, NAMESPACE, NAME, OUTCOME (`w` adds
 
 ### Security and Server (`:settings`, sections 3 and 4)
 
-One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`, `log-level`). Edited rows are highlighted. The bar at the bottom shows the settings file and the number of edits, with `<s> Save` and `<d> Discard` buttons on the right (the same bar as on the AI page); a dim `? keys` at the top right lists the other keys (Edit, Undo, Remove web value), which have no buttons.
+One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`), a `reset` control when the value comes from the web, and the flag's help text. Security holds the session timeouts and the `groups` allowlist; Server holds the feature switches and the network settings (`listen`, `external-url`, `trusted-proxies`, `log-level`). The `kubeconfig` and `context` settings are the primary cluster's connection and are edited in Admin > Clusters (`e` on the `default` row). Edited rows are highlighted. The bar at the bottom shows the settings file and the number of edits, with `<s> Save` and `<d> Discard` buttons on the right (the same bar as on the AI page); a dim `? keys` at the top right lists the other keys (Edit, Undo, Remove web value), which have no buttons.
 
 | Key | Action |
 |---|---|
@@ -339,7 +339,7 @@ One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`)
 | `d` | Discard all edits |
 | `Esc` | Back (asks first with [unsaved changes](#unsaved-changes)) |
 
-Network settings (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
+Network settings (`listen`, `external-url`, `trusted-proxies`, and the primary cluster's `kubeconfig` and `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
 
 ### Cluster picker (`:ctx`)
 

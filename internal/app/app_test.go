@@ -374,6 +374,47 @@ type frame struct {
 }
 
 // send writes a JSON message and returns the next text frame for its id.
+// sendOrClosed is send on a socket the server may close because its session
+// ended: closed reports that it did (with the reason "session ended").
+func sendOrClosed(t *testing.T, ws *websocket.Conn, msg string) (frame, bool) {
+	t.Helper()
+	var m struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(msg), &m)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ended := func(err error) bool {
+		return websocket.CloseStatus(err) == websocket.StatusPolicyViolation && strings.Contains(err.Error(), "session ended")
+	}
+	if err := ws.Write(ctx, websocket.MessageText, []byte(msg)); err != nil && !ended(err) {
+		// A write on a socket that is closing: the read says why.
+		if _, _, rerr := ws.Read(ctx); ended(rerr) {
+			return frame{}, true
+		}
+		t.Fatal(err)
+	}
+	for {
+		typ, b, err := ws.Read(ctx)
+		if err != nil {
+			if ended(err) {
+				return frame{}, true
+			}
+			t.Fatalf("read: %v", err)
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var f frame
+		if err := json.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.ID == m.ID {
+			return f, false
+		}
+	}
+}
+
 func send(t *testing.T, ws *websocket.Conn, msg string) frame {
 	t.Helper()
 	var m struct {
@@ -607,7 +648,10 @@ func TestExecStepUp(t *testing.T) {
 	if r.status != 200 || r.json()["stepUpValidUntil"] == nil {
 		t.Fatalf("stepup: %d %s", r.status, r.body)
 	}
-	if f := exec("e1b"); f.T != "err" || f.Reason != "stepup_required" {
+	// The step-up revoked the old session ID, so the socket's periodic
+	// re-check (every 20 ms here) may close it before the exec is answered:
+	// either way the old socket gained nothing.
+	if f, closed := sendOrClosed(t, ws, `{"op":"exec","id":"e1b","ns":"default","pod":"web-0","container":"c","command":["sh"]}`); !closed && (f.T != "err" || f.Reason != "stepup_required") {
 		t.Fatalf("exec on the old socket: %+v", f)
 	}
 	if r := c.me(); r.status != 200 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // askIn sends one ask over a WebSocket, in conversation conv (new when ""),
@@ -194,4 +196,93 @@ func TestAccountChangesDeleteConversations(t *testing.T) {
 	if !strings.Contains(e.audit.String(), `"action":"ai_conversations_delete"`) {
 		t.Fatal("not audited")
 	}
+}
+
+// An account change deletes the stored conversations even when the request
+// that caused it is cancelled, and, with the assistant off, from the shards
+// alone (no key is needed to delete).
+func TestAccountChangeDeletesConversationsCancelledOrAssistantOff(t *testing.T) {
+	r := aiReplicas(t)
+	c := adminClient(t, r.env)
+	r.pick.Store(0)
+	stored := func() int {
+		rows, err := r.apps[0].ai.ConversationUsage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, row := range rows {
+			n += row.Count
+		}
+		return n
+	}
+	ask := func() {
+		r.clock.Advance(time.Second)
+		if _, _, end := askIn(t, c, "", "", "a question"); end != ai.EndAnswer {
+			t.Fatalf("ask: %q", end)
+		}
+		r.apps[0].Flush()
+		if stored() == 0 {
+			t.Fatal("not stored")
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	log := slog.New(slog.DiscardHandler)
+
+	// The admin's request was cancelled (it disconnected): the delete runs anyway.
+	ask()
+	r.clock.Advance(time.Second)
+	r.apps[1].deleteConversations(log)(cancelled, "root")
+	if n := stored(); n != 0 {
+		t.Fatalf("after a cancelled request: %d stored", n)
+	}
+
+	// A replica with the assistant off deletes them from the shards, also
+	// for a cancelled request (these shards, unlike the memory ones, honour
+	// the context as the API server client does).
+	ask()
+	r.clock.Advance(time.Second)
+	off := &App{convShards: func() ([]store.Backend, error) {
+		shards, err := r.apps[1].convShards()
+		out := make([]store.Backend, len(shards))
+		for i, b := range shards {
+			out[i] = ctxBackend{b}
+		}
+		return out, err
+	}}
+	off.deleteConversations(log)(cancelled, "root")
+	if n := stored(); n != 0 {
+		t.Fatalf("with the assistant off: %d stored", n)
+	}
+
+	// Deleting an account hands the deletion a context the admin's request
+	// cannot cancel.
+	r.addUser("victim", "k9w:editor")
+	var gotErr error = errors.New("not called")
+	u := aiUsers{Users: r.apps[0].users, admin: func() *ai.Admin { return nil }, log: log,
+		ended: func(ctx context.Context, _ string) { gotErr = ctx.Err() }}
+	if err := u.Delete(cancelled, "victim"); err != nil {
+		t.Fatal(err)
+	}
+	if gotErr != nil {
+		t.Fatalf("the deletion got a dead context: %v", gotErr)
+	}
+}
+
+// ctxBackend fails when its context is done, as a Secret backend does.
+type ctxBackend struct{ store.Backend }
+
+func (b ctxBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return store.Snapshot{}, err
+	}
+	return b.Backend.Load(ctx)
+}
+
+func (b ctxBackend) Save(ctx context.Context, prev store.Snapshot, data map[string][]byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return b.Backend.Save(ctx, prev, data)
 }

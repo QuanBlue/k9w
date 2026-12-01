@@ -142,8 +142,12 @@ type App struct {
 	monCancel context.CancelFunc
 	ai        *ai.Service // nil unless the assistant is on
 	aiAdmin   *ai.Admin   // nil in dev mode
-	sinks     *auditSinks
-	stats     *stats.Collector
+	// convShards finds the shards of the stored conversations, also with the
+	// assistant off (an account change deletes them without the key); nil in
+	// dev mode.
+	convShards func() ([]store.Backend, error)
+	sinks      *auditSinks
+	stats      *stats.Collector
 	// stopSync ends the polling of the shared stores; nil with one replica.
 	stopSync func()
 	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
@@ -301,6 +305,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		opts.Auth = da
 	} else {
+		a.convShards = func() ([]store.Backend, error) { return conversationShards(cfg, d, central.conv) }
 		svc, err := a.newAuthService(ctx, cfg, d, central.auth(cfg), auditLog, log, now)
 		if err != nil {
 			return fail(err)
@@ -683,7 +688,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.keys = keys
 	a.keysBackend = kb
 	return auth.New(auth.Options{
-		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, assistant: func() *ai.Service { return a.ai }, log: log},
+		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log), log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,

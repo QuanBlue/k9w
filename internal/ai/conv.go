@@ -48,7 +48,10 @@ type conv struct {
 	// What the store needs (convpersist.go). cluster is the identity's cluster;
 	// rev the revision the browser was given; seq the stored write this copy
 	// is based on (0: never stored). dirty: changed since; gen counts the
-	// changes. saveTimer is the pending save, saveMu orders the saves.
+	// changes. saveTimer is the pending save, saveMu orders the saves. born
+	// is when it was started (a deletion of the owner's conversations after
+	// it refuses its first write). local: too large to store, so this replica
+	// keeps its copy without reading the store (until it is idle).
 	cluster   string
 	rev       string
 	seq       uint64
@@ -56,6 +59,8 @@ type conv struct {
 	gen       uint64
 	saveTimer *time.Timer
 	saveMu    sync.Mutex
+	born      time.Time
+	local     bool
 }
 
 // pending is what a conversation waits for: the answer to a question or the

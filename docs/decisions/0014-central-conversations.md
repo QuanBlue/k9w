@@ -26,7 +26,9 @@ Local mode keeps the same 16 shards as files `conversations/conv-N.json` (mode 0
 
 A stored conversation is at most 256 KiB after compression. A bigger one is stored compacted, the way the assistant compacts: older tool results become stubs, then the oldest questions leave the history (the summary stays and says so), then the oldest items of the transcript. The copy in memory is not shortened.
 
-A conversation unused for 7 days is deleted; an account keeps its 10 most recently used ones (a new one drops the oldest at once). Every replica runs the retention every 10 minutes; deletes are compare-and-swap writes, so replicas agree.
+A conversation unused for 7 days is deleted; an account keeps its 10 most recently used ones (a new one drops the oldest at once). Every replica runs the retention every 10 minutes; deletes are compare-and-swap writes that check the last use again, so a conversation used on another replica meanwhile stays.
+
+A conversation that does not fit even compacted (a single huge message) is not stored: the replica that holds it keeps it, without reading the store for it, until it is idle for 30 minutes; the stored copy, if any, stays the last one that fitted.
 
 ### d. Writes, reads and two tabs
 
@@ -38,13 +40,15 @@ Each write names the sequence it is based on; a stored conversation with another
 
 ### e. Proposals stay one-use across replicas
 
-A card's ID is drawn so that it falls in its conversation's shard, and the header carries a hash of it. The replica that gets the write reads that one shard, finds the conversation, and stores the "used" state with a compare-and-swap **before** the write runs; the outcome is stored after it. A proposal cannot be used twice, on the same pod or another one. The 10-minute expiry is unchanged.
+A card's ID is drawn so that it falls in its conversation's shard, and the header carries a hash of it. The replica that gets the write reads that one shard, finds the conversation, and stores the "used" state with a compare-and-swap **before** the write runs; the outcome is stored after it. No write runs unless "used" is stored: when a turn starts on the conversation in between, or the store cannot be written, the write is refused (`409 proposal_mismatch`, or `503 proposal_unavailable`, which says the proposal may count as used: a write that timed out may have landed). A proposal cannot be used twice, on the same pod or another one. The 10-minute expiry is unchanged.
 
 ### f. Who reads, who deletes
 
 Only the owner reads a conversation (same username, groups and cluster, as before). An administrator does not: `GET /api/admin/ai/conversations` gives the number and size per account, and `DELETE /api/admin/ai/conversations/{user}` (admin, CSRF, step-up, audited as `ai_conversations_delete`) deletes them. The owner deletes their own from the history sidebar.
 
-Deleting an account, disabling it, resetting its second factors, ending its sessions (an admin's `revoke-sessions`, the user's sign-out everywhere) delete its conversations, from the server and from `k9w user`. A plain logout keeps them: what the next sign-in continues is what a restart must not lose. A shared computer should use sign-out everywhere, or delete the conversation.
+Deleting an account, disabling it, resetting its second factors, ending its sessions (an admin's `revoke-sessions`, the user's sign-out everywhere) delete its conversations, from the server and from `k9w user`, also when the assistant is off (deleting needs no key) and when the request that caused it is cancelled. A plain logout keeps them: what the next sign-in continues is what a restart must not lose. A shared computer should use sign-out everywhere, or delete the conversation.
+
+Another replica may hold a conversation of that account that was never stored yet (started less than 2 seconds ago, or with its first turn still running). So a deletion also writes a **deletion marker** in every shard: a hash of the username and the time. The first write of a conversation started before the marker is refused in the same compare-and-swap, and that replica drops its copy; a conversation started after it (a new account with the same name, or the same person signing in again) is stored. Markers are kept 7 days (no conversation started before can still be waiting for its first write; the save of one is retried every 5 seconds while the store fails), at most 500 per shard. Replicas compare their clocks here: a skew of a few seconds can let a conversation started just before the deletion through, or refuse one started just after it.
 
 ## Consequences
 
@@ -52,5 +56,5 @@ Deleting an account, disabling it, resetting its second factors, ending its sess
 - Cluster data the user read (YAML with Secrets masked, logs, events, after the credential filter) now persists for up to 7 days in Secrets, sealed. Etcd encryption at rest still helps, but the content is not readable from etcd or from a Secret read alone.
 - **Threat model.** Whoever reads both the `k9w-conv-*` Secrets and `k9w-keys` reads every conversation. `k9w-keys` was already the most important asset (session, TOTP and AI keys); it now also guards conversations. Whoever reads only the conversation Secrets learns usernames, clusters, how many conversations and how big, and when they were last used. Whoever can write them can delete conversations, or put back a copy taken earlier (a used proposal could become usable again until it expires, still only for its owner, through the write gates and their RBAC).
 - More API requests: a turn costs about one read and one write of one shard; the history list reads all 16 shards; retention reads all 16 every 10 minutes per replica.
-- A shard full of large conversations evicts the least recently used; a busy deployment keeps fewer than 10 per person. With 16 × 900 KiB, about 50 to 60 large conversations fit, many more small ones.
+- Capacity: 16 shards × 900 KiB hold about **56 conversations of the maximum stored size** (256 KiB compressed) in all, many more small ones. A full shard evicts its least recently used conversation, whoever owns it, so a busy deployment keeps fewer than 10 per person; one account can push other accounts' older conversations out (by design: the alternative is refusing to save).
 - A browser that loses a race between two tabs loses one turn, never the conversation.

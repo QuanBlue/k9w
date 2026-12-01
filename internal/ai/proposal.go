@@ -38,6 +38,16 @@ var errNoMatch = errors.New("ai: the request does not match the proposal")
 // else, is used, expired or cannot be executed: the caller learns no more.
 var errUnknownProposal = errors.New("ai: unknown or unusable proposal")
 
+// ErrProposalNotStored is what BeginProposal says when the proposal could not
+// be recorded as used in the store, so the write must not run. The record may
+// have been written all the same (a timeout after the write), so the proposal
+// may now count as used: nothing was run, and the person asks again.
+var ErrProposalNotStored = errors.New("ai: the proposal could not be recorded as used")
+
+// testHookProposalSave runs between marking a proposal used and storing it
+// (tests only).
+var testHookProposalSave func()
+
 // buildCard checks act against the cluster, through r (reads only), and builds
 // the card the person will see. When the action cannot even be shown (the
 // resource type is unknown, a namespace is missing, the Helm revision does not
@@ -574,13 +584,21 @@ func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) 
 	if err != nil {
 		return nil, err
 	}
-	// Stored before the write: another replica now sees it used.
-	if err := s.saveNow(c); err != nil {
-		s.log.Warn("ai: a proposal could not be marked used in the store", "err", err)
+	if testHookProposalSave != nil {
+		testHookProposalSave()
+	}
+	// Stored before the write: another replica now sees it used. No write
+	// runs unless that is stored (a turn that started meanwhile, or a store
+	// that cannot be written, refuses it).
+	if err := s.saveNow(c, true); err != nil {
+		s.log.Warn("ai: a proposal could not be marked used in the store; the write is refused", "err", err)
 		s.mu.Lock()
 		p.used = false
 		s.mu.Unlock()
-		return nil, errUnknownProposal
+		if errors.Is(err, errConvConflict) || errors.Is(err, errConvBusy) {
+			return nil, errUnknownProposal
+		}
+		return nil, ErrProposalNotStored
 	}
 	var once sync.Mutex
 	called := false // one attempt answers once
@@ -610,8 +628,10 @@ func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) 
 			return true
 		}()
 		if changed {
-			if err := s.saveNow(c); err != nil {
-				s.log.Warn("ai: the outcome of a proposal could not be stored", "err", err)
+			// A turn that runs meanwhile stores it when it ends; a store
+			// that fails is tried again.
+			if err := s.saveNow(c, false); err != nil {
+				s.log.Warn("ai: the outcome of a proposal could not be stored yet", "err", err)
 			}
 		}
 	}, nil

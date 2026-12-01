@@ -437,11 +437,12 @@ func (s *Service) Delete(id kube.Identity, conv string) bool {
 // (logout); the stored ones stay (see DeleteUser).
 func (s *Service) DropUser(username string) { s.dropUser(username, false) }
 
-// dropUser drops the conversations of username held here; with all false, the
-// ones with unsaved changes stay until they are saved.
-func (s *Service) dropUser(username string, all bool) {
+// dropUser drops the conversations of username held here and returns them;
+// with all false, the ones with unsaved changes stay until they are saved.
+func (s *Service) dropUser(username string, all bool) []*conv {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var out []*conv
 	for _, c := range s.convs {
 		if c.user != username {
 			continue
@@ -454,7 +455,9 @@ func (s *Service) dropUser(username string, all bool) {
 		}
 		c.dirty = false
 		s.dropLocked(c)
+		out = append(out, c)
 	}
+	return out
 }
 
 // ---- one turn ----

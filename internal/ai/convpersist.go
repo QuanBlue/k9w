@@ -245,6 +245,12 @@ func (s *Service) save(ctx context.Context, c *conv) error {
 	return err
 }
 
+// waitSave returns once a save of c that is writing has ended.
+func (c *conv) waitSave() {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+}
+
 // saveNow writes c at once (proposal decisions, which another replica may
 // check next).
 func (s *Service) saveNow(c *conv) error {
@@ -313,6 +319,9 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 		}
 		s.dropLocked(c)
 	}
+	// The cache keeps its bounds (an idle copy makes room); the stored copy
+	// is what counts, so a full cache still takes it.
+	s.makeRoomLocked(key)
 	s.convs[conv] = convFromRecord(rec, meta.Seq)
 	return nil
 }
@@ -321,9 +330,14 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 // the account was deleted, disabled, had its second factors reset, or signed
 // out everywhere.
 func (s *Service) DeleteUser(ctx context.Context, username string) error {
-	s.dropUser(username, true)
+	dropped := s.dropUser(username, true)
 	if s.cs == nil {
 		return nil
+	}
+	// A save already writing one of them (a first save is not refused by a
+	// missing record) ends before the delete; later ones find the copy dropped.
+	for _, c := range dropped {
+		c.waitSave()
 	}
 	n, err := s.cs.DeleteOwner(ctx, username)
 	if n > 0 {

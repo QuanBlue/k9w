@@ -8,7 +8,7 @@ Use GitHub private vulnerability reporting: go to the repository's Security tab,
 
 ## Supported versions
 
-No version has been released yet. The project is in early development, so only the default branch (and the `edge` image built from it) is considered. In-cluster mode has been tested on kind only, and k9w has had no independent security review or penetration test.
+The first tagged release is v0.1.0. The project is in early development: fixes go to the default branch (and the `edge` image built from it) and into the next release; older releases are not patched. In-cluster mode has been tested on kind only, and k9w has had no independent security review or penetration test.
 
 ## Security posture in brief
 
@@ -22,6 +22,6 @@ k9w can read Secrets, change objects and open shells in a cluster, so it is desi
 - Volume statistics (`--volume-stats`, off by default) read the used space of volumes from the kubelets with a dedicated token that can list nodes and read `nodes/stats` and nothing else, never the `nodes/proxy` permission that also allows running commands in pods. The kubelet certificate is verified unless a stats-only token is used with an explicit `--volume-stats-insecure-skip-tls-verify`; see [docs/security.md](docs/security.md#volume-statistics).
 - No telemetry. k9w calls the Kubernetes API servers you configure. The one other outbound call is the AI assistant's, which is off unless `--feature-ai` is given; it then sends cluster data the user can read to the model provider an administrator configured, or to the one behind a user's own key. API keys set on the web are stored encrypted and are write-only; see the assistant section of [docs/security.md](docs/security.md) for what that does and does not protect.
 
-Modes: dev mode has no login and acts with your kubeconfig identity, so it binds to `127.0.0.1` only and must never be exposed. Local mode (login on a workstation) is for development and testing. In-cluster mode (Helm chart or Kustomize) needs TLS in front of it and runs as one replica. OIDC, WebAuthn, port forwarding and image signing do not exist yet.
+Modes: dev mode has no login and acts with your kubeconfig identity, so it binds to `127.0.0.1` only and must never be exposed. Local mode (login on a workstation) is for development and testing. In-cluster mode (Helm chart or Kustomize) needs TLS in front of it and runs as one replica. OIDC, WebAuthn and port forwarding do not exist yet. Published images are signed with cosign (keyless); [docs/security.md](docs/security.md#verify-the-image) says how to verify them.
 
 The threat model, how each control works, and the full list of what is not implemented or not verified are in [docs/security.md](docs/security.md).

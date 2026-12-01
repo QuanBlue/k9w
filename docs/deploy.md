@@ -20,15 +20,17 @@ when the two disagree.
 
 ## Install with Helm
 
-**Set `image.tag=edge`.** No release is published yet: the chart's default tag is its
-appVersion, `0.1.0`, and that image does not exist. `ghcr.io/quanblue/k9w:edge`
-(linux/amd64 and arm64) is built from the default branch. It moves, so pin it with
-`image.digest`, or set `image.pullPolicy=Always` to get the newest build when the pod
-restarts.
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.0`
+(linux/amd64 and arm64) for this release, so no tag needs to be set. To run the newest
+build instead, set `image.tag=edge`: `edge` follows the `master` branch. It moves, so pin
+it with `image.digest`, or set `image.pullPolicy=Always` to get the newest build when the
+pod restarts. Images are signed: [verify the image](security.md#verify-the-image).
+
+Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
+takes it in place of `deploy/helm/k9w`.
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set image.tag=edge \
   --set externalURL=https://k9w.example.com
 ```
 
@@ -36,7 +38,6 @@ With an Ingress (TLS is required; rendering fails without `ingress.tls.secretNam
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
@@ -51,9 +52,9 @@ not collide.
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`, which is not
-published. Until there is a release, add this to the `kustomization.yaml` of the overlay
-you apply:
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`. To run `edge`
+(the `master` branch) instead, add this to the `kustomization.yaml` of the overlay you
+apply:
 
 ```yaml
 images:
@@ -354,7 +355,6 @@ is no separate setting.
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set image.tag=edge \
   --set externalURL=https://admin.a.com/a/k9w \
   --set ingress.enabled=true --set ingress.tls.secretName=admin-tls
 ```
@@ -401,7 +401,6 @@ helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace
 kubectl apply -f deploy/kustomize/overlays/gateway-api/gateway.example.yaml   # edit host, create k9w-tls first
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set httpRoute.enabled=true \
   --set 'httpRoute.parentRefs[0].name=public' \

@@ -25,7 +25,7 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn, image signing.
+**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn.
 
 ## Run modes
 
@@ -46,14 +46,14 @@ The `internal/app` package assembles the pieces for the chosen mode: the Kuberne
 
 ## Why it stays light
 
-Each rule below exists to keep memory flat as the cluster grows. Measured on the current build (2026-11-29):
+Each rule below exists to keep memory flat as the cluster grows. Measured on 2026-12-01, except the memory figures (2026-11-29, not re-measured):
 
 | Measure | Value |
 |---|---|
 | Memory, dev mode on a 1-node kind cluster with 39 pods | about 28 MB idle, about 33 MB with one viewer |
-| Static binary with the UI | 33 MB (33,124,512 bytes) |
-| Image download, compressed | about 12 MB amd64, 11 MB arm64 |
-| Initial JavaScript, gzipped | 95.6 KB (budget 150 KB) |
+| Static binary with the UI (linux/amd64) | 34 MB (34,414,752 bytes) |
+| Image download, compressed (the published `edge` image) | about 13 MB amd64, 11 MB arm64 |
+| Initial JavaScript, gzipped | 83.2 KB (budget 150 KB) |
 
 A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Memory with thousands of objects has not been measured on the current build.
 
@@ -161,7 +161,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 - The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
 - xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
-- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 95.6 KB.
+- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 83.2 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
 - The login screens, QR code (generated in the browser), recovery code screen and step-up dialog are part of the same bundle.
 
 ## WebSocket behavior
@@ -208,7 +208,7 @@ deploy/                  Helm chart, generated Kustomize base, overlays
 Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE
 ```
 
-`hack/e2e` drives the real binary in Chromium. It needs a kind cluster and is not part of CI yet. See `hack/e2e/README.md`.
+`hack/e2e` drives the real binary in Chromium. It needs a kind cluster; CI runs it on the default branch, nightly and on demand (`.github/workflows/e2e.yml`). See `hack/e2e/README.md`.
 
 The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize base is generated from it by `make kustomize` and never edited by hand; CI fails when the two disagree.
 

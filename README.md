@@ -28,12 +28,12 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 </div>
 
 > [!WARNING]
-> **Early development: there is no tagged release yet.** The only published image is `ghcr.io/quanblue/k9w:edge`. k9w can read Secrets and open shells, and it has had no independent security review. In-cluster mode has been tested on kind only. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
+> **Early development.** The first tagged release is [v0.1.0](CHANGELOG.md); the `edge` image follows `master`. k9w can read Secrets and open shells, and it has had no independent security review. In-cluster mode has been tested on kind only. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
 
 ## Why k9w
 
 - **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
-- **Small.** About 12 MB to pull (amd64), a 33 MB static binary, 95.6 KB of gzipped initial JavaScript. See [Footprint](#footprint).
+- **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor required. Every risky capability is opt-in and enforced by the server.
 - **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
 - **Self-contained.** One binary, no database, no CDN assets, no telemetry. It calls the Kubernetes API servers you configure and, only if you turn on the AI assistant, your model provider.
@@ -64,7 +64,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - Local users with password and TOTP, recovery codes, idle and absolute session timeouts, `:passwd`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
-- Admin console (`:admin`): Users, Audit log, Security, Server, AI and Clusters. Audit log, Security, Server and creating groups work in [local mode](docs/local-mode.md) only.
+- Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters and Statistics. In a cluster, the audit log is the latest events in memory, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
 
 **AI assistant** (off by default)
@@ -116,30 +116,31 @@ mkdir -p ~/.config/k9w
 # Create the first account; the password (12+ characters) is read from the terminal.
 docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
-  ghcr.io/quanblue/k9w:edge \
+  ghcr.io/quanblue/k9w:0.1.0 \
   user add admin --group k9w:admin --users-file /data/users.json
 
 # Start the server, then open http://localhost:8080
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
   -v "$HOME/.kube/config:/kube/config:ro" \
-  ghcr.io/quanblue/k9w:edge \
+  ghcr.io/quanblue/k9w:0.1.0 \
   serve --kubeconfig /kube/config --users-file /data/users.json \
   --external-url http://localhost:8080
 ```
+
+Use the `edge` tag instead for the newest build of `master`. Images are signed: [how to verify](docs/security.md#verify-the-image).
 
 - The kubeconfig identity must be allowed to impersonate users and groups, and your cluster needs [RBAC for the k9w groups](docs/local-mode.md#permissions-for-your-users). A cluster-admin kubeconfig can already impersonate.
 - The kubeconfig must be self-contained inside the container: certificate files referenced by path are not mounted, and the image has no other programs, so an `exec` credential plugin cannot run.
 
 ### 3. In a cluster (Helm)
 
-Needs Kubernetes 1.29 or later and TLS in front of k9w (Ingress or Gateway API). **`--set image.tag=edge` is required:** the chart's default tag, `0.1.0`, is not published yet.
+Needs Kubernetes 1.29 or later and TLS in front of k9w (Ingress or Gateway API). The chart runs the image of its own version (`0.1.0`); `--set image.tag=edge` runs the newest build of `master` instead.
 
 ```sh
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
@@ -213,23 +214,23 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **No tagged release.** `ghcr.io/quanblue/k9w:edge` (linux/amd64 and linux/arm64) is published from the default branch. The chart's default tag does not exist yet.
+- **First release: v0.1.0** ([changelog](CHANGELOG.md)). `ghcr.io/quanblue/k9w` is published for linux/amd64 and linux/arm64: version tags for releases, `edge` from `master`. Images are signed with cosign ([verify](docs/security.md#verify-the-image)).
 - **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
 - **One replica only:** rate limits, lockouts and some session state live in memory.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
-- **Not implemented:** port forwarding, OIDC, WebAuthn, image signing.
+- **Not implemented:** port forwarding, OIDC, WebAuthn.
 
 ### Footprint
 
 | Measure | Value |
 |---|---|
-| Initial JavaScript, gzipped | 95.6 KB (budget 150 KB) |
-| Static binary with the UI | 33 MB |
-| Image download, compressed | about 12 MB (amd64), 11 MB (arm64) |
-| Memory, dev mode on a 1-node kind cluster, 39 pods | about 28 MB idle, 33 MB with one viewer |
+| Initial JavaScript, gzipped (2026-12-01) | 83.2 KB (budget 150 KB) |
+| Static binary with the UI (2026-12-01, linux/amd64) | 34 MB |
+| Image download, compressed (`edge` image published on 2026-12-01) | about 13 MB (amd64), 11 MB (arm64) |
+| Memory, dev mode on a 1-node kind cluster, 39 pods (2026-11-29, not re-measured) | about 28 MB idle, 33 MB with one viewer |
 
-A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Large clusters have not been measured on the current build.
+A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Large clusters have not been measured.
 
 ## Development
 
@@ -251,11 +252,13 @@ To work on the frontend without a cluster, run `npm run mock` in `web/` (a mock 
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| [ci.yml](.github/workflows/ci.yml) | push to `main`/`master`, pull request | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. The browser e2e is not part of CI. |
-| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size, smoke-tests `k9w version`, then pushes a multi-arch image with SBOM and provenance to `ghcr.io/quanblue/k9w`. Pull requests build without pushing. |
+| [ci.yml](.github/workflows/ci.yml) | push to `main`/`master`, pull request | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. |
+| [e2e.yml](.github/workflows/e2e.yml) | push to `main`/`master`, nightly, manual | The [browser e2e](hack/e2e/README.md) on a kind cluster, one job per server mode. A failed job uploads the traces and server logs. |
+| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size, smoke-tests `k9w version`, then pushes a multi-arch image with SBOM and provenance to `ghcr.io/quanblue/k9w`, signs it and attests the SBOMs with cosign (keyless). Pull requests build without pushing. |
+| [release.yml](.github/workflows/release.yml) | `v*.*.*` tags | Creates the GitHub release with the version's section of [CHANGELOG.md](CHANGELOG.md) and the packaged Helm chart; fails if the chart is not at that version. |
 | [pages.yml](.github/workflows/pages.yml) | push touching `site/` or the demo assets, manual | Publishes the landing page in [`site/`](site) to GitHub Pages. |
 
-A semver tag publishes versioned images: `git tag v0.1.0 && git push origin v0.1.0`.
+To release: set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`, run `make kustomize`, date the version's section in `CHANGELOG.md`, merge to `master`, then push the tag (`git tag v0.1.0 && git push origin v0.1.0`).
 
 ## Tech Stack
 

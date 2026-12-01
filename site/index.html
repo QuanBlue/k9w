@@ -96,11 +96,11 @@
     <p class="eyebrow">Small enough to forget about</p>
     <dl>
       <div><dt>memory when idle</dt><dd>~28&nbsp;MB</dd></div>
-      <div><dt>image download, compressed</dt><dd>~12&nbsp;MB</dd></div>
-      <div><dt>initial JavaScript, gzipped</dt><dd>95.6&nbsp;KB</dd></div>
-      <div><dt>static binary, UI included</dt><dd>33&nbsp;MB</dd></div>
+      <div><dt>image download, compressed</dt><dd>~13&nbsp;MB</dd></div>
+      <div><dt>initial JavaScript, gzipped</dt><dd>83&nbsp;KB</dd></div>
+      <div><dt>static binary, UI included</dt><dd>34&nbsp;MB</dd></div>
     </dl>
-    <p class="note">Memory was measured in dev mode on a one-node kind cluster: about 33 MB with one viewer and 39 pods. A password login raises it for a moment (argon2id uses 64 MiB). The image is about 12 MB to download on amd64 and 11 MB on arm64.</p>
+    <p class="note">Memory was measured in dev mode on a one-node kind cluster: about 33 MB with one viewer and 39 pods. A password login raises it for a moment (argon2id uses 64 MiB). The image is about 13 MB to download on amd64 and 11 MB on arm64.</p>
   </div>
 </section>
 
@@ -261,7 +261,7 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. There is no tagged release yet, so cluster installs use the <code>edge</code> image (amd64 and arm64) built from the default branch.</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. Cluster installs run the image of the chart's release, v0.1.0 (amd64 and arm64, signed); the <code>edge</code> tag follows the default branch.</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
@@ -284,8 +284,7 @@ make build
 cd k9w
 <span class="c"># replace k9w.example.com with your host</span>
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set externalURL=https://k9w.example.com \
-  --set image.tag=edge
+  --set externalURL=https://k9w.example.com
 
 <span class="c"># create the first user</span>
 kubectl -n k9w rollout status deploy/k9w
@@ -297,16 +296,7 @@ kubectl -n k9w exec -it deploy/k9w -- \
 <div class="step">
 <pre><code>git clone https://github.com/QuanBlue/k9w
 cd k9w
-<span class="c"># use the edge image: the default tag is not published yet</span>
-cat &gt;&gt; deploy/kustomize/overlays/gateway-api/kustomization.yaml \
-  &lt;&lt;'EOF'
-images:
-  - name: ghcr.io/quanblue/k9w
-    newTag: edge
-EOF</code></pre>
-</div>
-<div class="step">
-<pre><code><span class="c"># first edit the lines marked CHANGE, then apply</span>
+<span class="c"># first edit the lines marked CHANGE, then apply</span>
 kubectl apply -k deploy/kustomize/overlays/gateway-api
 kubectl -n k9w rollout status deploy/k9w
 kubectl -n k9w exec -it deploy/k9w -- \
@@ -337,12 +327,12 @@ mkdir -p ~/.config/k9w
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. There is no tagged release, only the <code>edge</code> image. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.1.0 is the first release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
     <details><summary>How are permissions handled?</summary><p>Kubernetes RBAC. Each request is sent to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with their groups. On top of that k9w only restricts, for example with protected namespaces and with the groups allowed to use a remote cluster or the assistant.</p></details>
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. An admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those their groups may use. Users are impersonated on every cluster, so that cluster's RBAC applies.</p></details>
     <details><summary>Does the AI assistant send my data anywhere?</summary><p>Only if an operator turns it on. Then the cluster data it reads for you, within your permissions, is sent to the model provider an admin configured. Secret values are masked; the filter for other credentials is best effort. With the assistant off, nothing goes to a model provider.</p></details>
-    <details><summary>What is not there yet?</summary><p>Port forwarding, OIDC, WebAuthn and image signing are not implemented. k9w runs as a single replica. A cluster install has no audit log view, web settings or custom groups. Write actions are tested in Chromium only.</p></details>
+    <details><summary>What is not there yet?</summary><p>Port forwarding, OIDC and WebAuthn are not implemented. k9w runs as a single replica. In a cluster, the audit log view holds only recent events, the server settings are read-only and custom groups cannot be created. Write actions are tested in Chromium only.</p></details>
     <details><summary>Which keys differ from k9s?</summary><p>A few, where browsers reserve shortcuts: <kbd>w</kbd> toggles wide columns and <kbd>Ctrl-Shift-X</kbd> closes a shell. The <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">key reference</a> lists them all.</p></details>
   </div>
 </section>

@@ -558,6 +558,36 @@ Writes to the audit sink are not retried and their errors are ignored, so a brok
 - Outside dev mode `--external-url` is required, and in-cluster mode refuses to start without it.
 - Base path (docs/api.md D.1): the path of `--external-url`, segments of `[A-Za-z0-9._~-]`, no `.` or `..`, no `//`, no percent-encoding, query or fragment, at most 128 characters. Every route is under it; `GET <base>` redirects to `<base>/`; anything else outside it is `404`, except `/healthz` and `/readyz`. Under the base path a request whose path has an empty, `.` or `..` segment, or whose raw path does not start with the base path (an encoded `/` or letter), is `404`. The proxy must forward the full path; a proxy that strips the prefix gets `404 ... k9w is served under <base>/` on every request.
 
+## Verify the image
+
+Every image that [image.yml](../.github/workflows/image.yml) pushes (`:edge`, `:sha-…` and the version tags) is signed with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) using keyless signing. There is no long-lived key: the signature is bound to the GitHub OIDC identity of the workflow and the ref it ran on, and is recorded in the public Sigstore transparency log. The commands need cosign 3.x.
+
+```sh
+# A release: the identity names the tag.
+cosign verify ghcr.io/quanblue/k9w:0.1.0 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# edge: built from the default branch.
+cosign verify ghcr.io/quanblue/k9w:edge \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/heads/master \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The output names the digest that was verified (`docker-manifest-digest`). Deploy that digest (`image.digest` in the chart), so that what runs is what you checked.
+
+Each platform image also has its SPDX SBOM as a signed attestation, attached to the digest of the platform (not of the multi-arch index):
+
+```sh
+digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.1.0 |
+  jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
+cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
+```
+
+A valid signature says that this repository's image workflow built the image at that ref. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. Images pushed before signing was added have no signature. The Helm chart attached to a release is not signed.
+
 ## Deployment constraints
 
 **One replica.** Rate limits, lockouts, the table of logged-out and replaced sessions and per-session activity are in the memory of one process. Several replicas would each hold part of that state: a lockout would apply on one pod only, a logout on another pod would not be seen. The Deployment is meant to be one replica with the `Recreate` strategy.
@@ -579,7 +609,7 @@ Not implemented:
 - Port forward.
 - WebAuthn.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
-- Image signing. The published `:edge` image is built with an SBOM and provenance attestation, but it is not signed, and there is no tagged release.
+- Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).
 - In-cluster mode, admin console: the Audit log keeps only the latest 5000 events in the pod's memory since it started (no file, no history across restarts; the full log is stdout, and each replica shows its own); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
 - Assistant: persistent history, persistent usage counters, exec for the assistant, and monitoring on its own.
 

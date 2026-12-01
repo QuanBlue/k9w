@@ -62,9 +62,16 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
       - name: Browser e2e (${{ matrix.mode }})
+        # Shorter than the job's limit, so that a hung run fails this step and still uploads.
+        timeout-minutes: 30
         env:
           MODE: ${{ matrix.mode }}
         run: bash hack/e2e/run.sh "$MODE"
+      - name: Cluster state
+        if: failure()
+        run: |
+          kubectl get pods,pvc,pv -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
       # Playwright traces and screenshots of the failed tests, and the server's output.
       - name: Upload traces and server logs
         if: failure()

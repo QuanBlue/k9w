@@ -167,7 +167,12 @@ test("all namespaces and cluster-wide lists read the whole cluster; nodes and ev
 
   await page.keyboard.press("!");
   await expect(sumRows().nth(0)).toContainText(/\d+ total/);
-  await expect(crashy().first()).toBeVisible();
+  // A young crashy is running for a good part of each cycle, and a report is shared for 15 s: read
+  // again until one catches it waiting in a back-off.
+  await expect(async () => {
+    await page.keyboard.press("r");
+    await expect(crashy().first()).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
   // "open" goes to the pods of all namespaces.
   await sumRows().nth(1).locator(".diag-open").click();
   await expect(page).toHaveURL(/\/ns\/_all\/pods$/);

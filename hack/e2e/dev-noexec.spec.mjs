@@ -181,9 +181,11 @@ test(":pulses: a tile per kind with counts, keys and mouse select, Enter opens t
   expect(w.sent.filter((s) => s.includes('"op":"unsub"')).length).toBeGreaterThanOrEqual(8);
 });
 
+/** The objects a Pulses tile counts, and the pods the cluster has in a namespace. */
+const total = (tile) => page.locator(`.pt[data-tile="${tile}"]`).evaluate((el) => Array.from(el.querySelectorAll(".pt-ok, .pt-bad")).slice(0, 2).reduce((a, n) => a + Number(n.textContent), 0));
+const podCount = (ns) => kubectl("get", "pods", "-n", ns, "-o", "name").split("\n").filter(Boolean).length;
+
 test("Pulses namespace picker: n or the chip opens it, a pick navigates, all and :pulses <ns> work, Esc closes", async () => {
-  const total = (tile) => page.locator(`.pt[data-tile="${tile}"]`).evaluate((el) => Array.from(el.querySelectorAll(".pt-ok, .pt-bad")).slice(0, 2).reduce((a, n) => a + Number(n.textContent), 0));
-  const podCount = (ns) => kubectl("get", "pods", "-n", ns, "-o", "name").split("\n").filter(Boolean).length;
   await page.goto(`${BASE}/ns/${NS}/pulses`);
   await expect(title(page)).toContainText(`Pulses(${NS})`);
   await expect(page.locator("#pulses-ns")).toContainText(NS);
@@ -249,6 +251,23 @@ test("Pulses namespace picker: n or the chip opens it, a pick navigates, all and
   // The choice is the app's current namespace: a list opened next follows it.
   await command(page, "pods");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+});
+
+test("Pulses: switching faster than the subscription limit allows leaves no tile in error", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pulses`);
+  await expect(page.locator(".pt")).toHaveCount(10);
+  const from = w.received.length;
+  // Eight subscriptions a switch against a burst of 50 (10 a second after it): some are refused.
+  for (let i = 0; i < 6; i++) {
+    await command(page, "pulses all");
+    await command(page, `pulses ${NS}`);
+  }
+  await expect.poll(() => w.received.slice(from).some((f) => f.includes('"rate_limited"'))).toBe(true);
+  // The refused tiles are asked for again and fill in.
+  await expect.poll(async () => (await total("pods")) - podCount(NS), { timeout: 20_000 }).toBe(0);
+  await expect(page.locator('.pt[data-tile="persistentvolumes"] .pt-ok')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".pt-note", { hasText: "loading" })).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator(".pt-note-err")).toHaveCount(0);
 });
 
 test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules of a row, Esc returns", async () => {
@@ -351,6 +370,10 @@ test("PVC and PV tables: USED and %USED from the kubelet; a hostPath volume show
   await expect.poll(async () => (await cellsOf("k9w-e2e-local")).USED, { timeout: 40_000 }).toMatch(SIZE);
   expect((await cellsOf("k9w-e2e-local"))["%USED"]).toMatch(/^\d+$/);
   expect((await cellsOf("k9w-e2e-hostpath")).USED).toBe("n/a");
+  const free = await cellsOf("k9w-e2e-free");
+  expect(free.STATUS).toBe("Available");
+  expect([free.USED, free["%USED"]]).toEqual(["n/a", "n/a"]);
+  // Any other volume of the cluster without a claim has none either.
   for (const pv of await names(page)) {
     if (!pv.startsWith("k9w-e2e-")) {
       const c = await cellsOf(pv);

@@ -199,8 +199,14 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal<{ name: string; size: number; sha: string } | null>(null);
+  let alive = true;
   onMount(() => focusSoon(pass));
-  onCleanup(() => setTyped(""));
+  onCleanup(() => {
+    alive = false;
+    setTyped("");
+  });
+  // While the export runs the dialog stays: closing it would not stop the download.
+  const close = () => (busy() ? setErr("the export is running; wait for the download") : props.onClose());
   async function submit(e: Event) {
     e.preventDefault();
     if (busy()) return;
@@ -218,6 +224,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
     setErr("");
     try {
       const { blob, name } = await withStepUp(() => exportBackup(p, conv()));
+      if (!alive) return;
       saveBlob(blob, name);
       pass.value = again.value = "";
       setTyped("");
@@ -230,7 +237,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
     }
   }
   return (
-    <Modal title="Export backup" onCancel={props.onClose} foot={<Hints items={[["tab", "next"], ["enter", saved() ? "close" : "export"], ["esc", "close"]]} />}>
+    <Modal title="Export backup" onCancel={close} foot={<Hints items={[["tab", "next"], ["enter", saved() ? "close" : "export"], ["esc", "close"]]} />}>
       <Show
         when={saved()}
         fallback={
@@ -253,7 +260,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
               <button type="submit" class="btn" disabled={busy()}>
                 {busy() ? "Exporting…" : "<Export>"}
               </button>
-              <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>
+              <button type="button" class="btn btn-dim" disabled={busy()} onClick={close}>
                 &lt;Cancel&gt;
               </button>
             </div>
@@ -293,7 +300,12 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
   const [file, setFile] = createSignal<File | null>(null);
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  let alive = true;
   onMount(() => focusSoon(fileEl));
+  onCleanup(() => (alive = false));
+  // While the server checks the upload the dialog stays: closing it would not stop the check, whose
+  // preview would then come back unasked.
+  const cancel = () => (busy() ? setErr("the backup is being checked; wait for the preview, then cancel it there") : props.onCancel());
   async function submit(e: Event) {
     e.preventDefault();
     if (busy()) return;
@@ -315,6 +327,11 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
     setErr("");
     try {
       const a = await withStepUp(() => previewBackup(f, p));
+      if (!alive) {
+        // The dialog went away meanwhile (another page): drop the check on the server.
+        void cancelPreview(a.token).catch(() => {});
+        return;
+      }
       pass.value = "";
       props.onPreview(a);
     } catch (e2) {
@@ -326,7 +343,7 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
     }
   }
   return (
-    <Modal title="Import backup" onCancel={props.onCancel} foot={<Hints items={[["tab", "next"], ["enter", "check"], ["esc", "cancel"]]} />}>
+    <Modal title="Import backup" onCancel={cancel} foot={<Hints items={[["tab", "next"], ["enter", "check"], ["esc", "cancel"]]} />}>
       <form class="auth-form acct-form bk-form" onSubmit={submit}>
         <label for="bk-file">Backup file (.k9wb)</label>
         <input ref={fileEl} id="bk-file" type="file" accept=".k9wb,application/octet-stream" onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)} />
@@ -341,7 +358,7 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
           <button type="submit" class="btn" disabled={busy()}>
             {busy() ? "Checking…" : "<Check>"}
           </button>
-          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" disabled={busy()} onClick={cancel}>
             &lt;Cancel&gt;
           </button>
         </div>
@@ -551,8 +568,21 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
   const [note, setNote] = createSignal("");
   const release = holdSessionLoss();
   let alive = true;
+  // Leaving the page while the restore runs would lose its result and maybe the safety backup.
+  const unloadGuard = (e: BeforeUnloadEvent) => {
+    e.preventDefault();
+    // Older browsers ask only when returnValue is set.
+    e.returnValue = true;
+  };
+  const guard = (on: boolean) => {
+    if (typeof window === "undefined" || !window.addEventListener) return;
+    if (on) window.addEventListener("beforeunload", unloadGuard);
+    else window.removeEventListener("beforeunload", unloadGuard);
+  };
+  guard(true);
   onCleanup(() => {
     alive = false;
+    guard(false);
     release();
   });
   let main: HTMLButtonElement | undefined;
@@ -562,11 +592,26 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
     try {
       res = await withStepUp(() => startRestore(props.a.token, props.word));
     } catch (e) {
+      guard(false);
       setPhase({ p: "refused", message: errorText(e) });
       return;
     }
-    const r = await readRestore(res, (n) => setPhase({ p: "running", bytes: n }));
-    if (r.safety) {
+    let saved = false;
+    // The safety backup is saved as soon as it is complete, before the server writes anything.
+    const r = await readRestore(
+      res,
+      (n) => setPhase({ p: "running", bytes: n }),
+      (s) => {
+        saved = true;
+        saveBlob(s.blob, s.name);
+        void sha256Hex(s.blob).then((got) => {
+          setSha(got);
+          if (got && s.sha256 && got !== s.sha256) setNote("the safety backup that arrived differs from the one the server sent: keep the one in the data directory, or use the CLI");
+        });
+      },
+    );
+    guard(false);
+    if (r.safety && !saved) {
       saveBlob(r.safety, r.safetyName);
       void sha256Hex(r.safety).then(setSha);
     }

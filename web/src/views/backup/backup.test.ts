@@ -10,6 +10,9 @@ const h = vi.hoisted(() => ({
   previews: [] as { file: { name: string; size: number }; pass: string }[],
   saved: [] as string[],
   previewError: undefined as Error | undefined,
+  /** When set, previewBackup and exportBackup wait for it. */
+  gate: undefined as Promise<void> | undefined,
+  cancelled: [] as string[],
 }));
 
 vi.mock("./api", async (orig) => {
@@ -19,14 +22,16 @@ vi.mock("./api", async (orig) => {
     getBackupInfo: async () => ({ mode: "local", dir: "/data", externalURL: "http://localhost:9114/", confirm: "restore", maxUpload: 64 << 20, previewTTL: 600, minPassphrase: 16, safetyOnDisk: true }),
     exportBackup: async (pass: string, conv: boolean) => {
       h.exports.push({ pass, conv });
+      if (h.gate) await h.gate;
       return { blob: new Blob(["x"]), name: "k9w-backup-20261202-101010.k9wb" };
     },
     previewBackup: async (file: { name: string; size: number }, pass: string) => {
       h.previews.push({ file, pass });
+      if (h.gate) await h.gate;
       if (h.previewError) throw h.previewError;
       return answer();
     },
-    cancelPreview: async () => ({}),
+    cancelPreview: async (tok: string) => (h.cancelled.push(tok), {}),
     saveBlob: (_b: Blob, name: string) => void h.saved.push(name),
     sha256Hex: async () => "ab".repeat(32),
   };
@@ -94,6 +99,8 @@ beforeEach(() => {
   h.previews.length = 0;
   h.saved.length = 0;
   h.previewError = undefined;
+  h.gate = undefined;
+  h.cancelled.length = 0;
   view = null;
   vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
 });
@@ -185,6 +192,60 @@ describe("import dialog", () => {
     expect(onPreview).toHaveBeenCalledTimes(1);
     overlay(root).props.onKeyDown(key("Escape"));
     expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("stays open while the server checks the upload; a check that comes back after it went away is dropped", async () => {
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const onPreview = vi.fn();
+    const onCancel = vi.fn();
+    const root = mount(ImportDialog, { maxUpload: 1000, onPreview, onCancel });
+    byId(root, "bk-file").props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    (byId(root, "bk-ipass") as Node & { value: string }).value = "correct horse battery staple";
+    void submit(root);
+    await flush();
+    overlay(root).props.onKeyDown(key("Escape"));
+    overlay(root).props.onMouseDown({ target: overlay(root), preventDefault() {} });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(errText(root)).toContain("being checked");
+    open();
+    await flush();
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    h.gate = undefined;
+
+    // Unmounted meanwhile (another page): the server's check is cancelled, no preview opens.
+    h.gate = new Promise((ok) => (open = ok));
+    const onPreview2 = vi.fn();
+    const root2 = createNode("root");
+    const dispose = render(() => createComponent(EnvCtx.Provider as any, { value: env, get children() { return createComponent(ImportDialog as any, { maxUpload: 1000, onPreview: onPreview2, onCancel() {} }); } }) as any, root2);
+    byId(root2, "bk-file").props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    (byId(root2, "bk-ipass") as Node & { value: string }).value = "correct horse battery staple";
+    void submit(root2);
+    await flush();
+    dispose();
+    open();
+    await flush();
+    expect(onPreview2).not.toHaveBeenCalled();
+    expect(h.cancelled).toEqual(["tok"]);
+    h.gate = undefined;
+  });
+
+  it("export stays open while it runs", async () => {
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const onClose = vi.fn();
+    const root = mount(ExportDialog, { onClose });
+    (byId(root, "bk-pass") as Node & { value: string }).value = "correct horse battery staple";
+    (byId(root, "bk-pass2") as Node & { value: string }).value = "correct horse battery staple";
+    void submit(root);
+    await flush();
+    overlay(root).props.onKeyDown(key("Escape"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(errText(root)).toContain("export is running");
+    open();
+    await flush();
+    expect(h.saved).toEqual(["k9w-backup-20261202-101010.k9wb"]);
+    h.gate = undefined;
   });
 });
 
@@ -311,11 +372,35 @@ describe("helpers", () => {
     const seen: number[] = [];
     const r = await readRestore(new Response(stream), (n) => seen.push(n));
     expect(r.ok).toBe(true);
+    // An older stream without safetyDone: the file is still there, not marked complete.
+    expect(r.safetyComplete).toBe(false);
     expect(r.written).toEqual(["users", "keys"]);
     expect(r.safetyName).toBe("k9w-safety-1.k9wb");
     expect(r.safetyPath).toBe("/data/k9w-safety-1.k9wb");
     expect(await r.safety!.text()).toBe("hello world");
     expect(seen).toEqual([6, 11]);
+  });
+
+  it("hands the safety backup over at safetyDone, before the result", async () => {
+    const b64 = (s: string) => Buffer.from(s).toString("base64");
+    const order: string[] = [];
+    const body = [{ start: { name: "s.k9wb" } }, { safety: b64("abc") }, { safetyDone: { name: "s.k9wb", size: 3, sha256: "ba7816bf" } }, { done: { written: ["users"], lockReleased: true } }]
+      .map((l) => JSON.stringify(l) + "\n")
+      .join("");
+    const got: { name: string; sha256: string; text: string }[] = [];
+    const r = await readRestore(
+      new Response(body),
+      () => order.push("progress"),
+      (s) => {
+        order.push("safety");
+        void s.blob.text().then((text) => got.push({ name: s.name, sha256: s.sha256, text }));
+      },
+    );
+    await Promise.resolve();
+    expect(order).toEqual(["progress", "safety"]);
+    expect(r.safetyComplete).toBe(true);
+    expect(r.ok).toBe(true);
+    await vi.waitFor(() => expect(got).toEqual([{ name: "s.k9wb", sha256: "ba7816bf", text: "abc" }]));
   });
 
   it("reports a failure part way and a cut connection", async () => {

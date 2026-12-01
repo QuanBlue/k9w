@@ -103,6 +103,8 @@ export interface RestoreOutcome {
   message?: string;
   lockReleased: boolean;
   safety?: Blob;
+  /** The server marked the safety backup complete ({"safetyDone"}). */
+  safetyComplete?: boolean;
   safetyName: string;
   safetyPath?: string;
   safetySHA256?: string;
@@ -119,16 +121,31 @@ function fromBase64(s: string): Uint8Array {
  * Reads the JSON lines of a restore: {"start"}, {"safety":"<base64>"}..., then {"done"} or
  * {"failed"}. The safety backup comes before anything is written.
  */
-export async function readRestore(res: Response, onProgress: (safetyBytes: number) => void): Promise<RestoreOutcome> {
+/** The safety backup, complete: the server sends {"safetyDone"} before it writes anything. */
+export interface SafetyFile {
+  blob: Blob;
+  name: string;
+  /** The server's SHA-256 of what it sent. */
+  sha256: string;
+}
+
+export async function readRestore(res: Response, onProgress: (safetyBytes: number) => void, onSafety?: (s: SafetyFile) => void): Promise<RestoreOutcome> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let got = 0;
   let name = "k9w-safety.k9wb";
   let path: string | undefined;
   let end: Partial<RestoreOutcome> | undefined;
   let ok = false;
+  let safetyDone = false;
   const handle = (line: string) => {
     if (!line.trim()) return;
-    const m = JSON.parse(line) as { start?: { name: string; path?: string }; safety?: string; done?: Partial<RestoreOutcome>; failed?: Partial<RestoreOutcome> };
+    const m = JSON.parse(line) as {
+      start?: { name: string; path?: string };
+      safety?: string;
+      safetyDone?: { name?: string; size?: number; sha256?: string };
+      done?: Partial<RestoreOutcome>;
+      failed?: Partial<RestoreOutcome>;
+    };
     if (m.start) {
       name = m.start.name;
       path = m.start.path;
@@ -137,6 +154,9 @@ export async function readRestore(res: Response, onProgress: (safetyBytes: numbe
       parts.push(b);
       got += b.length;
       onProgress(got);
+    } else if (m.safetyDone) {
+      safetyDone = true;
+      onSafety?.({ blob: new Blob(parts, { type: "application/octet-stream" }), name, sha256: m.safetyDone.sha256 ?? "" });
     } else if (m.done) {
       ok = true;
       end = m.done;
@@ -165,9 +185,9 @@ export async function readRestore(res: Response, onProgress: (safetyBytes: numbe
   }
   const safety = parts.length ? new Blob(parts, { type: "application/octet-stream" }) : undefined;
   if (!end) {
-    return { ok: false, unknown: true, written: [], lockReleased: false, safety, safetyName: name, safetyPath: path, message: "the connection ended before the restore's result came" };
+    return { ok: false, unknown: true, written: [], lockReleased: false, safety, safetyComplete: safetyDone, safetyName: name, safetyPath: path, message: "the connection ended before the restore's result came" };
   }
-  return { written: [], lockReleased: false, ...end, ok, safety, safetyName: name, safetyPath: path || end.safetyPath || undefined };
+  return { written: [], lockReleased: false, ...end, ok, safety, safetyComplete: safetyDone, safetyName: name, safetyPath: path || end.safetyPath || undefined };
 }
 
 export async function startRestore(token: string, confirm: string): Promise<Response> {

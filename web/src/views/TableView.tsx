@@ -220,8 +220,11 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   });
 
   type Row = { ns: string; name: string };
-  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall"; row: Row } | { kind: "scale"; row: Row; current: number | null | undefined };
+  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall" | "scale"; row: Row };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  // The scale dialog's current count arrives after it opens; kept apart from dlg so its arrival
+  // does not remount the dialog (the keyed Show) and drop what was typed meanwhile.
+  const [scaleCurrent, setScaleCurrent] = createSignal<number | null | undefined>(undefined);
   const rowPath = (row: Row) => objectPath(listRes(), row.ns, row.name);
   const rowText = (row: Row) => `${helm() ? "release" : listRes().kind} ${row.ns ? row.ns + "/" : ""}${row.name}`;
   function closeDlg() {
@@ -254,16 +257,16 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "restart":
         return setDlg({ kind: action, row });
       case "scale": {
-        setDlg({ kind: "scale", row, current: undefined });
+        setScaleCurrent(undefined);
+        const d0: Dlg = { kind: "scale", row };
+        setDlg(d0);
         getObjectJson<{ spec?: { replicas?: number } }>(rowPath(row)).then(
           ({ object }) => {
-            const d = dlg();
             const n = object?.spec?.replicas;
-            if (d?.kind === "scale" && d.row === row) setDlg({ ...d, current: typeof n === "number" ? n : null });
+            if (dlg() === d0) setScaleCurrent(typeof n === "number" ? n : null);
           },
           () => {
-            const d = dlg();
-            if (d?.kind === "scale" && d.row === row) setDlg({ ...d, current: null });
+            if (dlg() === d0) setScaleCurrent(null);
           },
         );
         return;
@@ -419,7 +422,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
           d.kind === "scale" ? (
             <ScaleDialog
               title={`Scale ${rowText(d.row)}`}
-              current={d.current}
+              current={scaleCurrent()}
               onCancel={closeDlg}
               onApply={(n) => void write("scale", () => scaleObject(rowPath(d.row), n), `scaled ${rowText(d.row)} to ${n}`)}
             />

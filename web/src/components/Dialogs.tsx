@@ -2,7 +2,7 @@
 // restart, scale, apply conflict, discard changes. Each is modal: the app
 // leaves keys alone while one is open ([data-modal]); Esc cancels.
 
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { closeAction } from "../dirty";
 import { DialogBox, Hints } from "./MenuBox";
 
@@ -217,6 +217,17 @@ export function ScaleDialog(props: { title: string; current: number | null | und
     input.focus();
     input.select();
   });
+  // The current count arrives after the dialog opens: select it then too, so typing replaces it
+  // (unless the person has already typed).
+  createEffect(
+    on(
+      () => props.current,
+      () => {
+        if (!touched() && document.activeElement === input) queueMicrotask(() => input.select());
+      },
+      { defer: true },
+    ),
+  );
   return (
     <Modal title={props.title} onCancel={props.onCancel} foot={<Hints items={[["tab", "next"], ["enter", "ok"], ["esc", "cancel"]]} />}>
       <form

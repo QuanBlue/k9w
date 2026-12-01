@@ -106,6 +106,12 @@ bad audit-unknown-key "additional properties" "${url[@]}" --set audit.webhook.to
 # `helm upgrade --reuse-values` from a chart that had none of these keys.
 good older-values "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=null
 good older-values-replicas "${url[@]}" --set audit=null --set networkPolicy.audit=null --set replicaCount=3
+# The same upgrade adding the webhook: no tokenSecret, no networkPolicy.audit.ports. The egress
+# rule must still name a port; a bare `- ports:` allows any port to anywhere.
+good older-values-webhook "${url[@]}" --set networkPolicy.enabled=true --set audit.webhook.url=https://hook.example.com \
+  --set networkPolicy.audit.enabled=true --set networkPolicy.audit.ports=null --set audit.webhook.tokenSecret=null
+grep -A4 '# any address on these ports' "$out/older-values-webhook.yaml" | grep -q 'port: 443' ||
+  { echo "FAIL  older-values-webhook: the audit egress rule names no port"; fail=1; }
 bad replicas-zero "replicaCount" "${url[@]}" --set replicaCount=0
 bad replicas-too-many "replicaCount" "${url[@]}" --set replicaCount=11
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys

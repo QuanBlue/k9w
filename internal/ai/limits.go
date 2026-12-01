@@ -122,15 +122,6 @@ func (l *limiter) noteRequest(key string, now time.Time) {
 	l.reqs[key] = append(l.prune(key, now), now)
 }
 
-// replicaShare is this replica's share of a limit per minute that replicas
-// split: rounded up, at least 1.
-func replicaShare(limit, replicas int) int {
-	if replicas <= 1 {
-		return limit
-	}
-	return max(1, (limit+replicas-1)/replicas)
-}
-
 // sweep forgets what can no longer matter.
 func (l *limiter) sweep(now time.Time) {
 	for k := range l.reqs {

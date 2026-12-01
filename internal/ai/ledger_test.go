@@ -138,32 +138,18 @@ func TestBigTurnIsWrittenAtOnce(t *testing.T) {
 	}
 }
 
-func TestRequestsPerMinuteAreSplit(t *testing.T) {
+func TestRequestsPerMinuteArePerReplica(t *testing.T) {
 	a, z := twoReplicas(t, store.NewMemoryBackend(), func(c *Config, _ *Options) { c.Limits.RequestsPerMinute = 5 })
-	// Each replica holds 3 of 5 (rounded up).
+	// A tab's turns all reach one replica: each holds the whole limit, not a share.
 	for _, e := range []*env{a, z} {
-		for i := range 3 {
+		for i := range 5 {
 			if d := last(e.ask(idAlice, "", "q")); d.End != EndAnswer {
 				t.Fatalf("turn %d: %+v", i, d)
 			}
 		}
 		if d := last(e.ask(idAlice, "", "q")); d.Code != "rate_limited" {
-			t.Fatalf("%+v", d)
+			t.Fatalf("over the limit: %+v", d)
 		}
-	}
-	a.svc.FlushUsage()
-	z.svc.FlushUsage()
-	a.clk.Advance(usageFresh)
-	if r := usageOf(a, "alice"); r.RequestsLastMinute != 6 || r.TokensToday != 6*15 {
-		t.Fatalf("one total: %+v", r)
-	}
-	for limit, want := range map[int]int{1: 1, 4: 2, 5: 3, 60: 30} {
-		if got := replicaShare(limit, 2); got != want {
-			t.Errorf("share of %d: %d", limit, got)
-		}
-	}
-	if replicaShare(7, 1) != 7 || replicaShare(2, 10) != 1 {
-		t.Error("share")
 	}
 }
 

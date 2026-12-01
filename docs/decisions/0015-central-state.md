@@ -31,7 +31,7 @@ A process counts in memory and adds that to the central document: read, add, wri
 
 - **Statistics.** A read is at most 2 s old; if it fails the answer says `stale`. Above 900 KiB the oldest detail is merged. Active sessions come from `k9w-activity`: a new one is published within about 1 s, the end of an idle one may show up to about 90 s late. A `stats.json` found on a data volume is added once and renamed to `stats.json.imported`. Local mode keeps `stats.json`, through the same code.
 - **Daily token limit.** A turn is checked against the central count (at most 2 s old) plus the unwritten one. Another replica's tokens are seen about 10 s late, so turns running at the same time can pass the limit by what they use in that window. When the counts could not be read for 1 minute, turns with a daily limit are refused (`busy`).
-- **Requests per minute** are not written per request: each replica allows the limit divided by the replicas, rounded up, at least 1.
+- **Requests per minute** are not written per request: each replica counts them against the whole limit. A browser tab sends its turns over one WebSocket, so they reach one replica; a limit divided between replicas refused users long before it. A user with tabs on several replicas can make up to the limit on each; the daily token limit stays one central count.
 - **Cooldown** after blocked messages is central.
 
 ### c. Port forwards work on any replica, and survive restarts

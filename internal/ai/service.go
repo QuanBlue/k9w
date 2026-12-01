@@ -53,8 +53,10 @@ type Options struct {
 	NewProvider func(*ProviderConfig) (Provider, error)
 	// Usage holds the daily token counts and cooldowns of the whole
 	// deployment (UsageKind: UsageSecret or UsageFile); nil keeps them in
-	// memory. Replicas is how many replicas serve: each holds its share of the
-	// requests per minute.
+	// memory. Replicas is how many replicas serve. The requests per minute are
+	// counted per replica, each against the whole limit: a browser tab sends its
+	// turns over one WebSocket, so they all reach one replica, and a limit split
+	// between replicas would refuse a user long before the limit.
 	Usage     store.Backend
 	UsageKind string
 	Replicas  int
@@ -563,7 +565,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	}
 	t.tokenLimit = lim.TokensPerDay
 	if lim.RequestsPerMinute > 0 {
-		if w := s.lim.requestWait(t.ukey, now, replicaShare(lim.RequestsPerMinute, s.opt.Replicas)); w > 0 {
+		if w := s.lim.requestWait(t.ukey, now, lim.RequestsPerMinute); w > 0 {
 			return &rejection{"rate_limited", fmt.Sprintf(
 				"The limit of %d requests per minute is reached; try again in about %s.",
 				lim.RequestsPerMinute, humanWait(w))}, nil, nil

@@ -104,15 +104,25 @@ touch. Also refuses duplicates.
 {{- end -}}
 
 {{/*
-Several pods need volumes they can all mount. An existing claim is the
-operator's to check.
+k9w's own Secrets: its state, wherever the pod runs. The chart creates them
+empty and the Role lets k9w get and update these names only, so the two lists
+are one. Fixed names: one release per namespace.
+*/}}
+{{- define "k9w.secretNames" -}}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
+{{- end -}}
+
+{{/*
+Several pods keep nothing on a volume: their state is in the Secrets, and no pod
+has the whole audit log, which is their stdout and the webhook.
 */}}
 {{- define "k9w.checkReplicas" -}}
 {{- if gt (int .Values.replicaCount) 1 -}}
-{{- range $name, $v := dict "persistence" .Values.persistence "audit.persistence" .Values.audit.persistence -}}
-{{- if and $v.enabled (not $v.existingClaim) (not (has "ReadWriteMany" $v.accessModes)) -}}
-{{- fail (printf "%s: with replicaCount above 1 the pods share the volume, so %s.accessModes needs ReadWriteMany (or give an existingClaim they can all mount)" $name $name) -}}
+{{- if .Values.audit.persistence.enabled -}}
+{{- fail "audit.persistence: an audit file is for one replica; with replicaCount above 1 the full audit log is the stdout of the pods and audit.webhook" -}}
 {{- end -}}
+{{- if .Values.persistence.enabled -}}
+{{- fail "persistence: with replicaCount above 1 k9w keeps nothing on a volume (statistics are in the Secret k9w-stats, the full audit log is stdout and audit.webhook). To keep the statistics of a stats.json on an existing volume, upgrade once with replicaCount=1 first" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

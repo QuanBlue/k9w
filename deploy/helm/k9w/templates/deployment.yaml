@@ -11,14 +11,14 @@
 {{- $promOn := and $aiFile (not (empty $prom.url)) -}}
 {{- $promSecret := and $promOn (not (empty $prom.auth.existingSecret)) (ne $prom.auth.type "none") -}}
 {{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
-{{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl and stats.json (the data dir). */ -}}
+{{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl (the data dir), one pod only. */ -}}
 {{- $persist := .Values.persistence.enabled -}}
 {{- /* The audit sinks besides stdout: a volume of its own at /var/lib/k9w-audit, and a webhook. */ -}}
 {{- $auditPersist := .Values.audit.persistence.enabled -}}
 {{- $hook := .Values.audit.webhook -}}
 {{- $hookToken := and $hook.url (not (empty $hook.tokenSecret.name)) -}}
 {{- $hookCA := and $hook.url (not (empty $hook.caConfigMap)) -}}
-{{- /* Above one pod the state is shared and the pods are rolled one by one. */ -}}
+{{- /* Above one pod the pods are rolled one by one and told how many they are. */ -}}
 {{- $replicas := int .Values.replicaCount -}}
 {{- $ha := gt $replicas 1 -}}
 {{- include "k9w.checkReplicas" . -}}
@@ -36,9 +36,8 @@ metadata:
     {{- include "k9w.labels" . | nindent 4 }}
 spec:
   {{- if $ha }}
-  # Sign-outs, lockouts and session activity are shared through Secrets
-  # (docs/deploy.md "Replicas"). Change replicaCount in the chart, never with
-  # kubectl scale: K9W_REPLICAS must follow.
+  # The pods keep their state in Secrets (docs/deploy.md "Replicas"). Change
+  # replicaCount in the chart, never with kubectl scale: K9W_REPLICAS must follow.
   replicas: {{ $replicas }}
   strategy:
     type: RollingUpdate
@@ -46,8 +45,8 @@ spec:
       maxUnavailable: 0
       maxSurge: 1
   {{- else }}
-  # One pod (replicaCount), never two at once during a rollout: alone it keeps
-  # lockouts and session activity in memory.
+  # One pod (replicaCount), never two at once during a rollout: a single pod does
+  # not watch for what another one changes.
   replicas: 1
   strategy:
     type: Recreate
@@ -150,12 +149,12 @@ spec:
             - name: K9W_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
             {{- if $persist }}
-            # The audit log (audit.jsonl) and the statistics (stats.json) are kept here.
+            # The audit log (audit.jsonl) is kept here.
             - name: K9W_DATA_DIR
               value: /var/lib/k9w
             {{- end }}
             {{- if $ha }}
-            # The pods share state; each is known by its name.
+            # Each pod is known by its name and takes its share of the limits.
             - name: K9W_REPLICAS
               value: {{ $replicas | quote }}
             - name: POD_NAME

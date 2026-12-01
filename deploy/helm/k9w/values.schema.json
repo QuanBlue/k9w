@@ -42,7 +42,7 @@
   "properties": {
     "persistence": {"$ref": "#/definitions/volume"},
     "global": {"type": "object"},
-    "replicaCount": {"description": "Number of pods; above 1 they share state through Secrets.", "type": "integer", "minimum": 1, "maximum": 10},
+    "replicaCount": {"description": "Number of pods; state is kept in Secrets. Above 1 persistence and audit.persistence must be off.", "type": "integer", "minimum": 1, "maximum": 10},
     "audit": {
       "description": "Sinks of the audit log besides standard output.",
       "type": "object",

@@ -72,12 +72,6 @@ automountServiceAccountToken: false
 ---
 # Source: k9w/templates/secrets.yaml
 # Created empty; k9w fills it and may only get and update it. Kept on uninstall.
-# k9w-ai holds what the admin console saves for the assistant (configuration and
-# encrypted API keys); it stays empty unless an admin uses that page.
-# k9w-clusters holds the remote clusters an admin adds in the console (credentials
-# sealed); it stays empty unless an admin uses that page.
-# With replicaCount above 1: k9w-logins (failed sign-ins) and k9w-activity (when
-# sessions were last used).
 # The name is fixed, so one release per namespace.
 apiVersion: v1
 kind: Secret
@@ -96,12 +90,6 @@ type: Opaque
 ---
 # Source: k9w/templates/secrets.yaml
 # Created empty; k9w fills it and may only get and update it. Kept on uninstall.
-# k9w-ai holds what the admin console saves for the assistant (configuration and
-# encrypted API keys); it stays empty unless an admin uses that page.
-# k9w-clusters holds the remote clusters an admin adds in the console (credentials
-# sealed); it stays empty unless an admin uses that page.
-# With replicaCount above 1: k9w-logins (failed sign-ins) and k9w-activity (when
-# sessions were last used).
 # The name is fixed, so one release per namespace.
 apiVersion: v1
 kind: Secret
@@ -120,12 +108,6 @@ type: Opaque
 ---
 # Source: k9w/templates/secrets.yaml
 # Created empty; k9w fills it and may only get and update it. Kept on uninstall.
-# k9w-ai holds what the admin console saves for the assistant (configuration and
-# encrypted API keys); it stays empty unless an admin uses that page.
-# k9w-clusters holds the remote clusters an admin adds in the console (credentials
-# sealed); it stays empty unless an admin uses that page.
-# With replicaCount above 1: k9w-logins (failed sign-ins) and k9w-activity (when
-# sessions were last used).
 # The name is fixed, so one release per namespace.
 apiVersion: v1
 kind: Secret
@@ -144,17 +126,119 @@ type: Opaque
 ---
 # Source: k9w/templates/secrets.yaml
 # Created empty; k9w fills it and may only get and update it. Kept on uninstall.
-# k9w-ai holds what the admin console saves for the assistant (configuration and
-# encrypted API keys); it stays empty unless an admin uses that page.
-# k9w-clusters holds the remote clusters an admin adds in the console (credentials
-# sealed); it stays empty unless an admin uses that page.
-# With replicaCount above 1: k9w-logins (failed sign-ins) and k9w-activity (when
-# sessions were last used).
 # The name is fixed, so one release per namespace.
 apiVersion: v1
 kind: Secret
 metadata:
   name: k9w-clusters
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-logins
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-activity
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-stats
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-ai-usage
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-portforwards
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: k9w-challenges
   namespace: k9w
   labels:
     app.kubernetes.io/name: k9w
@@ -346,7 +430,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters]
+    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges]
     verbs: [get, update]
 ---
 # Source: k9w/templates/rbac.yaml
@@ -406,8 +490,8 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     helm.sh/chart: k9w-0.1.0
 spec:
-  # One pod (replicaCount), never two at once during a rollout: alone it keeps
-  # lockouts and session activity in memory.
+  # One pod (replicaCount), never two at once during a rollout: a single pod does
+  # not watch for what another one changes.
   replicas: 1
   strategy:
     type: Recreate

@@ -109,23 +109,23 @@ networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .
 (networkPolicy.strict=true makes this an error).
 {{- end }}
 {{- end }}
+
+k9w keeps its state (accounts, sign-ins, statistics, settings) in the Secrets k9w-* of this
+namespace. They are kept when the release is uninstalled.
 {{- if .Values.persistence.enabled }}
 
-Persistence is ON: the audit log (audit.jsonl) and the statistics (stats.json) are kept in
-{{ .Values.persistence.existingClaim | default (printf "%s-data" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w.
-{{- if gt (int .Values.replicaCount) 1 }} Each pod writes its own files there
-(audit-<pod>.jsonl, stats-<pod>.json).
-{{- else }} The pod uses strategy Recreate so that the
-new pod can mount the volume.
-{{- end }}
-{{- else if .Values.audit.persistence.enabled }}
+Persistence is ON: the audit log (audit.jsonl) is kept in
+{{ .Values.persistence.existingClaim | default (printf "%s-data" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w. The pod uses
+strategy Recreate so that the new pod can mount the volume.
+{{- else if gt (int .Values.replicaCount) 1 }}
 
-The Statistics of the admin console are lost when a pod restarts (persistence.enabled=false).
-{{- else }}
+The Audit section of the admin console shows the latest 5000 events of the pod that answers.
+The full audit log is the stdout of the pods (kubectl logs -l app.kubernetes.io/name=k9w
+--prefix){{ if .Values.audit.webhook.url }} and the webhook{{ else }}; set audit.webhook.url to collect it in one place{{ end }}.
+{{- else if not .Values.audit.persistence.enabled }}
 
-Persistence is off: the Audit section of the admin console shows the latest 5000 events from
-memory and the Statistics are lost when the pod restarts. Set audit.persistence.enabled=true
-or persistence.enabled=true to keep them.
+The Audit section of the admin console shows the latest 5000 events from memory; the full
+log is the pod's stdout. Set audit.persistence.enabled=true to keep it on a volume.
 {{- end }}
 {{- if .Values.audit.persistence.enabled }}
 
@@ -148,8 +148,9 @@ networkPolicy.audit.ports (networkPolicy.strict=true makes this an error).
 {{- end }}
 {{- if gt (int .Values.replicaCount) 1 }}
 
-{{ .Values.replicaCount }} replicas share sign-outs, lockouts and session activity through Secrets
-(docs/deploy.md "Replicas"). Assistant conversations stay in one pod: turn on cookie affinity
+{{ .Values.replicaCount }} replicas share sign-ins, statistics, assistant budgets, port forwards and passkey
+requests through those Secrets (docs/deploy.md "Replicas"). Assistant conversations and shells
+stay in one pod: turn on cookie affinity
 in your ingress controller or Gateway (the Service already sets sessionAffinity ClientIP).
 Change the number with replicaCount only, never with kubectl scale or an autoscaler.
 {{- end }}

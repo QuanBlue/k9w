@@ -25,7 +25,7 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn, image signing.
+**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, port forwarding over HTTP, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** OIDC, WebAuthn, image signing.
 
 ## Run modes
 
@@ -113,6 +113,12 @@ Logs and shells use the same WebSocket as the tables. Each has its own `id`, and
 
 **Backpressure.** Each connection has a send queue capped at 512 frames and 4 MiB. Table frames never wait: a client that cannot keep up with them is disconnected ("client too slow"). Log and shell streams are different. When the queue is more than half full by count or above 1 MiB, they pause and stop reading from the API server until the queue drains.
 
+## Port forwarding
+
+**Built.** Off unless the server runs with `--feature-port-forward`. The decision record is [ADR 0010](decisions/0010-port-forward.md), the contract [api.md](api.md) appendix I, the threats [security.md](security.md#port-forwarding).
+
+`internal/server/portforward.go` runs the gates of a write and the Kubernetes checks as the user, and routes `<base>/_pf/` ahead of the session and CSRF checks. `internal/portforward` keeps the forwards (in memory, by the hash of their token), ends them, and proxies each request with `httputil.ReverseProxy`. `internal/kube/portforward.go` opens one port-forward stream per connection to the pod, over WebSocket with SPDY as the fallback; ordinary requests reuse idle connections. Bodies are streamed both ways, so memory does not grow with the size of a download. The web dialog and the `:pf` view are lazy chunks.
+
 ## AI assistant
 
 **Built.** Off unless the server runs with `--feature-ai` (also an editable setting of the admin console). The configuration is the `--ai-config` file (YAML), optional with accounts, and/or what an admin saves in the admin console (section AI), which replaces the file completely. The decision record is [ADR 0008](decisions/0008-ai-assistant.md); the contract is [api.md](api.md) appendix F; the threats are in [security.md](security.md#ai-assistant).
@@ -187,8 +193,9 @@ internal/
   config/                flags, environment, validation
   integrity/             HMAC over stored records
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
-                         objects, writes, describe, logs and exec streams, metrics, Helm releases,
+                         objects, writes, describe, logs, exec and port-forward streams, metrics, Helm releases,
                          the read-only client
+  portforward/           port forwards in memory and the sandboxed HTTP proxy under /_pf/
   protect/               protected namespaces
   server/                HTTP router, middleware, security headers, static files, /api/ai
   settings/              the settings saved in the admin console (local mode)

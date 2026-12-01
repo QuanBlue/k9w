@@ -311,7 +311,7 @@ Editable keys (anything else is `400 unknown_setting`):
 
 | group | keys |
 |---|---|
-| features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-ai` |
+| features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-port-forward`, `feature-ai` |
 | sessions | `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
@@ -1390,3 +1390,52 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   between all callers and tabs, at most 8 computations run at once, and at most 512 reports are kept;
   the browser asks every 30 s while the page is visible, as a background call (`X-K9w-Background`:
   it does not keep a login alive).
+
+## Appendix I. Port forwarding
+
+`--feature-port-forward` ([ADR 0010](decisions/0010-port-forward.md), [security.md](security.md#port-forwarding)). The API is under `/api/portforward`; the proxied pages are under `<base>/_pf/`. The cluster of a request is chosen as for every cluster API (G.1).
+
+### I.1 Start: `POST /api/portforward`
+
+CSRF token and `Origin`, the feature flag, a step-up (not in dev mode), protected namespaces, then Kubernetes as the user.
+
+Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
+
+`201`:
+
+```json
+{"id":"9f2c4b1a7d3e5f60","url":"https://k9w.example.com/_pf/<token>/","cluster":"default",
+ "namespace":"web","pod":"nginx-7c9d","port":8080,
+ "createdAt":"2026-12-01T10:00:00Z","expiresAt":"2026-12-01T22:00:00Z",
+ "lastActiveAt":"2026-12-01T10:00:00Z","bytesIn":0,"bytesOut":0}
+```
+
+`service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_request` | Invalid body; a Service without that TCP port |
+| 401 | `unauthenticated`, `stepup_required` | |
+| 403 | `csrf_failed`, `feature_disabled`, `namespace_protected`, `forbidden` | `forbidden`: Kubernetes refuses `create pods/portforward`, or a read that is needed |
+| 404 | `not_found`, `unknown_cluster` | No such pod or Service |
+| 409 | `pod_not_running`, `no_ready_pod` | |
+| 429 | `too_many_port_forwards` | 5 per user, 50 per server |
+| 503 | `unavailable` | The server is shutting down |
+
+### I.2 List: `GET /api/portforward`
+
+`{"forwards":[...],"limit":5,"idleTimeoutSeconds":900}`: the caller's own live forwards on every cluster, as above **without** `url`. `403 feature_disabled` when off. With `X-K9w-Background: 1` it does not count as user activity.
+
+### I.3 Stop: `DELETE /api/portforward/{id}`
+
+CSRF, no step-up. `204`; `404 not_found` for an unknown id or another user's. Open requests and WebSockets of the forward are cut.
+
+### I.4 The proxy: `<base>/_pf/<token>/...`
+
+No session, cookie, CSRF or `Origin` check: the token is the credential. Any method but `CONNECT` and `TRACE` (`405`) goes to the pod's port as plain HTTP, WebSocket upgrades included, with `Host: localhost:<port>` and the path after the token. Headers are allowlisted in both directions, every answer carries the sandbox headers, and a `Location` on the pod's own server is moved below the link. A CORS preflight from `Origin: null` is answered by k9w. With `--port-forward-origin`, `/_pf/` answers on that host only and the host serves nothing else but `/healthz` and `/readyz`.
+
+Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `404` unknown or ended forward (also: feature off, as the JSON error); `502` nothing usable on the port; `503` the checks could not be made, or 64 requests are already open (`Retry-After: 5`).
+
+### I.5 Audit
+
+Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown`. A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.

@@ -82,7 +82,7 @@ Then open `http://localhost:8080`.
 
 Every flag has a `K9W_*` environment variable; run `k9w serve -h` for the list. Flags win over the environment.
 
-k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninstall need `--read-only=false`, and revealing Secret values needs `--feature-secret-reveal`. Port forwarding is not implemented, and `--feature-port-forward` is refused at startup.
+k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninstall need `--read-only=false`, and revealing Secret values needs `--feature-secret-reveal`. Port forwarding needs `--feature-port-forward`: `shift-f` on a pod or Service then makes an HTTP link under your external URL, such as `http://localhost:8080/_pf/<token>/` (read [what the link gives away](security.md#port-forwarding)).
 
 ## First login
 

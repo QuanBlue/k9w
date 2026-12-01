@@ -66,6 +66,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `l` | Logs (pods and containers) |
 | `p` | Previous container logs (pods and containers) |
 | `s` | Shell (pods and containers); needs the server flag, see below |
+| `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
 | `a` | Assistant panel, when the server has it on (see [Assistant](#assistant-a-ai)) |
 
 ### What `Enter` does
@@ -173,6 +174,27 @@ While the terminal runs, every key goes to the container, including `Esc` (vim, 
 
 A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server.
 
+## Port forwarding
+
+Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing, `:pf` is an unknown command, and neither is listed in the header or in `?`. A browser cannot listen on a port of your computer, so the result is a link served by k9w; [security.md](security.md#port-forwarding) says what that link gives away.
+
+`Shift-f` on a pod, a container or a service opens a dialog like the one of k9s: choose a declared port, or type another (for a service, one of its ports; k9w picks a ready pod behind it). With login on it needs a TOTP code from the last 15 minutes. The result shows the link, with `<Open>` (a new tab), `<Copy>` and `<Close>`.
+
+| Key | In the dialog |
+|---|---|
+| `Tab` `Shift-Tab` | Next or previous field or button |
+| `Enter` | `<OK>`, or the focused button |
+| `←` `→` | Move between the buttons of the result |
+| `Esc`, a click outside | Close |
+
+`:pf` lists your active forwards of every cluster with pod, port, service, idle time, bytes in and out, and age.
+
+| Key | In `:pf` |
+|---|---|
+| `Ctrl-d` `Delete` | Stop the selected forward, after a confirmation |
+| `Enter` | Show its link again, only in the tab that started it |
+| `j` `k` `g` `G` `/`, sort keys, `Esc` | As in lists |
+
 ## Sign-in screens and dialogs
 
 These are ordinary forms. `Tab` and `Enter` behave as in any web form. There are no single-letter shortcuts.
@@ -218,6 +240,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:aiadmin` | Admin console, AI section (same as `:admin ai`) |
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
+| `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.
@@ -276,7 +299,6 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
 The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a TOTP verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
-
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
@@ -556,6 +578,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | Describe is generic | k9w does not depend on `kubectl` code; see [ADR 0002](decisions/0002-m1-m3-contract.md) |
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
+| `Shift-f` makes an HTTP link, not a local port | A browser cannot listen on a port; only HTTP and WebSocket work, see [Port forwarding](#port-forwarding) |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
 | Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, follows the OS until you choose, and previews before you keep one |
 

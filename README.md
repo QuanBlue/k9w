@@ -57,6 +57,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Edit (server-side apply, conflicts are shown, force is explicit), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox ([details](docs/security.md#port-forwarding)).
 - The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
 
@@ -156,11 +157,14 @@ Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy
 | Write actions | **Off** (read-only) | `--read-only=false` |
 | Shell | **Off** | `--feature-exec` |
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
+| Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |
 | Two-factor (TOTP) | **Required** (not used in dev mode) | `--require-2fa` |
 | Protected namespaces | k9w's own namespace in a cluster, none otherwise | `--protected-namespaces` |
 
-With login on, a write, a shell or a Secret reveal also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
+With login on, a write, a shell, a Secret reveal or a new port forward also needs a TOTP code entered in the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (and to `audit.jsonl` in local mode).
+
+**A port forward link is a credential:** whoever has it can use that pod port until the forward ends. Serve forwarded pages on a host name of their own with `--port-forward-origin`.
 
 **The AI assistant sends cluster data you can read (YAML, events, logs, metrics, Helm releases) to the model provider you configure.** A filter removes common credential patterns first, but it is best effort. Cost limits are off by default.
 
@@ -189,6 +193,7 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--session-idle-timeout` | `30m` | End idle sessions |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
 | `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](docs/security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
@@ -206,6 +211,7 @@ Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EX
 | `:` | Command bar: `:pods`, `:deploy`, `:ns`, `:ctx`, `:helm` |
 | `d` `y` | Describe / YAML |
 | `l` `s` | Logs / shell (on pods) |
+| `shift-f` | Port forward a pod or Service, when it is on (`:pf` lists them) |
 | `a` | Assistant, when it is on |
 | `?` | Help for the current view |
 
@@ -218,7 +224,8 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 - **One replica only:** rate limits, lockouts and some session state live in memory.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
-- **Not implemented:** port forwarding, OIDC, WebAuthn, image signing.
+- **Port forwarding** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work; use `kubectl port-forward` for them.
+- **Not implemented:** OIDC, WebAuthn, image signing.
 
 ### Footprint
 

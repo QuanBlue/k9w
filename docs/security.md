@@ -257,7 +257,7 @@ To a browser such a page is cross-origin to its own files. So `Cross-Origin-Reso
 | Access outliving its authorization | The checks of "When it ends" | Up to about 40 seconds after an RBAC change; up to 5 seconds after an account change made by the CLI |
 | Resource exhaustion | 5 forwards per user and 50 per server; 64 requests at once per forward, WebSockets included, 16 connections for ordinary requests; response headers of at most 64 KiB; nothing buffered | The server's body limit and read and write timeouts do not apply under `/_pf/`. Data volume is not limited, and ten users can take all 50 forwards of the server |
 
-Also: only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other TCP protocols. An application that needs cookies or local storage, as most with their own sign-in do, does not work.
+Also: only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other TCP protocols. An application that needs cookies or local storage, as most with their own sign-in do, does not work. Neither does one that loads files or calls itself by absolute path (`/static/app.js`): such a request leaves the link and reaches k9w's own host, which does not forward it.
 
 ## AI assistant
 

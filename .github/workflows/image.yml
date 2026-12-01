@@ -5,7 +5,9 @@ name: image
 #   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>
 #   pull_request        -> build amd64 only, size check, no push
 #   workflow_dispatch   -> publishes only from main/master or a v* tag
-# Only the publish job holds packages: write; pull requests never run it.
+# Every push is signed by digest with cosign (keyless: the workflow's GitHub OIDC identity), and
+# each platform's SBOM is attested to it; verification: docs/security.md#verify-the-image.
+# Only the publish job holds packages: write and id-token: write; pull requests never run it.
 on:
   push:
     branches: [main, master]
@@ -90,6 +92,7 @@ jobs:
     permissions:
       contents: read
       packages: write # push to GHCR
+      id-token: write # keyless signing: an OIDC token that names this workflow and ref
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,6 +145,34 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=publish
           cache-to: type=gha,mode=max,scope=publish
+
+      # The action carries the checksums of the cosign release it installs.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # By digest, never by tag. --recursive: the multi-arch index and every image in it.
+      - name: Sign the image (cosign keyless)
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+
+      # Buildx stored an SPDX SBOM per platform next to the image (sbom: true), unsigned: sign
+      # each one as an attestation of the platform image it describes.
+      - name: Attest the SBOMs
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          index="$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}")"
+          for arch in amd64 arm64; do
+            platform="$(jq -er --arg a "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest' <<<"$index")"
+            sbom="$RUNNER_TEMP/sbom-$arch.spdx.json"
+            docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
+              --format "{{ json (index .SBOM \"linux/$arch\").SPDX }}" >"$sbom"
+            jq -e '.spdxVersion' "$sbom" >/dev/null # not "null"
+            cosign attest --yes --type spdxjson --predicate "$sbom" "${IMAGE}@${platform}"
+          done
 
       - name: Summary
         env:

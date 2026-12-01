@@ -1276,9 +1276,45 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
   await expect(page.locator(".set-keyhint")).toHaveText("? keys");
-  await expect(page.getByRole("toolbar", { name: "Clusters actions" })).toHaveCount(0);
-  await page.keyboard.press("e"); // the primary cluster cannot be edited
-  await expect(flash()).toContainText("primary cluster");
+  // The toolbar has a visible Add button (the "a" key); the primary row has test and edit.
+  const addBtn = page.getByRole("button", { name: "add cluster (a)" });
+  await expect(addBtn).toBeVisible();
+  await expect(addBtn).toBeEnabled();
+  await addBtn.click();
+  await expect(dialog()).toContainText("Add cluster");
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await expect(dialog()).toHaveCount(0);
+  const primaryRow = rows(page).first();
+  await primaryRow.click();
+  await expect(primaryRow.getByRole("button", { name: "test", exact: true })).toBeVisible();
+  await expect(primaryRow.getByRole("button", { name: "edit", exact: true })).toBeVisible();
+  await expect(primaryRow.getByRole("button", { name: "delete", exact: true })).toHaveCount(0);
+  // Edit on the primary opens its connection: the kubeconfig path k9w runs with (nothing is saved here).
+  await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
+  await expect(dialog()).toContainText("Edit cluster default");
+  expect((await page.locator("#pc-kubeconfig").inputValue()).length).toBeGreaterThan(0);
+  await expect(page.locator("#pc-context")).toBeVisible();
+  for (const theme of ["k9s", "solarized-light"]) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await page.screenshot({ path: process.env.E2E_SHOTS ? process.env.E2E_SHOTS + "/clusters-primary-edit-" + theme + ".png" : "/tmp/clusters-primary-edit-" + theme + ".png" });
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  // Test on the primary answers with the same connection test as the other clusters.
+  await page.keyboard.press("t");
+  await expect(flash()).toContainText("default: ok", { timeout: 15_000 });
+  for (const theme of ["k9s", "solarized-light"]) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await page.screenshot({ path: process.env.E2E_SHOTS ? process.env.E2E_SHOTS + "/clusters-add-button-" + theme + ".png" : "/tmp/clusters-add-button-" + theme + ".png" });
+  }
+  // The Server section no longer lists the connection settings: they are edited here.
+  await page.locator("#side-server").click();
+  await expect(page.locator("#set-row-listen")).toBeVisible();
+  await expect(page.locator("#set-row-kubeconfig")).toHaveCount(0);
+  await expect(page.locator("#set-row-context")).toHaveCount(0);
+  await page.locator("#side-clusters").click();
+  await loaded(page, 1);
+  await rows(page).first().click();
 
   // RBAC YAML: the key opens a terminal-style dialog with the manifest; it can be copied.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

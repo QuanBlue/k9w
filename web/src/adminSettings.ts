@@ -107,10 +107,13 @@ export function showValue(kind: SettingKind, v: string): string {
   return v === "" ? "(empty)" : v;
 }
 
+/** The primary cluster's connection: still settings keys, but edited in Admin > Clusters, not in a section. */
+export const PRIMARY_KEYS: readonly string[] = ["kubeconfig", "context"];
+
 /** The settings of a section, grouped in the section's order; groups with nothing are left out. */
 export function groupsOf(section: SettingsSection, settings: readonly SettingInfo[]): { group: SettingGroup; items: SettingInfo[] }[] {
   return SECTION_GROUPS[section]
-    .map((group) => ({ group, items: settings.filter((s) => s.group === group) }))
+    .map((group) => ({ group, items: settings.filter((s) => s.group === group && !PRIMARY_KEYS.includes(s.key)) }))
     .filter((g) => g.items.length > 0);
 }
 

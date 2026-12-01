@@ -3153,3 +3153,23 @@ button.link:hover {
   white-space: pre;
   user-select: text;
 }
+
+/* the toolbar above an admin table: buttons on the left, the key hint on the right */
+.adm-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1ch;
+  padding-top: 2px;
+}
+.adm-toolbar .set-keyhint {
+  padding: 0;
+}
+.adm-toolbar-acts {
+  display: flex;
+  gap: 0.5ch;
+}
+.adm-tb {
+  height: calc(var(--row-h) - 2px);
+}

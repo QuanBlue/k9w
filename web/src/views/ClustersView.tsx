@@ -3,7 +3,8 @@
 // monitor's snapshot fills the middle ones). Every action is a key and a toolbar button: a add,
 // e edit, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
 // a recent TOTP step-up (withStepUp); the table is re-read every minute, as the monitor checks.
-// The primary cluster comes from k9w's own kubeconfig: it is listed, opened and nothing else.
+// The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
+// changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import {
@@ -22,22 +23,27 @@ import {
   type ClusterTest,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
-import { RowActions, type BarItem } from "../components/AdminBar";
+import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
+import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
 import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm } from "../clusters";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
+import type { SettingsStore } from "./settingsStore";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster; groups: string[] } | { k: "confirm"; id: string };
+type Dlg = { k: "form"; cluster?: AdminCluster; groups: string[] } | { k: "confirm"; id: string } | { k: "primary" };
 
-export function ClustersView(): JSX.Element {
+const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
+
+export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const env = useEnv();
+  const st = props.store;
   const m = createTableModel();
   onCleanup(() => m.dispose());
   const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin, in local mode");
@@ -121,15 +127,63 @@ export function ClustersView(): JSX.Element {
     return `${what}: ${errorText(e)}`;
   }
 
-  /** The cluster under the cursor, unless it is the primary one (which only opens). */
+  /** The cluster under the cursor, unless it is the primary one (its connection is not stored here: only test and edit apply). */
   function target(what: string): AdminCluster | undefined {
     const c = cur();
     if (!c) return undefined;
     if (c.primary) {
-      env.flash(`${what}: the primary cluster is the one k9w runs with; change it with the serve flags, not here`, "warn");
+      env.flash(`${what}: the primary cluster is the one k9w runs with; only test and edit apply to it`, "warn");
       return undefined;
     }
     return c;
+  }
+
+  const setting = (key: string) => st.state()?.settings.find((x) => x.key === key);
+
+  function openPrimary() {
+    if (!st.state()) return env.flash("the settings are still loading", "warn");
+    setDlg({ k: "primary" });
+  }
+
+  // The primary's connection goes through the settings store, like the Server section's rows did:
+  // the same summary, restart and confirmation. A refused save or a cancelled summary drops the edits.
+  let primaryEdits = false;
+  function dropPrimaryEdits() {
+    if (!primaryEdits) return;
+    primaryEdits = false;
+    for (const k of PRIMARY_KEYS) st.unedit(k);
+  }
+  createEffect(() => {
+    const e = st.error();
+    if (e && primaryEdits) {
+      env.flash(e, "err");
+      dropPrimaryEdits();
+    }
+  });
+  onCleanup(dropPrimaryEdits);
+
+  function savePrimary(v: PrimaryValues) {
+    const was = { kubeconfig: setting("kubeconfig"), context: setting("context") };
+    close();
+    primaryEdits = true;
+    for (const k of PRIMARY_KEYS) {
+      const s = was[k];
+      if (!s) continue;
+      if (v[k] === s.value) st.unedit(k);
+      else if (v[k] === "" && s.source === "web") st.edit(s, null);
+      else st.edit(s, v[k]);
+    }
+    if (st.changes().length === 0) {
+      primaryEdits = false;
+      return env.flash("the connection is unchanged", "warn");
+    }
+    st.requestSave(
+      () => {
+        primaryEdits = false;
+        load(false);
+      },
+      dropPrimaryEdits,
+    );
   }
 
   /** Writes need a place to store the clusters. */
@@ -176,10 +230,11 @@ export function ClustersView(): JSX.Element {
         if (canWrite("add cluster")) void openForm();
         return;
       case "clusterEdit":
+        if (cur()?.primary) return openPrimary();
         if (canWrite("edit cluster") && (c = target("edit"))) void openForm(c);
         return;
       case "clusterTest":
-        if ((c = target("test"))) void runTest(c);
+        if ((c = cur())) void runTest(c);
         return;
       case "clusterRefresh":
         load(false);
@@ -253,14 +308,29 @@ export function ClustersView(): JSX.Element {
     const c = list().find((x) => x.id === uid);
     if (!c) return [];
     const go = (action: Action) => () => onRow(uid, action);
-    // Open is the toolbar's, Enter and a double click: the primary cluster has no row buttons.
-    if (c.primary) return [];
+    // Open is Enter and a double click. The primary's connection is not stored here: test and edit only.
+    if (c.primary) {
+      return [
+        { key: "e", label: "edit", title: "Edit the kubeconfig and context (e)", onClick: go("clusterEdit") },
+        { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
+      ];
+    }
     return [
       { key: "e", label: "edit", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       { key: "^d", label: "delete", title: "Delete the cluster (ctrl-d)", danger: true, disabled: !writable(), onClick: go("clusterDelete") },
     ];
   }
+
+  const toolbar = (): BarItem[] => [
+    {
+      key: "a",
+      label: "add cluster",
+      title: writable() ? "Add a remote cluster (a)" : `Cannot add: ${problem() || "the clusters cannot be saved here"}`,
+      disabled: !writable(),
+      onClick: () => act({ action: "clusterAdd" } as Binding),
+    },
+  ];
 
   createEffect(() =>
     env.setView({
@@ -289,7 +359,12 @@ export function ClustersView(): JSX.Element {
                 Read-only: {problem() || "the clusters cannot be saved here"}. Changes are disabled.
               </div>
             </Show>
-            <p class="set-keyhint">? keys</p>
+            <div class="adm-toolbar">
+              <Show when={isAdmin(env.me)} fallback={<span />}>
+                <ToolbarActions label="Cluster actions" items={toolbar()} />
+              </Show>
+              <p class="set-keyhint">? keys</p>
+            </div>
             <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
               {(d) => (
                 <div class="cl-lasterr" role="status">
@@ -304,7 +379,9 @@ export function ClustersView(): JSX.Element {
       />
       <Show when={dlg()} keyed>
         {(d) =>
-          d.k === "form" ? (
+          d.k === "primary" ? (
+            <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
+          ) : d.k === "form" ? (
             <ClusterDialog cluster={d.cluster} groups={d.groups} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (
             <ConfirmDialog

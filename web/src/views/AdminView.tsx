@@ -179,7 +179,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
               <SettingsSection store={store} section="server" />
             </Match>
             <Match when={section() === "clusters"}>
-              <ClustersView />
+              <ClustersView store={store} />
             </Match>
             <Match when={section() === "stats"}>
               <StatsSection />

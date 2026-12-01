@@ -993,7 +993,10 @@ used, expired or not executable, the answer is
 409 {"error":{"code":"proposal_mismatch","message":"this request does not match the proposal, or the proposal is no longer valid"}}
 ```
 
-and nothing is written. An apply that carries a proposal is also refused when the object
+and nothing is written. The use is stored (in the conversation's shard, F.5) before the write
+runs; when that cannot be done, the answer is `503 proposal_unavailable` ("the proposal could
+not be recorded as used (it may have been); nothing was changed. Ask the assistant again"), and
+nothing is written either. The proposal may then count as used. An apply that carries a proposal is also refused when the object
 changed after the card was made: the document (the card's `After`) pins the live
 `metadata.generation` (or `metadata.resourceVersion` for an object without a generation),
 and the server compares it with a fresh read just before it writes. If it differs, or the

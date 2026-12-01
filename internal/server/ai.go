@@ -241,6 +241,13 @@ var proposalMismatch = &refusal{
 	msg: "this request does not match the proposal, or the proposal is no longer valid",
 }
 
+// proposalNotStored is the answer when the proposal could not be recorded as
+// used: nothing ran.
+var proposalNotStored = &refusal{
+	status: http.StatusServiceUnavailable, code: "proposal_unavailable", outcome: audit.Failure,
+	msg: "the proposal could not be recorded as used (it may have been); nothing was changed. Ask the assistant again",
+}
+
 // proposalStale is the answer to an apply proposal whose object changed.
 var proposalStale = &refusal{
 	status: http.StatusConflict, code: "proposal_stale", outcome: audit.Failure,
@@ -354,6 +361,9 @@ func claimProposal(r *http.Request, ex ai.Executed) error {
 		ex.Body = ps.body
 	}
 	finish, err := ps.s.proposals.BeginProposal(ps.identity, ps.proposal, ex)
+	if errors.Is(err, ai.ErrProposalNotStored) {
+		return proposalNotStored
+	}
 	if err != nil || finish == nil {
 		return proposalMismatch
 	}

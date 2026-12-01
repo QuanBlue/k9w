@@ -56,6 +56,11 @@ const (
 	// convStoreTimeout bounds one operation on the stored conversations.
 	convStoreTimeout  = 10 * time.Second
 	convRecordVersion = 1
+	// tombKey is the data key of a shard that holds the deletion markers;
+	// it is not a conversation ID.
+	tombKey = "deleted"
+	// maxTombs bounds the deletion markers of a shard (the newest stay).
+	maxTombs = 500
 )
 
 var (
@@ -64,6 +69,10 @@ var (
 	errConvConflict = errors.New("ai: the conversation was changed elsewhere")
 	// errConvTooBig: even compacted, the conversation does not fit a shard.
 	errConvTooBig = errors.New("ai: the conversation is too large to store")
+	// errConvDeleted: a conversation that was never stored was started before
+	// its owner's conversations were deleted (a deletion marker); it is not
+	// stored.
+	errConvDeleted = errors.New("ai: the conversations of this account were deleted")
 )
 
 // ConvStore keeps the conversations of every replica. It is safe for
@@ -214,6 +223,9 @@ type convRecord struct {
 	Model   string    `json:"model"`
 	Title   string    `json:"title"`
 	Last    time.Time `json:"last"`
+	// Born is when the conversation was started: a first write of one born
+	// before a deletion of its owner's conversations is refused.
+	Born    time.Time `json:"born,omitzero"`
 	History []Message `json:"history"`
 	Size    int       `json:"size"`
 	Items   []Item    `json:"items"`
@@ -432,9 +444,51 @@ func (cs *ConvStore) load(ctx context.Context, shard int) (map[string]convEntry,
 	return readShard(snap), nil
 }
 
-// change lets edit change the entries of a shard and stores them when it says
-// it did, again when another replica wrote in between.
-func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[string]convEntry) (bool, error)) error {
+// testHookSweep runs between the read and the deletes of Sweep (tests only).
+var testHookSweep func()
+
+// tombs are the deletion markers of a shard: a hash of the owner and when
+// their conversations were deleted, in Unix milliseconds. Each shard has its
+// own copy, so that a first write is checked in the same compare-and-swap.
+type tombs map[string]int64
+
+// ownerHash names an owner in the deletion markers.
+func ownerHash(owner string) string {
+	h := sha256.Sum256([]byte("k9w-conv-owner\x00" + owner))
+	return base64.RawURLEncoding.EncodeToString(h[:12])
+}
+
+func readTombs(raw []byte) tombs {
+	t := tombs{}
+	if len(raw) > 0 && json.Unmarshal(raw, &t) != nil {
+		return tombs{}
+	}
+	return t
+}
+
+// encode drops markers older than the retention (no conversation started
+// before them can still be waiting for its first write) and beyond maxTombs.
+func (t tombs) encode(now time.Time) ([]byte, bool) {
+	cutoff := now.Add(-convRetention).UnixMilli()
+	maps.DeleteFunc(t, func(_ string, at int64) bool { return at < cutoff })
+	if len(t) > maxTombs {
+		ks := slices.Collect(maps.Keys(t))
+		sort.Slice(ks, func(i, j int) bool { return t[ks[i]] > t[ks[j]] })
+		for _, k := range ks[maxTombs:] {
+			delete(t, k)
+		}
+	}
+	if len(t) == 0 {
+		return nil, false
+	}
+	raw, err := json.Marshal(t)
+	return raw, err == nil
+}
+
+// change lets edit change the entries (and deletion markers) of a shard and
+// stores them when it says it did, again when another replica wrote in
+// between.
+func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[string]convEntry, t tombs) (bool, error)) error {
 	b := cs.shards[shard]
 	var err error
 	for attempt := range store.CASAttempts {
@@ -446,7 +500,8 @@ func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[stri
 			return err
 		}
 		m := readShard(snap)
-		changed, eerr := edit(m)
+		t := readTombs(snap.Data[tombKey])
+		changed, eerr := edit(m, t)
 		if eerr != nil {
 			return eerr
 		}
@@ -463,9 +518,12 @@ func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[stri
 		}
 		// Keys this version does not know are kept.
 		for k, v := range snap.Data {
-			if !validConvID(k) {
+			if !validConvID(k) && k != tombKey {
 				data[k] = v
 			}
+		}
+		if raw, ok := t.encode(cs.now()); ok {
+			data[tombKey] = raw
 		}
 		if err = b.Save(ctx, snap, data); err == nil {
 			return nil
@@ -532,7 +590,7 @@ func (cs *ConvStore) put(ctx context.Context, rec *convRecord, base uint64, last
 	}
 	var seq uint64
 	var evicted int
-	err = cs.change(ctx, shardOf(rec.ID), func(m map[string]convEntry) (bool, error) {
+	err = cs.change(ctx, shardOf(rec.ID), func(m map[string]convEntry, t tombs) (bool, error) {
 		cur, ok := m[rec.ID]
 		switch {
 		case ok && (cur.meta.Seq != base || cur.meta.Owner != rec.User || cur.meta.Cluster != rec.Cluster):
@@ -540,6 +598,12 @@ func (cs *ConvStore) put(ctx context.Context, rec *convRecord, base uint64, last
 		case !ok && base != 0:
 			// Deleted elsewhere (by its owner, an admin, retention).
 			return false, errConvConflict
+		case !ok:
+			// A first write: refused when the owner's conversations were
+			// deleted after this one was started (on any replica).
+			if at, dead := t[ownerHash(rec.User)]; dead && rec.Born.UnixMilli() <= at {
+				return false, errConvDeleted
+			}
 		}
 		ne := e
 		ne.meta.Seq = base + 1
@@ -577,7 +641,7 @@ func (cs *ConvStore) remove(ctx context.Context, id string, match func(convEntry
 		return false, nil
 	}
 	done := false
-	err := cs.change(ctx, shardOf(id), func(m map[string]convEntry) (bool, error) {
+	err := cs.change(ctx, shardOf(id), func(m map[string]convEntry, _ tombs) (bool, error) {
 		e, ok := m[id]
 		done = ok && match(e)
 		if done {
@@ -589,29 +653,41 @@ func (cs *ConvStore) remove(ctx context.Context, id string, match func(convEntry
 }
 
 // deleteWhere deletes the entries match accepts in every shard and returns how
-// many. It goes on after a shard that fails and returns the first error.
-func (cs *ConvStore) deleteWhere(ctx context.Context, match func(id string, e convEntry) bool) (int, error) {
+// many. With tomb set it also writes a deletion marker for that owner in every
+// shard. It goes on after a shard that fails and returns the first error.
+func (cs *ConvStore) deleteWhere(ctx context.Context, tomb string, match func(id string, e convEntry) bool) (int, error) {
 	n := 0
 	var first error
 	for i := range cs.shards {
-		err := cs.change(ctx, i, func(m map[string]convEntry) (bool, error) {
+		k := 0
+		err := cs.change(ctx, i, func(m map[string]convEntry, t tombs) (bool, error) {
 			before := len(m)
 			maps.DeleteFunc(m, match)
-			n += before - len(m)
-			return len(m) != before, nil
+			k = before - len(m) // this attempt only: a retry starts again
+			if tomb != "" {
+				t[ownerHash(tomb)] = cs.now().UnixMilli()
+				return true, nil
+			}
+			return k > 0, nil
 		})
-		if err != nil && first == nil {
-			first = err
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
 		}
+		n += k
 	}
 	return n, first
 }
 
-// DeleteOwner deletes every stored conversation of a username.
+// DeleteOwner deletes every stored conversation of a username and leaves a
+// deletion marker in every shard, so that a conversation started before now
+// whose first write is still to come (on any replica) is not stored after.
 func (cs *ConvStore) DeleteOwner(ctx context.Context, owner string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*convStoreTimeout)
 	defer cancel()
-	return cs.deleteWhere(ctx, func(_ string, e convEntry) bool { return e.meta.Owner == owner })
+	return cs.deleteWhere(ctx, owner, func(_ string, e convEntry) bool { return e.meta.Owner == owner })
 }
 
 // storedSummary is one stored conversation of a list.
@@ -726,7 +802,9 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 			}
 		}
 	}
-	extra := map[string]bool{}
+	// extra: the conversations beyond the limit, with the last use seen; one
+	// used since (on any replica) is not deleted.
+	extra := map[string]int64{}
 	for _, rs := range byOwner {
 		if len(rs) <= maxStoredPerUser {
 			continue
@@ -738,14 +816,21 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 			return rs[i].id > rs[j].id
 		})
 		for _, r := range rs[maxStoredPerUser:] {
-			extra[r.id] = true
+			extra[r.id] = r.last
 		}
 	}
-	return cs.deleteWhere(ctx, func(id string, e convEntry) bool {
+	if testHookSweep != nil {
+		testHookSweep()
+	}
+	return cs.deleteWhere(ctx, "", func(id string, e convEntry) bool {
 		if keep != nil && keep(id) {
 			return false
 		}
-		return e.meta.Last < cutoff || extra[id]
+		if e.meta.Last < cutoff {
+			return true
+		}
+		last, over := extra[id]
+		return over && e.meta.Last <= last
 	})
 }
 

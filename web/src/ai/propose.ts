@@ -80,6 +80,7 @@ export interface Result {
 
 export const MISMATCH_TEXT = "this proposal is no longer valid";
 export const STALE_TEXT = "the object changed after this proposal was made; ask the assistant to look again";
+export const UNAVAILABLE_TEXT = "the proposal could not be recorded as used (it may have been); nothing was changed. Ask the assistant again";
 
 /**
  * Runs the write (asking for a step-up when the server wants one) and says how it went.
@@ -97,6 +98,8 @@ export async function execute(c: Card, force = false): Promise<Result> {
       // The card is no longer usable: the object changed since it was made, or the server does not know it.
       if (e.code === "proposal_stale") return { outcome: "failed", detail: cut(e.message || STALE_TEXT) };
       if (e.code === "proposal_mismatch") return { outcome: "failed", detail: MISMATCH_TEXT };
+      // The server could not store that the card was used, so it ran nothing (the card may count as used now).
+      if (e.code === "proposal_unavailable") return { outcome: "failed", detail: UNAVAILABLE_TEXT };
     }
     return { outcome: "failed", detail: cut(writeErrorText(what, e)) };
   }

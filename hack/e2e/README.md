@@ -6,7 +6,7 @@ kind cluster, in eight server modes:
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
 | `dev-exec`   | `serve --dev-kubeconfig --feature-exec --exec-idle-timeout=15s`  | `dev-exec.spec.mjs`   |
-| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs`, `dev-diag.spec.mjs` |
+| `dev-noexec` | `serve --dev-kubeconfig --volume-stats --volume-stats-token-file <tmp> --volume-stats-insecure-skip-tls-verify` | `dev-noexec.spec.mjs`, `dev-diag.spec.mjs`, `dev-chunks.spec.mjs` |
 | `dev-write`  | `serve --dev-kubeconfig --read-only=false --feature-secret-reveal` | `dev-write.spec.mjs`, `dev-helm.spec.mjs` |
 | `local`      | `serve --kubeconfig --users-file <tmp> --feature-exec`           | `local.spec.mjs`, `local-diag.spec.mjs` |
 | `local-write` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-secret-reveal` | `local-write.spec.mjs` |
@@ -125,7 +125,10 @@ ClusterRole `k9w-e2e-node-reader` and ClusterRoleBindings `k9w-e2e-viewer`,
 
 ## CI
 
-Not wired into CI. A job would need: a kind cluster (e.g.
-`helm/kind-action`), the two images, `npx playwright install --with-deps
-chromium`, `make e2e`, about 6 minutes, and the `test-results/` directory
-uploaded as an artifact on failure.
+`.github/workflows/e2e.yml` runs the suite on pushes to the default branch, nightly and on
+demand (not on pull requests): one job per mode, each with its own kind cluster (kind and
+node image pinned), metrics-server, `make build`, `npx playwright install --with-deps
+chromium` and `run.sh <mode>`. A failed job uploads `test-results/` as the artifact
+`e2e-<mode>`: Playwright's traces and screenshots, and the server's output (`server.log`,
+which `run.sh` copies there for a failed mode, with the fake servers' logs in the AI modes).
+No second cluster is set up, so of the multi-cluster flow only the refusal is checked.

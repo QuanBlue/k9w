@@ -37,19 +37,24 @@ if curl -s -o /dev/null "$E2E_ORIGIN/healthz"; then
 fi
 
 echo "== fixtures"
-kc apply -f "$here/fixtures.yaml" >/dev/null
+apply_fixtures() { # kubeconfig
+  local k=(kubectl --kubeconfig "$1")
+  # On a new cluster the first apply fails at the custom resource: its CRD, applied by the
+  # same command, is not served yet. The second apply, after the wait, reports real errors.
+  "${k[@]}" apply -f "$here/fixtures.yaml" >/dev/null 2>&1 || true
+  "${k[@]}" wait --for=condition=Established crd/crontabs.stable.example.com crd/widgets.stable.example.com --timeout=60s >/dev/null
+  "${k[@]}" apply -f "$here/fixtures.yaml" >/dev/null
+}
+apply_fixtures "$E2E_KUBECONFIG"
 if [ -n "${E2E_SECOND_KUBECONFIG:-}" ]; then
   # A second cluster for the multi-cluster flow (the primary cannot be added under an alias).
   export E2E_SECOND_KUBECONFIG
-  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" apply -f "$here/fixtures.yaml" >/dev/null 2>&1 || true # the custom resources need their CRDs first
-  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
-  kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" apply -f "$here/fixtures.yaml" >/dev/null
+  apply_fixtures "$E2E_SECOND_KUBECONFIG"
   kubectl --kubeconfig "$E2E_SECOND_KUBECONFIG" -n k9w-e2e wait --for=condition=Ready pod/multi --timeout=180s >/dev/null
 fi
 kc -n k9w-e2e wait --for=condition=Ready pod/multi pod/noshell --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/web --timeout=180s >/dev/null
 kc -n k9w-e2e rollout status deploy/scaler --timeout=180s >/dev/null
-kc wait --for=condition=Established crd/widgets.stable.example.com --timeout=60s >/dev/null
 kc apply -f - >/dev/null <<'WIDGET'
 apiVersion: stable.example.com/v1
 kind: Widget
@@ -89,6 +94,7 @@ helm_fixtures() {
   "${h[@]}" install k9w-second "$here/charts/hello" --set replicas=2 >/dev/null
 }
 
+results="${E2E_RESULTS:-$here/test-results}"
 work="$(mktemp -d)"
 server=""
 stop_server() {
@@ -131,7 +137,18 @@ start_server() { # name, args...
   done
   echo "error: server ($name) did not start:" >&2
   cat "$work/$name.log" >&2
+  keep_logs "$name"
   return 1
+}
+
+# A failed mode keeps its server output (and the fake servers' in the AI modes) next to the
+# traces: $work is removed on exit. CI uploads the directory.
+keep_logs() { # mode
+  mkdir -p "$results/$1"
+  cp "$work/$1.log" "$results/$1/server.log"
+  case "$1" in
+    *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
+  esac
 }
 
 # The scripted model provider on a free port, and an --ai-config with two models that
@@ -271,7 +288,7 @@ run_mode() {
   echo "   idle RSS: $(rss)"
   # Failure screenshots and traces land in hack/e2e/test-results (git-ignored).
   # E2E_RESULTS (default test-results) lets two runs of one mode go side by side.
-  res="${E2E_RESULTS:-$here/test-results}/$mode"
+  res="$results/$mode"
   rm -rf "$res"
   (cd "$here" && E2E_OUT="$res" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
   echo "   RSS after the run: $(rss)"
@@ -279,6 +296,7 @@ run_mode() {
   if [ "$rc" -ne 0 ]; then
     echo "-- server log ($mode), last 40 lines:"
     tail -40 "$work/$mode.log"
+    keep_logs "$mode"
   fi
   stop_server
   stop_fake

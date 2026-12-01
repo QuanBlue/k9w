@@ -210,6 +210,25 @@ Each attempt writes one audit line, refusals included. Request checks:
 
 The page asks before every write: delete and kill need the object name typed, restart needs a confirmation, a force apply needs its own confirmation. These are for the user's benefit; the server does not rely on them.
 
+### Nodes, rollouts, images and CronJobs
+
+The actions of docs/api.md D.3 ([ADR 0009](decisions/0009-more-write-actions.md)) pass the same gates in the same order, one audit line per attempt. None can be proposed by the assistant.
+
+| Action | Kubernetes rights the user needs | Extra rules |
+|---|---|---|
+| Cordon, uncordon | `patch` nodes | Nodes only |
+| Drain | `get` and `patch` nodes, `list` pods in all namespaces, `create` `pods/eviction` in each namespace | Eviction API only, so PodDisruptionBudgets hold; no force delete; refused whole for non-admins when the node runs a pod of a protected namespace |
+| Rollout undo | `get` and `patch` the workload, `list` replicasets or controllerrevisions | The template comes from a revision the workload owns |
+| Set image | `get` and `patch` the object | Only `image` fields; references are checked for length and spaces, not for the registry they name |
+| Trigger a CronJob | `get` cronjobs, `create` jobs | The Job comes from the stored template, not from the request |
+| Suspend, resume | `patch` cronjobs | |
+
+- **A drain acts on many namespaces.** The protected-namespace check covers every pod of the node, DaemonSet and static pods included, and runs again after the cordon. The refusal names neither the namespace nor the pod. A pod created in a protected namespace after that check is not evicted (only the pods of the plan are).
+- **Cordon is not limited by protected namespaces.** It moves no pod; cluster-scoped objects are governed by RBAC alone. With the chart's default bindings only `k9w:admin` may patch nodes.
+- **Images are code.** Whoever may set an image or edit a workload chooses what runs with its ServiceAccount and Secrets, as with `kubectl`.
+- **Long requests.** A drain holds one request for at most 10 minutes plus a margin; it stops when the client disconnects, the session ends (checked every 10 s) or the server shuts down. The node stays cordoned. Other requests are not blocked.
+- **Rollout history** is a read: it works on a read-only server, without step-up, with the user's identity, and a protected namespace refuses it. It shows revision numbers, image names and change-cause annotations.
+
 ### Helm releases
 
 A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it follows Secret rules (docs/api.md appendix E, ADR 0007):
@@ -504,7 +523,7 @@ Defaults are the safe values. A disabled feature is refused by the backend.
 
 | Flag | Default | Behavior today |
 |---|---|---|
-| `readOnly` | `true` | On: every write is `403 feature_disabled`, audited as `feature_denied`. `--read-only=false` enables edit, delete, kill, scale and restart, each behind step-up and RBAC |
+| `readOnly` | `true` | On: every write is `403 feature_disabled`, audited as `feature_denied`. `--read-only=false` enables edit, delete, kill, scale, restart, cordon, uncordon, drain, rollout undo, set image and the CronJob actions, each behind step-up and RBAC |
 | `exec` (`--feature-exec`) | `false` | Off: `err` frame with code 403 and reason `feature_disabled`, and an audit entry. On: needs step-up outside dev mode |
 | `secretReveal` | `false` | Off: `?reveal=true` is `403 feature_disabled` and Secrets stay masked everywhere. On: reveal and editing Secrets, behind step-up and RBAC |
 | `portForward` | `false` | `--feature-port-forward` stops startup; not implemented |
@@ -529,6 +548,7 @@ Written today:
 | `feature_denied` | A shell, a write or a reveal was requested while disabled; the resource field is `<group/version/resource>/<verb>` |
 | `protected_namespace_denied` | A non-admin asked for a protected namespace, or wrote an RBAC object while protection is on |
 | `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
+| `node_cordon`, `node_uncordon`, `node_drain`, `rollout_undo`, `set_image`, `cronjob_trigger`, `cronjob_suspend`, `cronjob_resume` | Same outcomes as the write actions. `detail` holds `revision=N`, `containers=N`, `job=<name>`, or for a drain `evicted=N of=M skipped=K` or `dryrun` |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal`, `ai_blocked`, `ai_leak_blocked` | The assistant ended a turn; a proposal was decided; the guard refused a message; an answer quoting the instructions was replaced. See [AI assistant](#what-the-audit-log-records) |

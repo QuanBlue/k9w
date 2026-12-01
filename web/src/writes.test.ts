@@ -53,11 +53,49 @@ describe("write keys per resource", () => {
   });
 });
 
+const D3 = ["cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo"] as const;
+const nodes = { group: "", resource: "nodes" };
+const cronjobs = { group: "batch", resource: "cronjobs" };
+const jobs = { group: "batch", resource: "jobs" };
+const rs = { group: "apps", resource: "replicasets", scalable: true };
+
+describe("node, image, CronJob and rollout keys", () => {
+  const key = (k: string, r: Parameters<typeof writeCtxs>[0], extra: KeyCtx[] = []) => bindingFor(ev(k), list(r, extra))?.action;
+  it("are the k9s keys, each only in its resource list", () => {
+    expect([key("c", nodes), key("u", nodes), key("r", nodes)]).toEqual(["cordon", "uncordon", "drain"]);
+    expect([key("t", cronjobs), key("s", cronjobs)]).toEqual(["trigger", "suspend"]);
+    for (const r of [deploy, ds, rs, cronjobs]) expect(key("i", r), r.resource).toBe("setImage");
+    expect(key("i", pods, ["pod"])).toBe("setImage");
+    for (const r of [jobs, nodes, cms, widgets]) expect(key("i", r), r.resource).toBeUndefined();
+    for (const k of ["c", "u", "t"]) expect(key(k, cms), k).toBeUndefined();
+    // The keys other lists already use keep their meaning.
+    expect(key("s", pods, ["pod"])).toBe("shell");
+    expect(key("s", deploy)).toBe("scale");
+    expect(key("r", deploy)).toBe("restart");
+  });
+  it("h opens the rollout history of Deployments, StatefulSets and DaemonSets; r there rolls back", () => {
+    expect(key("h", deploy)).toBe("history");
+    expect(key("h", ds)).toBe("history");
+    for (const r of [rs, pods, cronjobs, nodes]) expect(key("h", r), r.resource).toBeUndefined();
+    expect(bindingFor(ev("r"), ["global", "nav", "table", "rollouthist"])?.action).toBe("undo");
+  });
+  it("read-only hides the writes with a reason and keeps the history", () => {
+    for (const a of D3) expect(disabledReason(a, deploy, ro), a).toMatch(/disabled on this server \(read-only\)/);
+    for (const a of D3) expect(disabledReason(a, deploy, rw), a).toBeNull();
+    expect(disabledReason("history", deploy, ro)).toBeNull();
+    expect(hiddenActions(deploy, ro)).not.toContain("history");
+    const labels = (r: Parameters<typeof writeCtxs>[0], f: Features) => hintsFrom(bindingsFor(list(r)), {}, hiddenActions(r, f)).map((h) => h.label);
+    expect(labels(nodes, ro)).not.toEqual(expect.arrayContaining(["Drain"]));
+    expect(labels(nodes, rw)).toEqual(expect.arrayContaining(["Cordon", "Uncordon", "Drain"]));
+    expect(labels(cronjobs, rw)).toEqual(expect.arrayContaining(["Trigger", "Suspend / Resume", "Set image"]));
+  });
+});
+
 describe("server flags", () => {
   it("read-only refuses every write with a reason and hides the hints", () => {
     for (const a of ["edit", "delete", "kill", "scale", "restart", "apply"] as const) expect(disabledReason(a, deploy, ro)).toMatch(/disabled on this server \(read-only\)/);
     expect(disabledReason("edit", cms, ro)).toBe("editing is disabled on this server (read-only)");
-    expect(hiddenActions(deploy, ro)).toEqual(["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal"]);
+    expect(hiddenActions(deploy, ro)).toEqual(["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal", ...D3]);
     const hints = hintsFrom(bindingsFor(list(deploy)), {}, hiddenActions(deploy, ro)).map((h) => h.label);
     expect(hints).not.toContain("Scale");
     expect(hints).not.toContain("Delete");

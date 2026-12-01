@@ -1,0 +1,70 @@
+/* Set image and drain dialogs: the Scale dialog's inline fields, wider. */
+.dialog-confirm.act-wide.menu-dialog {
+  width: min(86ch, 100%);
+  max-height: 90vh;
+}
+.image-row {
+  display: flex;
+  align-items: center;
+  gap: 1.5ch;
+}
+.image-row label {
+  flex: 0 0 18ch;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth-form .image-row input:not([type="checkbox"]) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.auth-form .image-row input.scale-input:not([type="checkbox"]) {
+  flex: 0 0 14ch;
+}
+.auth-form label.act-check {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  font-weight: normal;
+  color: var(--text);
+}
+.drain-pods {
+  max-height: min(52vh, calc(90vh - 240px));
+  min-height: 3em;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+.drain-pods:focus-visible {
+  outline: 1px solid var(--title);
+}
+.drain-pods h3 {
+  font-size: 1em;
+  margin: 8px 0 2px;
+  color: var(--info-label);
+}
+.drain-pods h3.confirm-warn {
+  color: var(--pending);
+}
+.drain-pods ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.drain-pods li {
+  overflow-wrap: anywhere;
+}
+.act-dim {
+  color: var(--dim);
+}
+.drain-evicted b {
+  color: var(--ok, var(--title));
+}
+.drain-blocked b,
+.drain-terminating b,
+.drain-unknown b {
+  color: var(--pending);
+}
+.drain-failed b {
+  color: var(--error);
+}

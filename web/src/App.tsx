@@ -31,7 +31,7 @@ import { ALL_NS, CLUSTER_NS, formatRoute, type Route, type Router } from "./rout
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
 import { ThemePicker } from "./components/ThemePicker";
-import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
+import { EnvCtx, useEnv, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
@@ -40,6 +40,7 @@ import { HelmHistory } from "./views/HelmHistory";
 import { RulesView } from "./views/RulesView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
+import { isRestartable } from "./writes";
 import { AdminView } from "./views/AdminView";
 import { PulsesView } from "./views/PulsesView";
 import { PULSES_RES } from "./pulses";
@@ -60,6 +61,12 @@ const Guide = lazy(
 const GUIDE_SEEN = "k9w.guide.seen";
 // The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
 const AiHost = lazy(() => import("./ai/Host"));
+// The rollout history of a workload (h on its list) is a chunk of its own.
+const RolloutHistory = lazy(orElse(() => import("./views/RolloutHistory"), RolloutMissing));
+function RolloutMissing(_: { route: Route; res: ResourceInfo }) {
+  const env = useEnv();
+  return <ChunkFailedDialog what="the rollout history" onClose={env.back} />;
+}
 // "My API keys" (:aikeys) is another chunk: most people never open it.
 const KeysDialog = lazy(
   orElse(
@@ -84,6 +91,7 @@ type ViewSpec =
   | { kind: "text"; res: ResourceInfo; text: TextKind }
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
+  | { kind: "rollout"; res: ResourceInfo }
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
@@ -327,8 +335,9 @@ export function App(props: AppProps): JSX.Element {
       case "rules":
         return isRoleRes(hit) ? { kind: "rules", res: hit } : { kind: "error", message: "rules exist only for Roles and ClusterRoles (:rbac)" };
       case "history":
+        return isRestartable(hit) ? { kind: "rollout", res: hit } : { kind: "error", message: "history exists for Deployments, StatefulSets, DaemonSets and Helm releases (:helm)" };
       case "values":
-        return { kind: "error", message: `${v} exists only for Helm releases (:helm)` };
+        return { kind: "error", message: "values exists only for Helm releases (:helm)" };
       case "decode":
         return hit.group === "" && hit.resource === "secrets" ? { kind: "text", res: hit, text: "decode" } : { kind: "error", message: "decode exists only for Secrets" };
     }
@@ -710,6 +719,19 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "rollout" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => (
+                  <Suspense
+                    fallback={
+                      <Frame title={{ name: "Rollout history" }}>
+                        <Banner level="info">Loading…</Banner>
+                      </Frame>
+                    }
+                  >
+                    <RolloutHistory route={untrack(route)} res={res()} />
+                  </Suspense>
+                )}
               </Match>
               <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <RulesView route={untrack(route)} res={res()} />}

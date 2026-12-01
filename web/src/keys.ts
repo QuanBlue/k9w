@@ -55,6 +55,13 @@ export type Action =
   | "values"
   | "history"
   | "rollback"
+  | "cordon"
+  | "uncordon"
+  | "drain"
+  | "setImage"
+  | "trigger"
+  | "suspend"
+  | "undo"
   | "rules"
   | "userAdd"
   | "clusterAdd"
@@ -143,6 +150,9 @@ export type Action =
  *   bound even when the server disables them, so the key can say so
  * - editor: the YAML editor, with focus outside CodeMirror (inside, CodeMirror maps the same keys)
  * - reveal: a Secret view waiting for the user to ask for the values
+ * - node, image, cronjob: the D.3 write actions of nodes (cordon, uncordon, drain), of the
+ *   workloads and pods whose images can be changed, and of CronJobs (trigger, suspend)
+ * - rollout: a workload list with a rollout history (a read); rollouthist: that history (roll back)
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
  * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
@@ -175,6 +185,11 @@ export type KeyCtx =
   | "secret"
   | "editor"
   | "reveal"
+  | "node"
+  | "image"
+  | "cronjob"
+  | "rollout"
+  | "rollouthist"
   | "helm"
   | "helmhist"
   | "hvalues"
@@ -246,6 +261,16 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "restart", help: "Restart", ctx: "restart", group: "resource", hint: true },
   { keys: ["x"], action: "decode", help: "Decode", ctx: "secret", group: "resource", hint: true },
   { keys: ["Enter", "x"], action: "reveal", help: "Reveal the values", ctx: "reveal", group: "resource", hint: true },
+  // nodes, images, rollouts and CronJobs (the k9s keys: c u r on nodes, i set image,
+  // t trigger, s suspend or resume). k9s has no rollout history key; h is free in lists.
+  { keys: ["c"], action: "cordon", help: "Cordon", ctx: "node", group: "resource", hint: true },
+  { keys: ["u"], action: "uncordon", help: "Uncordon", ctx: "node", group: "resource", hint: true },
+  { keys: ["r"], action: "drain", help: "Drain", ctx: "node", group: "resource", hint: true },
+  { keys: ["i"], action: "setImage", help: "Set image", ctx: "image", group: "resource", hint: true },
+  { keys: ["t"], action: "trigger", help: "Trigger", ctx: "cronjob", group: "resource", hint: true },
+  { keys: ["s"], action: "suspend", help: "Suspend / Resume", ctx: "cronjob", group: "resource", hint: true },
+  { keys: ["h"], action: "history", help: "Rollout history", ctx: "rollout", group: "resource", hint: true },
+  { keys: ["r"], action: "undo", help: "Roll back to...", ctx: "rollouthist", group: "resource", hint: true },
   // Helm (the k9s keys: v values, r history, Enter values; d notes, y manifest, ctrl-d uninstall)
   { keys: ["v"], action: "values", help: "Values", ctx: "helm", group: "resource", hint: true },
   { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },

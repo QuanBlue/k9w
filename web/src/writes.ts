@@ -13,6 +13,10 @@ export const isSecretRes = (r: Res) => r.group === "" && r.resource === "secrets
 export const isPodRes = (r: Res) => r.group === "" && r.resource === "pods";
 export const isRestartable = (r: Res) => r.group === "apps" && ["deployments", "statefulsets", "daemonsets"].includes(r.resource);
 export const isScalable = (r: Res) => !!r.scalable && !isPodRes(r);
+export const isNodeRes = (r: Res) => r.group === "" && r.resource === "nodes";
+export const isCronJobRes = (r: Res) => r.group === "batch" && r.resource === "cronjobs";
+/** Their container images can be changed (not Jobs: the template is immutable). */
+export const hasImages = (r: Res) => isPodRes(r) || isCronJobRes(r) || isRestartable(r) || (r.group === "apps" && r.resource === "replicasets");
 
 /** Key contexts for the write actions on a list of r. */
 export function writeCtxs(r: Res): KeyCtx[] {
@@ -23,6 +27,11 @@ export function writeCtxs(r: Res): KeyCtx[] {
   if (isScalable(r)) c.push("scale");
   if (isRestartable(r)) c.push("restart");
   if (isSecretRes(r)) c.push("secret");
+  if (isNodeRes(r)) c.push("node");
+  if (hasImages(r)) c.push("image");
+  if (isCronJobRes(r)) c.push("cronjob");
+  // The workloads that restart are those that keep a rollout history.
+  if (isRestartable(r)) c.push("rollout");
   return c;
 }
 
@@ -38,6 +47,16 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
     case "kill":
       if (isHelmRes(r)) return f.readOnly ? "uninstalling is disabled on this server (read-only)" : null;
       return f.readOnly ? "deleting is disabled on this server (read-only)" : null;
+    case "cordon":
+    case "uncordon":
+    case "drain":
+      return f.readOnly ? "cordoning and draining are disabled on this server (read-only)" : null;
+    case "setImage":
+      return f.readOnly ? "setting images is disabled on this server (read-only)" : null;
+    case "trigger":
+    case "suspend":
+      return f.readOnly ? "changing CronJobs is disabled on this server (read-only)" : null;
+    case "undo":
     case "rollback":
       return f.readOnly ? "rolling back is disabled on this server (read-only)" : null;
     case "values":
@@ -54,7 +73,7 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
   }
 }
 
-const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal"];
+const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal", "cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo"];
 
 /** Bound actions the server refuses: left out of the hints. */
 export function hiddenActions(r: Res, f: Features): Action[] {

@@ -1024,6 +1024,7 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(adminOpt).toHaveAttribute("aria-selected", "true");
   await expect(adminOpt).toHaveAttribute("aria-disabled", "true");
   await expect(adminOpt).toContainText("required");
+  await page.waitForTimeout(400); // the pop-up fades in: let it settle before a forced click
   await adminOpt.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
   await expect(adminOpt).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".set-count")).toHaveText("no changes");

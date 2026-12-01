@@ -1230,6 +1230,7 @@ test("every pop-up: a dimmed backdrop, a click outside closes it, and so does Es
     ["delete", () => page.keyboard.press("Control+d"), ".dialog-confirm", "[data-modal]"],
     ["theme", () => command(page, "theme"), ".theme-picker", ".menu-backdrop"],
     ["cluster picker", () => command(page, "ctx"), ".menu-box", ".menu-backdrop"],
+    ["diagnostic", () => page.keyboard.press("!"), "[data-modal] .diag", "[data-modal]"],
     ["command prompt", () => page.keyboard.press(":"), ".prompt-cmd", ".prompt-scrim"],
     ["filter prompt", () => page.keyboard.press("/"), ".prompt-filter", ".prompt-scrim"],
   ];

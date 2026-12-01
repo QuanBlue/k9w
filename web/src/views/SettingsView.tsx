@@ -263,7 +263,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                       classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s) }}
                       onClick={(e) => {
                         setSel(i());
-                        if (!(e.target as HTMLElement).closest("input, button, .set-pop")) focusList();
+                        if (!(e.target as HTMLElement).closest("input, button, [data-menu]")) focusList();
                       }}
                     >
                       <span class="set-mark" aria-hidden="true">

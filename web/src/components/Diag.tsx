@@ -6,6 +6,7 @@ import { ago, askText, CATEGORIES, CATEGORY_TITLE, listRoute, objectRoute, summa
 import type { Registry } from "../resources";
 import type { Route } from "../router";
 import { Modal } from "./Dialogs";
+import { Hint } from "./MenuBox";
 import { pulseFits } from "./pulse";
 
 /** A clock that ticks every few seconds, for "checked 12s ago". */
@@ -108,7 +109,25 @@ export function DiagPanel(props: DiagPanelProps): JSX.Element {
   const ask = () => props.report && props.aiOn && props.onAsk(askText(props.report));
   const link = (f: DiagFinding) => (f.object ? objectRoute(f.object, props.reg) : null);
   return (
-    <Modal title="Cluster diagnostic" onCancel={props.onClose}>
+    <Modal
+      title="Cluster diagnostic"
+      onCancel={props.onClose}
+      foot={
+        <>
+          <Show when={props.aiOn && props.report}>
+            <button type="button" class="link diag-ask" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={ask}>
+              <Hint k="a">Ask the assistant</Hint>
+            </button>
+          </Show>
+          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onRefresh}>
+            <Hint k="r">refresh</Hint>
+          </button>
+          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onClose}>
+            <Hint k="esc">close</Hint>
+          </button>
+        </>
+      }
+    >
       <div
         class="diag"
         tabindex="-1"
@@ -194,19 +213,6 @@ export function DiagPanel(props: DiagPanelProps): JSX.Element {
             </>
           )}
         </Show>
-        <div class="dialog-foot diag-foot">
-          <Show when={props.aiOn && props.report}>
-            <button type="button" class="link diag-ask" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={ask}>
-              &lt;a&gt; Ask the assistant
-            </button>
-          </Show>
-          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onRefresh}>
-            &lt;r&gt; refresh
-          </button>
-          <button type="button" class="link" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={props.onClose}>
-            &lt;esc&gt; close
-          </button>
-        </div>
       </div>
     </Modal>
   );

@@ -44,6 +44,8 @@ hack/e2e/run.sh local                      # one mode, binary already built
 6. fails a mode whose server output (logs and audit lines) contains any of
    the fake Secret values or YAML markers the specs use, or the volume statistics token.
 
+`dev-write` and `local-write` also cover the node, rollout, image and CronJob actions, on the workloads of namespace `k9w-e2e-ops` (they run no pods). They cordon the node of the test cluster and uncordon it again, also when a test fails, and they never drain it: only a dry run, and a drain that the fixture pods without a controller are sure to block.
+
 Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECOND_KUBECONFIG` (optional: a second kind cluster for the multi-cluster flow of the local mode, since the primary cluster cannot be added under an alias; without it only the refusal is checked),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/k9w`), `E2E_SHOTS` (screenshot directory,
 `/tmp`; files are `i-k9w-<name>.png`, and `x-k9w-<name>.png` for the write

@@ -182,3 +182,64 @@ metadata: {name: k9w-e2e-admin}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
 subjects:
 - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "k9w:admin"}
+---
+# Rollout, image and CronJob actions (dev-write, local-write), in a namespace of their own so
+# the objects of k9w-e2e stay as they are. The workloads run no pods (no replicas, and a
+# DaemonSet that matches no node), and the CronJob's schedule never comes (31 February).
+apiVersion: v1
+kind: Namespace
+metadata: {name: k9w-e2e-ops}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ops-web, namespace: k9w-e2e-ops}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: ops-web}}
+  template:
+    metadata: {labels: {app: ops-web}}
+    spec:
+      initContainers:
+      - {name: setup, image: busybox:1.36, command: ["true"]}
+      containers:
+      - {name: main, image: busybox:1.36, command: ["sh", "-c", "sleep 1000000"]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: ops-sts, namespace: k9w-e2e-ops}
+spec:
+  replicas: 0
+  serviceName: ops-sts
+  selector: {matchLabels: {app: ops-sts}}
+  template:
+    metadata: {labels: {app: ops-sts}}
+    spec:
+      containers:
+      - {name: main, image: busybox:1.36, command: ["sh", "-c", "sleep 1000000"]}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: ops-ds, namespace: k9w-e2e-ops}
+spec:
+  selector: {matchLabels: {app: ops-ds}}
+  template:
+    metadata: {labels: {app: ops-ds}}
+    spec:
+      nodeSelector: {k9w-e2e/no-such-node: "true"}
+      containers:
+      - {name: main, image: busybox:1.36, command: ["sh", "-c", "sleep 1000000"]}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: ops-cron, namespace: k9w-e2e-ops}
+spec:
+  schedule: "0 0 31 2 *"
+  suspend: false
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+          - {name: main, image: busybox:1.36, command: ["true"]}

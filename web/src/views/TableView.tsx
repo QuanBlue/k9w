@@ -1,8 +1,10 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { deleteObject, errorText, getObjectJson, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
+import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, type JSX } from "solid-js";
+import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
 import { withStepUp } from "../auth/stepup";
+import type { ActionDialogProps } from "../components/ActionDialogs";
+import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
@@ -21,6 +23,13 @@ import { scopeOf, useEnv, wireNs, type Env } from "./env";
 import { count } from "../count";
 
 const GRID_ID = "main-grid";
+// Set image and drain are forms of their own: a chunk fetched the first time one opens.
+const ActionDialogs = lazy(
+  orElse(
+    () => import("../components/ActionDialogs"),
+    (p: ActionDialogProps) => <ChunkFailedDialog what="this dialog" onClose={p.onClose} />,
+  ),
+);
 
 const SORT_COLS: Partial<Record<string, string[]>> = {
   sortName: ["NAME"],
@@ -220,7 +229,10 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   });
 
   type Row = { ns: string; name: string };
-  type Dlg = { kind: "delete" | "kill" | "restart" | "uninstall" | "scale"; row: Row };
+  type Dlg = {
+    kind: "delete" | "kill" | "restart" | "uninstall" | "scale" | "cordon" | "uncordon" | "drain" | "image" | "trigger" | "suspend" | "resume";
+    row: Row;
+  };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
   // The scale dialog's current count arrives after it opens; kept apart from dlg so its arrival
   // does not remount the dialog (the keyed Show) and drop what was typed meanwhile.
@@ -233,17 +245,49 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   }
 
   /** Runs a confirmed write; the table follows through the watch. */
-  async function write(what: string, fn: () => Promise<unknown>, done: string) {
+  async function write<T>(what: string, fn: () => Promise<T>, done: string | ((result: T) => string)) {
     closeDlg();
     try {
-      await withStepUp(fn);
-      env.flash(done);
+      const result = await withStepUp(fn);
+      env.flash(typeof done === "string" ? done : done(result));
     } catch (e) {
       env.flash(writeErrorText(what, e), "err");
     }
   }
 
-  function writeKey(action: "edit" | "delete" | "kill" | "scale" | "restart" | "decode", row: Row) {
+  /** A confirm dialog for a D.3 action on the row: cordon, uncordon, trigger, suspend, resume. */
+  function confirmAction(d: Dlg, title: string, message: string, done: string) {
+    return (
+      <ConfirmDialog
+        title={title}
+        confirmLabel={title}
+        message={<p>{message}</p>}
+        onCancel={closeDlg}
+        onConfirm={() =>
+          void write(
+            d.kind,
+            () => objectAction<{ job?: string }>(d.kind, rowPath(d.row)),
+            (r) => (r.job ? `${done}: created Job ${r.job}` : done),
+          )
+        }
+      />
+    );
+  }
+
+  /** s on a CronJob: suspend or resume, whichever changes it. */
+  function openSuspend(row: Row) {
+    const at = path();
+    getObjectJson<{ spec?: { suspend?: boolean } }>(rowPath(row)).then(
+      ({ object }) => {
+        if (path() === at && !dlg()) setDlg({ kind: object?.spec?.suspend ? "resume" : "suspend", row });
+      },
+      (e) => env.flash(errorText(e), "err"),
+    );
+  }
+
+  type WriteKey = "edit" | "delete" | "kill" | "scale" | "restart" | "decode" | "cordon" | "uncordon" | "drain" | "setImage" | "trigger" | "suspend";
+
+  function writeKey(action: WriteKey, row: Row) {
     const off = disabledReason(action, listRes(), env.me.features);
     if (off) return env.flash(off, "err");
     switch (action) {
@@ -255,7 +299,15 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return setDlg({ kind: helm() ? "uninstall" : "delete", row });
       case "kill":
       case "restart":
+      case "cordon":
+      case "uncordon":
+      case "drain":
+      case "trigger":
         return setDlg({ kind: action, row });
+      case "setImage":
+        return setDlg({ kind: "image", row });
+      case "suspend":
+        return openSuspend(row);
       case "scale": {
         setScaleCurrent(undefined);
         const d0: Dlg = { kind: "scale", row };
@@ -350,6 +402,12 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "scale":
       case "restart":
       case "decode":
+      case "cordon":
+      case "uncordon":
+      case "drain":
+      case "setImage":
+      case "trigger":
+      case "suspend":
         if (row) writeKey(b.action, { ns: row.ns, name: row.name });
         return;
       case "values": {
@@ -419,7 +477,29 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       />
       <Show when={dlg()} keyed>
         {(d) =>
-          d.kind === "scale" ? (
+          d.kind === "drain" || d.kind === "image" ? (
+            <Suspense>
+              <ActionDialogs
+                kind={d.kind}
+                res={listRes()}
+                path={rowPath(d.row)}
+                name={d.row.name}
+                title={rowText(d.row)}
+                flash={env.flash}
+                onClose={closeDlg}
+              />
+            </Suspense>
+          ) : d.kind === "cordon" ? (
+            confirmAction(d, "Cordon", `Cordon ${rowText(d.row)}? No new pods are scheduled on it; the pods it runs stay.`, `cordoned ${rowText(d.row)}`)
+          ) : d.kind === "uncordon" ? (
+            confirmAction(d, "Uncordon", `Uncordon ${rowText(d.row)}? New pods can be scheduled on it again.`, `uncordoned ${rowText(d.row)}`)
+          ) : d.kind === "trigger" ? (
+            confirmAction(d, "Trigger", `Trigger ${rowText(d.row)}? A Job is created from its job template and runs now.`, `triggered ${rowText(d.row)}`)
+          ) : d.kind === "suspend" ? (
+            confirmAction(d, "Suspend", `Suspend ${rowText(d.row)}? Its schedule creates no new Jobs; Jobs that run continue.`, `suspended ${rowText(d.row)}`)
+          ) : d.kind === "resume" ? (
+            confirmAction(d, "Resume", `Resume ${rowText(d.row)}? Its schedule creates Jobs again.`, `resumed ${rowText(d.row)}`)
+          ) : d.kind === "scale" ? (
             <ScaleDialog
               title={`Scale ${rowText(d.row)}`}
               current={scaleCurrent()}

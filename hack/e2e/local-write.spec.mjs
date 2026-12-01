@@ -141,6 +141,66 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await signOut(page);
 });
 
+const OPS = "k9w-e2e-ops"; // fixtures.yaml
+const nodeName = () => kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
+const unschedulable = (node) => getJson("get", "node", node).spec.unschedulable === true;
+
+test("viewer: node, image, CronJob and rollback writes are refused by RBAC; the rollout history is readable", async () => {
+  test.setTimeout(120_000);
+  // Two revisions to look at.
+  for (const image of ["registry.example.test/k9w/e2e:lw", "busybox:1.36"]) kubectl("-n", OPS, "set", "image", "deploy/ops-web", `main=${image}`);
+  const node = nodeName();
+  const template = () => JSON.stringify(getJson("-n", OPS, "get", "deploy", "ops-web").spec.template);
+  const before = template();
+  try {
+    await page.goto(`${BASE}/ns/${OPS}/deployments`);
+    await signIn(page, viewer);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(viewer.secret));
+    await loaded(page);
+    await expect
+      .poll(async () => (await api(page, "GET", `/api/rollout/apps/v1/deployments/${OPS}/ops-web`)).body.revisions?.length ?? 0, { timeout: 30_000 })
+      .toBeGreaterThanOrEqual(2);
+    await selectRow(page, "ops-web");
+    await page.keyboard.press("h");
+    await expect(title(page)).toContainText("Rollout history");
+    await loaded(page, 2);
+    await page.keyboard.press("r");
+    await dialog().getByRole("button", { name: "<Rollback>" }).click();
+    await expect(flash()).toContainText(/rollback refused by Kubernetes \(403\).*forbidden/);
+
+    for (const [verb, path, body] of [
+      ["cordon", `_/v1/nodes/_/${node}`],
+      ["image", `apps/v1/deployments/${OPS}/ops-web`, { containers: [{ name: "main", image: "viewer:1" }] }],
+      ["trigger", `batch/v1/cronjobs/${OPS}/ops-cron`],
+      ["suspend", `batch/v1/cronjobs/${OPS}/ops-cron`],
+    ]) {
+      const r = await api(page, "POST", `/api/${verb}/${path}`, body ?? {});
+      expect(r.status, verb).toBe(403);
+      expect(r.body.error.code, verb).toBe("forbidden");
+    }
+    // A viewer may look at a drain. It is sent only because the plan refuses pods (and a
+    // viewer may not cordon either).
+    const plan = await api(page, "POST", `/api/drain/_/v1/nodes/_/${node}`, { dryRun: true });
+    expect(plan.status).toBe(200);
+    expect(plan.body.pods.some((p) => p.action === "refuse")).toBe(true);
+    const drain = await api(page, "POST", `/api/drain/_/v1/nodes/_/${node}`, {});
+    expect(drain.status).toBe(409);
+
+    expect(unschedulable(node)).toBe(false);
+    expect(template()).toBe(before);
+    expect(getJson("-n", OPS, "get", "cronjob", "ops-cron").spec.suspend).toBe(false);
+    expect(getJson("-n", OPS, "get", "jobs").items).toEqual([]);
+    const log = serverLog();
+    for (const a of ["rollout_undo", "node_cordon", "set_image", "cronjob_trigger", "cronjob_suspend"]) {
+      expect(log, a).toMatch(new RegExp(`"user":"${viewer.name}"[^\\n]*"action":"${a}"[^\\n]*"outcome":"denied"`));
+    }
+  } finally {
+    kubectl("uncordon", node);
+  }
+  await signOut(page);
+});
+
 test("admin: after a recovery-code login a write asks for a step-up, then succeeds", async () => {
   test.setTimeout(120_000);
   await signIn(page, admin);
@@ -161,6 +221,11 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   expect(r.status).toBe(401);
   expect(r.body.error.code).toBe("stepup_required");
   expect(kubectl("-n", NS, "get", "cm", "lw-delete", "-o", "name").trim()).toBe("configmap/lw-delete");
+  const node = nodeName();
+  const early = await api(page, "POST", `/api/cordon/_/v1/nodes/_/${node}`, {});
+  expect(early.status).toBe(401);
+  expect(early.body.error.code).toBe("stepup_required");
+  expect(unschedulable(node)).toBe(false);
 
   await goList("configmaps");
   await selectRow(page, "lw-delete");
@@ -184,6 +249,20 @@ test("admin: after a recovery-code login a write asks for a step-up, then succee
   await expect(page.getByRole("dialog").filter({ hasText: "Verify it's you" })).toHaveCount(0);
   expect(getJson("-n", NS, "get", "deploy", "scaler").spec.replicas).toBe(2);
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
+
+  // The admin may cordon and uncordon, within the same step-up.
+  try {
+    for (const [verb, want] of [
+      ["cordon", true],
+      ["uncordon", false],
+    ]) {
+      const r = await api(page, "POST", `/api/${verb}/_/v1/nodes/_/${node}`, {});
+      expect(r.status, verb).toBe(200);
+      expect(unschedulable(node), verb).toBe(want);
+    }
+  } finally {
+    kubectl("uncordon", node);
+  }
 
   // Helm: the admin sees the releases; a rollback and an uninstall go through
   // within the step-up window, and the helm CLI agrees.
@@ -408,5 +487,5 @@ test("access table: a viewer in one namespace sees and does only that, an editor
 });
 
 test("no console errors and no CSP violations", async () => {
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (401|403)/]);
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (401|403|409)/]);
 });

@@ -150,6 +150,10 @@ interface ReqOpts {
   cluster?: string;
   /** Extra request headers (X-K9w-AI-Proposal). */
   headers?: Record<string, string>;
+  /** Ends the request (a drain that is stopped). */
+  signal?: AbortSignal;
+  /** Answers the Response of a successful call, unread (a stream). */
+  raw?: boolean;
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -222,6 +226,7 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
       credentials: "same-origin",
       cache: "no-store",
       body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      signal: o.signal,
     });
   } catch {
     throw new ApiError(0, "network", "server unreachable");
@@ -241,6 +246,7 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
     }
     throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")), detail);
   }
+  if (o.raw) return res as T;
   if (res.status === 204) return {} as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : {}) as T;
@@ -278,6 +284,10 @@ export const getObjectJson = <T = unknown>(path: string, o: { background?: boole
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
 
 // ---- writes (D.2) ----
+
+/** A POST action of D.3 (cordon, drain, undo, image, trigger ...) on an object path. */
+export const objectAction = <T = object>(verb: string, path: string, body: object = {}, o: Pick<ReqOpts, "signal" | "raw"> = {}) =>
+  request<T>(`/api/${verb}/${path}`, { method: "POST", body, ...o });
 
 /** Secret with real values (needs secretReveal and a step-up). Kept by the caller's view only. */
 export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/object/${path}?format=yaml&reveal=true`);

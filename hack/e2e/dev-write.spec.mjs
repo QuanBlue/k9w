@@ -490,6 +490,232 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   await command(page, "theme k9s");
 });
 
+// ---- D.3: nodes, CronJobs, images and rollouts ----
+
+const OPS = "k9w-e2e-ops"; // fixtures.yaml
+const BASE_IMAGE = "busybox:1.36";
+const NEXT_IMAGE = "registry.example.test/k9w/e2e:2"; // never pulled: the workloads run no pods
+
+const history = async (resource, name) => (await api(page, "GET", `/api/rollout/apps/v1/${resource}/${OPS}/${name}`)).body.revisions ?? [];
+const mainImage = (resource, name) => getJson("-n", OPS, "get", resource, name).spec.template.spec.containers[0].image;
+/** Waits until the controller recorded the revision with image as the current one. */
+const current = (resource, name, image) =>
+  expect.poll(async () => (await history(resource, name)).find((r) => r.current)?.images.find((i) => i.name === "main")?.image, { timeout: 30_000 }).toBe(image);
+
+test("c cordons and u uncordons a node; r shows what a drain would do and a blocked drain changes nothing", async () => {
+  const node = kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
+  const unschedulable = () => getJson("get", "node", node).spec.unschedulable === true;
+  const podUids = () => getJson("get", "pods", "-n", NS).items.map((p) => p.metadata.uid);
+  const path = `_/v1/nodes/_/${node}`;
+  try {
+    await page.goto(`${BASE}/ns/_/nodes`);
+    await loaded(page);
+    const h = await hints();
+    for (const k of ["Cordon", "Uncordon", "Drain"]) expect(h).toContain(k);
+    await selectRow(page, node);
+    await page.keyboard.press("c");
+    await expect(dialog()).toContainText(`Cordon Node ${node}?`);
+    await page.keyboard.press("Enter");
+    await expect(flash()).toContainText(`cordoned Node ${node}`);
+    expect(unschedulable()).toBe(true);
+    await expect(row(page, node)).toContainText("SchedulingDisabled");
+    await page.keyboard.press("u");
+    await expect(dialog()).toContainText(`Uncordon Node ${node}?`);
+    await page.keyboard.press("Enter");
+    await expect(flash()).toContainText(`uncordoned Node ${node}`);
+    expect(unschedulable()).toBe(false);
+
+    // Drain: the fixtures have pods without a controller, so the plan stops it.
+    const before = podUids();
+    await page.keyboard.press("r");
+    const d = dialog();
+    await expect(d).toContainText(`Drain node ${node}`);
+    await expect(page.locator("#drain-grace")).toBeFocused();
+    await expect(page.locator("#drain-timeout")).toHaveValue("120");
+    await expect(d.getByLabel("Ignore DaemonSets")).toBeChecked();
+    await expect(d.getByLabel("Delete emptyDir data")).not.toBeChecked();
+    await xshot(page, "drain-options");
+    await page.keyboard.press("Enter");
+    await expect(d).toContainText("Stops the drain");
+    // The summary stays in view however long the list of pods is.
+    await expect(d.getByText(/Nothing will change: \d+ pod\(s\) stop this drain/)).toBeInViewport();
+    await expect(d.getByRole("heading", { name: /Stops the drain/ })).toBeInViewport();
+    await expect(d).toContainText(`${NS}/multi`);
+    await expect(d).toContainText("not managed by a controller");
+    await expect(d).toContainText("managed by a DaemonSet");
+    await expect(d.getByRole("button", { name: "<Drain>" })).toBeDisabled();
+    await expect(d.getByRole("button", { name: "<Cancel>" })).toBeFocused();
+    await xshot(page, "drain-plan");
+    await page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
+
+    // The API refuses the same drain before the cordon. Asked only once the plan is known to
+    // refuse pods: a drain that could run would empty the node of the test cluster.
+    const plan = await api(page, "POST", `/api/drain/${path}`, { dryRun: true });
+    expect(plan.status).toBe(200);
+    expect(plan.body.pods.some((p) => p.action === "refuse")).toBe(true);
+    const r = await api(page, "POST", `/api/drain/${path}`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe("drain_blocked");
+    expect(unschedulable()).toBe(false);
+    expect(podUids()).toEqual(expect.arrayContaining(before));
+  } finally {
+    kubectl("uncordon", node);
+  }
+  const log = serverLog();
+  for (const a of ["node_cordon", "node_uncordon", "node_drain"]) expect(log, a).toMatch(new RegExp(`"action":"${a}"[^\\n]*"outcome":"success"`));
+  expect(log).toMatch(/"action":"node_drain"[^\n]*"outcome":"failure"/);
+});
+
+test("the drain dialog shows the progress and the result of a drain (the answers are faked: nothing is drained)", async () => {
+  const node = kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
+  const pod = { namespace: "faked", name: "web-1" };
+  const sent = [];
+  const DRAIN = "**/api/drain/**"; // answered here: these requests never reach the server
+  await page.route(DRAIN, (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    if (body.dryRun) return route.fulfill({ json: { pods: [{ ...pod, owner: "ReplicaSet/web", action: "evict" }], unschedulable: false } });
+    const result = { ...pod, status: "evicted" };
+    const lines = [{ type: "start", pods: [] }, { type: "pod", pod: result }, { type: "done", ok: true, message: "drained: 1 pods evicted, 0 left in place", results: [result] }];
+    return route.fulfill({ contentType: "application/x-ndjson", body: lines.map((l) => `${JSON.stringify(l)}\n`).join("") });
+  });
+  try {
+    await page.goto(`${BASE}/ns/_/nodes`);
+    await loaded(page);
+    await selectRow(page, node);
+    await page.keyboard.press("r");
+    await page.locator("#drain-grace").fill("30");
+    await dialog().getByLabel("Force (pods without a controller)").check();
+    await dialog().getByRole("button", { name: "<OK>" }).click();
+    // Only the faked plan says this: the button below cannot drain the real node.
+    await expect(dialog()).toContainText("The node will be cordoned. 1 pod(s) will be evicted.");
+    await dialog().getByRole("button", { name: "<Drain>" }).click();
+    await expect(dialog()).toContainText("drained: 1 pods evicted, 0 left in place");
+    await expect(dialog().getByRole("listitem")).toHaveText("faked/web-1 evicted");
+    await xshot(page, "drain-done");
+    await expect(dialog().getByRole("button", { name: "<Close>" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog()).toHaveCount(0);
+    expect(sent).toEqual([true, false].map((dryRun) => ({ dryRun, gracePeriodSeconds: 30, timeoutSeconds: 120, ignoreDaemonSets: true, deleteEmptyDirData: false, force: true })));
+  } finally {
+    await page.unroute(DRAIN);
+  }
+  expect(getJson("get", "node", node).spec.unschedulable).toBeFalsy();
+});
+
+test("s suspends and resumes a CronJob; t creates a Job from it", async () => {
+  const cron = () => getJson("-n", OPS, "get", "cronjob", "ops-cron");
+  kubectl("-n", OPS, "patch", "cronjob", "ops-cron", "-p", '{"spec":{"suspend":false}}');
+  kubectl("-n", OPS, "delete", "jobs", "--all");
+  try {
+    await page.goto(`${BASE}/ns/${OPS}/cronjobs`);
+    await loaded(page);
+    const h = await hints();
+    for (const k of ["Trigger", "Suspend / Resume", "Set image"]) expect(h).toContain(k);
+    await selectRow(page, "ops-cron");
+    await page.keyboard.press("s");
+    await expect(dialog()).toContainText(`Suspend CronJob ${OPS}/ops-cron?`);
+    await page.keyboard.press("Enter");
+    await expect(flash()).toContainText(`suspended CronJob ${OPS}/ops-cron`);
+    expect(cron().spec.suspend).toBe(true);
+    await page.keyboard.press("s");
+    await expect(dialog()).toContainText(`Resume CronJob ${OPS}/ops-cron?`);
+    await page.keyboard.press("Enter");
+    await expect(flash()).toContainText(`resumed CronJob ${OPS}/ops-cron`);
+    expect(cron().spec.suspend).toBe(false);
+
+    await page.keyboard.press("t");
+    await expect(dialog()).toContainText(`Trigger CronJob ${OPS}/ops-cron?`);
+    await xshot(page, "trigger");
+    await page.keyboard.press("Enter");
+    await expect(flash()).toContainText(/triggered CronJob .*: created Job ops-cron-manual-[a-z0-9]{5}/);
+    const jobs = getJson("-n", OPS, "get", "jobs").items;
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].metadata.annotations["cronjob.kubernetes.io/instantiate"]).toBe("manual");
+    expect(jobs[0].metadata.ownerReferences[0]).toMatchObject({ kind: "CronJob", name: "ops-cron", uid: cron().metadata.uid, controller: true });
+  } finally {
+    kubectl("-n", OPS, "delete", "jobs", "--all", "--ignore-not-found");
+  }
+  const log = serverLog();
+  for (const a of ["cronjob_suspend", "cronjob_resume", "cronjob_trigger"]) expect(log, a).toMatch(new RegExp(`"action":"${a}"[^\\n]*"outcome":"success"`));
+});
+
+test("i sets an image and asks before dropping changes; h shows the rollout history; r rolls back", async () => {
+  await page.goto(`${BASE}/ns/${OPS}/deployments`);
+  await loaded(page);
+  kubectl("-n", OPS, "set", "image", "deploy/ops-web", `main=${BASE_IMAGE}`);
+  await current("deployments", "ops-web", BASE_IMAGE);
+  const h = await hints();
+  for (const k of ["Set image", "Rollout history"]) expect(h).toContain(k);
+  await selectRow(page, "ops-web");
+  await page.keyboard.press("i");
+  const d = dialog().filter({ hasText: "Set image" });
+  await expect(d).toContainText(`Set image Deployment ${OPS}/ops-web`);
+  await expect(d.locator("label")).toHaveText(["setup (init):", "main:"]);
+  const main = d.locator("#image-1");
+  await expect(main).toHaveValue(BASE_IMAGE);
+  await expect(d.getByRole("button", { name: "<OK>" })).toBeDisabled();
+  await main.fill("two words");
+  await expect(d).toContainText("main: an image has no spaces");
+  await expect(d.getByRole("button", { name: "<OK>" })).toBeDisabled();
+  await main.fill(NEXT_IMAGE);
+  await xshot(page, "set-image");
+  await page.keyboard.press("Escape");
+  const leave = dialog().filter({ hasText: "Unsaved changes" });
+  await expect(leave).toBeVisible();
+  await leave.getByRole("button", { name: "<Cancel>" }).click();
+  await expect(main).toHaveValue(NEXT_IMAGE);
+  await main.press("Enter");
+  await expect(flash()).toContainText(`set the image of main on Deployment ${OPS}/ops-web`);
+  expect(mainImage("deployments", "ops-web")).toBe(NEXT_IMAGE);
+  await current("deployments", "ops-web", NEXT_IMAGE);
+
+  // The row is still selected, and the grid has the keyboard again.
+  await expect(row(page, "ops-web")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("h");
+  await expect(page).toHaveURL(new RegExp(`/ns/${OPS}/deployments/ops-web/history$`));
+  await expect(title(page)).toContainText("Rollout history");
+  await loaded(page, 2);
+  // The cursor starts on the previous revision.
+  const selected = page.locator('#main-grid .tbody [role=row][aria-selected="true"]');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).not.toContainText(NEXT_IMAGE);
+  await xshot(page, "rollout-history");
+  await page.keyboard.press("r");
+  await expect(dialog()).toContainText(`main: ${NEXT_IMAGE} → ${BASE_IMAGE}`);
+  await expect(dialog().getByRole("button", { name: "<Cancel>" })).toBeFocused();
+  await xshot(page, "rollback");
+  await page.keyboard.press("Enter"); // Cancel
+  await expect(dialog()).toHaveCount(0);
+  expect(mainImage("deployments", "ops-web")).toBe(NEXT_IMAGE);
+  await page.keyboard.press("r");
+  await dialog().getByRole("button", { name: "<Rollback>" }).click();
+  await expect(flash()).toContainText(new RegExp(`rolled Deployment ${OPS}/ops-web back to revision \\d+`));
+  expect(mainImage("deployments", "ops-web")).toBe(BASE_IMAGE);
+  await current("deployments", "ops-web", BASE_IMAGE);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${OPS}/deployments$`));
+  const log = serverLog();
+  for (const a of ["set_image", "rollout_undo"]) expect(log, a).toMatch(new RegExp(`"action":"${a}"[^\\n]*"name":"ops-web"[^\\n]*"outcome":"success"`));
+});
+
+test("undo restores the previous revision of a StatefulSet and a DaemonSet", async () => {
+  for (const [resource, name] of [
+    ["statefulsets", "ops-sts"],
+    ["daemonsets", "ops-ds"],
+  ]) {
+    for (const image of [BASE_IMAGE, NEXT_IMAGE]) {
+      kubectl("-n", OPS, "set", "image", `${resource}/${name}`, `main=${image}`);
+      await current(resource, name, image);
+    }
+    const r = await api(page, "POST", `/api/undo/apps/v1/${resource}/${OPS}/${name}`, {});
+    expect(r.status, `${resource}: ${JSON.stringify(r.body)}`).toBe(200);
+    expect(mainImage(resource, name), resource).toBe(BASE_IMAGE);
+    await current(resource, name, BASE_IMAGE);
+  }
+});
+
 test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (409 conflict, 400 masked values) by itself.
   await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|409)/]);

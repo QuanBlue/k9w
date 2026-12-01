@@ -164,6 +164,15 @@ type Server struct {
 
 	ws      *ws.Handler
 	handler http.Handler
+
+	// recheck validates the session behind a long request, as for a socket.
+	recheck func(*http.Request) error
+	// stopping ends when Shutdown starts, so a long request ends and is audited.
+	stopping context.Context
+	stop     context.CancelFunc
+	// drainPoll and drainRetry pace a drain; zero means the defaults of
+	// kube.DrainOptions. Tests shorten them.
+	drainPoll, drainRetry time.Duration
 }
 
 // API request limits.
@@ -220,6 +229,7 @@ func New(o Options) (*Server, error) {
 		readyTTL: 5 * time.Second,
 	}
 	s.readyFunc = s.kube.Ready
+	s.stopping, s.stop = context.WithCancel(context.Background())
 	// A nil *ai.Service must stay a nil interface.
 	var assistant ws.Assistant
 	if o.AI != nil {
@@ -258,6 +268,7 @@ func New(o Options) (*Server, error) {
 		}
 		return nil
 	}
+	s.recheck = recheck
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions,
 		Identify: s.identifyScoped, Logger: o.Logger,
@@ -294,6 +305,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))
 	mux.Handle("/api/restart/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opRestart)))
+	s.actionRoutes(mux)
 	s.helmRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	s.aiRoutes(mux)
@@ -353,6 +365,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 // Shutdown stops hs and the WebSocket connections, and waits (until ctx ends)
 // for running requests and shells, so that their audit lines are written.
 func (s *Server) Shutdown(ctx context.Context, hs *http.Server) error {
+	s.stop()
 	wsErr := make(chan error, 1)
 	go func() { wsErr <- s.ws.Shutdown(ctx) }()
 	err := hs.Shutdown(ctx)

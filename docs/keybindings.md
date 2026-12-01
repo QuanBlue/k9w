@@ -395,7 +395,7 @@ The address bar mirrors the view as `[/c/<cluster>]/ns/<namespace>/<resource>[/<
 
 ## Write actions
 
-These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale and restart; `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. With login on, each write needs a TOTP code entered in the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
+These keys work only when the server allows them: `--read-only=false` for edit, delete, kill, scale, restart and the [node, image, CronJob and rollback keys](#nodes-images-cronjobs-and-rollouts); `--feature-secret-reveal` for decode and for editing a Secret. When a feature is off, the key shows a message in the status line and sends nothing, and its hint is not in the header. With login on, each write needs a TOTP code entered in the last 15 minutes; if there is none, the step-up dialog opens and the action is retried once after it. Kubernetes RBAC still decides: a refusal is shown with its 403 message.
 
 | Key | Where | Action |
 |---|---|---|
@@ -411,6 +411,25 @@ On pods `s` stays the shell, as in k9s. After a write the status line says what 
 Dialogs take the keyboard while open: `Enter` confirms (when allowed), `Esc` or a click outside cancels. Delete and kill focus the name field; restart focuses `<Cancel>`.
 
 `Ctrl-d` and `Ctrl-k` are browser shortcuts (bookmark, search bar). k9w takes them while a view has focus; this is verified in Chromium by the e2e suite. Other browsers are not tested; one that keeps the shortcut for itself leaves the action without a key.
+
+### Nodes, images, CronJobs and rollouts
+
+The k9s keys, each only in its resource list. All but `h` need `--read-only=false`.
+
+| Key | Where | Action |
+|---|---|---|
+| `c` | Nodes | Cordon, after a confirmation |
+| `u` | Nodes | Uncordon, after a confirmation |
+| `r` | Nodes | Drain (below) |
+| `i` | Pods, deployments, statefulsets, daemonsets, replicasets, cronjobs | Set image: one field per container and init container. `<OK>` once an image changed; leaving with changes asks Save, Discard or Cancel |
+| `t` | CronJobs | Trigger: create a Job from the job template now, after a confirmation |
+| `s` | CronJobs | Suspend, or resume a suspended one, after a confirmation |
+| `h` | Deployments, statefulsets, daemonsets | Rollout history (also on a read-only server) |
+| `r` | Rollout history | Roll back to the selected revision. The cursor starts on the previous one; the dialog lists the image changes |
+| `Enter` | Rollout history | Show the revision's images and change cause in the status line |
+| `N` | Rollout history | Sort by revision (the table is newest first) |
+
+**Drain** opens a dialog: grace period (empty: each pod's own), timeout (120 s, at most 600), ignore DaemonSets (on), delete emptyDir data (off), force pods without a controller (off). `<OK>` shows what will happen and changes nothing: the pods to evict, those left in place and those that stop the drain. `<Drain>` is there only when nothing stops it; the focus is on `<Cancel>`. While it runs each pod shows its state; `<Stop>`, `Esc` or a click outside stops it and leaves the node cordoned.
 
 ### Editor
 

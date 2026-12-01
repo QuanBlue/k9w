@@ -67,6 +67,14 @@ var (
 	ObjectDelete     = Action{"delete"}
 	ObjectScale      = Action{"scale"}
 	ObjectRestart    = Action{"restart"}
+	NodeCordon       = Action{"node_cordon"}
+	NodeUncordon     = Action{"node_uncordon"}
+	NodeDrain        = Action{"node_drain"}
+	RolloutUndo      = Action{"rollout_undo"}
+	SetImage         = Action{"set_image"}
+	CronJobTrigger   = Action{"cronjob_trigger"}
+	CronJobSuspend   = Action{"cronjob_suspend"}
+	CronJobResume    = Action{"cronjob_resume"}
 	PortForward      = Action{"port_forward"}
 	HelmValues       = Action{"helm_values"}
 	HelmRollback     = Action{"helm_rollback"}
@@ -151,7 +159,7 @@ func Actions() []string {
 	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
-		ObjectScale, ObjectRestart, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
+		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused}

@@ -536,7 +536,7 @@ Values:
 
 ## Appendix D. Base path and write actions
 
-See `docs/decisions/0004-base-path.md` and `docs/decisions/0005-write-actions.md`.
+See `docs/decisions/0004-base-path.md`, `docs/decisions/0005-write-actions.md` and `docs/decisions/0009-more-write-actions.md`.
 
 ### D.1 Serving under a sub path
 
@@ -616,6 +616,70 @@ Implementation notes (M3):
 - Audit: `apply`, `delete` (kill included), `scale`, `restart`, `secret_reveal`, with
   `denied` for CSRF, step-up and RBAC refusals. A disabled feature is `feature_denied`
   with resource `<group/version/resource>/<verb>`.
+
+### D.3 Node, rollout, image and CronJob actions
+
+Design: [ADR 0009](decisions/0009-more-write-actions.md). `{t}` is `{g}/{v}/{r}/{ns}/{name}` as in B.3 (a node has `_` as its namespace). Every `POST` passes the gates of D.2 (CSRF token, `readOnly=false`, step-up outside dev mode, protected namespaces, RBAC through impersonation), writes one audit line, and refuses the `X-K9w-AI-Proposal` header (`400`). A body is optional unless a field is required; unknown fields are `400`.
+
+| Action | Request | Answer | Audit action |
+|---|---|---|---|
+| Cordon | `POST /api/cordon/{t}` (nodes) | `{"unschedulable":true}` | `node_cordon` |
+| Uncordon | `POST /api/uncordon/{t}` (nodes) | `{"unschedulable":false}` | `node_uncordon` |
+| Drain | `POST /api/drain/{t}` (nodes), below | plan, or a stream | `node_drain` |
+| Rollout history | `GET /api/rollout/{t}` | below | none (a read) |
+| Rollout undo | `POST /api/undo/{t}` body `{"revision"?:n}` | `{"revision":n}` | `rollout_undo` |
+| Set image | `POST /api/image/{t}` body `{"containers":[{"name","image","init"?}]}` | `{"containers":n}` | `set_image` |
+| Trigger a CronJob | `POST /api/trigger/{t}` | `{"job":"<name>"}` | `cronjob_trigger` |
+| Suspend, resume a CronJob | `POST /api/suspend/{t}`, `POST /api/resume/{t}` | `{"suspend":bool}` | `cronjob_suspend`, `cronjob_resume` |
+
+Cordon and uncordon patch `spec.unschedulable`; other resources are `400 not_a_node` or `400 not_a_cronjob`.
+
+#### Drain
+
+Body, every field optional:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `dryRun` | `false` | Answer the plan, change nothing |
+| `gracePeriodSeconds` | the pod's own | 1 to 86400. 0 (force delete) is refused |
+| `timeoutSeconds` | 120 | 1 to 600 |
+| `ignoreDaemonSets` | `true` | Leave DaemonSet pods in place; `false` makes them refuse the drain |
+| `deleteEmptyDirData` | `false` | Evict pods with `emptyDir` volumes (their data is lost) |
+| `force` | `false` | Evict pods that no controller manages (nothing recreates them) |
+
+- Plan, per pod of the node: `skip` for static (mirror) pods and ignored DaemonSet pods; `refuse` for pods that need an option that is off; otherwise `evict`. Finished pods are always evicted.
+- `dryRun` answers `{"pods":[{"namespace","name","owner","action","reason"?}],"unschedulable":bool}`.
+- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout.
+- If any pod of the node is in a protected namespace, a caller outside `k9w:admin` gets `403 namespace_protected`, dry run included.
+
+The answer of a drain that started is `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
+
+```
+{"type":"start","pods":[...plan...]}
+{"type":"pod","pod":{"namespace":"shop","name":"web-1","status":"blocked","message":"Cannot evict pod ..."}}
+{"type":"alive"}
+{"type":"done","ok":false,"message":"drain incomplete (timed out after 2m0s): 3 of 4 pods evicted; the node stays cordoned","results":[...]}
+```
+
+`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s) or the timeout stops the drain; the node stays cordoned. The audit line is written when it ends: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
+
+#### Rollout history and undo
+
+Deployments, statefulsets and daemonsets (`400 not_rollable` otherwise). The history is read with the caller's identity (ReplicaSets or ControllerRevisions owned by the workload), newest first:
+
+```
+{"revisions":[{"revision":2,"name":"web-5d9c...","created":"<RFC 3339>","images":[{"name":"app","image":"nginx:2","init"?:true}],"changeCause":"","current":true}]}
+```
+
+Undo restores the pod template of `revision`; absent or 0 means the newest revision that is not the current one. A paused Deployment is `409 paused`, no previous revision `409 no_revision`, an unknown one `404 no_revision`, a template equal to the present one `409 no_change`.
+
+#### Set image
+
+Pods, deployments, statefulsets, daemonsets, replicasets and cronjobs (`400 not_supported` otherwise). 1 to 100 containers, each named once; `init` selects an init container. An image is 1 to 512 printable ASCII characters without spaces (`400 bad_image`); a container the object does not have is `400 unknown_container`. Only the `image` fields are patched.
+
+#### CronJobs
+
+Trigger creates a Job from `spec.jobTemplate` named `<cronjob>-manual-<5 characters>` (at most 63), with the annotation `cronjob.kubernetes.io/instantiate: manual` and an owner reference to the CronJob. A protected namespace refuses it like any write.
 
 ## Appendix E. Helm releases
 

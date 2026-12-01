@@ -252,6 +252,27 @@ const en: Section[] = [
     ],
     children: [
       {
+        id: "operate",
+        title: "Nodes, rollouts and CronJobs",
+        blocks: [
+          { p: "These keys appear only in the list they act on." },
+          {
+            keys: [
+              ["c", "Cordon a node: no new pods are scheduled on it"],
+              ["u", "Uncordon a node"],
+              ["r", "Drain a node (on the node list)"],
+              ["i", "Set the images of a pod, workload or CronJob"],
+              ["h", "Rollout history of a deployment, statefulset or daemonset (a read)"],
+              ["r", "Roll back to the selected revision (in the rollout history)"],
+              ["t", "Trigger a CronJob: run a Job from it now"],
+              ["s", "Suspend or resume a CronJob"],
+            ],
+          },
+          { p: "Drain asks for its options (grace period, timeout, DaemonSets, emptyDir data, pods without a controller), then shows what will happen before anything changes: the pods to evict, those left in place and those that stop it. `<Drain>` cordons the node and evicts the pods one by one; a PodDisruptionBudget can hold a pod back, and k9w tries again until the timeout. `<Stop>` or `Esc` stops it. The node stays cordoned until you uncordon it. Only `k9w:admin` may drain a node that runs pods of a protected namespace." },
+          { p: "The rollout history lists the revisions, newest first, with their images and change cause. The cursor starts on the previous one; `r` shows the image changes and, once confirmed, puts that pod template back, as `kubectl rollout undo` does." },
+        ],
+      },
+      {
         id: "helm",
         title: "Helm releases",
         blocks: [
@@ -612,6 +633,27 @@ const vi: Section[] = [
       { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
     ],
     children: [
+      {
+        id: "operate",
+        title: "Node, rollout và CronJob",
+        blocks: [
+          { p: "Các phím này chỉ xuất hiện trong danh sách mà chúng tác động." },
+          {
+            keys: [
+              ["c", "Cordon node: không lập lịch thêm pod nào lên node"],
+              ["u", "Uncordon node"],
+              ["r", "Drain node (trong danh sách node)"],
+              ["i", "Đổi image của pod, workload hoặc CronJob"],
+              ["h", "Lịch sử rollout của deployment, statefulset hoặc daemonset (chỉ đọc)"],
+              ["r", "Rollback về revision đang chọn (trong lịch sử rollout)"],
+              ["t", "Trigger CronJob: chạy ngay một Job từ nó"],
+              ["s", "Tạm dừng (suspend) hoặc chạy lại (resume) CronJob"],
+            ],
+          },
+          { p: "Drain hỏi các tuỳ chọn (grace period, timeout, DaemonSet, dữ liệu emptyDir, pod không có controller), rồi cho xem điều sẽ xảy ra trước khi thay đổi gì: các pod sẽ bị evict, các pod được giữ lại và các pod khiến drain dừng. `<Drain>` cordon node rồi evict từng pod; PodDisruptionBudget có thể giữ một pod lại, k9w thử lại cho đến khi hết timeout. `<Stop>` hoặc `Esc` dừng lại. Node vẫn bị cordon cho đến khi bạn uncordon. Chỉ `k9w:admin` được drain node đang chạy pod thuộc namespace được bảo vệ." },
+          { p: "Lịch sử rollout liệt kê các revision, mới nhất trước, kèm image và change cause. Con trỏ bắt đầu ở revision liền trước; `r` hiện các image sẽ đổi và, sau khi xác nhận, đưa pod template đó trở lại, như `kubectl rollout undo`." },
+        ],
+      },
       {
         id: "helm",
         title: "Helm release",

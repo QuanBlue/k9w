@@ -25,7 +25,7 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn.
+**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, edit, delete, scale, restart, cordon and drain, rollout history and undo, set image, CronJob trigger and suspend, Secret reveal, Helm releases, login with local accounts and TOTP, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** port forward, OIDC, WebAuthn.
 
 ## Run modes
 

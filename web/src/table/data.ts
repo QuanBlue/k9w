@@ -89,28 +89,44 @@ export class TableData {
         break;
       case "rows": {
         // Pages arrive in list order; append then sort once per page.
-        let appended = false;
+        const moved = new Set<string>();
         for (const r of f.rows) {
-          if (this.put(this.shape(r), ch, false)) appended = true;
+          if (this.put(this.shape(r), ch)) moved.add(r.uid);
         }
-        if (appended) this.sortAll();
+        if (moved.size > 0) {
+          this.order = this.without(moved);
+          for (const uid of moved) this.order.push(uid);
+          this.sortAll();
+          ch.order = true;
+        }
         if (!f.more) {
           this.loading = false;
           ch.order = true; // also covers an empty last page
         }
         break;
       }
-      case "diff":
+      case "diff": {
+        const moved = new Set<string>();
+        const gone = new Set<string>();
         for (const r of f.add ?? []) {
-          this.put(this.shape(r), ch, true);
+          if (this.put(this.shape(r), ch)) moved.add(r.uid);
           ch.flash.push([r.uid, "add"]);
         }
         for (const r of f.upd ?? []) {
-          this.put(this.shape(r), ch, true);
+          if (this.put(this.shape(r), ch)) moved.add(r.uid);
           ch.flash.push([r.uid, "mod"]);
         }
-        for (const uid of f.del ?? []) this.remove(uid, ch);
+        for (const uid of f.del ?? []) {
+          if (!this.remove(uid, ch)) continue;
+          moved.delete(uid);
+          gone.add(uid);
+        }
+        if (moved.size > 0 || gone.size > 0) {
+          this.place(moved, gone);
+          ch.order = true;
+        }
         break;
+      }
       case "err":
         this.error = { code: f.code, message: f.message, ...(f.reason ? { reason: f.reason } : {}) };
         this.loading = false;
@@ -155,8 +171,11 @@ export class TableData {
     return this.sortIdx < 0 && this.sort.desc ? -c : c;
   }
 
-  /** Insert or replace a row. Returns true when it was appended unsorted. */
-  private put(r: Row, ch: Change, sorted: boolean): boolean {
+  /**
+   * Insert or replace a row. Returns true when its place in the order has to be
+   * found: it is new, or its sort position may have changed.
+   */
+  private put(r: Row, ch: Change): boolean {
     const prev = this.rows.get(r.uid);
     const prevSk = this.sk.get(r.uid);
     const sk = this.sortKey(r);
@@ -166,27 +185,39 @@ export class TableData {
     this.at.set(r.uid, Date.now());
     ch.updated.push(r.uid);
     this.grow(r, ch);
-    if (prev && key(prev) === key(r) && prevSk === sk) return false;
-    if (prev) this.order.splice(this.order.indexOf(r.uid), 1);
-    ch.order = true;
-    if (sorted) {
-      this.order.splice(this.insertAt(r.uid), 0, r.uid);
-      return false;
-    }
-    this.order.push(r.uid);
-    return true;
+    return !prev || key(prev) !== key(r) || prevSk !== sk;
   }
 
-  private remove(uid: string, ch: Change) {
-    if (!this.rows.has(uid)) return;
-    this.rows.delete(uid);
+  /** Drop a row, leaving the order to the caller. Returns false if unknown. */
+  private remove(uid: string, ch: Change): boolean {
+    if (!this.rows.delete(uid)) return false;
     this.text.delete(uid);
     this.at.delete(uid);
     this.sk.delete(uid);
-    const i = this.order.indexOf(uid);
-    if (i >= 0) this.order.splice(i, 1);
     ch.removed.push(uid);
-    ch.order = true;
+    return true;
+  }
+
+  private without(a: Set<string>, b?: Set<string>): string[] {
+    return this.order.filter((u) => !a.has(u) && !b?.has(u));
+  }
+
+  /**
+   * Take the gone and the moved UIDs out of the order and put the moved ones
+   * back in their places, in one pass over the order however many there are: a
+   * metrics poll changes the sort key of most rows of a big table at once.
+   */
+  private place(moved: Set<string>, gone: Set<string>) {
+    const rest = this.without(moved, gone);
+    const next: string[] = [];
+    let from = 0;
+    for (const uid of [...moved].sort(this.compare)) {
+      const to = this.insertAt(rest, uid, from);
+      while (from < to) next.push(rest[from++]!);
+      next.push(uid);
+    }
+    while (from < rest.length) next.push(rest[from++]!);
+    this.order = next;
   }
 
   private grow(r: Row, ch: Change) {
@@ -203,12 +234,13 @@ export class TableData {
     this.order.sort(this.compare);
   }
 
-  private insertAt(uid: string): number {
-    let lo = 0;
-    let hi = this.order.length;
+  /** Where uid goes in the sorted list, at or after from. */
+  private insertAt(list: string[], uid: string, from: number): number {
+    let lo = from;
+    let hi = list.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (this.compare(this.order[mid]!, uid) < 0) lo = mid + 1;
+      if (this.compare(list[mid]!, uid) < 0) lo = mid + 1;
       else hi = mid;
     }
     return lo;

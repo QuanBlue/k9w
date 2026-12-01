@@ -87,10 +87,10 @@ var (
 
 // header is the plain part after the fixed prefix.
 type header struct {
-	Cipher     string    `json:"cipher"`
-	ChunkSize  int       `json:"chunkSize"`
-	Nonce      []byte    `json:"nonce"`
-	Recipients []stanza  `json:"recipients"`
+	Cipher     string   `json:"cipher"`
+	ChunkSize  int      `json:"chunkSize"`
+	Nonce      []byte   `json:"nonce"`
+	Recipients []stanza `json:"recipients"`
 }
 
 const cipherName = "xchacha20poly1305-stream"
@@ -200,8 +200,10 @@ const maxChunks = 1<<56 - 1
 
 // writer encrypts the body.
 type writer struct {
-	w       io.Writer
-	aead    interface{ Seal(dst, nonce, plaintext, ad []byte) []byte }
+	w    io.Writer
+	aead interface {
+		Seal(dst, nonce, plaintext, ad []byte) []byte
+	}
 	prefix  []byte
 	ad      []byte
 	buf     []byte
@@ -302,8 +304,10 @@ func (w *writer) Close() error {
 
 // reader decrypts the body.
 type reader struct {
-	r       *bufio.Reader
-	aead    interface{ Open(dst, nonce, ciphertext, ad []byte) ([]byte, error) }
+	r    *bufio.Reader
+	aead interface {
+		Open(dst, nonce, ciphertext, ad []byte) ([]byte, error)
+	}
 	prefix  []byte
 	ad      []byte
 	size    int

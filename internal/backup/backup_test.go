@@ -186,7 +186,6 @@ func open(t *testing.T, b []byte) *Bundle {
 
 // memSafety collects the safety backup in memory.
 type memSafety struct {
-	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
@@ -370,7 +369,7 @@ func TestTamperedFiles(t *testing.T) {
 			copy(f[body+ct:], a)
 			return f
 		}, ErrTampered},
-		"chunk dropped": {func(f []byte) []byte { return append(f[:body+ct:body+ct], f[body+2*ct:]...) }, ErrTampered},
+		"chunk dropped":     {func(f []byte) []byte { return append(f[:body+ct:body+ct], f[body+2*ct:]...) }, ErrTampered},
 		"cut after a chunk": {func(f []byte) []byte { return f[:body+2*ct] }, ErrTruncated},
 		// A partial chunk cannot be told apart from a changed one.
 		"cut inside a chunk": {func(f []byte) []byte { return f[:body+2*ct+100] }, ErrTampered},

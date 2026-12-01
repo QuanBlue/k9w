@@ -48,7 +48,7 @@ type Preview struct {
 	Warnings []string `json:"warnings"`
 	// ValuesDiff lists the reference values that differ ("key: current ->
 	// backup"). They are never applied.
-	ValuesDiff []string        `json:"valuesDiff"`
+	ValuesDiff []string         `json:"valuesDiff"`
 	Reach      []clusters.Reach `json:"reach,omitempty"`
 	// Confirm is what the operator types to go ahead.
 	Confirm string `json:"confirm"`

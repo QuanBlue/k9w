@@ -39,6 +39,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/text/unicode/norm"
 )
 
 // FormatVersion is the version of the envelope this build writes and reads.
@@ -64,15 +65,19 @@ const (
 )
 
 // The argon2id parameters of a new passphrase stanza, and the bounds a reader
-// accepts (a file must not make the reader spend unbounded memory or time).
+// accepts. The header is not authenticated before the derivation, so a
+// crafted file chooses them: they stay near what this build writes (twice at
+// most), and a header holds one passphrase stanza (as age does for scrypt),
+// so that opening a file in a pod (the CLI, the admin console's import) costs
+// at most 128 MiB once.
 const (
 	argonTime      = 3
 	argonMemoryKiB = 64 << 10
 	argonThreads   = 4
-	maxArgonTime   = 10
-	maxArgonMemKiB = 1 << 20 // 1 GiB
+	maxArgonTime   = 4
+	maxArgonMemKiB = 128 << 10
 	minArgonMemKiB = 8 << 10
-	maxArgonThread = 16
+	maxArgonThread = 8
 )
 
 // Errors of the envelope. Compare with errors.Is.
@@ -130,7 +135,10 @@ type Passphrase struct {
 }
 
 // NewPassphrase checks the length of p (at least MinPassphrase characters).
+// p is normalised to Unicode NFC first: the same phrase typed on systems that
+// compose accents differently (é as one code point or e + ´) opens the file.
 func NewPassphrase(p string) (*Passphrase, error) {
+	p = norm.NFC.String(p)
 	if len([]rune(p)) < MinPassphrase {
 		return nil, ErrWeakPass
 	}
@@ -366,6 +374,15 @@ func Decrypt(r io.Reader, id Identity) (io.Reader, error) {
 	}
 	if h.Cipher != cipherName || len(h.Nonce) != noncePrefix || h.ChunkSize < 64 || h.ChunkSize > 16<<20 || len(h.Recipients) == 0 || len(h.Recipients) > 16 {
 		return nil, fmt.Errorf("%w: unexpected header", ErrTampered)
+	}
+	passphrases := 0
+	for _, s := range h.Recipients {
+		if s.Type == "passphrase" {
+			passphrases++
+		}
+	}
+	if passphrases > 1 {
+		return nil, fmt.Errorf("%w: more than one passphrase stanza", ErrTampered)
 	}
 	var fileKey []byte
 	var firstErr error

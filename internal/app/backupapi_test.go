@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -373,4 +374,25 @@ func readRestoreStream(t *testing.T, body []byte) ([]byte, map[string]any) {
 		t.Fatal("no start line")
 	}
 	return safety, last
+}
+
+// One import step at a time in a process: a restore and a decryption take the
+// same slot, and neither waits for it.
+func TestBackupOneImportAtATime(t *testing.T) {
+	b := &backupAPI{busy: make(chan struct{}, 1)}
+	release, err := b.enter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.enter()
+	var ae *auth.Error
+	if !errors.As(err, &ae) || ae.Status != http.StatusTooManyRequests || ae.Code != "backup_busy" {
+		t.Fatalf("second enter: %v", err)
+	}
+	release()
+	release2, err := b.enter()
+	if err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+	release2()
 }

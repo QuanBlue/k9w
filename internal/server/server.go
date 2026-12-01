@@ -407,6 +407,16 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 // Handler returns the root handler.
 func (s *Server) Handler() http.Handler { return s.handler }
 
+// PauseForRestore ends the WebSocket streams and the port forwards running
+// here: a restore took the lock (ADR 0016). The server keeps running and
+// answers 503 meanwhile (Options.Paused).
+func (s *Server) PauseForRestore() {
+	s.ws.CloseAll()
+	if s.pf != nil {
+		s.pf.CutAll(portforward.ReasonRestore)
+	}
+}
+
 // Close ends the port forwards, writing their audit lines.
 func (s *Server) Close() {
 	if s.pf != nil {

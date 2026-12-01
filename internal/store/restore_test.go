@@ -8,20 +8,73 @@ import (
 	"time"
 )
 
-func TestActiveRestoreLock(t *testing.T) {
-	now := time.Now()
-	l, _ := json.Marshal(RestoreLock{ID: "x", Until: now.Add(time.Minute)})
-	if got, ok := ActiveRestoreLock(map[string][]byte{KeyRestoreLock: l}, now); !ok || got.ID != "x" {
-		t.Fatalf("%+v %v", got, ok)
+func lockData(t *testing.T, l RestoreLock) map[string][]byte {
+	return map[string][]byte{KeyRestoreLock: mustMarshal(t, l)}
+}
+
+// The lock lasts its TTL from when this process first saw it, whatever the
+// clock of the host that took it says.
+func TestLockClockMeasuresFromFirstSight(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	// Taken by a host whose clock is an hour behind (At far in the past): an
+	// expiry written by that host would already be over here.
+	d := lockData(t, RestoreLock{ID: "x", TTLSeconds: 600, At: now.Add(-time.Hour)})
+	var c LockClock
+	if l, ok := c.Active(d, now); !ok || l.ID != "x" {
+		t.Fatalf("a fresh lock from a host behind does not hold: %+v %v", l, ok)
 	}
-	if _, ok := ActiveRestoreLock(map[string][]byte{KeyRestoreLock: l}, now.Add(2*time.Minute)); ok {
-		t.Fatal("expired lock active")
+	if _, ok := c.Active(d, now.Add(9*time.Minute)); !ok {
+		t.Fatal("expired before its TTL from first sight")
 	}
-	if _, ok := ActiveRestoreLock(map[string][]byte{KeyRestoreLock: []byte("garbage")}, now); ok {
-		t.Fatal("a damaged lock must not lock")
+	if _, ok := c.Active(d, now.Add(10*time.Minute)); ok {
+		t.Fatal("holds past its TTL from first sight")
 	}
-	if _, ok := ActiveRestoreLock(nil, now); ok {
+	// Another lock ID starts again; so does one after the lock was gone.
+	d2 := lockData(t, RestoreLock{ID: "y", TTLSeconds: 600, At: now.Add(time.Hour)})
+	if _, ok := c.Active(d2, now.Add(11*time.Minute)); !ok {
+		t.Fatal("a new lock ID did not start a new TTL")
+	}
+	if _, ok := c.Active(nil, now.Add(12*time.Minute)); ok {
 		t.Fatal("no lock")
+	}
+	if _, ok := c.Active(d2, now.Add(30*time.Minute)); !ok {
+		t.Fatal("the same ID seen again after a gap starts again")
+	}
+	for _, bad := range []map[string][]byte{
+		{KeyRestoreLock: []byte("garbage")},
+		lockData(t, RestoreLock{ID: "", TTLSeconds: 600}),
+		lockData(t, RestoreLock{ID: "z"}),
+	} {
+		var c LockClock
+		if _, ok := c.Active(bad, now); ok {
+			t.Fatalf("a damaged lock must not lock: %q", bad[KeyRestoreLock])
+		}
+	}
+}
+
+func TestRestoreLockStaleNeedsTheSkewMargin(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	l := RestoreLock{ID: "x", TTLSeconds: 600, At: at}
+	if l.Stale(at.Add(10*time.Minute + LockSkew - time.Second)) {
+		t.Fatal("stale inside the margin")
+	}
+	if !l.Stale(at.Add(10*time.Minute + LockSkew + time.Second)) {
+		t.Fatal("not stale after TTL and margin")
+	}
+}
+
+// No clock enters the renumbering: a restoring host ahead of the servers would
+// otherwise leave versions in their future.
+func TestRestampUsersUsesNoClock(t *testing.T) {
+	data := map[string][]byte{"ann": mustMarshal(t, User{Username: "ann", PasswordHash: "h", Ver: 10, SessionEpoch: 2})}
+	out, err := RestampUsers(data, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u User
+	_ = json.Unmarshal(out["ann"], &u)
+	if u.Ver != 11 || u.SessionEpoch != 3 {
+		t.Fatalf("restamped %+v, want ver 11 epoch 3", u)
 	}
 }
 
@@ -55,8 +108,7 @@ func TestCheckAndRestampUsers(t *testing.T) {
 
 	root, _ := s.Get(ctx, "root")
 	cur := map[string][]byte{"root": mustMarshal(t, User{Username: "root", Ver: root.Ver + 1000, SessionEpoch: 40})}
-	now := time.UnixMilli(5)
-	out, err := RestampUsers(snap.Data, cur, keys.Integrity, now)
+	out, err := RestampUsers(snap.Data, cur, keys.Integrity)
 	if err != nil {
 		t.Fatal(err)
 	}

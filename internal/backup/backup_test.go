@@ -651,7 +651,7 @@ func TestOlderSchemaIsMigrated(t *testing.T) {
 // resign signs u with key the way a signed store does.
 func resign(t *testing.T, key []byte, u store.User) []byte {
 	t.Helper()
-	out, err := store.RestampUsers(map[string][]byte{u.Username: mustJSON(t, u)}, nil, key, time.Unix(0, 0))
+	out, err := store.RestampUsers(map[string][]byte{u.Username: mustJSON(t, u)}, nil, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func TestPartialFailureReportsWhatWasWritten(t *testing.T) {
 	if r.LockReleased {
 		t.Fatal("a half-written state must stay locked")
 	}
-	if _, locked := store.ActiveRestoreLock(load(t, dst.Backends[PartKeys]), time.Now()); !locked {
+	if _, locked := store.ReadRestoreLock(load(t, dst.Backends[PartKeys])); !locked {
 		t.Fatal("no lock")
 	}
 	if len(al.ev) != 1 || al.ev[0].Outcome != audit.Failure {
@@ -801,22 +801,159 @@ func TestLockRefusesASecondRestore(t *testing.T) {
 	file, _ := export(t, src, ExportOptions{})
 	dst := clusterEnv("b")
 	seed(t, dst, "b")
-	if err := takeLock(ctx, dst.Backends[PartKeys], store.RestoreLock{ID: "other", Until: time.Now().Add(time.Minute), By: "alice"}, time.Now()); err != nil {
+	// Another host took it; even if that host's clock is well behind ours (an
+	// absolute expiry would be over), the lock stands within the margin.
+	other := store.RestoreLock{ID: "other", TTLSeconds: 60, At: time.Now().Add(-3 * time.Minute), By: "alice"}
+	if err := takeLock(ctx, dst.Backends[PartKeys], other, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &memSafety{}, nil))
 	if !errors.Is(err, ErrLocked) || !strings.Contains(err.Error(), "alice") {
 		t.Fatalf("err %v", err)
 	}
-	// An expired lock does not stop anyone.
+	// An abandoned lock (past TTL and the clock margin) does not stop anyone.
 	if err := releaseLock(ctx, dst.Backends[PartKeys], ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := takeLock(ctx, dst.Backends[PartKeys], store.RestoreLock{ID: "old", Until: time.Now().Add(-time.Minute)}, time.Now()); err != nil {
+	old := store.RestoreLock{ID: "old", TTLSeconds: 60, At: time.Now().Add(-time.Minute - store.LockSkew - time.Second)}
+	if err := takeLock(ctx, dst.Backends[PartKeys], old, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The manifest names the installation; the preview tells a backup of this
+// installation from one of another (and warns); a restore keeps the target's
+// installation ID.
+func TestInstallationID(t *testing.T) {
+	ctx := context.Background()
+	a := clusterEnv("a")
+	seed(t, a, "a")
+	idA := store.InstallationID(load(t, a.Backends[PartKeys]))
+	if idA == "" {
+		t.Fatal("no installation ID at the first start")
+	}
+	file, res := export(t, a, ExportOptions{})
+	if res.Manifest.Installation != idA {
+		t.Fatalf("manifest installation %q, want %q", res.Manifest.Installation, idA)
+	}
+	b := open(t, file)
+
+	pv, err := MakePreview(ctx, b, a, PreviewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pv.SameInstallation || slices.ContainsFunc(pv.Warnings, func(w string) bool { return strings.Contains(w, "another installation") }) {
+		t.Fatalf("same installation: %v %v", pv.SameInstallation, pv.Warnings)
+	}
+
+	c := clusterEnv("c")
+	seed(t, c, "c")
+	idC := store.InstallationID(load(t, c.Backends[PartKeys]))
+	pv, err = MakePreview(ctx, b, c, PreviewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.SameInstallation || !slices.ContainsFunc(pv.Warnings, func(w string) bool { return strings.Contains(w, "another installation") }) {
+		t.Fatalf("another installation: %v %v", pv.SameInstallation, pv.Warnings)
+	}
+	if _, err := Restore(ctx, b, c, restoreOpts(t, &memSafety{}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	keys := load(t, c.Backends[PartKeys])
+	if store.InstallationID(keys) != idC {
+		t.Fatalf("the target took the backup's installation ID")
+	}
+	if !bytes.Equal(store.KeyOf(keys, store.DataKeyTOTP), store.KeyOf(load(t, a.Backends[PartKeys]), store.DataKeyTOTP)) {
+		t.Fatal("the keys were not restored")
+	}
+}
+
+// A safety backup of a damaged state fails Open's checks; OpenSafety lists the
+// problems and lets it be restored as it was, without re-signing the record
+// that does not verify.
+func TestSafetyBackupOfADamagedStateRestoresWithForce(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	file, _ := export(t, src, ExportOptions{})
+	dst := clusterEnv("b")
+	seed(t, dst, "b")
+	// Someone changed bob's record in the store: its MAC no longer verifies.
+	users := load(t, dst.Backends[PartUsers])
+	var bob map[string]any
+	if err := json.Unmarshal(users["bob"], &bob); err != nil {
+		t.Fatal(err)
+	}
+	bob["groups"] = []string{"k9w:admin"}
+	users["bob"] = mustJSON(t, bob)
+	put(t, dst.Backends[PartUsers], users)
+
+	var s memSafety
+	if _, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &s, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(bytes.NewReader(s.buf.Bytes()), testPass(t, pass1)); !errors.Is(err, store.ErrIntegrity) {
+		t.Fatalf("Open of the damaged safety backup: %v", err)
+	}
+	sb, err := OpenSafety(bytes.NewReader(s.buf.Bytes()), testPass(t, pass1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sb.Manifest.Safety || len(sb.Problems) == 0 || !strings.Contains(sb.Problems[0], "bob") {
+		t.Fatalf("safety %v problems %v", sb.Manifest.Safety, sb.Problems)
+	}
+	pv, err := MakePreview(ctx, sb, dst, PreviewOptions{})
+	if err != nil || !pv.Safety || len(pv.Problems) == 0 {
+		t.Fatalf("preview %+v %v", pv, err)
+	}
+	if _, err := Restore(ctx, sb, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	us, _, bad := restoredUsers(t, dst)
+	if _, err := us.Get(ctx, "admin-b"); err != nil {
+		t.Fatalf("admin-b: %v", err)
+	}
+	// bob is back as he was: still refused, not made valid by a new MAC.
+	if got, err := us.Get(ctx, "bob"); err == nil && !got.Disabled && !slices.Contains(*bad, "bob") {
+		t.Fatalf("the tampered record was re-signed: %+v", got)
+	}
+
+	// A regular backup cannot be forced.
+	if _, err := OpenSafety(bytes.NewReader(file), testPass(t, pass1)); !errors.Is(err, ErrNotSafety) {
+		t.Fatalf("OpenSafety of a regular backup: %v", err)
+	}
+}
+
+// A write a replica made just before it saw the lock (during the settle wait)
+// is in the safety backup: it is read after the wait.
+func TestSafetyBackupIsTakenAfterTheSettleWait(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	file, _ := export(t, src, ExportOptions{})
+	dst := clusterEnv("b")
+	sd := seed(t, dst, "b")
+	var s memSafety
+	opts := restoreOpts(t, &s, nil)
+	waits := 0
+	opts.Sleep = func(context.Context, time.Duration) error {
+		waits++
+		if waits == 1 {
+			if err := sd.users.Create(ctx, store.User{Username: "late", PasswordHash: "h", Groups: []string{"k9w:viewer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	}
+	if _, err := Restore(ctx, open(t, file), dst, opts); err != nil {
+		t.Fatal(err)
+	}
+	sb := open(t, s.buf.Bytes())
+	if _, ok := sb.Parts[PartUsers]["late"]; !ok {
+		t.Fatal("a write made during the settle wait is in neither the restored state nor the safety backup")
 	}
 }
 

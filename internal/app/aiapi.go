@@ -469,6 +469,7 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 func (a *App) newAIAdmin(ctx context.Context, cfg *config.Config, d Deps, groups func() []string, file *ai.Config, log *slog.Logger, now func() time.Time, anp *netguard.Policy) (*ai.Admin, error) {
 	o := ai.AdminOptions{Service: a.ai, File: file, FilePath: cfg.AIConfig, Groups: groups, Logger: log, Now: now, Net: anp}
 	b, problem := aiBackend(cfg, d)
+	b = d.guard.wrap(b)
 	if b != nil {
 		lctx, cancel := context.WithTimeout(ctx, startupTimeout)
 		_, err := b.Load(lctx)
@@ -578,7 +579,7 @@ func (a *App) storeConversations(cfg *config.Config, d Deps, central []store.Bac
 	default:
 		return nil
 	}
-	cs, err := ai.NewConvStore(shards, a.keys.Conv, kind, log, now)
+	cs, err := ai.NewConvStore(d.guard.wrapAll(shards), a.keys.Conv, kind, log, now)
 	if err != nil {
 		return fmt.Errorf("assistant conversations: %w", err)
 	}

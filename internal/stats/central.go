@@ -128,6 +128,17 @@ func open(b store.Backend, kind string, limit int, now func() time.Time, log *sl
 // Persisted reports whether the totals survive a restart.
 func (c *Collector) Persisted() bool { return c != nil && c.kind != KindMemory }
 
+// WrapBackend replaces the store of the document with wrap(store): the app
+// fences it while a restore replaces the state. Call it before Start.
+func (c *Collector) WrapBackend(wrap func(store.Backend) store.Backend) {
+	if c == nil {
+		return
+	}
+	c.writing.Lock()
+	defer c.writing.Unlock()
+	c.b = wrap(c.b)
+}
+
 // ---- writing ----
 
 // Flush adds what this process counted to the central document. What cannot be

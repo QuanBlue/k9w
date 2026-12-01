@@ -131,6 +131,10 @@ type Deps struct {
 	BackupSafetyDir string
 	// BackupMaxUpload replaces the size limit of an uploaded backup (tests).
 	BackupMaxUpload int64
+
+	// guard fences the stores a restore replaces; New sets it on its copy so
+	// that every store factory wraps what it returns.
+	guard *restoreGuard
 }
 
 // App is an assembled server.
@@ -165,7 +169,9 @@ type App struct {
 	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
 	// follows a restore through it. Both nil in dev mode.
 	keysBackend store.Backend
-	restore     *restoreWatch
+	// restoreID is the restore ID of the keys this generation was built from.
+	restoreID string
+	restore   *restoreWatch
 }
 
 // Flush writes what this process has counted to the central stores now. A
@@ -177,6 +183,24 @@ func (a *App) Flush() {
 		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
+}
+
+// pauseForRestore returns what a server does when a restore takes the lock:
+// it ends the WebSocket streams (shells, logs, watches) and the port forwards
+// here, cancels the assistant's turns and forgets its unsaved conversations,
+// which were made with the keys being replaced (the stores refuse their
+// writes anyway). The new requests get 503 meanwhile (server.Options.Paused).
+func (a *App) pauseForRestore(log *slog.Logger) func() {
+	return func() {
+		if a.Server != nil {
+			a.Server.PauseForRestore()
+		}
+		if a.ai != nil {
+			if n := a.ai.DropUnsaved(); n > 0 {
+				log.Warn("restore: assistant conversations with unsaved changes were dropped", "conversations", n)
+			}
+		}
+	}
 }
 
 // Close stops the port forwards, the assistant's turns and the watches, writes
@@ -224,6 +248,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if d.Audit == nil {
 		d.Audit = os.Stdout
 	}
+	d.guard = &restoreGuard{}
 	now := d.Now
 	if now == nil {
 		now = time.Now
@@ -283,6 +308,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if serr != nil {
 		log.Warn(serr.Error())
 	}
+	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
 	var auditLog audit.Auditor = coll.Tee(audit.New(sinks.out))
 	fail := func(err error) (*App, error) {
@@ -317,7 +343,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		opts.Auth = da
 	} else {
-		a.convShards = func() ([]store.Backend, error) { return conversationShards(cfg, d, central.conv) }
+		a.convShards = func() ([]store.Backend, error) {
+			s, err := conversationShards(cfg, d, central.conv)
+			return d.guard.wrapAll(s), err
+		}
 		svc, err := a.newAuthService(ctx, cfg, d, central.auth(cfg), auditLog, log, now)
 		if err != nil {
 			return fail(err)
@@ -329,8 +358,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
-		// A restore pauses this server, then makes it reload (ADR 0016).
-		a.restore = newRestoreWatch(ctx, a.keysBackend, cmp.Or(d.RestorePoll, restorePoll), d.Reload, log, now)
+		// A restore pauses this server, cuts what runs, fences its writes, then
+		// makes it reload (ADR 0016).
+		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now)
+		d.guard.arm(a.restore)
 		opts.Paused = a.restore.Paused
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
@@ -453,6 +484,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)
 		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
 			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
+	}
+	// Last: the pause it may cause uses the server and the assistant.
+	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
+	if a.restore.Paused() {
+		a.pauseForRestore(log)()
 	}
 	return a, nil
 }
@@ -578,6 +614,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		ac = ai.EmptyConfig()
 	}
 	ub, kind := aiUsageBackend(cfg, d, usage)
+	ub = d.guard.wrap(ub)
 	svc, err := ai.NewService(ai.Options{
 		Config: ac,
 		Reader: func(id kube.Identity) (ai.Reader, error) {
@@ -668,6 +705,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	if err != nil {
 		return nil, err
 	}
+	ub, kb = d.guard.wrap(ub), d.guard.wrap(kb)
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	// Read the users once now, so a missing Secret, a bad file mode or a
@@ -675,6 +713,14 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	if _, err := ub.Load(ctx); err != nil {
 		return nil, fmt.Errorf("reading users: %w", err)
 	}
+	// The restore this generation starts after: a later one makes it reload.
+	// Read before the keys: a restore in between then makes it reload (with
+	// the old ID and the new keys), never the reverse.
+	ks, err := kb.Load(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading keys: %w", err)
+	}
+	a.restoreID = string(ks.Data[store.KeyRestoreID])
 	keys, err := store.LoadOrCreateKeys(ctx, kb)
 	if err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)

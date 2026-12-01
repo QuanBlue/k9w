@@ -135,7 +135,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 		}
 	}
 	res := &Result{RestoreID: rand.Text()}
-	lock := store.RestoreLock{ID: res.RestoreID, Until: opts.Now().Add(opts.LockFor), By: opts.By}
+	lock := store.RestoreLock{ID: res.RestoreID, TTLSeconds: int64(max(opts.LockFor/time.Second, 1)), At: opts.Now().UTC(), By: opts.By}
 	keysB := env.Backends[PartKeys]
 	fail := func(part string, err error) (*Result, error) {
 		pe := &PartialError{Part: part, Written: res.Written, Safety: res.Safety, Err: err}
@@ -150,6 +150,11 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 	if err := takeLock(ctx, keysB, lock, opts.Now()); err != nil {
 		return nil, err
 	}
+	// Replicas see the lock within RestorePoll and refuse writes from then on;
+	// a write accepted just before is in the safety backup, read after this.
+	if err := opts.Sleep(ctx, opts.Settle); err != nil {
+		return fail("lock", err)
+	}
 
 	// The safety backup: the state as it is now, whatever it holds.
 	cur, err := collectRaw(ctx, env, opts)
@@ -160,20 +165,16 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 		return fail("safety backup", err)
 	}
 
-	writes, skipped, err := prepare(b, cur, env, opts.Now())
+	writes, skipped, err := prepare(b, cur, env)
 	if err != nil {
 		return fail("prepare", err)
 	}
 	res.Skipped = skipped
 
-	if err := opts.Sleep(ctx, opts.Settle); err != nil {
-		return fail("lock", err)
-	}
-
 	for _, w := range writes {
 		var err error
 		if w.name == PartKeys {
-			err = writeKeys(ctx, keysB, w.data, lock, opts.Now())
+			err = writeKeys(ctx, keysB, w.data, lock)
 		} else {
 			err = writePart(ctx, env.Backends[w.name], w.data)
 		}
@@ -219,7 +220,7 @@ type partWrite struct {
 }
 
 // prepare computes what is written to every part, before anything is.
-func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []string, error) {
+func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
 	var out []partWrite
 	var skipped []string
 	for _, p := range parts() {
@@ -235,11 +236,24 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 		}
 		switch p.name {
 		case PartUsers:
-			ik, _ := store.IntegrityKeyOf(b.Parts[PartKeys])
-			var err error
-			if data, err = store.RestampUsers(data, cur.Parts[PartUsers], ik, now); err != nil {
+			ik, pending := store.IntegrityKeyOf(b.Parts[PartKeys])
+			// A safety backup restored with its problems: a record that does
+			// not verify is written as it is, so it stays refused; re-signing
+			// it would make a tampered record valid.
+			bad := map[string]bool{}
+			if b.unchecked {
+				bad = store.UnverifiedUsers(data, ik, pending)
+			}
+			good := maps.Clone(data)
+			maps.DeleteFunc(good, func(name string, _ []byte) bool { return bad[name] })
+			out, err := store.RestampUsers(good, cur.Parts[PartUsers], ik)
+			if err != nil {
 				return nil, nil, fmt.Errorf("users: %w", err)
 			}
+			for name := range bad {
+				out[name] = data[name]
+			}
+			data = out
 		case PartStats:
 			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				// A stats.json of local mode is plain JSON of any size; a
@@ -253,6 +267,12 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 		case PartKeys:
 			delete(data, store.KeyRestoreLock)
 			delete(data, store.KeyRestoreID)
+			// The installation stays itself; without an ID, its next start
+			// makes one.
+			delete(data, store.KeyInstallation)
+			if id := cur.Parts[PartKeys][store.KeyInstallation]; len(id) > 0 {
+				data[store.KeyInstallation] = id
+			}
 		}
 		out = append(out, partWrite{name: p.name, required: p.required, data: data})
 	}
@@ -280,7 +300,8 @@ func collectRaw(ctx context.Context, env *Env, opts RestoreOptions) (*Bundle, er
 	}
 	sm := summarize(b.Parts)
 	b.Manifest = Manifest{K9WVersion: opts.Version, Created: opts.Now().UTC(), Mode: env.Mode, Namespace: env.Namespace,
-		ExternalURL: env.ExternalURL, Conversations: true, Counts: sm.Counts}
+		ExternalURL: env.ExternalURL, Conversations: true, Counts: sm.Counts,
+		Installation: store.InstallationID(b.Parts[PartKeys]), Safety: true}
 	return b, nil
 }
 
@@ -321,7 +342,7 @@ func writePart(ctx context.Context, b store.Backend, data map[string][]byte) err
 
 // writeKeys writes the restored keys with the new restore ID, keeping the
 // lock, if the lock is still this restore's.
-func writeKeys(ctx context.Context, b store.Backend, data map[string][]byte, lock store.RestoreLock, now time.Time) error {
+func writeKeys(ctx context.Context, b store.Backend, data map[string][]byte, lock store.RestoreLock) error {
 	lb, err := json.Marshal(lock)
 	if err != nil {
 		return err
@@ -337,8 +358,8 @@ func writeKeys(ctx context.Context, b store.Backend, data map[string][]byte, loc
 		if err != nil {
 			return err
 		}
-		if l, ok := store.ActiveRestoreLock(snap.Data, now); !ok || l.ID != lock.ID {
-			return errors.New("the restore lock was lost (expired or removed) before the keys were written")
+		if l, ok := store.ReadRestoreLock(snap.Data); !ok || l.ID != lock.ID {
+			return errors.New("the restore lock was lost (removed, or taken over as abandoned) before the keys were written")
 		}
 		err = b.Save(ctx, snap, data)
 		if errors.Is(err, store.ErrConflict) {
@@ -363,12 +384,12 @@ func takeLock(ctx context.Context, b store.Backend, lock store.RestoreLock, now 
 		if err != nil {
 			return fmt.Errorf("reading the keys: %w", err)
 		}
-		if l, ok := store.ActiveRestoreLock(snap.Data, now); ok {
+		if l, ok := store.ReadRestoreLock(snap.Data); ok && !l.Stale(now) {
 			by := l.By
 			if by == "" {
 				by = "the CLI"
 			}
-			return fmt.Errorf("%w (started by %s, the lock expires at %s; 'k9w restore --unlock' removes it)", ErrLocked, by, l.Until.UTC().Format(time.RFC3339))
+			return fmt.Errorf("%w (started by %s at %s by its clock, for %s; if it died, 'k9w restore --unlock' removes the lock)", ErrLocked, by, l.At.UTC().Format(time.RFC3339), l.TTL())
 		}
 		data := maps.Clone(snap.Data)
 		if data == nil {

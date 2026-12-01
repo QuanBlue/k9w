@@ -32,7 +32,9 @@ change flags, chart values or the API.
   SHA-256 of every part, complete set, integrity with its own keys, k9w version), shows what
   changes (`--dry-run` stops there), asks for the namespace, saves a safety backup, then
   replaces everything and signs everyone out; running pods answer `503 restore_in_progress`
-  meanwhile and reload by themselves. Works in local mode, in the pod and from a kubeconfig,
+  meanwhile, cut live streams and port forwards, refuse writes of the replaced state, and
+  reload by themselves (or exit to be restarted if they cannot). A damaged safety backup
+  restores with `--force`. The preview names the installation a backup comes from. Works in local mode, in the pod and from a kubeconfig,
   and across environments (local and cluster, another namespace or cluster). Audit actions
   `backup_export` and `backup_restore`.
 

@@ -69,6 +69,7 @@ const (
 	ReasonPodGone  = "pod-gone"
 	ReasonCluster  = "cluster-removed"
 	ReasonShutdown = "shutdown"
+	ReasonRestore  = "restore"
 )
 
 // Ended is the error of a Check, Verify or Dial that ends the forward for
@@ -637,6 +638,21 @@ func (m *Manager) unlink(f *forward) bool {
 func (m *Manager) report(i Info, reason string) {
 	if m.o.OnStop != nil {
 		m.o.OnStop(i, reason)
+	}
+}
+
+// CutAll ends the forwards running in this process: a restore took the lock
+// (ADR 0016). With Options.Shared the records stay, as at a shutdown; the
+// next generation's checks end them, since the restore ended their sessions.
+func (m *Manager) CutAll(reason string) {
+	all := func(*forward) bool { return true }
+	if m.o.Shared == nil {
+		m.stopWhere(reason, all)
+		return
+	}
+	for _, f := range m.all(all) {
+		f.cut(reason)
+		m.drop(f)
 	}
 }
 

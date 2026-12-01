@@ -143,6 +143,7 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 	b.Manifest = Manifest{
 		K9WVersion: opts.Version, Created: now().UTC(), Mode: env.Mode, Namespace: env.Namespace,
 		ExternalURL: env.ExternalURL, Conversations: !opts.NoConversations,
+		Installation: store.InstallationID(b.Parts[PartKeys]),
 	}
 	// The same checks as a restore: a backup that would be refused is not
 	// written (a damaged record is found now, not on the day it is needed).

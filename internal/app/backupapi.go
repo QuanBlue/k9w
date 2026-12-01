@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -94,9 +93,9 @@ type backupAPI struct {
 
 	mu      sync.Mutex
 	pending map[string]*pendingRestore
-	// opening admits one decryption at a time.
-	opening   chan struct{}
-	restoring atomic.Bool
+	// busy admits one import step at a time in this process: the decryption
+	// of an upload (argon2 takes up to 128 MiB) or a restore.
+	busy chan struct{}
 }
 
 // pendingRestore is a checked backup waiting for its confirmation. It is
@@ -113,7 +112,7 @@ type pendingRestore struct {
 
 func newBackupAPI(b *backupAPI) *backupAPI {
 	b.pending = map[string]*pendingRestore{}
-	b.opening = make(chan struct{}, 1)
+	b.busy = make(chan struct{}, 1)
 	if b.maxUpload == 0 {
 		b.maxUpload = maxBackupUpload
 	}
@@ -197,8 +196,10 @@ func (b *backupAPI) info(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	}
 	if kb := env.Backends[backup.PartKeys]; kb != nil {
 		if snap, err := kb.Load(r.Context()); err == nil {
-			if l, ok := store.ActiveRestoreLock(snap.Data, b.now()); ok {
-				out["restoreLock"] = lockInfo{By: l.By, Until: l.Until}
+			// The restoring host's times, to show: the lock may hold a little
+			// longer here (each server measures it by its own clock).
+			if l, ok := store.ReadRestoreLock(snap.Data); ok && b.now().Before(l.At.Add(l.TTL())) {
+				out["restoreLock"] = lockInfo{By: l.By, Until: l.At.Add(l.TTL())}
 			}
 		}
 	}
@@ -233,6 +234,17 @@ func (h *headerWriter) Write(p []byte) (int, error) {
 		h.w.WriteHeader(http.StatusOK)
 	}
 	return h.w.Write(p)
+}
+
+// enter takes the process's one import slot: a backup being checked or
+// restored. It does not wait: 429 backup_busy when taken.
+func (b *backupAPI) enter() (func(), error) {
+	select {
+	case b.busy <- struct{}{}:
+		return func() { <-b.busy }, nil
+	default:
+		return nil, &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second, Message: "another backup is being checked or restored on this server; try again in a few seconds"}
+	}
 }
 
 // export streams a new backup to the browser: the snapshot is read and
@@ -326,15 +338,11 @@ func (b *backupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth.Se
 		return &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
 			Message: "too many backup uploads (" + strconv.Itoa(backupPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s"}
 	}
-	if b.restoring.Load() {
-		return backupErr(http.StatusConflict, "restore_running", "a restore is running on this server")
+	release, err := b.enter()
+	if err != nil {
+		return err
 	}
-	select {
-	case b.opening <- struct{}{}:
-		defer func() { <-b.opening }()
-	default:
-		return &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second, Message: "another backup is being checked on this server; try again in a few seconds"}
-	}
+	defer release()
 	env, err := b.installation()
 	if err != nil {
 		return err
@@ -578,10 +586,11 @@ func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Se
 	if body.Confirm != env.ConfirmWord() {
 		return backupErr(http.StatusBadRequest, "confirm_mismatch", fmt.Sprintf("type %q to confirm the restore", env.ConfirmWord()))
 	}
-	if !b.restoring.CompareAndSwap(false, true) {
-		return backupErr(http.StatusConflict, "restore_running", "a restore is already running on this server")
+	release, err := b.enter()
+	if err != nil {
+		return err
 	}
-	defer b.restoring.Store(false)
+	defer release()
 	// Used once, whatever happens next.
 	b.mu.Lock()
 	if b.pending[body.Token] != p {
@@ -592,8 +601,8 @@ func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Se
 	b.dropLocked(body.Token)
 	b.mu.Unlock()
 
-	release := b.hold()
-	defer release()
+	unhold := b.hold()
+	defer unhold()
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(backupIODeadline))
 	st := &restoreStream{w: w, rc: rc}

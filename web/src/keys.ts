@@ -16,6 +16,7 @@ export type Action =
   | "escape"
   | "wide"
   | "help"
+  | "diag"
   | "describe"
   | "yaml"
   | "logs"
@@ -214,6 +215,7 @@ export const BINDINGS: readonly Binding[] = [
   // global
   { keys: [":"], action: "command", help: "Command", ctx: "global", group: "general" },
   { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
+  { keys: ["!"], action: "diag", help: "Cluster diagnostic", ctx: "global", group: "general" },
   // tables
   { keys: ["/"], action: "filter", help: "Filter (! inverts)", ctx: "table", group: "general" },
   { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },

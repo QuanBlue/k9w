@@ -47,6 +47,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs.
 - Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.
 - CPU and memory columns and header charts (needs metrics-server).
+- Cluster diagnostic in the header: one line that says whether the cluster is healthy (nodes, failing pods, API server, recent warnings), with a detail panel on `!`; read with your own permissions.
 - Used space of PVCs and PVs (`USED`, `%USED`) from the kubelets, off by default (`--volume-stats`; needs only `nodes/stats`, never `nodes/proxy`).
 - 43 themes, an in-app user guide in English and Vietnamese (`:guide`), and a `?` help generated from the key table.
 

@@ -35,6 +35,10 @@ type Client struct {
 	disc    []APIResource
 	discAt  time.Time
 	discTTL time.Duration
+
+	// reqs keeps the latency and outcome of the recent requests, for the
+	// cluster diagnostic (diag.go).
+	reqs reqLog
 }
 
 func newClient(cfg *rest.Config) (*Client, error) {
@@ -204,7 +208,11 @@ func (c *Client) get(ctx context.Context, path []string, q url.Values, accept st
 		return nil, err
 	}
 	req.Header.Set("Accept", accept)
+	start := time.Now()
 	resp, err := c.hc.Do(req)
+	if q.Get("watch") == "" {
+		c.reqs.record(start, resp, err, ctx)
+	}
 	if err != nil {
 		return nil, err
 	}

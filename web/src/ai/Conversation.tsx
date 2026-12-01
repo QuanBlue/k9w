@@ -5,6 +5,7 @@
 import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
+import { prefillText, takePrefill } from "./prefill";
 import { Banner, Frame } from "../components/Frame";
 import { ago } from "../clusters";
 import { Logo } from "../components/Logo";
@@ -176,6 +177,15 @@ export function Conversation(props: ConversationProps): JSX.Element {
   });
   // The input exists once the server said what the assistant can do.
   createEffect(on(ready, (r) => r && focusInput()));
+  // The cluster diagnostic's "Ask the assistant": its question waits in the input to be read and sent.
+  createEffect(() => {
+    if (!ready() || prefillText() === null || s().running) return;
+    const t = takePrefill();
+    if (t !== null) {
+      setInput(t);
+      focusInput();
+    }
+  });
 
   // ---- transcript scrolling ----
   function onScroll() {

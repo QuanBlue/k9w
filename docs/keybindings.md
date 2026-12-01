@@ -54,6 +54,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `Ctrl-b` `PageUp` | Page up |
 | `:` | Open the command bar |
 | `?` | Help overlay |
+| `!` | Cluster diagnostic: the details behind the status line in the header (see [Cluster diagnostic](#cluster-diagnostic)) |
 | `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match |
 | `Esc` | Clear the filter if one is set, otherwise go back one level (see [What `Esc` does](#what-esc-does)) |
 | `Enter` | Drill down (see below) |
@@ -445,6 +446,20 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 | `Esc` | Back (from an opened list, back to the dashboard) |
 
 The grid has 2, 3 or 4 columns by the width of the frame and fills it without scrolling.
+
+## Cluster diagnostic
+
+The header shows a line under the CPU and memory charts: green `● Healthy` (with `checked 12s ago`), or orange / red `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms`. It follows the cluster being viewed and the namespace of the view (all namespaces in an all-namespaces or cluster-wide list), is read as you (a category you may not read says `no access`) and disappears where the charts do (narrow windows). Click it, or press `!` in any view, to open the panel.
+
+| Key | Action |
+|---|---|
+| `!` | Open the panel (from any view except a running shell) |
+| `a` | Ask the assistant: puts a question summarising the findings in its input (only when the assistant is on for you) |
+| `r` | Read the diagnostic again |
+| `Tab` `Shift-Tab` | Move between the object links; `Enter` opens one (a pod, a node...) |
+| `Esc` `q` `!` | Close |
+
+Nodes, pods, warning events of the last 15 minutes, and the API server (latency and errors of k9w's own requests, component health, metrics-server) are listed with each finding; objects link to their describe view and "open the list" to the pods, nodes or events list. See [the API](api.md#appendix-h-cluster-diagnostic) for what counts as a problem.
 
 ## Helm releases
 

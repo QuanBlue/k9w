@@ -7,6 +7,8 @@ import { displayKey, type Binding } from "../keys";
 import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { Meter, Pulse } from "./Pulse";
+import { DiagLineView } from "./Diag";
+import type { DiagReport } from "../diag";
 import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEnd";
 
 export interface Hint {
@@ -34,6 +36,10 @@ export interface HeaderProps {
   usage?: Usage;
   /** Cluster usage samples, oldest first, for the pulse charts. */
   usageHistory?: readonly Usage[];
+  /** The cluster diagnostic (diag.ts): its last report, whether the last read failed, and what a click does. */
+  diag?: DiagReport | null;
+  diagFailed?: boolean;
+  onDiag?: () => void;
   nsHints: Hint[];
   hints: Hint[];
   onLogout?: () => void;
@@ -158,7 +164,13 @@ export function Header(props: HeaderProps): JSX.Element {
         <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} onPress={props.onPress} />}</For>
         <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} onPress={props.onPress} />}</For>
       </div>
-      <Pulse history={props.usageHistory ?? []} />
+      {/* The charts, and under them the one-line cluster diagnostic. */}
+      <div class="pulse-col">
+        <Pulse history={props.usageHistory ?? []} />
+        <Show when={props.onDiag}>
+          <DiagLineView report={props.diag ?? null} failed={props.diagFailed ?? false} onOpen={() => props.onDiag?.()} />
+        </Show>
+      </div>
       <span class="sr-only">k9w</span>
       {/* The logo, and under it how long the login has left, counting down. */}
       <div class="logo-col">

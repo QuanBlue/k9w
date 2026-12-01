@@ -408,12 +408,19 @@ body {
   color: var(--error);
 }
 /* Cluster pulse (Pulse.tsx): CPU and MEM, meter and dot graph, against the logo. */
-.pulse {
+/* The charts and, in the seventh header row, the cluster diagnostic line (Diag.tsx). */
+.pulse-col {
   flex: 1 1 0;
+  min-width: 0;
+  margin-right: 3ch;
+  display: flex;
+  flex-direction: column;
+}
+.pulse {
+  flex: none;
   min-width: 0;
   display: flex;
   justify-content: flex-end;
-  margin-right: 3ch;
   height: calc(var(--row-h) * 6);
   overflow: hidden;
   position: relative;
@@ -550,12 +557,132 @@ body {
     min-width: 300px;
   }
 }
+@media (min-width: 1280px) {
+  .pulse-col {
+    min-width: 300px;
+  }
+}
 @media (max-width: 1000px) {
+  .pulse-col,
   .pulse,
   .menu,
   .logo-col > .logo {
     display: none;
   }
+}
+
+/* ---- Cluster diagnostic (Diag.tsx): the header line and its panel ---- */
+.diag-box {
+  flex: none;
+  height: var(--row-h);
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+.diag-line {
+  min-width: 0;
+  max-width: 100%;
+  height: var(--row-h);
+  line-height: var(--row-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  color: var(--dl, var(--dim));
+}
+.diag-line:hover .diag-text,
+.diag-line:focus-visible .diag-text {
+  text-decoration: underline;
+}
+.diag-text {
+  font-weight: bold;
+}
+.diag-dim {
+  color: var(--dim);
+  font-weight: normal;
+}
+.diag-ok {
+  --dl: var(--on);
+}
+.diag-warn {
+  --dl: var(--pending);
+}
+.diag-crit {
+  --dl: var(--error);
+}
+.diag-na,
+.diag-info {
+  --dl: var(--dim);
+}
+.dialog-confirm:has(.diag) {
+  width: min(900px, 100%);
+}
+.diag {
+  outline: none;
+  margin-top: 6px;
+  min-width: 0;
+}
+.diag-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2ch;
+  margin-bottom: 6px;
+}
+.diag-line-static {
+  color: var(--dl);
+  font-weight: bold;
+}
+.diag-sec {
+  margin: 8px 0;
+}
+.diag-sec-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: bold;
+  color: var(--info-label);
+}
+.diag-sec-title .diag-dim {
+  font-weight: normal;
+}
+.diag-sev {
+  color: var(--dl);
+}
+.diag-open {
+  margin-left: 2ch;
+  font-weight: normal;
+}
+.diag-msg {
+  margin: 0 0 0 2ch;
+}
+.diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 2ch;
+}
+.diag-item {
+  display: flex;
+  gap: 1ch;
+  min-width: 0;
+}
+.diag-kind {
+  flex: none;
+  color: var(--dl);
+  font-weight: bold;
+}
+.diag-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diag-foot {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  gap: 3ch;
 }
 
 /* ---- Prompt (":" and "/") ---- */

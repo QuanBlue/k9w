@@ -112,6 +112,63 @@ good older-values-webhook "${url[@]}" --set networkPolicy.enabled=true --set aud
   --set networkPolicy.audit.enabled=true --set networkPolicy.audit.ports=null --set audit.webhook.tokenSecret=null
 grep -A4 '# any address on these ports' "$out/older-values-webhook.yaml" | grep -q 'port: 443' ||
   { echo "FAIL  older-values-webhook: the audit egress rule names no port"; fail=1; }
+# Scheduled backups to object storage (ADR 0017). The keys are public keys made for this script.
+r1=age1ryw37z7k3nx2kc0zyd9rvunjd88mj0k5cjaujkn40wysv2ggfcasm6ue6u
+r2=age1yh5j9av5g9tvhfp5ptx9tcjt3n9j69fy5vpf64gwxz4ppl5eaarsu6l75f
+obs=(--set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.eu-west-1.amazonaws.com
+  --set backup.objectStorage.bucket=k9w-backups --set backup.objectStorage.region=eu-west-1 --set "backup.objectStorage.recipients={$r1,$r2}")
+good obs-keys "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3-keys \
+  --set backup.objectStorage.credentials.accessKeyIdKey=AWS_ACCESS_KEY_ID --set backup.objectStorage.caConfigMap=s3-ca \
+  --set backup.objectStorage.keep=30 --set 'backup.objectStorage.schedule=30 3 * * 1-5' --set backup.objectStorage.conversations=false
+f="$out/obs-keys.yaml"
+grep -A1 'name: K9W_BACKUP_RECIPIENTS' "$f" | grep -qF "value: \"$r1,$r2\"" || { echo "FAIL  obs-keys: recipients"; fail=1; }
+grep -A1 'name: K9W_BACKUP_S3_CREDENTIALS_DIR' "$f" | grep -q 'value: /etc/k9w/backup/s3' || { echo "FAIL  obs-keys: credentials dir"; fail=1; }
+grep -A1 'name: K9W_BACKUP_NO_CONVERSATIONS' "$f" | grep -q 'value: "true"' || { echo "FAIL  obs-keys: conversations"; fail=1; }
+grep -A1 'name: K9W_BACKUP_KEEP' "$f" | grep -q 'value: "30"' || { echo "FAIL  obs-keys: keep"; fail=1; }
+grep -A1 'name: K9W_BACKUP_S3_CA_FILE' "$f" | grep -q 'value: /etc/k9w/backup/ca/ca.crt' || { echo "FAIL  obs-keys: CA file"; fail=1; }
+grep -A6 'secretName: s3-keys' "$f" | grep -q 'key: AWS_ACCESS_KEY_ID' || { echo "FAIL  obs-keys: the key Secret is not mounted"; fail=1; }
+grep -A3 '# The object storage of the scheduled backups' "$f" | grep -q 'port: 443' || { echo "FAIL  obs-keys: no egress on 443"; fail=1; }
+! grep -q 'K9W_BACKUP_S3_ROLE_ARN\|serviceAccountToken' "$f" || { echo "FAIL  obs-keys: a web identity without a role"; fail=1; }
+! grep -q 'K9W_BACKUP_' "$out/defaults.yaml" || { echo "FAIL  defaults: scheduled backups are on"; fail=1; }
+good obs-irsa "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup \
+  --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
+  --set 'networkPolicy.objectStorage.to[0].ipBlock.cidr=52.218.0.0/17' --set 'networkPolicy.objectStorage.stsTo[0].ipBlock.cidr=10.0.5.0/24'
+f="$out/obs-irsa.yaml"
+grep -A1 'name: K9W_BACKUP_S3_ROLE_ARN' "$f" | grep -q 'arn:aws:iam::123456789012:role/k9w-backup' || { echo "FAIL  obs-irsa: role"; fail=1; }
+grep -A2 'serviceAccountToken:' "$f" | grep -q 'audience: sts.amazonaws.com' || { echo "FAIL  obs-irsa: no projected token"; fail=1; }
+grep -A8 '# STS, for the credentials' "$f" | grep -q 'cidr: 10.0.5.0/24' || { echo "FAIL  obs-irsa: no STS egress"; fail=1; }
+! grep -q 'K9W_BACKUP_S3_CREDENTIALS_DIR' "$f" || { echo "FAIL  obs-irsa: a credentials dir"; fail=1; }
+# An in-cluster MinIO: the egress port comes from the endpoint.
+good obs-minio "${url[@]}" "${obs[@]}" --set backup.objectStorage.endpoint=http://minio.minio:9000 --set backup.objectStorage.allowHTTP=true \
+  --set backup.objectStorage.pathStyle=true --set backup.objectStorage.credentials.existingSecret=minio \
+  --set 'networkPolicy.objectStorage.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=minio'
+grep -A3 '# The object storage of the scheduled backups' "$out/obs-minio.yaml" | grep -q 'port: 9000' || { echo "FAIL  obs-minio: no egress on 9000"; fail=1; }
+good obs-ports "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3 --set 'networkPolicy.objectStorage.ports={8443}'
+grep -A3 '# The object storage of the scheduled backups' "$out/obs-ports.yaml" | grep -q 'port: 8443' || { echo "FAIL  obs-ports: ports not used"; fail=1; }
+# `helm upgrade --reuse-values` from a chart without backup or networkPolicy.objectStorage, turning it on.
+good obs-older-values "${url[@]}" --set backup=null --set networkPolicy.objectStorage=null
+good obs-older-values-on "${url[@]}" "${obs[@]}" --set networkPolicy.objectStorage=null --set backup.objectStorage.credentials.existingSecret=s3
+grep -A3 '# The object storage of the scheduled backups' "$out/obs-older-values-on.yaml" | grep -q 'port: 443' ||
+  { echo "FAIL  obs-older-values-on: the egress rule names no port"; fail=1; }
+bad obs-no-recipients "recipients" "${url[@]}" --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.example.com \
+  --set backup.objectStorage.bucket=b-1 --set backup.objectStorage.credentials.existingSecret=s3
+bad obs-no-credentials "credentials.existingSecret" "${url[@]}" "${obs[@]}"
+bad obs-both-credentials "exclude each other" "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3 \
+  --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r
+bad obs-http "allowHTTP" "${url[@]}" "${obs[@]}" --set backup.objectStorage.endpoint=http://minio:9000 --set backup.objectStorage.credentials.existingSecret=s3
+bad obs-no-endpoint "endpoint" "${url[@]}" "${obs[@]}" --set backup.objectStorage.endpoint= --set backup.objectStorage.credentials.existingSecret=s3
+bad obs-bad-recipient "recipients" "${url[@]}" "${obs[@]}" --set 'backup.objectStorage.recipients={AGE-SECRET-KEY-1QQQ}'
+bad obs-bad-bucket "bucket" "${url[@]}" "${obs[@]}" --set backup.objectStorage.bucket=Bad_Bucket
+bad obs-bad-prefix "prefix" "${url[@]}" "${obs[@]}" --set backup.objectStorage.prefix=k9w
+bad obs-bad-keep "keep" "${url[@]}" "${obs[@]}" --set backup.objectStorage.keep=0
+bad obs-bad-schedule "schedule" "${url[@]}" "${obs[@]}" --set 'backup.objectStorage.schedule=daily'
+bad obs-endpoint-userinfo "endpoint" "${url[@]}" "${obs[@]}" --set backup.objectStorage.endpoint=https://k:s@s3.example.com
+bad obs-unknown-key "additional properties" "${url[@]}" --set backup.objectStorage.secretKey=x
+bad obs-strict-open "networkPolicy.objectStorage.to" "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3 \
+  --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+bad obs-strict-sts-open "networkPolicy.objectStorage.stsTo" "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r \
+  --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
+  --set 'networkPolicy.objectStorage.to[0].ipBlock.cidr=52.218.0.0/17'
 bad replicas-zero "replicaCount" "${url[@]}" --set replicaCount=0
 bad replicas-too-many "replicaCount" "${url[@]}" --set replicaCount=11
 ai=(--set ai.enabled=true --set ai.existingSecret=k9w-ai-keys

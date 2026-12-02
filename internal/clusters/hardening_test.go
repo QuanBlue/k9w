@@ -189,6 +189,48 @@ func TestTheHomeClusterIsRefusedUnderAnAlias(t *testing.T) {
 	}
 }
 
+// A record that never went through Add (a restored backup) is caught by the
+// monitor: the home cluster under another id is refused once checked.
+func TestAStoredHomeClusterIsRefusedAfterItsCheck(t *testing.T) {
+	ctx := context.Background()
+	home := newFakeAPI(t, true)
+	home.uid = "uid-of-the-home-cluster"
+	other := newFakeAPI(t, true)
+	other.uid = "another-uid"
+	b := store.NewMemoryBackend()
+	// Stored by an installation that could not tell (as a restored backup is).
+	before, _ := newRegistry(t, b, Options{})
+	for id, api := range map[string]*fakeAPI{"alias": home, "other": other} {
+		if _, err := before.Add(ctx, Spec{ID: id, Server: api.srv.URL, CAData: api.ca(), Token: "t"}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := newRegistry(t, b, Options{HomeUID: func(context.Context) string { return "uid-of-the-home-cluster" }})
+	if err := r.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := kube.Identity{Username: "root", Groups: []string{AdminGroup}}
+	for _, id := range []string{"alias", "other"} {
+		r.probe(ctx, r.lookup(id))
+	}
+	admin.Cluster = "alias"
+	if _, err := r.Resolve(admin); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("the home cluster under an alias resolved: %v", err)
+	}
+	if a, _ := r.AdminGet("alias"); !strings.Contains(a.LastError, "the cluster k9w runs in") {
+		t.Fatalf("the admin is not told: %+v", a.Health)
+	}
+	admin.Cluster = "other"
+	if _, err := r.Resolve(admin); err != nil {
+		t.Fatalf("another cluster is refused: %v", err)
+	}
+	for _, i := range r.Visible(kube.Identity{Username: "root", Groups: []string{AdminGroup}}) {
+		if i.ID == "alias" {
+			t.Fatal("the alias is listed")
+		}
+	}
+}
+
 func TestPrimaryUIDIsReadAsTheAdminThenWithOwnCredentials(t *testing.T) {
 	var as string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

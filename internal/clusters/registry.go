@@ -120,6 +120,12 @@ type entry struct {
 	// acc is the access table; the primary entry has none until one is saved (the
 	// table of the migration then applies).
 	acc atomic.Pointer[accessState]
+	// home is set when the monitor finds that a stored cluster is the cluster
+	// k9w runs in (a record from a backup or another installation, never vetted
+	// by Add): it is refused like an unknown cluster.
+	home atomic.Bool
+	// uidRead is set once the kube-system UID of the entry was compared.
+	uidRead atomic.Bool
 
 	mu        sync.Mutex
 	status    string
@@ -360,7 +366,7 @@ type Resolved struct {
 // has the primary cluster and nothing is impersonated.
 func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	e := r.lookup(id.Cluster)
-	if e == nil {
+	if e == nil || e.home.Load() {
 		return Resolved{}, ErrUnknown
 	}
 	if id.Dev {
@@ -490,6 +496,9 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	e.mu.Lock()
 	a.Health = e.health
 	e.mu.Unlock()
+	if e.home.Load() {
+		a.LastError = homeRefused
+	}
 	st := r.accessOf(e)
 	a.Access = cloneAccess(st.entries)
 	a.AllowedGroups = groupNames(st.entries)
@@ -859,6 +868,39 @@ func (r *Registry) primaryUID(ctx context.Context) string {
 		r.homeUID.Store(&uid)
 	}
 	return uid
+}
+
+const homeRefused = "this is the cluster k9w runs in; it is refused under another id: remove it"
+
+// checkHome compares the kube-system UID of a stored cluster, read with its own
+// credential, with the one of the primary cluster. Add and Update refuse the
+// home cluster; a record that came in another way (a restored backup, the
+// store edited by hand) is caught here, on its first successful check.
+func (r *Registry) checkHome(ctx context.Context, e *entry) {
+	if e.primary || e.uidRead.Load() {
+		return
+	}
+	home := r.primaryUID(ctx)
+	if home == "" {
+		return // nothing to compare with yet
+	}
+	c, err := e.factory.Own()
+	if err != nil {
+		return
+	}
+	o, err := c.GetObject(ctx, kubeSystem, "", "kube-system")
+	if err != nil {
+		return // cannot read kube-system: not known, as for Add
+	}
+	meta, _ := o["metadata"].(map[string]any)
+	uid, _ := meta["uid"].(string)
+	if uid == "" {
+		return
+	}
+	e.uidRead.Store(true)
+	if uid == home && !e.home.Swap(true) {
+		r.opt.Logger.Warn("clusters: a stored cluster is the cluster k9w runs in; it is refused, remove it", "cluster", e.id)
+	}
 }
 
 func (r *Registry) readPrimaryUID(ctx context.Context) string {

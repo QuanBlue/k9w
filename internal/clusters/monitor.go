@@ -68,6 +68,7 @@ func (r *Registry) probe(parent context.Context, e *entry) {
 			version = v
 		}
 		r.readNodes(ctx, e, &h)
+		r.checkHome(ctx, e)
 	}
 
 	e.mu.Lock()

@@ -576,3 +576,21 @@ func TestDeleteStoredOwnerWithoutKey(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// The store keeps the last use in seconds; two saved conversations of the same
+// second still list newest first (the IDs are random, so run it a few times).
+func TestConversationsOfTheSameSecondListNewestFirst(t *testing.T) {
+	for i := range 12 {
+		a, _, _ := replicas(t)
+		a.script(stepText("x"), stepText("y"))
+		older := convOf(a.ask(idAlice, "", "older"))
+		a.flush()
+		a.clk.Advance(300 * time.Millisecond)
+		newer := convOf(a.ask(idAlice, "", "newer"))
+		a.flush()
+		list := a.svc.Conversations(idAlice)
+		if len(list) != 2 || list[0].ID != newer || list[1].ID != older {
+			t.Fatalf("run %d: want %s then %s, got %+v", i, newer, older, list)
+		}
+	}
+}

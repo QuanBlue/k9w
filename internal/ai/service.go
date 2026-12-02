@@ -392,7 +392,9 @@ func (s *Service) Conversations(id kube.Identity) []Summary {
 		if _, ok := rows[c.id]; stored && !ok && !c.dirty && !c.running {
 			continue
 		}
-		if _, ok := rows[c.id]; !ok || c.dirty || c.running {
+		// The store keeps the last use in seconds: a copy here that is as recent
+		// gives the exact time, so two conversations of the same second keep their order.
+		if r, ok := rows[c.id]; !ok || c.dirty || c.running || !c.last.Before(r.last) {
 			rows[c.id] = row{c.summary(), c.last}
 		}
 	}

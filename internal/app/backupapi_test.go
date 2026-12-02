@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -353,6 +354,34 @@ func TestBackupUploadLimit(t *testing.T) {
 	if !strings.Contains(e.audit.String(), "reason=backup_too_large") {
 		t.Fatalf("no refusal in the audit log:\n%s", e.audit.String())
 	}
+}
+
+// A backup above the server's generic 1 MiB body limit, with the upload
+// limit at its default (64 MiB), goes through the whole server: the upload
+// route bounds its body itself (run-3 hardening: it answered 413
+// body_too_large). A fresh state, as in the e2e suite, exports a few KiB.
+func TestBackupUploadAboveOneMiB(t *testing.T) {
+	e, benv := newBackupEnv(t, 0)
+	e.addUser("root", "k9w:admin")
+	root := e.client()
+	root.enroll("root")
+	root.stepUp()
+	if small := root.exportBackup(true).body; len(small) > 64<<10 {
+		t.Fatalf("a fresh state exports %d bytes", len(small))
+	}
+	// Reference values of 1.5 MiB (a comment): kept as they are in the file.
+	pad := make([]byte, 768<<10)
+	_, _ = rand.Read(pad)
+	benv.Values = []byte("# " + hex.EncodeToString(pad) + "\n")
+	file := root.exportBackup(true).body
+	if len(file) <= 1<<20 {
+		t.Fatalf("the test needs a backup above 1 MiB, got %d bytes", len(file))
+	}
+	r := root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file)})
+	if r.status != 200 || r.json()["token"] == nil {
+		t.Fatalf("preview of %d bytes: %d %.300s", len(file), r.status, r.body)
+	}
+	// Its own limit still applies: TestBackupUploadLimit.
 }
 
 func TestBackupRestoreHoldsTheReload(t *testing.T) {

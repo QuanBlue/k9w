@@ -140,6 +140,9 @@ change flags, chart values or the API.
 - Confirming a settings change after its 60 s window is refused (`409 confirm_expired`): the
   change is rolled back as announced, also when the server was busy with another restart and
   the confirm arrived before it could act.
+- After a restore, the server answers `503` from the moment it asks for the reload until the new
+  generation serves, also while the reload is being retried (up to about 15 s), not only when
+  the reload waits for the restore's own request.
 
 ## [0.1.0] - 2026-12-01
 

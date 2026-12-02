@@ -90,10 +90,37 @@ func TestRestoreWatchPausesAndReloads(t *testing.T) {
 		t.Fatalf("reason %v", reason.Load())
 	}
 	setKeys(t, b, func(d map[string][]byte) { delete(d, store.KeyRestoreLock) })
-	eventually(t, "the end of the pause", func() bool { return !w.Paused() })
+	eventually(t, "the end of the lock", func() bool { return !w.paused.Load() })
 	time.Sleep(50 * time.Millisecond)
 	if n := reloads.Load(); n != 1 {
 		t.Fatalf("%d reloads, want 1", n)
+	}
+	// The state was replaced: the generation keeps refusing until the
+	// supervisor replaces it, lock or not.
+	if !w.Paused() {
+		t.Fatal("the generation with the replaced keys serves again after the lock ended")
+	}
+}
+
+// From the moment the reload is asked for, the old generation answers 503: the
+// supervisor may retry the start for several seconds, and the generation would
+// serve with the replaced keys meanwhile.
+func TestRestoreWatchIsStaleWhileTheReloadRuns(t *testing.T) {
+	b := store.NewMemoryBackend()
+	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("first") })
+	var w *restoreWatch
+	var staleAtReload atomic.Bool
+	var reloads atomic.Int32
+	w = newRestoreWatch(context.Background(), b, "first", func(string) { staleAtReload.Store(w.Paused()); reloads.Add(1) }, nil, quiet, time.Now)
+	w.start(10 * time.Millisecond)
+	defer w.stop()
+	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("r1") }) // no lock left
+	eventually(t, "the reload", func() bool { return reloads.Load() == 1 })
+	if !staleAtReload.Load() {
+		t.Fatal("the old generation served while the reload was retried")
+	}
+	if !w.Paused() {
+		t.Fatal("the old generation serves again")
 	}
 }
 

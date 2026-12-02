@@ -866,3 +866,27 @@ func (u unsized) Get(ctx context.Context, key string) (io.ReadCloser, int64, err
 	rc, _, err := u.memBucket.Get(ctx, key)
 	return rc, -1, err
 }
+
+// A claim of the shared entry holds off the other replicas for at most twice
+// the claim time of this build, whatever TTL the entry says (whoever writes
+// the Secret could make it years, or one that overflows a Duration).
+func TestClaimTTLIsClamped(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)
+	for _, ttl := range []int64{int64(ClaimTTL / time.Second), 10 * 365 * 24 * 3600, 1 << 60, 1<<63 - 1} {
+		var c claimClock
+		cl := &Claim{ID: "x", TTLSeconds: ttl}
+		if !c.active(cl, t0) || !c.active(cl, t0.Add(ClaimTTL-time.Second)) {
+			t.Errorf("ttl %d: not held within the claim time", ttl)
+		}
+		if ttl > int64(2*ClaimTTL/time.Second) && c.active(cl, t0.Add(2*ClaimTTL+time.Second)) {
+			t.Errorf("ttl %d: still held after twice the claim time", ttl)
+		}
+	}
+	// No TTL, or a negative one: no claim.
+	var c claimClock
+	for _, ttl := range []int64{0, -5} {
+		if c.active(&Claim{ID: "y", TTLSeconds: ttl}, t0) {
+			t.Errorf("ttl %d holds", ttl)
+		}
+	}
+}

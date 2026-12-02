@@ -143,11 +143,13 @@ func TestClusterScoping(t *testing.T) {
 		{"query and another header", "/api/namespaces?cluster=prod", []string{ClusterHeader, "default"}, 400, "bad_request"},
 		{"unknown cluster", "/api/namespaces?cluster=nope", nil, 404, `"unknown cluster"`},
 		{"unknown cluster in the header", "/api/resources", []string{ClusterHeader, "nope"}, 404, `"unknown cluster"`},
-		{"a cluster the groups may not see", "/api/namespaces?cluster=ops", nil, 403, "cluster_forbidden"},
-		{"describe on a hidden cluster", "/api/describe/_/v1/nodes/_/n1?cluster=ops", nil, 403, "cluster_forbidden"},
-		{"object on a hidden cluster", "/api/object/_/v1/nodes/_/n1?cluster=ops", nil, 403, "cluster_forbidden"},
-		{"helm on a hidden cluster", "/api/helm/default/web/history?cluster=ops", nil, 403, "cluster_forbidden"},
-		{"me on a hidden cluster says there is no access", "/api/me?cluster=ops", nil, 200, `"noAccess":true`},
+		// A stored cluster the groups may not see answers as one that does
+		// not exist, so its id cannot be found by guessing.
+		{"a cluster the groups may not see", "/api/namespaces?cluster=ops", nil, 404, `"unknown cluster"`},
+		{"describe on a hidden cluster", "/api/describe/_/v1/nodes/_/n1?cluster=ops", nil, 404, `"unknown cluster"`},
+		{"object on a hidden cluster", "/api/object/_/v1/nodes/_/n1?cluster=ops", nil, 404, `"unknown cluster"`},
+		{"helm on a hidden cluster", "/api/helm/default/web/history?cluster=ops", nil, 404, `"unknown cluster"`},
+		{"me on a hidden cluster", "/api/me?cluster=ops", nil, 404, `"unknown cluster"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := e.get(tt.target, tt.hdr...)
@@ -165,6 +167,10 @@ func TestClusterScoping(t *testing.T) {
 				}
 			}
 		})
+	}
+	// Hidden and missing give the same bytes.
+	if hidden, missing := e.get("/api/namespaces?cluster=ops"), e.get("/api/namespaces?cluster=nope"); hidden.Code != missing.Code || hidden.Body.String() != missing.Body.String() {
+		t.Fatalf("hidden %d %s, missing %d %s", hidden.Code, hidden.Body, missing.Code, missing.Body)
 	}
 	// Nothing reached the hidden cluster, and the others saw the user, not k9w's credentials.
 	if got := e.ops.requests(); len(got) != 0 {
@@ -237,6 +243,21 @@ func TestClustersList(t *testing.T) {
 	}
 }
 
+// The primary cluster, which everyone knows, still says why it is refused,
+// and /api/me still answers with noAccess.
+func TestPrimaryClusterForbiddenSaysSo(t *testing.T) {
+	e := newScopeEnv(t, kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}})
+	if _, err := e.reg.SetAccess(context.Background(), "default", []clusters.AccessEntry{nsEntry("user", "bob", "viewer")}); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.get("/api/namespaces"); w.Code != 403 || errorCode(t, w) != "cluster_forbidden" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := e.get("/api/me"); w.Code != 200 || !strings.Contains(w.Body.String(), `"noAccess":true`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
 func TestClusterScopingOfWrites(t *testing.T) {
 	e := newScopeEnv(t, kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}})
 	for _, p := range []string{
@@ -245,7 +266,7 @@ func TestClusterScopingOfWrites(t *testing.T) {
 		"/api/helm/default/web/rollback",
 	} {
 		w := do(e.s, "POST", p+"?cluster=ops", "127.0.0.1:8080", "X-CSRF-Token", "tok")
-		if w.Code != 403 || errorCode(t, w) != "cluster_forbidden" {
+		if w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
 			t.Fatalf("POST %s on a hidden cluster: %d %s", p, w.Code, w.Body)
 		}
 		w = do(e.s, "POST", p, "127.0.0.1:8080", "X-CSRF-Token", "tok", ClusterHeader, "nope")
@@ -254,10 +275,10 @@ func TestClusterScopingOfWrites(t *testing.T) {
 		}
 	}
 	w := do(e.s, "PUT", "/api/object/apps/v1/deployments/default/web?cluster=ops", "127.0.0.1:8080", "X-CSRF-Token", "tok")
-	if w.Code != 403 {
+	if w.Code != 404 {
 		t.Fatalf("PUT on a hidden cluster: %d %s", w.Code, w.Body)
 	}
-	if w := do(e.s, "DELETE", "/api/object/apps/v1/deployments/default/web", "127.0.0.1:8080", "X-CSRF-Token", "tok", ClusterHeader, "ops"); w.Code != 403 {
+	if w := do(e.s, "DELETE", "/api/object/apps/v1/deployments/default/web", "127.0.0.1:8080", "X-CSRF-Token", "tok", ClusterHeader, "ops"); w.Code != 404 {
 		t.Fatalf("DELETE on a hidden cluster: %d %s", w.Code, w.Body)
 	}
 	// On a visible cluster the read-only gate still applies, per request.
@@ -272,9 +293,9 @@ func TestClusterScopingOfWrites(t *testing.T) {
 
 func TestWebSocketClusterSelector(t *testing.T) {
 	e := newScopeEnv(t, kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}})
-	for target, code := range map[string]string{"/ws?cluster=ops": "cluster_forbidden", "/ws?cluster=nope": "unknown_cluster"} {
+	for _, target := range []string{"/ws?cluster=ops", "/ws?cluster=nope"} {
 		w := e.get(target, "Origin", "http://127.0.0.1:8080")
-		if w.Code != map[string]int{"cluster_forbidden": 403, "unknown_cluster": 404}[code] || errorCode(t, w) != code {
+		if w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
 			t.Fatalf("%s: %d %s", target, w.Code, w.Body)
 		}
 	}
@@ -390,11 +411,11 @@ func TestNamespaceScopedAccess(t *testing.T) {
 	if last := got[len(got)-1]; !strings.HasSuffix(last, " as k9w:alice k9w:ns:team-a:editor") {
 		t.Fatalf("%v", got)
 	}
-	// Removed from the table: refused.
+	// Removed from the table: refused, as if the cluster did not exist.
 	if _, err := e.reg.SetAccess(context.Background(), "prod", nil); err != nil {
 		t.Fatal(err)
 	}
-	if w := e.get("/api/resources?cluster=prod"); w.Code != 403 || errorCode(t, w) != "cluster_forbidden" {
+	if w := e.get("/api/resources?cluster=prod"); w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if w := e.get("/api/clusters"); strings.Contains(w.Body.String(), `"id":"prod"`) {

@@ -116,6 +116,9 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- A stored cluster the account may not use answers `404 unknown_cluster`, like a missing one,
+  instead of `403 cluster_forbidden`, so its id cannot be found by guessing. The primary cluster
+  still answers `403`.
 - A write whose target the protected-namespace check cannot read is refused (`400`) instead
   of skipping the check.
 - A Helm rollback or uninstall is no longer stopped half-way when the browser disconnects, and

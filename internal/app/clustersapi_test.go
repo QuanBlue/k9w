@@ -131,10 +131,11 @@ func TestClustersAdminAPI(t *testing.T) {
 	if !found {
 		t.Fatalf("remote saw %v", remote.requests())
 	}
+	// A stored cluster the account may not use answers as a missing one.
 	r = eve.do("GET", "/api/namespaces?cluster=prod", "")
-	expect(t, r, 403, "cluster_forbidden")
+	expect(t, r, 404, "unknown_cluster")
 	r = eve.do("GET", "/api/namespaces", "", "X-K9w-Cluster", "prod")
-	expect(t, r, 403, "cluster_forbidden")
+	expect(t, r, 404, "unknown_cluster")
 	expect(t, bob.do("GET", "/api/namespaces?cluster=nope", ""), 404, "unknown_cluster")
 	if r := bob.do("GET", "/api/namespaces", ""); r.status != 200 {
 		t.Fatalf("default cluster %d %s", r.status, r.body)

@@ -68,6 +68,8 @@ var (
 	errNoPasskey       = &Error{Status: http.StatusConflict, Code: "no_passkey", Message: "no passkey of this account works on this server"}
 	errPasskeyExists   = &Error{Status: http.StatusConflict, Code: "passkey_exists", Message: "this passkey is already registered"}
 	errTooManyPasskeys = &Error{Status: http.StatusConflict, Code: "too_many_passkeys", Message: "the account has " + strconv.Itoa(MaxPasskeys) + " passkeys, the most it may have; delete one first"}
+	// 409: the account records are near what the store holds (store.UsersBudget).
+	errPasskeyRoom     = &Error{Status: http.StatusConflict, Code: "passkey_storage_full", Message: "the accounts of this installation take almost all the room the store has; no more passkeys can be added until accounts or passkeys are deleted"}
 	errPasskeyNotFound = &Error{Status: http.StatusNotFound, Code: "passkey_not_found", Message: "no such passkey"}
 	errInvalidLabel    = &Error{Status: http.StatusBadRequest, Code: "invalid_label", Message: "give the passkey a name of 1 to " + strconv.Itoa(maxPasskeyLabel) + " characters"}
 	// 429 with Retry-After.

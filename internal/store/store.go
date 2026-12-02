@@ -145,6 +145,31 @@ type Users interface {
 	Delete(ctx context.Context, name string) error
 }
 
+// UsersBudget is how much the records of all accounts may take together in the
+// Secret k9w-users (1 MiB at most). A change that would pass it is refused
+// beforehand, so that other account changes do not fail once the Secret is full.
+// Records are small except for passkeys (up to about 6 KiB each).
+const UsersBudget = 800 << 10
+
+// UsersSize is the size of the records of all accounts, as JSON. It leaves out
+// the integrity MAC of each record (about 100 bytes), which UsersBudget has room
+// for.
+func UsersSize(ctx context.Context, users Users) (int, error) {
+	list, err := users.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, u := range list {
+		raw, err := json.Marshal(u)
+		if err != nil {
+			return 0, err
+		}
+		n += len(raw) + len(u.Username) + 100
+	}
+	return n, nil
+}
+
 // maxRetries bounds compare-and-swap retries. Writers are humans and logins,
 // so more than a handful of conflicts in a row means something is wrong.
 const maxRetries = 10

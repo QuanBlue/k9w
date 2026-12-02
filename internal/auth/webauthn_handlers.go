@@ -543,6 +543,18 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		s.recordDetail(name, ip, audit.WebAuthnRegister, audit.Denied, passkeyDetail("reason=already_registered", sealed.ID))
 		return errPasskeyExists
 	}
+	// All accounts share one Secret of 1 MiB: refuse here, with a clear message,
+	// what would make later changes of any account fail.
+	size, err := store.UsersSize(r.Context(), s.users)
+	if err != nil {
+		s.log.Error("auth: reading user records", "err", err)
+		return ErrUnavailable
+	}
+	if size+len(sealed.ID)+len(sealed.Data)+passkeyRecordOverhead > store.UsersBudget {
+		s.log.Warn("auth: refusing a passkey: the account records are near the size the store allows", "bytes", size, "budget", store.UsersBudget)
+		s.recordDetail(name, ip, audit.WebAuthnRegister, audit.Denied, passkeyDetail("reason=storage_full", sealed.ID))
+		return errPasskeyRoom
+	}
 	// The first second factor brings the recovery codes, as TOTP enrollment does.
 	var codes, hashes []string
 	if reg.first {

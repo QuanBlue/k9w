@@ -192,6 +192,22 @@ func RunCommand(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	return 0
 }
 
+// DropUserFromStores removes the rows that name the account username from the
+// access table of every cluster in the stores of the mode: the files next to
+// usersFile, or the Secrets of the pod's namespace when usersFile is "". It is
+// what the admin console does when it deletes an account (Registry.DropUser), for
+// `k9w user delete`.
+func DropUserFromStores(ctx context.Context, usersFile, username string, deps CLIDeps) error {
+	r := deps.Registry
+	if r == nil {
+		var err error
+		if r, err = openRegistry(ctx, usersFile, deps); err != nil {
+			return err
+		}
+	}
+	return r.DropUser(ctx, username)
+}
+
 // openRegistry opens the stores of the mode and loads the clusters in them.
 func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registry, error) {
 	var cb, kb store.Backend

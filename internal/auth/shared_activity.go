@@ -68,6 +68,7 @@ func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, 
 
 // note records that sid was used at seen; expires is when its login ends.
 func (a *activitySync) note(sid string, seen, expires time.Time) {
+	sid = store.SessionRef(sid)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
@@ -178,12 +179,22 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 	return store.ErrConflict
 }
 
-// decodeActivity reads the document. A damaged one is empty: losing activity
-// only ends sessions sooner.
+// decodeActivity reads the document, by session reference. A damaged one is
+// empty: losing activity only ends sessions sooner. Entries of an earlier
+// release are keyed by session ID; they are read as references, and the next
+// write keeps only those.
 func decodeActivity(raw []byte) map[string]activityRecord {
-	m := map[string]activityRecord{}
-	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
+	var stored map[string]activityRecord
+	if len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
 		return map[string]activityRecord{}
+	}
+	m := make(map[string]activityRecord, len(stored))
+	for sid, r := range stored {
+		ref := store.SessionRef(sid)
+		if cur, ok := m[ref]; ok {
+			r.Seen, r.Expires = max(r.Seen, cur.Seen), max(r.Expires, cur.Expires)
+		}
+		m[ref] = r
 	}
 	return m
 }
@@ -197,15 +208,15 @@ func (a *activitySync) lookup(ctx context.Context, sid string) (time.Time, bool)
 		a.log.Warn("auth: cannot read the shared session activity", "err", err)
 		return time.Time{}, false
 	}
-	r, ok := decodeActivity(snap.Data[activityDataKey])[sid]
+	r, ok := decodeActivity(snap.Data[activityDataKey])[store.SessionRef(sid)]
 	if !ok {
 		return time.Time{}, false
 	}
 	return time.Unix(r.Seen, 0), true
 }
 
-// live returns the sessions that any replica saw within idle and that have not
-// expired; none when the activity cannot be read.
+// live returns the references of the sessions that any replica saw within idle
+// and that have not expired; none when the activity cannot be read.
 func (a *activitySync) live(ctx context.Context, now time.Time, idle time.Duration) []string {
 	snap, err := a.b.Load(ctx)
 	if err != nil {

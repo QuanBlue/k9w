@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -13,21 +16,34 @@ import (
 // the keys: that blob is already private to k9w and writable by it.
 const keyRevoked = "revoked-sessions"
 
-// MaxRevocations bounds the persisted list. A session lasts at most 12 hours,
-// so the list holds only the logouts and step-ups of that window; an entry
-// is about 70 bytes, which keeps the blob far below the Secret limit.
-const MaxRevocations = 4000
+// The persisted list is bounded in three steps. A session lasts at most 12
+// hours, so the list holds only the logouts and step-ups of that window.
+//
+//   - An account holds at most MaxRevocationsPerUser entries, so that one
+//     account cannot take the list.
+//   - Past MaxRevocations in all, an account may add entries only up to
+//     ReservedRevocationsPerUser. Accounts that use their whole share (about
+//     MaxRevocations/MaxRevocationsPerUser of them) therefore cannot keep
+//     others from their reserve.
+//   - MaxRevocationsTotal is the end: an entry is at most about 130 bytes, so
+//     that many stay below 800 KiB of the 1 MiB Secret (usually under 600).
+//     The part above MaxRevocations holds the reserves of
+//     (MaxRevocationsTotal-MaxRevocations)/ReservedRevocationsPerUser, 100,
+//     accounts.
+//
+// An account that cannot add gets ErrRevocationsFull: it ends its own sessions
+// by epoch, which affects nobody else. (Replacing its oldest entry would
+// un-revoke a session.)
+const (
+	MaxRevocations             = 4000
+	MaxRevocationsPerUser      = 100
+	ReservedRevocationsPerUser = 20
+	MaxRevocationsTotal        = 6000
+)
 
-// MaxRevocationsPerUser bounds how many live entries one account can hold, so
-// that a few accounts cannot fill the list and make every other user's logout
-// or step-up end their other sessions. An account at its cap gets
-// ErrRevocationsFull for a new entry: it ends its own sessions by epoch, which
-// affects nobody else. (Replacing its oldest entry would un-revoke a session.)
-const MaxRevocationsPerUser = 100
-
-// ErrRevocationsFull is returned by Revoke when the list holds MaxRevocations
-// live entries, or the account holds MaxRevocationsPerUser. The caller ends
-// the account's sessions by its epoch instead.
+// ErrRevocationsFull is returned by Revoke when the list has no room for the
+// account (see above). The caller ends the account's sessions by its epoch
+// instead.
 var ErrRevocationsFull = errors.New("store: revocation list is full")
 
 // Revocation is one revoked session ID.
@@ -62,23 +78,54 @@ type Revocations struct {
 // NewRevocations returns the revocation list kept in b. Pass the keys backend.
 func NewRevocations(b Backend) *Revocations { return &Revocations{b: b} }
 
+// sessionRefPrefix marks a session reference. A session ID is base64url and
+// has no ':'.
+const sessionRefPrefix = "h:"
+
+// SessionRef is how a session ID is kept in the shared Secrets (the revocation
+// list and the session activity): a one-way, domain-separated hash, so that
+// they hold no session ID. The cookie carries the ID and is sealed; a reference
+// cannot be turned back into one. A reference maps to itself, so callers may
+// pass either.
+func SessionRef(sid string) string {
+	if sid == "" || strings.HasPrefix(sid, sessionRefPrefix) {
+		return sid
+	}
+	h := sha256.Sum256([]byte("k9w/session-store/v1\x00" + sid))
+	return sessionRefPrefix + base64.RawURLEncoding.EncodeToString(h[:18])
+}
+
+// decodeRevocations reads the live entries, by session reference. Entries of an
+// earlier release are keyed by session ID; they are read as references, and the
+// next write keeps only those.
 func decodeRevocations(raw []byte, now time.Time) (map[string]revocationRecord, error) {
 	m := map[string]revocationRecord{}
 	if len(raw) == 0 {
 		return m, nil
 	}
-	if err := json.Unmarshal(raw, &m); err != nil {
+	var stored map[string]revocationRecord
+	if err := json.Unmarshal(raw, &stored); err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, keyRevoked, err)
 	}
-	for id, r := range m {
+	for id, r := range stored {
 		if id == "" || !now.Before(time.Unix(r.Exp, 0)) {
-			delete(m, id)
+			continue
 		}
+		ref := SessionRef(id)
+		if cur, ok := m[ref]; ok {
+			r.Rot = r.Rot || cur.Rot
+			r.Exp = max(r.Exp, cur.Exp)
+			if r.User == "" {
+				r.User = cur.User
+			}
+		}
+		m[ref] = r
 	}
 	return m, nil
 }
 
-// Load returns the live revocations, dropping expired ones.
+// Load returns the live revocations, dropping expired ones, by SessionRef.
+// Revoke and Claim take a session ID or its reference, and keep the reference.
 func (r *Revocations) Load(ctx context.Context, now time.Time) (map[string]Revocation, error) {
 	snap, err := r.b.Load(ctx)
 	if err != nil {
@@ -112,6 +159,7 @@ func (r *Revocations) Claim(ctx context.Context, id string, rev Revocation, now 
 }
 
 func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now time.Time, claim bool) error {
+	id = SessionRef(id)
 	for attempt := range CASAttempts {
 		if err := CASBackoff(ctx, attempt); err != nil {
 			return err
@@ -142,19 +190,21 @@ func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now
 				user = cur.User
 			}
 		} else {
-			if len(m) >= MaxRevocations {
-				return ErrRevocationsFull
-			}
+			n := 0
 			if user != "" {
-				n := 0
 				for _, rec := range m {
 					if rec.User == user {
 						n++
 					}
 				}
-				if n >= MaxRevocationsPerUser {
-					return ErrRevocationsFull
-				}
+			}
+			switch {
+			case len(m) >= MaxRevocationsTotal, user != "" && n >= MaxRevocationsPerUser:
+				return ErrRevocationsFull
+			case len(m) >= MaxRevocations && (user == "" || n >= ReservedRevocationsPerUser):
+				// Past the shared part only an account's reserve is left. An entry
+				// without an account (written before the caps) has none.
+				return ErrRevocationsFull
 			}
 		}
 		m[id] = revocationRecord{Exp: rev.Expires.Unix(), Rot: rev.Rotated, User: user}

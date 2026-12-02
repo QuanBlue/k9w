@@ -13,6 +13,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -56,7 +57,10 @@ func userDeps(args []string, stderr io.Writer, getenv func(string) string, conta
 			args = append([]string{"--users-file", f}, args...)
 		}
 	}
-	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations}
+	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations,
+		AccountDeleted: func(ctx context.Context, usersFile, username string) error {
+			return dropAccessRows(ctx, usersFile, username, groups)
+		}}
 	if !hasUsersFile(args) && getenv("KUBERNETES_SERVICE_HOST") != "" && !isHelp(args) {
 		w := stderr
 		if cl, err := containerLog(); err != nil {
@@ -134,6 +138,19 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 		return nil, fmt.Errorf("the stdout of PID 1 is not a pipe or a file (%v)", m.Type())
 	}
 	return f, nil
+}
+
+// dropAccessRows removes the rows of a deleted account from the access tables
+// of the clusters, in the files next to usersFile or in the Secrets of the
+// cluster, as the admin console does. An installation that has no clusters store
+// has no rows. The running server keeps the tables it loaded (several replicas
+// read them again within seconds).
+func dropAccessRows(ctx context.Context, usersFile, username string, groups []string) error {
+	err := clusters.DropUserFromStores(ctx, usersFile, username, clusters.CLIDeps{Groups: groups})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // deleteConversations deletes the stored assistant conversations of an

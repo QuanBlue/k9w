@@ -116,7 +116,7 @@ All take `--users-file` (or `K9W_USERS_FILE`). A running server notices changes 
 | `k9w user disable <name>` | Blocks login and ends existing sessions |
 | `k9w user enable <name>` | Allows login again |
 | `k9w user reset-2fa <name>` | Removes TOTP, passkeys and recovery codes; ends existing sessions |
-| `k9w user delete <name>` | Deletes the account |
+| `k9w user delete <name>` | Deletes the account, its stored conversations and its rows in the access tables of the clusters (`clusters.json`), so that an account created later under the same name does not inherit them. A running server keeps the tables it loaded until it restarts; delete accounts in the console to avoid that. If the tables cannot be written, the command says so and what to do |
 
 Each command writes one audit line (to standard error for the CLI). Passwords and hashes are never printed.
 

@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +218,42 @@ func TestCLIAccountEndedHook(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "alice,alice,alice" {
 		t.Fatalf("hook ran for %v", got)
+	}
+}
+
+// The access tables of the clusters are cleaned after a delete, and only then;
+// when that fails the CLI says what is left and still deletes the account.
+func TestCLIDeleteDropsAccessRows(t *testing.T) {
+	ctx := context.Background()
+	users := store.NewUserStore(store.NewMemoryBackend())
+	for _, n := range []string{"ann", "ben"} {
+		if err := users.Create(ctx, store.User{Username: n, Groups: []string{"k9w:viewer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dropped []string
+	var failWith error
+	deps := CLIDeps{Users: users, Auditor: &audit.Recorder{}, AccountDeleted: func(_ context.Context, _, name string) error {
+		dropped = append(dropped, name)
+		return failWith
+	}}
+	if r := runCLI(t, deps, "", "disable", "ann"); r.code != 0 || len(dropped) != 0 {
+		t.Fatalf("disable: %d %q %v", r.code, r.stderr, dropped)
+	}
+	if r := runCLI(t, deps, "", "delete", "ann"); r.code != 0 || len(dropped) != 1 || dropped[0] != "ann" || strings.Contains(r.stderr, "access tables") {
+		t.Fatalf("delete: %d %q %v", r.code, r.stderr, dropped)
+	}
+	// A name that does not exist changes nothing.
+	if r := runCLI(t, deps, "", "delete", "ann"); r.code != 1 || len(dropped) != 1 {
+		t.Fatalf("delete of a missing account: %d %q %v", r.code, r.stderr, dropped)
+	}
+	failWith = errors.New("the clusters store is read-only")
+	r := runCLI(t, deps, "", "delete", "ben")
+	if r.code != 0 || !strings.Contains(r.stdout, "user ben deleted") ||
+		!strings.Contains(r.stderr, "not all removed") || !strings.Contains(r.stderr, "read-only") || !strings.Contains(r.stderr, "admin console") {
+		t.Fatalf("delete with a failing clean-up: %d %q %q", r.code, r.stdout, r.stderr)
+	}
+	if _, err := users.Get(ctx, "ben"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the account was not deleted: %v", err)
 	}
 }

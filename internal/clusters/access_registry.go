@@ -165,7 +165,7 @@ func (r *Registry) DropUser(ctx context.Context, username string) error {
 		if len(clean) == len(old.entries) {
 			continue
 		}
-		if _, err := r.setAccessLocked(ctx, id, clean, nil); err != nil {
+		if _, err := r.storeAccessLocked(ctx, id, clean, nil); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -203,9 +203,19 @@ func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry
 // setAccessLocked stores clean. applied, when not nil, is the new applied marker;
 // nil keeps the hash of the manifest that was applied.
 func (r *Registry) setAccessLocked(ctx context.Context, id string, clean []AccessEntry, applied *string) (AdminInfo, error) {
+	e, err := r.storeAccessLocked(ctx, id, clean, applied)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	return r.adminInfo(e), nil
+}
+
+// storeAccessLocked is setAccessLocked without the answer, which needs the
+// cluster's factory (the primary one has none in the CLI).
+func (r *Registry) storeAccessLocked(ctx context.Context, id string, clean []AccessEntry, applied *string) (*entry, error) {
 	e := r.lookup(id)
 	if e == nil {
-		return AdminInfo{}, ErrUnknown
+		return nil, ErrUnknown
 	}
 	old := r.accessOf(e)
 	next := &accessState{entries: clean, applied: r.settled(e, old)}
@@ -213,13 +223,13 @@ func (r *Registry) setAccessLocked(ctx context.Context, id string, clean []Acces
 		next.applied = *applied
 	}
 	if err := r.persistAccess(ctx, e, next); err != nil {
-		return AdminInfo{}, err
+		return nil, err
 	}
 	e.acc.Store(next)
 	if !sameAccess(old.entries, next.entries) {
 		r.accessChanged(e.id)
 	}
-	return r.adminInfo(e), nil
+	return e, nil
 }
 
 // persistAccess writes the state of e to the store. With a shared store it

@@ -37,6 +37,11 @@ type CLIDeps struct {
 	// the --users-file in effect ("" in a cluster): it deletes the account's
 	// stored assistant conversations. Its error is reported, not fatal.
 	AccountEnded func(ctx context.Context, usersFile, username string) error
+	// AccountDeleted, when set, runs after delete, like AccountEnded: it removes
+	// the account's rows from the access tables of the clusters, so that an
+	// account created later under the same name does not inherit them. Its
+	// error is reported with what is left, not fatal.
+	AccountDeleted func(ctx context.Context, usersFile, username string) error
 }
 
 const userUsage = `usage: k9w user <command> [--users-file PATH] ...
@@ -282,6 +287,7 @@ func (c *cli) dispatch(a cliArgs) error {
 			return notFound(err, a.name)
 		}
 		fmt.Fprintf(c.stdout, "user %s deleted\n", a.name)
+		c.droppedFromClusters()
 		return c.ended(nil)
 	}
 	return fmt.Errorf("unknown command %q", a.cmd)
@@ -420,6 +426,19 @@ func readLine(r io.Reader) (string, error) {
 
 // ended deletes the stored conversations of the account after a change that
 // succeeded (err nil) and returns err.
+// droppedFromClusters removes the deleted account's rows from the access tables
+// of the clusters. When that cannot be done it says what is left: an account
+// created later under the same name would get those rows.
+func (c *cli) droppedFromClusters() {
+	if c.deps.AccountDeleted == nil {
+		return
+	}
+	if e := c.deps.AccountDeleted(c.ctx, c.args.usersFile, c.args.name); e != nil {
+		fmt.Fprintf(c.stderr, "k9w user: the rows of %s in the access tables of the clusters were not all removed: %v\n"+
+			"  An account created later under this name would inherit them. Remove them in the admin console (Clusters, Access), or delete the account there.\n", c.args.name, e)
+	}
+}
+
 func (c *cli) ended(err error) error {
 	if err != nil || c.deps.AccountEnded == nil {
 		return err

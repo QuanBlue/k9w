@@ -103,8 +103,14 @@ export default function BackupSection(): JSX.Element {
     void bucket.runNow();
   };
 
-  function act(b: Binding) {
+  function act(b: Binding, e?: KeyboardEvent) {
     if (dialog()) return;
+    // Enter on a focused button presses that button; the app has cancelled the browser's own click.
+    if (b.action === "select") {
+      const target = e?.target as { closest?: (sel: string) => unknown } | null | undefined;
+      const pressed = typeof target?.closest === "function" ? (target.closest("button, a.btn") as HTMLElement | null) : null;
+      if (pressed) return void pressed.click();
+    }
     const listed = bucket.objects().length > 0;
     switch (b.action) {
       case "backupExport":

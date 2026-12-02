@@ -51,10 +51,12 @@ Rules:
 | File | Content |
 |---|---|
 | The path you give as `--users-file`, for example `users.json` | One record per account: argon2id password hash, groups, encrypted TOTP secret, encrypted passkeys, hashed recovery codes, session epoch, disabled flag |
-| `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The key that encrypts TOTP secrets and passkeys, the session sealing key and the CSRF key, 32 random bytes each. Created on the first `serve` |
+| `users.keys.json` (the users file name without `.json`, plus `.keys.json`) | The application keys, 32 random bytes each: TOTP and passkey encryption, session sealing, CSRF, record integrity, stored assistant API keys (`ai-key`) and stored conversations (`conv-key`). Also the installation ID, the list of signed-out sessions and, while a restore writes, its lock. Created on the first `serve` |
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 
-The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console), `stats.json` (the counts and durations behind the Statistics section, written every 30 seconds and at shutdown, 90 days, no text) and `ai-usage.json` (the assistant's tokens per user and day, so a daily limit holds over a restart).
+The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console), `stats.json` (the counts and durations behind the Statistics section, written every 30 seconds and at shutdown, 90 days, no text) and `ai-usage.json` (the assistant's tokens per user and day, so a daily limit holds over a restart), `conversations/` (the assistant's conversations, see below) and `backup-schedule.json` (the state of [scheduled backups](#scheduled-backups-to-object-storage), when they are on). `k9w restore` also leaves `k9w-safety-<time>.k9wb` there.
+
+Everything else a cluster keeps in Secrets is in memory in local mode and starts over when the server restarts: failed sign-ins and lockouts, session activity, port forwards and passkey challenges. There is one process, so no [replicas](deploy.md#replicas).
 
 The users and keys files are written with mode `0600` through a temporary file and a rename. k9w refuses to read a file that is accessible to group or others and tells you to `chmod 600`. Treat the users file as a credential store and the keys file as a secret: whoever holds both can read TOTP secrets and forge session cookies for existing accounts.
 
@@ -338,23 +340,50 @@ k9w serve ... --ignore-settings                             # start once without
 
 `--ignore-settings` also turns off editing settings in the UI (the routes answer 501). Settings changes are in the audit log as `settings_change`, `settings_confirm` and `settings_rollback`.
 
+## Stored assistant conversations
+
+Conversations of the assistant are stored, so a restart keeps them: in `conversations/conv-0.json` … `conv-15.json` next to the users file (directory `0700`, files `0600`), sealed with `conv-key` of the keys file, the same way as the Secrets `k9w-conv-*` of a cluster ([ADR 0014](decisions/0014-central-conversations.md)). A conversation unused for 7 days is deleted, and an account keeps its 10 latest. Only the owner reads one; an admin sees the number and size per account and can delete them. A plain sign-out keeps them; sign-out everywhere, deleting or disabling the account, resetting its second factors and ending its sessions delete them (also with `k9w user`). Dev mode keeps conversations in memory only.
+
 ## Backup and restore
 
 `k9w backup --users-file users.json` writes everything in the directory that matters (keys,
 accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json`, the conversations and
 `settings.json`; not the audit log) into one encrypted file, `k9w-backup-<UTC time>.k9wb`, mode
-`0600`; the passphrase (at least 16 characters) is asked twice. `k9w restore --users-file
+`0600`; the passphrase (at least 16 characters) is asked twice (`--passphrase-file` reads it,
+`--no-conversations` leaves the conversations out). `k9w restore --users-file
 users.json --in FILE` checks it, shows what changes (`--dry-run` stops there), asks you to type
 `restore`, saves the current state as `k9w-safety-<time>.k9wb` next to the users file, and
 replaces everything; a running server pauses for a few seconds and reloads by itself, and
-everyone signs in again. A backup of a cluster restores here and the other way round
-([deploy.md](deploy.md#backup-and-restore), [ADR 0016](decisions/0016-backup-restore.md)). The admin
-console's Backup section (`:backup`) does the same from the browser; there the safety backup
-downloads and is also kept next to the users file.
+everyone signs in again. The admin console's Backup section (`:backup`) does the same from the
+browser; there the safety backup downloads and is also kept next to the users file. Delete it
+once the result is checked.
+
+A backup of a cluster restores here and the other way round. Settings saved in this console
+(`settings.json`) are in a local backup and are not used in a cluster; Helm values are only
+shown. If the external URL differs, passkeys stop working (TOTP and recovery codes still do).
+The steps and what happens to sessions are in the
+[runbook](deploy.md#backup-and-restore) ([ADR 0016](decisions/0016-backup-restore.md)).
+
+### Scheduled backups to object storage
+
+Local mode can also upload a backup on a schedule to S3-compatible storage, encrypted to age
+public keys, with the same flags as the chart's values (`k9w serve --backup-s3-bucket ...
+--backup-s3-endpoint ... --backup-recipients age1... --backup-s3-credentials-dir DIR`; `k9w serve
+-h` lists them, each has a `K9W_BACKUP_*` variable). The credentials are the files
+`access-key-id` and `secret-access-key` in that directory. Their state (the claimed slot, the
+last runs) is `backup-schedule.json`; the schedule, retention and the console's Object storage panel
+work as in a cluster ([deploy.md](deploy.md#scheduled-backups-to-object-storage)), except that
+IRSA needs a projected token file you provide (`--backup-s3-role-arn` and
+`--backup-s3-web-identity-token-file`) and there is no NetworkPolicy. Dev mode refuses
+`--backup-s3-bucket`: it has no state to back up. The CLI works without a server:
+`k9w backup --users-file users.json --to s3://BUCKET/PREFIX/ --recipient age1...` and
+`k9w restore --users-file users.json --from s3://BUCKET/KEY --identity FILE` take the endpoint
+and region from the `K9W_BACKUP_S3_*` variables and the credentials from `--s3-credentials-dir` or
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (`k9w backup -h` lists them).
 
 ## Reset and clean up
 
-To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `clusters.json` and `audit.jsonl` where present (keep the audit log if you need it). Sessions held by browsers stop working, because their key is gone.
+To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `ai-usage.json`, `clusters.json`, `stats.json`, `backup-schedule.json`, the `conversations/` directory and `audit.jsonl` where present (keep the audit log, and a backup, if you need them). Sessions held by browsers stop working, because their key is gone. Delete the `k9w-safety-*.k9wb` files a restore left too: each holds every key.
 
 ## Not covered
 

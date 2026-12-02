@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -293,9 +294,9 @@ func TestProxyRedirects(t *testing.T) {
 		"https://10.1.2.3/x":               prefix + "/x",
 		"//web.default.svc:8080/x":         prefix + "/x",
 		"http://WEB./x":                    prefix + "/x",
-		"https://example.com/x":            "https://example.com/x",
-		"//example.com/x":                  "//example.com/x",
-		"http://localhost:9999/x":          "http://localhost:9999/x",
+		"https://example.com/x":            "", // another host: an interstitial, see TestProxyForeignRedirect
+		"//example.com/x":                  "",
+		"http://localhost:9999/x":          "",
 		"mailto:a@example.com":             "mailto:a@example.com",
 		"javascript:alert(1)":              "",
 		"data:text/html,x":                 "",
@@ -312,6 +313,29 @@ func TestProxyRedirects(t *testing.T) {
 		got := res.Header.Get("Location")
 		if got != want {
 			t.Errorf("Location %q became %q, want %q", to, got, want)
+		}
+		wantSandboxed(t, res.Header)
+	}
+}
+
+// A redirect of the application to another host is never passed on: the link
+// would be an open redirect on k9w's host. The browser gets a page that names
+// the address, which it must follow by hand.
+func TestProxyForeignRedirect(t *testing.T) {
+	r := newRig(t, Options{Base: "/a/k9w"}, func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Location", req.URL.Query().Get("to"))
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusFound)
+		_, _ = w.Write([]byte("secret body of the redirect"))
+	})
+	for _, to := range []string{"https://example.com/x?a=1&b=2", "//example.com/x", "http://localhost:9999/x", `https://e.example/"><script>alert(1)</script>`} {
+		res, body := do(t, "GET", r.url("/dir/page?to="+urlQuery(to)), nil)
+		if res.StatusCode != http.StatusBadGateway || res.Header.Get("Location") != "" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+			t.Errorf("%q: %d %v", to, res.StatusCode, res.Header)
+		}
+		if strings.Contains(body, "secret body") || strings.Contains(body, "<script>") || !strings.Contains(body, "Redirect not followed") ||
+			!strings.Contains(body, html.EscapeString(to)) {
+			t.Errorf("%q: page %q", to, body)
 		}
 		wantSandboxed(t, res.Header)
 	}

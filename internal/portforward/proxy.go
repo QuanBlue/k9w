@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
@@ -90,9 +91,22 @@ func (m *Manager) build(f *forward) {
 			p := res.Request.Context().Value(requestKey{}).(*proxied)
 			h := filter(res.Header, responseHeaders)
 			if loc := h.Get("Location"); loc != "" {
-				if to, ok := relocate(loc, res.Request.URL, p.prefix, f.spec.Target.Port, f.spec.Aliases); ok {
+				to, ok, foreign := relocate(loc, res.Request.URL, p.prefix, f.spec.Target.Port, f.spec.Aliases)
+				switch {
+				case foreign:
+					// Not a redirect to another site from k9w's host: a page that
+					// says where the application wanted to send the browser.
+					page := interstitial(loc)
+					res.Body.Close()
+					res.Body = io.NopCloser(strings.NewReader(page))
+					res.StatusCode, res.Status = http.StatusBadGateway, "502 Bad Gateway"
+					res.ContentLength, res.TransferEncoding = int64(len(page)), nil
+					h = http.Header{}
+					h.Set("Content-Type", "text/html; charset=utf-8")
+					h.Set("Content-Length", strconv.Itoa(len(page)))
+				case ok:
 					h.Set("Location", to)
-				} else {
+				default:
 					h.Del("Location")
 				}
 			}
@@ -108,6 +122,31 @@ func (m *Manager) build(f *forward) {
 		// Its messages can quote what the pod sent.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
+}
+
+// interstitial is what a redirect of the pod's application to another host is
+// answered with: k9w does not send the browser there by itself. The address is
+// the application's text and is escaped; a person who trusts it can follow the
+// link.
+func interstitial(loc string) string {
+	loc = clip(loc, 2048)
+	link := ""
+	if u, err := url.Parse(loc); err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "") {
+		link = `<p><a href="` + html.EscapeString(loc) + `" rel="noreferrer noopener">Continue to that address</a></p>`
+	}
+	return `<!doctype html><meta charset="utf-8"><title>Redirect not followed</title>` +
+		`<h1>Redirect not followed</h1>` +
+		`<p>The application behind this k9w port forward tried to send your browser to another site. ` +
+		`k9w does not do that by itself. Only continue if you know and trust the address:</p>` +
+		`<pre>` + html.EscapeString(loc) + `</pre>` + link + "\n"
+}
+
+// clip cuts s to n bytes, at a character boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 func isWebSocket(h http.Header) bool { return strings.EqualFold(h.Get("Upgrade"), "websocket") }

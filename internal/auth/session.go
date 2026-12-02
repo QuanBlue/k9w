@@ -195,6 +195,9 @@ func csrfToken(key []byte, sid string) string {
 // Losing it (restart, eviction) only makes sessions end sooner. Revoked IDs
 // are also written to the revocation list (store.Revocations) and loaded at
 // start, so a logged-out cookie stays refused after a restart.
+//
+// The table is keyed by session reference (store.SessionRef), like the shared
+// state, so that the two can be compared. Methods take an ID or a reference.
 type sessionTable struct {
 	mu  sync.Mutex
 	max int
@@ -218,7 +221,7 @@ func (t *sessionTable) load(m map[string]store.Revocation) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for id, r := range m {
-		t.m[id] = &sessionEntry{revoked: true, rotated: r.Rotated, expires: r.Expires}
+		t.m[store.SessionRef(id)] = &sessionEntry{revoked: true, rotated: r.Rotated, expires: r.Expires}
 	}
 }
 
@@ -257,6 +260,7 @@ func (t *sessionTable) makeRoomLocked(now time.Time) bool {
 
 // touch records activity. It returns false if sid is revoked.
 func (t *sessionTable) touch(sid string, now, expires time.Time) bool {
+	sid = store.SessionRef(sid)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.m[sid]
@@ -278,6 +282,7 @@ func (t *sessionTable) touch(sid string, now, expires time.Time) bool {
 
 // get returns the recorded activity and whether sid is revoked.
 func (t *sessionTable) get(sid string) (seen time.Time, revoked bool) {
+	sid = store.SessionRef(sid)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if e, ok := t.m[sid]; ok {
@@ -288,6 +293,7 @@ func (t *sessionTable) get(sid string) (seen time.Time, revoked bool) {
 
 // rotated reports whether a step-up replaced sid.
 func (t *sessionTable) rotated(sid string) bool {
+	sid = store.SessionRef(sid)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.m[sid]
@@ -298,6 +304,7 @@ func (t *sessionTable) rotated(sid string) bool {
 // returns false if the table is full of revoked sessions; the caller then
 // falls back to bumping the user's epoch.
 func (t *sessionTable) revoke(sid string, now, expires time.Time) bool {
+	sid = store.SessionRef(sid)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.entryLocked(sid, now)
@@ -313,6 +320,7 @@ func (t *sessionTable) revoke(sid string, now, expires time.Time) bool {
 // revoked already (a concurrent logout or step-up won), and then no new
 // session may be issued. ok is false if the table is full, as for revoke.
 func (t *sessionTable) rotate(sid string, now, expires time.Time) (live, ok bool) {
+	sid = store.SessionRef(sid)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.entryLocked(sid, now)
@@ -340,7 +348,7 @@ func (t *sessionTable) entryLocked(sid string, now time.Time) *sessionEntry {
 	return e
 }
 
-// active returns the IDs of the sessions that were used within idle and have
+// active returns the references of the sessions that were used within idle and have
 // not ended.
 func (t *sessionTable) active(now time.Time, idle time.Duration) map[string]bool {
 	t.mu.Lock()

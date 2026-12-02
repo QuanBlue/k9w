@@ -36,7 +36,7 @@ func TestRevocationsPerUserCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := r.Load(ctx, later)
-	if len(m) != 1 || m["m-new"].User != "mallory" {
+	if len(m) != 1 || m[SessionRef("m-new")].User != "mallory" {
 		t.Fatalf("%v", m)
 	}
 }

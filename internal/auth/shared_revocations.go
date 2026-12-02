@@ -115,11 +115,12 @@ func (v *revocationView) read(r *revocationRead, started time.Time) {
 	v.readAt = started
 }
 
-// lookup returns the revocation of sid, if this replica knows one.
+// lookup returns the revocation of a session (its ID or reference), if this
+// replica knows one.
 func (v *revocationView) lookup(sid string) (store.Revocation, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	r, ok := v.known[sid]
+	r, ok := v.known[store.SessionRef(sid)]
 	return r, ok
 }
 
@@ -127,5 +128,5 @@ func (v *revocationView) lookup(sid string) (store.Revocation, bool) {
 func (v *revocationView) add(sid string, r store.Revocation) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.mergeLocked(map[string]store.Revocation{sid: r}, v.now())
+	v.mergeLocked(map[string]store.Revocation{store.SessionRef(sid): r}, v.now())
 }

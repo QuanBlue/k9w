@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -75,23 +78,54 @@ type Revocations struct {
 // NewRevocations returns the revocation list kept in b. Pass the keys backend.
 func NewRevocations(b Backend) *Revocations { return &Revocations{b: b} }
 
+// sessionRefPrefix marks a session reference. A session ID is base64url and
+// has no ':'.
+const sessionRefPrefix = "h:"
+
+// SessionRef is how a session ID is kept in the shared Secrets (the revocation
+// list and the session activity): a one-way, domain-separated hash, so that
+// they hold no session ID. The cookie carries the ID and is sealed; a reference
+// cannot be turned back into one. A reference maps to itself, so callers may
+// pass either.
+func SessionRef(sid string) string {
+	if sid == "" || strings.HasPrefix(sid, sessionRefPrefix) {
+		return sid
+	}
+	h := sha256.Sum256([]byte("k9w/session-store/v1\x00" + sid))
+	return sessionRefPrefix + base64.RawURLEncoding.EncodeToString(h[:18])
+}
+
+// decodeRevocations reads the live entries, by session reference. Entries of an
+// earlier release are keyed by session ID; they are read as references, and the
+// next write keeps only those.
 func decodeRevocations(raw []byte, now time.Time) (map[string]revocationRecord, error) {
 	m := map[string]revocationRecord{}
 	if len(raw) == 0 {
 		return m, nil
 	}
-	if err := json.Unmarshal(raw, &m); err != nil {
+	var stored map[string]revocationRecord
+	if err := json.Unmarshal(raw, &stored); err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, keyRevoked, err)
 	}
-	for id, r := range m {
+	for id, r := range stored {
 		if id == "" || !now.Before(time.Unix(r.Exp, 0)) {
-			delete(m, id)
+			continue
 		}
+		ref := SessionRef(id)
+		if cur, ok := m[ref]; ok {
+			r.Rot = r.Rot || cur.Rot
+			r.Exp = max(r.Exp, cur.Exp)
+			if r.User == "" {
+				r.User = cur.User
+			}
+		}
+		m[ref] = r
 	}
 	return m, nil
 }
 
-// Load returns the live revocations, dropping expired ones.
+// Load returns the live revocations, dropping expired ones, by SessionRef.
+// Revoke and Claim take a session ID or its reference, and keep the reference.
 func (r *Revocations) Load(ctx context.Context, now time.Time) (map[string]Revocation, error) {
 	snap, err := r.b.Load(ctx)
 	if err != nil {
@@ -125,6 +159,7 @@ func (r *Revocations) Claim(ctx context.Context, id string, rev Revocation, now 
 }
 
 func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now time.Time, claim bool) error {
+	id = SessionRef(id)
 	for attempt := range CASAttempts {
 		if err := CASBackoff(ctx, attempt); err != nil {
 			return err

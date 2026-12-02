@@ -86,7 +86,7 @@ func TestRevocationsArePrunedAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := r.Load(ctx, later)
-	if err != nil || len(m) != 1 || !m["new"].Rotated {
+	if err != nil || len(m) != 1 || !m[store.SessionRef("new")].Rotated {
 		t.Fatalf("after pruning: %v %v", m, err)
 	}
 	if m, _ := r.Load(ctx, later.Add(2*time.Hour)); len(m) != 0 {

@@ -117,6 +117,52 @@ func TestRevocationsTotalFitsTheSecret(t *testing.T) {
 	}
 }
 
+// The list holds a reference, never the session ID; a list of an earlier
+// release, keyed by ID, is still read, and the next write replaces its keys.
+func TestRevocationsKeepReferencesNotSessionIDs(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	exp := now.Add(time.Hour)
+	b := NewMemoryBackend()
+	r := NewRevocations(b)
+	const sid, legacy = "sidNewlyRevoked00000000", "sidFromOldRelease0000000"
+	if err := r.Revoke(ctx, sid, Revocation{Expires: exp, User: "alice"}, now); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := b.Load(ctx)
+	if strings.Contains(string(snap.Data[keyRevoked]), sid) {
+		t.Fatalf("the session ID is in the list: %s", snap.Data[keyRevoked])
+	}
+	if m, _ := r.Load(ctx, now); m[SessionRef(sid)].User != "alice" || SessionRef(sid) == sid {
+		t.Fatalf("%v", m)
+	}
+
+	// An earlier release wrote IDs.
+	old, _ := json.Marshal(map[string]revocationRecord{legacy: {Exp: exp.Unix(), Rot: true, User: "bob"}})
+	snap, _ = b.Load(ctx)
+	if err := b.Save(ctx, snap, map[string][]byte{keyRevoked: old}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := r.Load(ctx, now)
+	if err != nil || len(m) != 1 || !m[SessionRef(legacy)].Rotated || m[SessionRef(legacy)].User != "bob" {
+		t.Fatalf("an entry of an earlier release is not read: %v %v", m, err)
+	}
+	// It counts as listed: only one replica gets to claim it.
+	if err := r.Claim(ctx, legacy, Revocation{Expires: exp}, now); !errors.Is(err, ErrAlreadyRevoked) {
+		t.Fatalf("claim of a listed legacy entry: %v", err)
+	}
+	if err := r.Revoke(ctx, sid, Revocation{Expires: exp, User: "alice"}, now); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = b.Load(ctx)
+	if raw := string(snap.Data[keyRevoked]); strings.Contains(raw, legacy) || strings.Contains(raw, sid) {
+		t.Fatalf("a session ID was written: %s", raw)
+	}
+	if m, _ := r.Load(ctx, now); len(m) != 2 || !m[SessionRef(legacy)].Rotated {
+		t.Fatalf("%v", m)
+	}
+}
+
 func TestRevocationsKeepOtherKeysAndTwoWriters(t *testing.T) {
 	ctx := t.Context()
 	b := NewMemoryBackend()

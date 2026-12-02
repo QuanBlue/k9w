@@ -717,6 +717,10 @@ func (w *watch) apply(m msg) {
 		clear(w.pending)
 		w.broadcast(m.cols)
 	}
+	// The pages of a list that has several are paced like a snapshot: the server
+	// lists faster than a slow client reads, and a table larger than the send
+	// queue would make the client "too slow".
+	paged := w.listing || m.more
 	w.listing = m.more
 	for i, e := range m.rows {
 		if w.carried != nil {
@@ -728,7 +732,7 @@ func (w *watch) apply(m msg) {
 		w.table[e.uid] = e
 	}
 	w.syncRowsLocked()
-	w.broadcast(rowsBody(m.rows, m.more))
+	w.broadcastFrames(paged, rowsBody(m.rows, m.more))
 	if !m.more {
 		w.carried = nil
 		w.once.Do(func() { close(w.listed) })
@@ -874,7 +878,11 @@ func (w *watch) abortReplay(s *Sub) {
 // broadcast sends the frames to every subscriber. Several frames at once are a
 // change too large for the send queue: each subscriber that can pace itself is
 // sent them as it has room.
-func (w *watch) broadcast(bodies ...[]byte) {
+func (w *watch) broadcast(bodies ...[]byte) { w.broadcastFrames(false, bodies...) }
+
+// broadcastFrames is broadcast; with paced a subscriber that can pace itself is
+// sent even a single frame as it has room (a page of a list that has several).
+func (w *watch) broadcastFrames(paced bool, bodies ...[]byte) {
 	for s := range w.subs {
 		switch {
 		case s.replaying:
@@ -889,7 +897,7 @@ func (w *watch) broadcast(bodies ...[]byte) {
 				s.backlog = append(s.backlog, b)
 				s.backBytes += len(b)
 			}
-		case len(bodies) > 1 && s.Wait != nil:
+		case (paced || len(bodies) > 1) && s.Wait != nil:
 			// The change that starts the pacing is held whatever its size.
 			s.replaying, s.backlog, s.backFree = true, slices.Clone(bodies), len(bodies)
 			go w.drain(s)

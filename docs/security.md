@@ -816,7 +816,7 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 
 **Limits.** In a cluster, most of them only with several replicas:
 
-- The limit per client address is in the memory of each replica: each allows `20 / replicas` attempts at once (rounded up, at least 4) and refills that many times slower. Together an address gets about the same as with one replica, at most 40 at once with 10.
+- The limit per client address is in the memory of each replica: each allows `20 / replicas` attempts at once (rounded up, at least 4) and refills that many times slower. An address whose attempts reach the replicas evenly gets about the same as with one replica, at most 40 at once with 10. One that stays on a single replica (the Service's `ClientIP` affinity does that) gets that replica's share: the burst divided, and a refill `replicas` times slower than with one.
 - Session activity is shared coarsely, and only when the idle timeout is shorter than the absolute one (by default they are equal and nothing is written). The cookie carries the time of the last request to every replica; an open socket on another replica may be closed up to 90 seconds before the idle timeout would end it, not later.
 - An attempt whose outcome could not be written counts as a failure after a minute.
 - The shared lockout table holds 2,000 accounts and 1,000 names that are not accounts (dev and local mode: 10,000 such names), so the limit described under [Rate limiting](#rate-limiting-and-lockout) on hiding which names exist takes fewer names to reach.

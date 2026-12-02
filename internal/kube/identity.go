@@ -225,7 +225,7 @@ func (f *Factory) RESTConfig() *rest.Config { return rest.CopyConfig(f.base) }
 // identity. It is for what k9w itself manages, such as the RBAC bindings of
 // groups.
 func (f *Factory) OwnClientset() (kubernetes.Interface, error) {
-	return kubernetes.NewForConfig(rest.CopyConfig(f.base))
+	return NewClientset(rest.CopyConfig(f.base))
 }
 
 // For returns a client acting as id. User identities are checked against

@@ -42,7 +42,7 @@ type Client struct {
 }
 
 func newClient(cfg *rest.Config) (*Client, error) {
-	hc, err := rest.HTTPClientFor(cfg)
+	hc, err := HTTPClientFor(cfg)
 	if err != nil {
 		return nil, err
 	}

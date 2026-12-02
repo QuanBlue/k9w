@@ -14,6 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // TestResult is the outcome of a connection test.
@@ -59,7 +61,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	res := TestResult{Warnings: []string{}}
 	cfg := restConfig(c, userAgent, np)
 	cfg.Timeout = testTimeout
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.NewClientset(cfg)
 	if err != nil {
 		res.Error = "cannot build a client from these credentials"
 		return res

@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport/spdy"
 	"k8s.io/client-go/util/exec"
 	"k8s.io/streaming/pkg/httpstream"
 )
@@ -127,7 +128,12 @@ func (c *Client) runExec(ctx context.Context, cfg *rest.Config, u *url.URL, o Ex
 		if se := upgradeStatus(err); se != nil && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden || se.Code == http.StatusNotFound) {
 			return -1, se
 		}
-		spdyExec, serr := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, u)
+		// A redirect of the upgrade is refused, as by every other client (redirect.go).
+		rt, upgrader, serr := spdy.RoundTripperFor(cfg)
+		if serr != nil {
+			return -1, serr
+		}
+		spdyExec, serr := remotecommand.NewSPDYExecutorRejectRedirects(rt, upgrader, http.MethodPost, u)
 		if serr != nil {
 			return -1, serr
 		}

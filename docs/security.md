@@ -590,6 +590,7 @@ An admin can add Kubernetes API servers in the admin console; k9w connects to ea
 - **Visibility.** A cluster is visible to the users and groups of its access table (see above); `k9w:admin` sees all. A cluster the account may not use gives `403 cluster_forbidden`; a missing one gives `404 unknown_cluster`.
 - **Credentials go in and never come out.** They are stored sealed with AES-256-GCM under the TOTP key (`totp-key`), with the cluster id, server address and insecure flag as additional data. A kubeconfig with an `exec` or `auth-provider` plugin, basic auth, `as`, `tokenFile`, certificate files given as paths, or `proxy-url` is refused. An `http://` server and skipped TLS verification are refused unless the admin sets `insecure`.
 - **Use without impersonation.** The health check (`/readyz`, at most every 30 s) and the connection test use the stored credentials as they are.
+- **No redirect is followed.** No client k9w builds for an API server, the primary one or a stored one, follows a redirect: the bearer token, the client certificate and the `Impersonate-*` headers would go to the new address, over plain http too. A redirect answer is an error for the request (an exec upgrade included).
 
 Limits:
 

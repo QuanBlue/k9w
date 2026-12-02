@@ -14,6 +14,8 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // Setup is what New needs to reach the kubelets.
@@ -108,7 +110,7 @@ func New(s Setup) (*Poller, error) {
 		nodeCfg = rest.CopyConfig(s.Base)
 	}
 	nodeCfg.Timeout = 30 * time.Second
-	cs, err := kubernetes.NewForConfig(nodeCfg)
+	cs, err := kube.NewClientset(nodeCfg)
 	if err != nil {
 		return nil, fmt.Errorf("volstats: %w", err)
 	}

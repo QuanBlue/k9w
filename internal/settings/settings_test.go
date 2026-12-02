@@ -178,7 +178,7 @@ func TestPendingAndConfirm(t *testing.T) {
 	}
 
 	st := NewStore(filepath.Join(t.TempDir(), "settings.json"))
-	if _, err := st.Confirm(); !errors.Is(err, ErrNothingPending) {
+	if _, err := st.Confirm(now); !errors.Is(err, ErrNothingPending) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := st.Update(func(f *File) error {
@@ -188,7 +188,15 @@ func TestPendingAndConfirm(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.Confirm()
+	// After the deadline a confirmation is refused and the pending change stays,
+	// for the supervisor to roll back.
+	if _, err := st.Confirm(now.Add(time.Minute)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("confirm at the deadline: %v", err)
+	}
+	if f, _ := st.Load(); f.Pending == nil {
+		t.Fatal("an expired confirm cleared the pending change")
+	}
+	keys, err := st.Confirm(now)
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("%v %v", keys, err)
 	}

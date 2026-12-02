@@ -39,7 +39,7 @@ func (f *fakeSup) Restart(reason string) {
 	f.calls = append(f.calls, reason)
 	f.mu.Unlock()
 }
-func (f *fakeSup) Confirm() error { _, err := f.st.Confirm(); return err }
+func (f *fakeSup) Confirm() error { _, err := f.st.Confirm(time.Now()); return err }
 func (f *fakeSup) Pending() *settings.Pending {
 	file, _ := f.st.Load()
 	return file.Pending
@@ -334,5 +334,20 @@ func TestSettingsPutAndConfirm(t *testing.T) {
 		if !strings.Contains(lines, want) {
 			t.Errorf("audit lacks %s\n%s", want, lines)
 		}
+	}
+}
+
+// A confirmation after the deadline is refused: the change is rolled back by the
+// supervisor, which may still be busy with another restart when it arrives.
+func TestSettingsConfirmAfterTheDeadlineIsRefused(t *testing.T) {
+	e, sup := newSettingsEnv(t, true, nil)
+	c := adminClient(t, e)
+	if r := c.do(http.MethodPut, "/api/admin/settings", `{"values":{"external-url":"http://127.0.0.1:1/k9w"}}`); r.status != 202 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	e.clock.Advance(settings.ConfirmWindow + time.Second)
+	expect(t, c.post("/api/admin/settings/confirm", ""), 409, "confirm_expired")
+	if f, _ := sup.st.Load(); f.Pending == nil {
+		t.Fatal("the late confirm cleared the pending change")
 	}
 }

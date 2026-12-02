@@ -372,7 +372,8 @@ Editable keys (anything else is `400 unknown_setting`):
 - A change to a key that needs a confirmation also saves `pending` (the previous values and a
   deadline 60 s away). The admin reaches the server at `url` (the new external URL if it
   changed) and calls `POST /api/admin/settings/confirm`: `settings_confirm` is audited,
-  or `409 nothing_pending` if none is pending. Without a confirmation, the previous values
+  or `409 nothing_pending` if none is pending, or `409 confirm_expired` once the deadline has
+  passed (the change is rolled back, also when the server was busy with another restart). Without a confirmation, the previous values
   come back at the deadline and k9w restarts (`settings_rollback`). The same happens at start
   if the deadline has passed; if it has not, the timer is re-armed.
 - If the restart with the new values fails (building the app, or binding the address), k9w

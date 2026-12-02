@@ -38,6 +38,10 @@ const ConfirmWindow = 60 * time.Second
 // ErrNothingPending is returned by Confirm when no change awaits confirmation.
 var ErrNothingPending = errors.New("settings: nothing pending")
 
+// ErrExpired is returned by Confirm when the deadline of the pending change has
+// passed: the supervisor rolls it back, and a late confirmation must not keep it.
+var ErrExpired = errors.New("settings: the confirmation window has passed")
+
 // Kinds of value.
 const (
 	KindBool     = "bool"
@@ -589,11 +593,16 @@ func (s *Store) quarantine() error {
 }
 
 // Confirm clears the pending change and returns its keys, or ErrNothingPending.
-func (s *Store) Confirm() ([]string, error) {
+// A change whose deadline has passed at now is not confirmed (ErrExpired): the
+// supervisor, which may be busy with another restart, still has to roll it back.
+func (s *Store) Confirm(now time.Time) ([]string, error) {
 	var keys []string
 	_, err := s.Update(func(f *File) error {
 		if f.Pending == nil {
 			return ErrNothingPending
+		}
+		if f.Pending.Expired(now) {
+			return ErrExpired
 		}
 		keys = f.Pending.Keys
 		f.Pending = nil

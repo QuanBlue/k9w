@@ -30,7 +30,7 @@ func TestSignedSettings(t *testing.T) {
 	if err != nil || f.Values["groups"] != "k9w:viewer,ops" || f.MAC != "" {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if _, err := st.Confirm(); err != nil {
+	if _, err := st.Confirm(time.Now()); err != nil {
 		t.Fatal(err)
 	}
 

@@ -132,7 +132,7 @@ func (s *supervisor) Confirm() error {
 	if s.store == nil {
 		return settings.ErrNothingPending
 	}
-	_, err := s.store.Confirm()
+	_, err := s.store.Confirm(s.now())
 	return err
 }
 

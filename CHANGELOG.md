@@ -137,6 +137,9 @@ change flags, chart values or the API.
 - A kubeconfig or context set in the admin console is checked again each time k9w starts from
   it, not only when it is saved: if the file now signs in with an `exec` plugin or an auth
   provider, the restart refuses it, logs why and goes back to the previous settings.
+- Confirming a settings change after its 60 s window is refused (`409 confirm_expired`): the
+  change is rolled back as announced, also when the server was busy with another restart and
+  the confirm arrived before it could act.
 
 ## [0.1.0] - 2026-12-01
 

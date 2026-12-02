@@ -638,3 +638,18 @@ func TestRestartRefusesAWebKubeconfigThatNowRunsACommand(t *testing.T) {
 		t.Fatalf("rollback audit %v", got)
 	}
 }
+
+// The supervisor's loop may be busy (a restart, a restore's backoff) when the
+// deadline passes; a confirm that arrives meanwhile does not keep the change.
+func TestConfirmAfterTheDeadlineIsRefused(t *testing.T) {
+	h := startSup(t, func(st *settings.Store) {
+		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
+			&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(400 * time.Millisecond), Keys: []string{"session-idle-timeout"}})
+	})
+	h.waitFor(h.addr, "gen=1 idle=45m0s")
+	h.clk.Advance(time.Second) // past the deadline; the armed timer has not fired yet
+	if err := h.sup.Confirm(); !errors.Is(err, settings.ErrExpired) {
+		t.Fatalf("confirm: %v", err)
+	}
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // rolled back all the same
+}

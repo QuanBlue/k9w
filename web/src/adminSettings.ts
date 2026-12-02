@@ -172,6 +172,8 @@ export function settingsErrorText(e: unknown): string {
       return `this server does not know that setting: ${e.message}`;
     case "nothing_pending":
       return "there is nothing to confirm (it was confirmed or rolled back already)";
+    case "confirm_expired":
+      return "the time to confirm has passed: the previous settings come back";
     case "settings_managed":
       return MANAGED_SETTINGS_TEXT;
     case "groups_managed":

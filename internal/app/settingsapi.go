@@ -79,6 +79,7 @@ var (
 	errSettingsManaged     = settingsErr(http.StatusConflict, "settings_managed", "in a cluster the settings come from the Helm chart values: change them with helm upgrade --set")
 	errNothingToChange     = settingsErr(http.StatusBadRequest, "nothing_to_change", "no setting would change")
 	errNothingPending      = settingsErr(http.StatusConflict, "nothing_pending", "no change is waiting for confirmation")
+	errConfirmExpired      = settingsErr(http.StatusConflict, "confirm_expired", "the time to confirm has passed; the previous settings come back")
 	errChangePending       = settingsErr(http.StatusConflict, "change_pending", "a previous change is waiting for confirmation; confirm it or wait for the rollback first")
 )
 
@@ -310,10 +311,12 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}
-	keys, err := s.sup.Store().Confirm()
+	keys, err := s.sup.Store().Confirm(s.now())
 	switch {
 	case errors.Is(err, settings.ErrNothingPending):
 		return errNothingPending
+	case errors.Is(err, settings.ErrExpired):
+		return errConfirmExpired
 	case err != nil:
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}

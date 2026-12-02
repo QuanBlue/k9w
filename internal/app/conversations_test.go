@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,6 +275,80 @@ func TestAccountChangeDeletesConversationsCancelledOrAssistantOff(t *testing.T) 
 	}
 	if gotErr != nil {
 		t.Fatalf("the deletion got a dead context: %v", gotErr)
+	}
+}
+
+// flakyBackend fails every call while down is set.
+type flakyBackend struct {
+	store.Backend
+	down *atomic.Bool
+}
+
+func (b flakyBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	if b.down.Load() {
+		return store.Snapshot{}, errors.New("the store is down")
+	}
+	return b.Backend.Load(ctx)
+}
+
+func (b flakyBackend) Save(ctx context.Context, prev store.Snapshot, data map[string][]byte) error {
+	if b.down.Load() {
+		return errors.New("the store is down")
+	}
+	return b.Backend.Save(ctx, prev, data)
+}
+
+// A deletion that fails at the end of an account is tried again in the
+// background until the store answers, instead of only being logged.
+func TestFailedAccountDeletionIsRetried(t *testing.T) {
+	prev := convRetryBase
+	convRetryBase = 5 * time.Millisecond
+	t.Cleanup(func() { convRetryBase = prev })
+	r := aiReplicas(t)
+	c := adminClient(t, r.env)
+	r.pick.Store(0)
+	r.clock.Advance(time.Second)
+	if _, _, end := askIn(t, c, "", "", "a question"); end != ai.EndAnswer {
+		t.Fatalf("ask: %q", end)
+	}
+	r.apps[0].Flush()
+	stored := func() int {
+		rows, err := r.apps[0].ai.ConversationUsage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, row := range rows {
+			n += row.Count
+		}
+		return n
+	}
+	if stored() == 0 {
+		t.Fatal("not stored")
+	}
+	var down atomic.Bool
+	down.Store(true)
+	// The assistant of this replica is off, so only the shards are tried, and
+	// they fail.
+	off := &App{convShards: func() ([]store.Backend, error) {
+		shards, err := r.apps[1].convShards()
+		out := make([]store.Backend, len(shards))
+		for i, b := range shards {
+			out[i] = flakyBackend{b, &down}
+		}
+		return out, err
+	}}
+	t.Cleanup(off.convRetry.stop)
+	off.deleteConversations(slog.New(slog.DiscardHandler))(context.Background(), "root")
+	if stored() == 0 {
+		t.Fatal("deleted while the store was down")
+	}
+	down.Store(false)
+	for end := time.Now().Add(10 * time.Second); stored() != 0; {
+		if time.Now().After(end) {
+			t.Fatal("the deletion was not tried again")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/volstats"
 )
 
@@ -50,7 +51,12 @@ const (
 // volumeKind reports whether an extended table shows the used space of volumes.
 func volumeKind(kind int) bool { return kind == extPVCs || kind == extPVs }
 
-func (h *Hub) extKind(gvr kube.GVR, src Source) int {
+// extKind is the kind of extended table of gvr for id. The used space comes
+// from the operator's stats token, so a table shows it only for claims that id
+// lists itself (persistentvolumeclaims). A volume's figures are those of its
+// claim, which id may not be allowed to read: the persistentvolumes table shows
+// them to k9w:admin only, and is the server's plain table for everyone else.
+func (h *Hub) extKind(gvr kube.GVR, src Source, id kube.Identity) int {
 	if gvr.Group != "" || gvr.Version != "v1" {
 		return extNone
 	}
@@ -59,7 +65,10 @@ func (h *Hub) extKind(gvr kube.GVR, src Source) int {
 		case "persistentvolumeclaims":
 			return extPVCs
 		case "persistentvolumes":
-			return extPVs
+			if protect.IsAdmin(id) {
+				return extPVs
+			}
+			return extNone
 		}
 	}
 	if _, ok := src.(MetricsSource); !ok {

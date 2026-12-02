@@ -122,6 +122,7 @@ func TestLargeDiffIsPaced(t *testing.T) {
 		t.Fatalf("got %+v", f)
 	}
 	for range 3 {
+		gate <- true // the pages of the list are paced as well
 		if f := r.next(t); f.T != "rows" {
 			t.Fatalf("got %+v", f)
 		}
@@ -154,6 +155,56 @@ func TestLargeDiffIsPaced(t *testing.T) {
 	st.ev <- kube.Event{Type: kube.Deleted, Rows: []kube.Row{testRow("new", "zzz", "x")}}
 	if f := r.next(t); f.T != "diff" || len(f.Del) != 1 {
 		t.Fatalf("got %+v", f)
+	}
+}
+
+// The pages of a list that has several, the first list and a re-list, wait for
+// room in the subscriber's queue like a snapshot does; a list of one page does not.
+func TestListPagesArePaced(t *testing.T) {
+	src := newFakeSource(bigRows(3, 500, 10)...)
+	h := testHub(src)
+	t.Cleanup(h.Close)
+	s, r := newSub(t, "1")
+	gate := make(chan bool)
+	t.Cleanup(func() { close(gate) })
+	s.Wait = func() bool { return <-gate }
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.next(t); f.T != "cols" {
+		t.Fatalf("got %+v", f)
+	}
+	r.none(t, 150*time.Millisecond) // no room: no page yet, however fast the server lists
+	for i := range 3 {
+		gate <- true
+		if f := r.next(t); f.T != "rows" || len(f.Rows) != 500 || f.More != (i < 2) {
+			t.Fatalf("page %d: %+v", i, f)
+		}
+	}
+	// A re-list is paced too.
+	st := stream(t, src)
+	st.ev <- fmt.Errorf("watch broke")
+	if f := r.next(t); f.T != "cols" {
+		t.Fatalf("re-list: %+v", f)
+	}
+	r.none(t, 150*time.Millisecond)
+	gate <- true
+	if f := r.next(t); f.T != "rows" {
+		t.Fatalf("re-list page: %+v", f)
+	}
+
+	// One page is sent at once.
+	one := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+	h2 := testHub(one)
+	t.Cleanup(h2.Close)
+	s2, r2 := newSub(t, "2")
+	s2.Wait = func() bool { t.Error("a one-page list waited for room"); return true }
+	if err := h2.Subscribe(kube.DevIdentity(), pods, "default", s2); err != nil {
+		t.Fatal(err)
+	}
+	r2.next(t)
+	if f := r2.next(t); f.T != "rows" || f.More {
+		t.Fatalf("one page: %+v", f)
 	}
 }
 

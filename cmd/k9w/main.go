@@ -243,6 +243,7 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 	} else {
 		log.Info("read-only: no write actions, no shell, Secret values hidden")
 	}
+	warnPortForwardOrigin(log, cfg)
 	if a.NoUsers {
 		log.Warn("no user accounts exist yet; create one with 'k9w user add <name> --group <group>'")
 	}
@@ -250,6 +251,15 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 		log.Warn("frontend not built; serving a placeholder page")
 	}
 	log.Info("k9w started", "version", version, "mode", string(cfg.Mode), "listen", listen)
+}
+
+// warnPortForwardOrigin says at start that port forwards are served below k9w's
+// own host name: a hostile application in a pod is then shown under it and can
+// imitate the sign-in page. Dev mode has no sign-in to imitate.
+func warnPortForwardOrigin(log *slog.Logger, cfg *config.Config) {
+	if cfg.Features.PortForward && cfg.PortForwardOrigin == "" && cfg.Mode != config.ModeDev {
+		log.Warn("port forwarding is on without --port-forward-origin: forwarded pages are served under k9w's own host name, so a hostile application can imitate the sign-in page; serve them from a separate origin (docs/deploy.md, port forwarding)")
+	}
 }
 
 const devBanner = `

@@ -1052,7 +1052,8 @@ in order:
   it: read-only server, Secret, missing object) with `blocked` saying why, `typeName` (the
   person must type the object name to confirm), `replicasFrom`/`replicasTo` (scale),
   `before`/`after`/`resourceVersion` (apply, as YAML), `revisionFrom`/`revisionTo` (Helm
-  rollback), `impact`, `expires` (RFC 3339).
+  rollback), `impact` (a server-made note; for an apply that changes the image, command, args, env
+  or securityContext of an existing workload it starts with `high risk:`), `expires` (RFC 3339).
 - Consecutive `text` events are merged and sent at most every 50 ms; any other event
   flushes the text before it, so the order is kept.
 - The turn is a stream under the message `id`. `close` (or `unsub`) with that id stops the
@@ -1304,8 +1305,8 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   needs no step-up. Body: `type` (as above), `baseURL` (required for `openai-compatible`; empty means
   the default of `openai` and `anthropic`; checked as in the file), `allowInsecure`, `apiKey` (optional,
   a key typed and not saved yet) and `providerId` (optional). The key is `apiKey` if given; else the
-  stored shared key of `providerId`, but only when `type` and `baseURL` are those of that saved provider
-  (the stored key is never sent to another address); else none. `GET {baseURL}/models` is asked for
+  stored shared key of `providerId`, but only when `type`, `baseURL` and `allowInsecure` are those of that
+  saved provider (the stored key is never sent to another address); else none. `GET {baseURL}/models` is asked for
   `openai` and `openai-compatible` (`Authorization: Bearer` only when there is a key), and
   `GET {baseURL}/v1/models` with `x-api-key` and `anthropic-version` for `anthropic` (which needs a
   key). Redirects are not followed; the whole call takes at most 10 s. The answer is
@@ -1766,7 +1767,7 @@ CSRF, no step-up. `204`; `404 not_found` for an unknown id or another user's; `5
 
 ### I.4 The proxy: `<base>/_pf/<token>/...`
 
-No session, cookie, CSRF or `Origin` check: the token is the credential. Any method but `CONNECT` and `TRACE` (`405`) goes to the pod's port as plain HTTP, WebSocket upgrades included, with `Host: localhost:<port>` and the path after the token. Headers are allowlisted in both directions, every answer carries the sandbox headers, and a `Location` on the pod's own server is moved below the link. A CORS preflight from `Origin: null` is answered by k9w. With `--port-forward-origin`, `/_pf/` answers on that host only and the host serves nothing else but `/healthz` and `/readyz`.
+No session, cookie, CSRF or `Origin` check: the token is the credential. Any method but `CONNECT` and `TRACE` (`405`) goes to the pod's port as plain HTTP, WebSocket upgrades included, with `Host: localhost:<port>` and the path after the token. Headers are allowlisted in both directions, every answer carries the sandbox headers, and a `Location` on the pod's own server is moved below the link, while one to another host is answered with a `502` page that names the address (no redirect). A CORS preflight from `Origin: null` is answered by k9w. With `--port-forward-origin`, `/_pf/` answers on that host only and the host serves nothing else but `/healthz` and `/readyz`.
 
 Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `404` unknown or ended forward (also: feature off, as the JSON error); `502` nothing usable on the port; `503` the checks could not be made, or 64 requests are already open on this replica (`Retry-After: 5`). In a cluster any replica serves a link, and it goes on working after a restart ([ADR 0015](decisions/0015-central-state.md)).
 

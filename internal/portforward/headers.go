@@ -136,25 +136,27 @@ func isToken(c rune) bool {
 // relocate maps a Location sent by the pod's server into the forward. from is
 // the URL that was asked of the pod, prefix the path of the forward
 // ("<base>/_pf/<token>"). A redirect to the pod's own server, relative or
-// absolute, is put under prefix; one to another host stays as it is. It reports
-// false for a value that must be dropped.
-func relocate(loc string, from *url.URL, prefix string, port int, aliases []string) (string, bool) {
+// absolute, is put under prefix. It reports false for a value that must be
+// dropped, and foreign for one to another host: that one is never sent as a
+// redirect, which would make the link an open redirect on k9w's host, but the
+// caller shows it on a page of its own (interstitial).
+func relocate(loc string, from *url.URL, prefix string, port int, aliases []string) (to string, ok, foreign bool) {
 	u, err := url.Parse(loc)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	switch u.Scheme {
 	case "", "http", "https":
 	case "mailto":
-		return loc, true
+		return loc, true, false
 	default:
-		return "", false
+		return "", false, false
 	}
 	if u.Host != "" && !ownHost(u, port, aliases) {
-		return loc, true
+		return loc, false, true
 	}
 	if u.Opaque != "" {
-		return "", false
+		return "", false, false
 	}
 	abs := from.ResolveReference(u)
 	out := prefix + withoutDotSegments(abs.EscapedPath())
@@ -164,7 +166,7 @@ func relocate(loc string, from *url.URL, prefix string, port int, aliases []stri
 	if abs.Fragment != "" {
 		out += "#" + abs.EscapedFragment()
 	}
-	return out, true
+	return out, true, false
 }
 
 // ownHost reports that u names the pod's server: the host k9w sends (localhost),

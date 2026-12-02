@@ -548,6 +548,76 @@ func TestDeleteUserRemovesStoredConversations(t *testing.T) {
 	}
 }
 
+// DeleteUser on one replica must also end the copies another replica holds
+// that the store does not have: an unsaved one, and one too large to store.
+func TestDeleteUserEndsCopiesOfOtherReplicas(t *testing.T) {
+	a, b, _ := replicas(t)
+	a.script(stepText("x"), stepText("y"))
+	big := convOf(a.ask(idAlice, "", "too big to store"))
+	a.flush()
+	a.svc.mu.Lock()
+	a.svc.convs[big].local = true // what save leaves a conversation that does not fit
+	a.svc.mu.Unlock()
+	unsaved := convOf(a.ask(idAlice, "", "not saved yet"))
+	a.clk.Advance(time.Second)
+	if err := b.svc.DeleteUser(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	a.clk.Advance(time.Second)
+	for _, conv := range []string{unsaved, big} {
+		if _, ok := a.svc.Conversation(idAlice, conv); ok {
+			t.Fatalf("%s survived on a", conv)
+		}
+	}
+	if list := a.svc.Conversations(idAlice); len(list) != 0 {
+		t.Fatalf("listed after the delete: %+v", list)
+	}
+	// A conversation started after the delete is not touched.
+	a.script(stepText("fresh"))
+	fresh := convOf(a.ask(idAlice, "", "new start"))
+	if _, ok := a.svc.Conversation(idAlice, fresh); !ok {
+		t.Fatal("a conversation started after the delete was dropped")
+	}
+}
+
+// More than 500 account endings in a week keep their deletion markers, and a
+// full set still fits next to a full shard of conversations in one Secret.
+func TestTombCapHoldsAWeekOfAccountEndings(t *testing.T) {
+	now := time.Now()
+	tb := tombs{}
+	for i := range 1800 {
+		tb[ownerHash("user-"+strings.Repeat("x", i%7)+string(rune('a'+i%26))+time.Duration(i).String())] = now.UnixMilli() + int64(i)
+	}
+	n := len(tb)
+	if n <= 500 {
+		t.Fatalf("test setup: %d markers", n)
+	}
+	raw, ok := tb.encode(now.Add(time.Hour))
+	if !ok || len(readTombs(raw)) != n {
+		t.Fatalf("markers dropped early: %d of %d", len(readTombs(raw)), n)
+	}
+	// Past the cap the newest stay, and the set stays small.
+	for i := range 3000 {
+		tb[ownerHash("more-"+time.Duration(i).String())] = now.UnixMilli() + 10_000 + int64(i)
+	}
+	raw, _ = tb.encode(now.Add(time.Hour))
+	if got := readTombs(raw); len(got) != maxTombs || len(raw)+maxShardBytes >= 1<<20 {
+		t.Fatalf("capped set: %d markers, %d bytes", len(got), len(raw))
+	}
+	// The same through the store: the first of 600 endings is still there.
+	ctx := context.Background()
+	cs := newTestConvStore(t, memShards(), convKey(), func() time.Time { return now })
+	for i := range 600 {
+		if _, err := cs.DeleteOwner(ctx, "owner-"+time.Duration(i).String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := idInShard(3)
+	if dead, err := cs.deletedAfter(ctx, id, "owner-"+time.Duration(0).String(), now.Add(-time.Minute)); err != nil || !dead {
+		t.Fatalf("the oldest marker was dropped early: %v %v", dead, err)
+	}
+}
+
 func TestLogoutKeepsStoredConversations(t *testing.T) {
 	a, b, _ := replicas(t)
 	a.script(stepText("x"))

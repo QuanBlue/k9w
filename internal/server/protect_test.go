@@ -42,6 +42,9 @@ func TestProtectedNamespaceRefusesNonAdmin(t *testing.T) {
 		{"helm uninstall", "DELETE", "/api/helm/k9w/rel", ""},
 		{"rbac write", "DELETE", "/api/object/rbac.authorization.k8s.io/v1/clusterrolebindings/_/x", ""},
 		{"rbac apply", "PUT", "/api/object/rbac.authorization.k8s.io/v1/rolebindings/default/x", applyBody("kind: RoleBinding")},
+		{"webhook delete", "DELETE", "/api/object/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/_/x", ""},
+		{"webhook apply", "PUT", "/api/object/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations/_/x", applyBody("kind: MutatingWebhookConfiguration")},
+		{"policy binding delete", "DELETE", "/api/object/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/_/x", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := protectedEnv(t, "k9w:editor")
@@ -49,7 +52,7 @@ func TestProtectedNamespaceRefusesNonAdmin(t *testing.T) {
 			if w.Code != 403 || errorCode(t, w) != "namespace_protected" {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
-			if tt.name != "rbac write" && tt.name != "rbac apply" && !strings.Contains(w.Body.String(), "is protected: k9w:admin only") {
+			if !strings.HasPrefix(tt.name, "rbac") && !strings.HasPrefix(tt.name, "webhook") && !strings.HasPrefix(tt.name, "policy") && !strings.Contains(w.Body.String(), "is protected: k9w:admin only") {
 				t.Fatalf("message: %s", w.Body)
 			}
 			if calls := e.api.calls(); len(calls) != 0 {
@@ -69,6 +72,9 @@ func TestProtectedNamespaceAdminAndOthers(t *testing.T) {
 	}
 	if w := admin.do("DELETE", "/api/object/rbac.authorization.k8s.io/v1/clusterrolebindings/_/x", "", true); errorCodeOf(w) == "namespace_protected" {
 		t.Fatalf("admin refused RBAC write: %s", w.Body)
+	}
+	if w := admin.do("DELETE", "/api/object/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/_/x", "", true); errorCodeOf(w) == "namespace_protected" {
+		t.Fatalf("admin refused webhook write: %s", w.Body)
 	}
 	ed := protectedEnv(t, "k9w:editor")
 	// Other namespaces are untouched.

@@ -59,8 +59,13 @@ const (
 	// tombKey is the data key of a shard that holds the deletion markers;
 	// it is not a conversation ID.
 	tombKey = "deleted"
-	// maxTombs bounds the deletion markers of a shard (the newest stay).
-	maxTombs = 500
+	// maxTombs bounds the deletion markers of a shard (the newest stay). A
+	// marker is about 35 bytes (a 16 character owner hash, a time in
+	// milliseconds), so a full set is about 70 KiB: with the 900 KiB of
+	// maxShardBytes it stays below the 1 MiB of a Secret. Markers older than
+	// convRetention go anyway, so this only bites after more than this many
+	// account endings in 7 days.
+	maxTombs = 2000
 )
 
 var (
@@ -464,6 +469,19 @@ func readTombs(raw []byte) tombs {
 		return tombs{}
 	}
 	return t
+}
+
+// deletedAfter reports whether the conversations of owner were deleted, on
+// any replica, after a conversation born at born was started: the marker of
+// the shard of conversation id says so. A copy that a replica holds without
+// having stored it (unsaved, or too large to store) is checked with it.
+func (cs *ConvStore) deletedAfter(ctx context.Context, id, owner string, born time.Time) (bool, error) {
+	snap, err := cs.shards[shardOf(id)].Load(ctx)
+	if err != nil {
+		return false, err
+	}
+	at, dead := readTombs(snap.Data[tombKey])[ownerHash(owner)]
+	return dead && born.UnixMilli() <= at, nil
 }
 
 // encode drops markers older than the retention (no conversation started

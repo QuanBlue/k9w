@@ -3,8 +3,10 @@ package ai
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,5 +290,75 @@ func TestDamagedUsageStartsOver(t *testing.T) {
 	a.clk.Advance(usageFresh)
 	if r := usageOf(a, "alice"); r.TokensToday != 15 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// stallStore holds its next Load until gate is closed.
+type stallStore struct {
+	store.Backend
+	armed atomic.Bool
+	in    chan struct{} // receives once when the Load stalls
+	gate  chan struct{}
+}
+
+func (s *stallStore) Load(ctx context.Context) (store.Snapshot, error) {
+	if s.armed.CompareAndSwap(true, false) {
+		s.in <- struct{}{}
+		<-s.gate
+	}
+	return s.Backend.Load(ctx)
+}
+
+// A refused message does not wait for a flush that is stuck on the store; it is
+// written by the next flush, and the fifth one starts the cooldown there.
+func TestBlockDoesNotWaitForAStalledFlush(t *testing.T) {
+	st := &stallStore{Backend: store.NewMemoryBackend(), in: make(chan struct{}), gate: make(chan struct{})}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	l := newLedger(st, UsageSecret, func() time.Time { return now }, slog.New(slog.DiscardHandler))
+	l.addRequest("s\x00alice", now) // something for the flush to write
+	st.armed.Store(true)
+	flushed := make(chan error, 1)
+	go func() { flushed <- l.flush() }()
+	<-st.in // the flush holds l.writing and waits on the store
+
+	done := make(chan error, 1)
+	go func() {
+		for range blockLimit {
+			if started, err := l.block(t.Context(), "alice", now); started || err != nil {
+				done <- errors.Join(err, errors.New("started or failed while the flush was stuck"))
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("block waited for the stuck flush")
+	}
+
+	close(st.gate)
+	if err := <-flushed; err != nil {
+		t.Fatal(err)
+	}
+	if err := l.flush(); err != nil { // the kicked flush of the loop, run by hand
+		t.Fatal(err)
+	}
+	snap, err := st.Backend.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := decodeUsage(snap.Data[usageDataKey])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := d.Cool["alice"]; end != now.Add(blockCooldown).UnixMilli() {
+		t.Fatalf("the cooldown was not persisted: %v", d.Cool)
+	}
+	if len(d.Blocks["alice"]) != 0 {
+		t.Fatalf("blocks left after the cooldown: %v", d.Blocks)
 	}
 }

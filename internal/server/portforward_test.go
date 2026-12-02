@@ -745,6 +745,38 @@ func TestPortForwardEndsWithSession(t *testing.T) {
 	}
 }
 
+// A session store that stays unreachable refuses the requests first, then ends
+// the forward, so that streams already admitted do not outlive a revoked
+// session; an answer in between starts the count again.
+func TestPortForwardEndsWhenSessionStoreStaysDown(t *testing.T) {
+	prev := forwardCheckDown
+	forwardCheckDown = 300 * time.Millisecond
+	t.Cleanup(func() { forwardCheckDown = prev })
+	e := newPFEnv(t, false)
+	f := e.start(t, webPod)
+	down := &AuthError{Status: 503, Code: "unavailable"}
+	e.auth.end("s1", down)
+	if res, _ := e.get(t, appHost, f.path); res.StatusCode != 503 {
+		t.Fatalf("first failure: %d", res.StatusCode)
+	}
+	time.Sleep(200 * time.Millisecond)
+	e.auth.end("s1", nil)
+	if res, _ := e.get(t, appHost, f.path); res.StatusCode != 200 {
+		t.Fatalf("answer in between: %d", res.StatusCode)
+	}
+	e.auth.end("s1", down)
+	if res, _ := e.get(t, appHost, f.path); res.StatusCode != 503 {
+		t.Fatalf("count restarted: %d", res.StatusCode)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if res, _ := e.get(t, appHost, f.path); res.StatusCode != 404 {
+		t.Fatalf("down for too long: %d", res.StatusCode)
+	}
+	if got := lastAudit(t, e.rec); !strings.Contains(got, "op=stop id="+f.ID+" end=session-ended") {
+		t.Fatalf("audit %q", got)
+	}
+}
+
 // listForwards lists alice's forwards of a server that does not share them,
 // where listing cannot fail.
 func listForwards(s *Server) []portforward.Info {

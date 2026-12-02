@@ -186,6 +186,9 @@ type ledger struct {
 	// write of it is confirmed.
 	pending *usageBatch
 	seq     uint64
+	// deferred holds the refusals block did not write because a write was in
+	// progress (see block).
+	deferred []deferredBlock
 	// base is the last central document seen, never changed once set; it was
 	// current at readAt. gen counts how often it was replaced.
 	base    *usageDoc
@@ -453,7 +456,7 @@ func (l *ledger) flush() error {
 	for range 2 {
 		b := l.take()
 		if b == nil {
-			return nil
+			break
 		}
 		err := l.change(ctx, func(d *usageDoc) bool {
 			if d.Applied[l.writer].Seq >= b.seq {
@@ -473,36 +476,100 @@ func (l *ledger) flush() error {
 		l.pending = nil
 		l.mu.Unlock()
 	}
-	return nil
+	return l.flushBlocks(ctx)
+}
+
+// addBlock counts a refused message of user at at (Unix ms) in d and reports
+// whether that started the cooldown there.
+func addBlock(d *usageDoc, user string, at int64) (started bool) {
+	w := append(after(d.Blocks[user], at-blockWindow.Milliseconds()), at)
+	if len(w) >= blockLimit {
+		delete(d.Blocks, user)
+		if d.Cool == nil {
+			d.Cool = map[string]int64{}
+		}
+		d.Cool[user] = at + blockCooldown.Milliseconds()
+		return true
+	}
+	if d.Blocks == nil {
+		d.Blocks = map[string][]int64{}
+	}
+	d.Blocks[user] = w
+	return false
+}
+
+// maxDeferredBlocks bounds the refusals held back while a write is in progress.
+const maxDeferredBlocks = 256
+
+// deferredBlock is a refused message counted in memory until the next write.
+type deferredBlock struct {
+	user string
+	at   int64
 }
 
 // block counts a refused message of user in the central document and reports
-// whether that started the cooldown there.
+// whether that started the cooldown there. It does not wait for a write in
+// progress (a flush that stalls on the store holds l.writing for up to
+// usageWriteTimeout, and the refusal is on the path of the person's message):
+// the refusal is then kept in memory and written by the next flush, which also
+// starts the cooldown if it is the one that reaches the limit. The cooldown of
+// this process does not depend on it (limiter.noteBlock).
 func (l *ledger) block(ctx context.Context, user string, now time.Time) (started bool, err error) {
 	if l.b == nil {
 		return false, nil
 	}
+	if !l.writing.TryLock() {
+		l.deferBlock(user, now)
+		return false, nil
+	}
+	defer l.writing.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageReadTimeout)
 	defer cancel()
-	l.writing.Lock()
-	defer l.writing.Unlock()
 	err = l.change(ctx, func(d *usageDoc) bool {
-		w := append(after(d.Blocks[user], now.Add(-blockWindow).UnixMilli()), now.UnixMilli())
-		if started = len(w) >= blockLimit; started {
-			delete(d.Blocks, user)
-			if d.Cool == nil {
-				d.Cool = map[string]int64{}
-			}
-			d.Cool[user] = now.Add(blockCooldown).UnixMilli()
-			return true
-		}
-		if d.Blocks == nil {
-			d.Blocks = map[string][]int64{}
-		}
-		d.Blocks[user] = w
+		started = addBlock(d, user, now.UnixMilli())
 		return true
 	})
 	return started && err == nil, err
+}
+
+// deferBlock keeps a refusal for the next flush and asks for one.
+func (l *ledger) deferBlock(user string, now time.Time) {
+	l.mu.Lock()
+	l.deferred = append(l.deferred, deferredBlock{user, now.UnixMilli()})
+	if n := len(l.deferred) - maxDeferredBlocks; n > 0 {
+		l.deferred = slices.Clone(l.deferred[n:])
+	}
+	l.mu.Unlock()
+	select {
+	case l.kick <- struct{}{}:
+	default:
+	}
+}
+
+// flushBlocks writes the refusals held back by block. The caller holds l.writing.
+func (l *ledger) flushBlocks(ctx context.Context) error {
+	l.mu.Lock()
+	bs := l.deferred
+	l.deferred = nil
+	l.mu.Unlock()
+	if len(bs) == 0 {
+		return nil
+	}
+	err := l.change(ctx, func(d *usageDoc) bool {
+		for _, b := range bs {
+			addBlock(d, b.user, b.at)
+		}
+		return true
+	})
+	if err != nil {
+		l.mu.Lock()
+		l.deferred = append(bs, l.deferred...)
+		if n := len(l.deferred) - maxDeferredBlocks; n > 0 {
+			l.deferred = slices.Clone(l.deferred[n:])
+		}
+		l.mu.Unlock()
+	}
+	return err
 }
 
 // change reads the central document, lets edit change it, writes it back (again

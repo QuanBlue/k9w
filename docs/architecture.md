@@ -19,7 +19,7 @@ kube-apiserver  -- Kubernetes RBAC decides everything
 k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
 ```
 
-k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to Kubernetes API servers (the primary one and the remote clusters an admin added) and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration. It keeps no cache of the cluster. Accounts and keys live in two files (local mode) or two Secrets (in-cluster mode). The assistant's web settings and encrypted API keys are in `ai.json` or the Secret `k9w-ai`, and the remote clusters in `clusters.json` or the Secret `k9w-clusters`. In a cluster, sign-in limits, session activity, statistics, the assistant's usage counters, port forwards and passkey challenges are in six more Secrets ([where state lives](#where-state-lives)).
+k9w is one Go binary with the built frontend embedded through `go:embed`. It talks to Kubernetes API servers (the primary one and the remote clusters an admin added) and nothing else, except that with `--feature-ai` it also calls the model provider named in the assistant configuration. It keeps no cache of the cluster. Accounts and keys live in two files (local mode) or two Secrets (in-cluster mode). The assistant's web settings and encrypted API keys are in `ai.json` or the Secret `k9w-ai`, and the remote clusters in `clusters.json` or the Secret `k9w-clusters`. In a cluster, sign-in limits, session activity, statistics, the assistant's usage counters, port forwards and passkey challenges are in six more Secrets, and the assistant's conversations, encrypted, in sixteen more ([where state lives](#where-state-lives)). The whole state can be written to one encrypted backup file and restored from it, by hand or on a schedule to S3-compatible object storage ([Backup and restore](#backup-and-restore)).
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
@@ -183,25 +183,34 @@ One socket per tab, bound to one cluster, with JSON text frames and binary frame
 ## Repository layout
 
 ```
-cmd/k9w/                 main, serve and its restart supervisor, user, settings, ai check, version
+cmd/k9w/                 main, serve and its restart supervisor, user, cluster, settings, ai check,
+                         backup and restore (files, s3://, backup list and keygen), version
 internal/
   ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
                          conversations (sealed shards), proposals, secret filter
   app/                   assembles a mode: kube factory, stores, auth, audit, hub, server, assistant
   auth/                  login, sessions, TOTP, passkeys, recovery codes, step-up, rate limits, user CLI
+  backup/                the .k9wb format (passphrase and age recipients, STREAM chunks), export,
+                         verification, preview, restore, the restore lock and the write fence
   audit/                 audit log writer with a closed vocabulary; its sinks: rotated files
                          and the webhook
   clusters/              remote clusters: validation, sealed store, connection test, health
   config/                flags, environment, validation
+  diag/                  the quick cluster diagnostic of the header
   integrity/             HMAC over stored records
+  netguard/              address policy of outbound connections to remote clusters and model providers
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
                          objects, writes, describe, logs, exec and port-forward streams, metrics, Helm releases,
                          the read-only client
+  objbackup/             scheduled backups to object storage: cron in UTC, one runner per slot, retention
+  objstore/              small S3 client (SigV4, STS web identity) used by objbackup and the bucket CLI
   portforward/           port forwards, their shared records, and the sandboxed HTTP proxy under /_pf/
   protect/               protected namespaces
   server/                HTTP router, middleware, security headers, static files, /api/ai
   settings/              the settings saved in the admin console (local mode)
+  stats/                 statistics of the admin console, hourly buckets
   store/                 user, key and other stores: JSON files (local) and Secrets (in-cluster)
+  volstats/              used space of persistent volumes, read from the kubelets
   ws/                    WebSocket hub, protocol, watch reference counting, log, exec and assistant streams
 web/                     SolidJS app (src/, index.html, vite.config.ts); embedded into the binary
 hack/
@@ -210,6 +219,7 @@ hack/
   kind-install-e2e.sh    install with Helm and Kustomize on kind behind Envoy Gateway
   helm-lint.sh           chart and overlay checks
   replicas-it.sh         integration test of the state replicas share, on a test cluster
+  objbackup-it.sh        scheduled backups against MinIO on a temporary kind cluster
   metrics-server.sh      install metrics-server on kind, or scale it down and up
 site/                    landing page (GitHub Pages)
 docs/                    api.md, architecture.md, deploy.md, keybindings.md, local-mode.md, security.md,
@@ -240,5 +250,17 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting | Secrets `k9w-conv-0` … `k9w-conv-15` or files `conversations/conv-N.json`, sealed with `conv-key`; memory in dev mode; a running turn in process memory | Yes, except a running turn |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |
+| Installation id (names a backup's origin) | In the keys file or Secret `k9w-keys` | Yes |
+| Restore lock (a restore in progress) | In the keys file or Secret `k9w-keys`; expires after 10 minutes plus a 5 minute skew | Yes |
+| Scheduled backup claim, last run and warning | Entry `backup-schedule` in Secret `k9w-activity`; file `backup-schedule.json` in local mode | Yes |
+| One backup being exported or restored | Process memory (one slot per process; the console's upload and its single-use token) | No |
 
 In a cluster the shared state is in Secrets of k9w's namespace, with one replica as with several ([ADR 0012](decisions/0012-replicas-and-audit-sink.md), [ADR 0015](decisions/0015-central-state.md)). The chart creates them all; k9w only gets and updates them, through `store.Backend` with the object's version as the precondition. `internal/auth` writes each attempt to `k9w-logins` before and after checking it and keeps passkey challenges in `k9w-challenges`. Counters (`internal/stats`, `internal/ai`) are kept in memory and added to their document as batches that are applied once. With several replicas, `internal/auth` also reads the revocation list again when its copy is 2 seconds old, and `internal/app` reads the cluster and assistant stores every 4 seconds. There is no leader, and replicas do not talk to each other. Watches, WebSockets and a running assistant turn stay per replica. The guarantees are in [security.md](security.md#replicas).
+
+## Backup and restore
+
+**Built.** `internal/backup` writes the state of the sections above that cannot be rebuilt (keys, accounts, assistant settings and API keys, remote clusters, statistics, usage counters, conversations and, in local mode, `settings.json`) to one `.k9wb` file, encrypted with a passphrase (Argon2id, XChaCha20-Poly1305 in 1 MiB chunks) and optionally to age X25519 recipients. The file carries a manifest, the SHA-256 of every part, the installation id and reference Helm values. It reads the stores through `store.Backend`, so the same code runs on files and on Secrets ([ADR 0016](decisions/0016-backup-restore.md)).
+
+A restore verifies the file, shows what changes, saves a safety backup and then replaces the state. It takes a lock in `k9w-keys`. Running pods poll that lock every 2 seconds, answer `503 restore_in_progress`, cut live streams and port forwards, refuse writes of the replaced state (the write fence), and reload their stores, or exit to be restarted if they cannot. The session epoch is bumped, so everyone signs in again. The `k9w backup` and `k9w restore` commands (local mode, in the pod, or from a kubeconfig) and the admin console's Backup section (`internal/app/backupapi.go`, one backup at a time per process, upload at most 64 MiB, kept in memory) call the same code.
+
+Scheduled backups are off by default. `internal/objbackup` runs an in-process cron in UTC, claims each slot with a compare-and-swap in `k9w-activity` so that one replica runs it, encrypts to age recipients (the server cannot read its own backups) and uploads through `internal/objstore`. It keeps the newest `keep` backups of this installation. A failed upload is audited and shown to admins in the header diagnostic ([ADR 0017](decisions/0017-object-storage-backups.md), `internal/app/objbackupapi.go`). Operation is in [deploy.md](deploy.md#backup-and-restore) and [local-mode.md](local-mode.md#backup-and-restore); the threats are in [security.md](security.md).

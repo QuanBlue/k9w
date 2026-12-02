@@ -135,6 +135,11 @@ func New(cfg Config) (*Client, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
+	// STS goes through the same transport (its CA bundle), with its own
+	// timeout and no redirects.
+	if w, ok := cfg.Creds.(*WebIdentity); ok && w.HTTP == nil {
+		w.HTTP = STSClient(hc.Transport)
+	}
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -363,8 +368,14 @@ func (c *Client) Delete(ctx context.Context, key string) error {
 	return resp.Body.Close()
 }
 
-// maxListPages bounds a listing: 50 pages of 1000 keys.
-const maxListPages = 50
+// A listing is bounded, so an endpoint (hostile, or a man in the middle of
+// an http one) cannot fill the memory: listPage keys a page, maxListPages
+// pages, MaxListObjects objects in all.
+const (
+	listPage       = 1000
+	maxListPages   = 50
+	MaxListObjects = listPage * maxListPages
+)
 
 // listResult is ListObjectsV2's answer.
 type listResult struct {
@@ -410,7 +421,7 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 		if page == maxListPages {
 			return nil, fmt.Errorf("object storage: list %s: more than %d pages", prefix, maxListPages)
 		}
-		q := url.Values{"list-type": {"2"}, "max-keys": {"1000"}}
+		q := url.Values{"list-type": {"2"}, "max-keys": {strconv.Itoa(listPage)}}
 		if prefix != "" {
 			q.Set("prefix", prefix)
 		}
@@ -429,6 +440,12 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 		objs, next, err := parseList(b)
 		if err != nil {
 			return nil, err
+		}
+		if len(objs) > listPage {
+			return nil, fmt.Errorf("object storage: list %s: a page of %d objects, more than the %d asked for", prefix, len(objs), listPage)
+		}
+		if len(out)+len(objs) > MaxListObjects {
+			return nil, fmt.Errorf("object storage: list %s: more than %d objects", prefix, MaxListObjects)
 		}
 		out = append(out, objs...)
 		if next == "" {

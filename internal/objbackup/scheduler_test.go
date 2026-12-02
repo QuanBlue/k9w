@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -69,19 +70,29 @@ type memBucket struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	times   map[string]time.Time
+	meta    map[string]map[string]string
 	putErr  error
 	delErr  error
+	// block, when set, holds Put until it is closed or the context ends.
+	block   chan struct{}
 	puts    atomic.Int32
 	deletes []string
 }
 
 func newBucket() *memBucket {
-	return &memBucket{objects: map[string][]byte{}, times: map[string]time.Time{}}
+	return &memBucket{objects: map[string][]byte{}, times: map[string]time.Time{}, meta: map[string]map[string]string{}}
 }
 
 func (m *memBucket) Bucket() string { return "bkt" }
 
-func (m *memBucket) Put(_ context.Context, key string, body []byte, o objstore.PutOptions) error {
+func (m *memBucket) Put(ctx context.Context, key string, body []byte, o objstore.PutOptions) error {
+	if m.block != nil {
+		select {
+		case <-m.block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.putErr != nil {
@@ -93,6 +104,7 @@ func (m *memBucket) Put(_ context.Context, key string, body []byte, o objstore.P
 	m.puts.Add(1)
 	m.objects[key] = slices.Clone(body)
 	m.times[key] = time.Now()
+	m.meta[key] = maps.Clone(o.Meta)
 	return nil
 }
 
@@ -113,7 +125,9 @@ func (m *memBucket) Head(_ context.Context, key string) (objstore.Object, error)
 	if !ok {
 		return objstore.Object{}, &objstore.Error{Op: "head", Key: key, Status: 404}
 	}
-	return objstore.Object{Key: key, Size: int64(len(b)), Meta: map[string]string{"k9w-version": "test"}}, nil
+	meta := map[string]string{"k9w-version": "test"}
+	maps.Copy(meta, m.meta[key])
+	return objstore.Object{Key: key, Size: int64(len(b)), Meta: meta}, nil
 }
 
 func (m *memBucket) List(_ context.Context, prefix string) ([]objstore.Object, error) {
@@ -224,6 +238,16 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// inst is the installation ID of the fixture's state.
+func (f *fixture) inst(t *testing.T) string {
+	t.Helper()
+	b, err := backup.Collect(context.Background(), f.env, backup.ExportOptions{})
+	if err != nil || b.Manifest.Installation == "" {
+		t.Fatalf("installation: %v", err)
+	}
+	return b.Manifest.Installation
+}
+
 func (f *fixture) scheduler(t *testing.T, replica string, mut func(*Options)) *Scheduler {
 	t.Helper()
 	cr, _ := ParseCron(DefaultSchedule)
@@ -267,16 +291,12 @@ func TestOneReplicaRunsASlot(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	// The file opens with the private key only.
-	data, err := Fetch(ctx, f.bucket, keys[0], 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bnd, err := backup.Open(bytes.NewReader(data), f.id)
+	bnd, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, f.id) })
 	if err != nil || bnd.Manifest.Counts.Users != 1 || bnd.FileSHA256 != st.Last.SHA256 {
 		t.Fatalf("open: %v", err)
 	}
 	p, _ := backup.NewPassphrase("a passphrase of the right length")
-	if _, err := backup.Open(bytes.NewReader(data), p); !errors.Is(err, backup.ErrNoMatch) {
+	if _, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, p) }); !errors.Is(err, backup.ErrNoMatch) {
 		t.Fatalf("a passphrase opened it: %v", err)
 	}
 	// The next day: one more, by either replica.
@@ -363,10 +383,13 @@ func TestMissedSlotCatchUp(t *testing.T) {
 	}
 }
 
-func fill(b *memBucket, days int) {
+// fill puts days of scheduled backups of inst in the bucket, and objects that
+// are not scheduled backups.
+func fill(b *memBucket, days int, inst string) {
 	for i := range days {
 		k := fmt.Sprintf("k9w/k9w-backup-202611%02d-020000.k9wb", i+1)
 		b.objects[k] = []byte("old")
+		b.meta[k] = map[string]string{"k9w-installation": inst}
 	}
 	b.objects["k9w/safety/k9w-safety-20261101-101010.k9wb"] = []byte("safety")
 	b.objects["k9w/notes.txt"] = []byte("someone else's")
@@ -376,7 +399,7 @@ func fill(b *memBucket, days int) {
 
 func TestDeleteOnlyAfterUploadSucceeded(t *testing.T) {
 	f := newFixture(t)
-	fill(f.bucket, 20)
+	fill(f.bucket, 20, f.inst(t))
 	before := len(f.bucket.keys(""))
 	f.bucket.putErr = &objstore.Error{Op: "put", Status: 404, Code: "NoSuchBucket", Message: "The specified bucket does not exist"}
 	var logs bytes.Buffer
@@ -465,7 +488,7 @@ func TestRetriesThenGivesUp(t *testing.T) {
 // replica's clock is behind and names it older than the others.
 func TestRetentionKeepsTheNewUpload(t *testing.T) {
 	f := newFixture(t)
-	fill(f.bucket, 20)
+	fill(f.bucket, 20, f.inst(t))
 	f.clk.set("2026-10-01T02:00:10Z")
 	s := f.scheduler(t, "pod-slow", func(o *Options) { o.Keep = 3 })
 	s.Tick(context.Background())
@@ -504,6 +527,10 @@ func TestRunNowAndPause(t *testing.T) {
 	if err != nil || c.Trigger != TriggerManual {
 		t.Fatal(err)
 	}
+	// Stop cancels a manual run too: wait for this one to end first.
+	for i := 0; i < 500 && func() bool { st, _ := Read(ctx, f.state); return st.Last == nil }(); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
 	s.Stop()
 	if f.bucket.puts.Load() != 1 {
 		t.Fatal("no upload")
@@ -519,7 +546,7 @@ func TestRunNowAndPause(t *testing.T) {
 	}
 	_ = other
 	entries, err := s.List(ctx)
-	if err != nil || len(entries) != 1 || entries[0].Kind != "scheduled" || entries[0].Version != "test" {
+	if err != nil || len(entries) != 1 || entries[0].Kind != "scheduled" || entries[0].Version != "v-test" {
 		t.Fatalf("%v %+v", err, entries)
 	}
 }
@@ -607,7 +634,148 @@ func TestSafetyWriter(t *testing.T) {
 	if err := w.Close(); !objstore.IsExists(err) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := Fetch(context.Background(), b, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3); err == nil {
-		t.Fatal("over the limit")
+	readAll := func(r io.Reader) (*backup.Bundle, error) { _, err := io.ReadAll(r); return nil, err }
+	if _, err := OpenObject(context.Background(), b, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3, readAll); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over the announced size: %v", err)
 	}
+	// A storage that does not announce the size: the reader stops at the bound.
+	if _, err := OpenObject(context.Background(), unsized{b}, "k9w/safety/k9w-safety-20261202-101010.k9wb", 3, readAll); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over the bound: %v", err)
+	}
+	if _, err := OpenObject(context.Background(), unsized{b}, "k9w/safety/k9w-safety-20261202-101010.k9wb", 6, readAll); err != nil {
+		t.Fatalf("at the bound: %v", err)
+	}
+}
+
+// Two installations sharing a bucket and prefix: each removes only its own
+// old backups; objects without the installation metadata are never removed.
+func TestPruneOnlyThisInstallation(t *testing.T) {
+	f := newFixture(t)
+	fill(f.bucket, 10, f.inst(t))
+	for i := range 10 {
+		k := fmt.Sprintf("k9w/k9w-backup-202610%02d-020000.k9wb", i+1)
+		f.bucket.objects[k] = []byte("theirs")
+		f.bucket.meta[k] = map[string]string{"k9w-installation": "ANOTHERINSTALLATION"}
+	}
+	f.bucket.objects["k9w/k9w-backup-20260901-020000.k9wb"] = []byte("no metadata")
+	s := f.scheduler(t, "pod-a", func(o *Options) { o.Keep = 3 })
+	s.Tick(context.Background())
+	var ours, theirs int
+	for _, k := range f.bucket.keys("k9w/k9w-backup-") {
+		switch f.bucket.meta[k]["k9w-installation"] {
+		case "ANOTHERINSTALLATION":
+			theirs++
+		case "":
+			if k != "k9w/k9w-backup-20260901-020000.k9wb" && !strings.HasSuffix(k, ".bak") {
+				t.Errorf("%s has no metadata", k)
+			}
+		default:
+			ours++
+		}
+	}
+	if ours != 3 || theirs != 10 {
+		t.Fatalf("ours %d theirs %d: %v", ours, theirs, f.bucket.keys("k9w/"))
+	}
+	if _, ok := f.bucket.objects["k9w/k9w-backup-20260901-020000.k9wb"]; !ok {
+		t.Fatal("an object without metadata was removed")
+	}
+}
+
+// Stop cancels a manual run whose upload hangs.
+func TestStopCancelsAManualRun(t *testing.T) {
+	f := newFixture(t)
+	f.bucket.block = make(chan struct{})
+	s := f.scheduler(t, "pod-a", nil)
+	if _, err := s.RunNow(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { s.Stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waits for a hanging manual run")
+	}
+	st, _ := Read(context.Background(), f.state)
+	if st.Last == nil || st.Last.OK || st.Run != nil {
+		t.Fatalf("%+v", st)
+	}
+	if _, err := s.RunNow(context.Background(), "alice"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a run after Stop: %v", err)
+	}
+}
+
+// The export refuses a state that holds a restore lock, and the shared slot
+// is taken around the export and the upload.
+func TestRestoreLockAndSlot(t *testing.T) {
+	f := newFixture(t)
+	kb := f.env.Backends[backup.PartKeys]
+	snap, _ := kb.Load(context.Background())
+	data := maps.Clone(snap.Data)
+	data[store.KeyRestoreLock] = []byte(`{"id":"x"}`)
+	if err := kb.Save(context.Background(), snap, data); err != nil {
+		t.Fatal(err)
+	}
+	s := f.scheduler(t, "pod-a", nil)
+	s.Tick(context.Background())
+	st, _ := Read(context.Background(), f.state)
+	if f.bucket.puts.Load() != 0 || st.Last == nil || !strings.Contains(st.Last.Error, "restore") {
+		t.Fatalf("locked: %+v", st.Last)
+	}
+	snap, _ = kb.Load(context.Background())
+	data = maps.Clone(snap.Data)
+	delete(data, store.KeyRestoreLock)
+	_ = kb.Save(context.Background(), snap, data)
+
+	g := newFixture(t)
+	var held atomic.Bool
+	var inside atomic.Bool
+	s = g.scheduler(t, "pod-a", func(o *Options) {
+		o.Slot = func(ctx context.Context) (func(), error) {
+			if !held.CompareAndSwap(false, true) {
+				return nil, errors.New("taken")
+			}
+			inside.Store(true)
+			return func() { held.Store(false) }, nil
+		}
+	})
+	s.Tick(context.Background())
+	if !inside.Load() || held.Load() || g.bucket.puts.Load() != 1 {
+		t.Fatalf("slot: inside %v held %v puts %d", inside.Load(), held.Load(), g.bucket.puts.Load())
+	}
+	// Taken: the run fails clearly, nothing is uploaded.
+	held.Store(true)
+	if _, err := s.RunNow(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	st, _ = Read(context.Background(), g.state)
+	if g.bucket.puts.Load() != 1 || st.Last.OK || !strings.Contains(st.Last.Error, "another backup or restore") {
+		t.Fatalf("slot taken: %+v", st.Last)
+	}
+}
+
+// A manual run in the same second as a scheduled one takes the next second.
+func TestSameSecondName(t *testing.T) {
+	f := newFixture(t)
+	s := f.scheduler(t, "pod-a", nil)
+	s.Tick(context.Background())
+	if _, err := s.RunNow(context.Background(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500 && f.bucket.puts.Load() < 2; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.Stop()
+	if keys := f.bucket.keys("k9w/k9w-backup-"); len(keys) != 2 || keys[0] != "k9w/k9w-backup-20261202-020020.k9wb" || keys[1] != "k9w/k9w-backup-20261202-020021.k9wb" {
+		t.Fatalf("%v", keys)
+	}
+}
+
+// unsized hides the object size, like a chunked response.
+type unsized struct{ *memBucket }
+
+func (u unsized) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	rc, _, err := u.memBucket.Get(ctx, key)
+	return rc, -1, err
 }

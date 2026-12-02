@@ -22,6 +22,7 @@ package backup
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ecdh"
 	"crypto/hkdf"
 	"crypto/rand"
@@ -45,6 +46,8 @@ const (
 	// maxRecipients bounds the X25519 stanzas of a file (and the header's
 	// recipients in general).
 	maxRecipients = 16
+	// MaxRecipients is maxRecipients for the callers.
+	MaxRecipients = maxRecipients
 )
 
 // X25519Recipient is a public key a backup is encrypted to.
@@ -66,6 +69,12 @@ func ParseRecipient(s string) (*X25519Recipient, error) {
 	pub, err := ecdh.X25519().NewPublicKey(data)
 	if err != nil {
 		return nil, fmt.Errorf("backup: recipient: %w", err)
+	}
+	// A low-order point makes every shared secret zero: whoever knows the
+	// file key format could open the file. crypto/ecdh refuses the zero
+	// result, so one exchange with any scalar finds such a point.
+	if _, err := lowOrderProbe.ECDH(pub); err != nil {
+		return nil, errors.New("backup: recipient: not a usable X25519 public key (low order)")
 	}
 	return &X25519Recipient{pub: pub}, nil
 }
@@ -263,6 +272,35 @@ func (ids Identities) unwrap(s stanza) ([]byte, error) {
 	return nil, err
 }
 
+// Tracked is Identities that remember which one opened a file (Used), so
+// the safety backup of a restore can be encrypted to that key alone.
+type Tracked struct {
+	ids  Identities
+	used *X25519Identity
+}
+
+// Track wraps ids.
+func Track(ids Identities) *Tracked { return &Tracked{ids: ids} }
+
+func (t *Tracked) unwrap(s stanza) ([]byte, error) {
+	err := ErrNoMatch
+	for _, id := range t.ids {
+		k, e := id.unwrap(s)
+		if e == nil {
+			t.used = id
+			return k, nil
+		}
+		if !errors.Is(e, ErrNoMatch) {
+			return nil, e
+		}
+		err = e
+	}
+	return nil, err
+}
+
+// Used is the identity that opened the file, or nil.
+func (t *Tracked) Used() *X25519Identity { return t.used }
+
 // Recipients are the public keys of ids, for the safety backup of a restore:
 // it is encrypted to the keys that opened the backup.
 func (ids Identities) Recipients() []Recipient {
@@ -293,3 +331,13 @@ func expand(rs []Recipient) []Recipient {
 	}
 	return out
 }
+
+// lowOrderProbe is a fixed scalar for the low-order check of ParseRecipient
+// (any valid private key does).
+var lowOrderProbe = func() *ecdh.PrivateKey {
+	k, err := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{0x5a}, 32))
+	if err != nil {
+		panic(err)
+	}
+	return k
+}()

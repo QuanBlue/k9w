@@ -460,17 +460,19 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		}
 	}
 	in := bufio.NewReader(stdin)
-	// The identity opens the backup and encrypts the safety backup (to its
-	// public keys); else the passphrase does both.
+	// The identity opens the backup, and the safety backup is encrypted to
+	// the key of it that opened it; else the passphrase does both.
 	var id backup.Identity
 	var recipient backup.Recipient
+	var tracked *backup.Tracked
 	if *idFile != "" {
 		ids, err := readIdentities(*idFile, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "k9w restore: %s\n", errText(err))
 			return 2
 		}
-		id, recipient = ids, backup.MultiRecipient(ids.Recipients())
+		tracked = backup.Track(ids)
+		id = tracked
 	} else {
 		pass, err := readPassphrase(*passFile, in, stdin, stderr, false)
 		if err != nil {
@@ -484,12 +486,7 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	var src io.Reader = in
 	label := "standard input"
 	if target != nil {
-		data, err := objbackup.Fetch(ctx, target.client, target.key, 0)
-		if err != nil {
-			fmt.Fprintf(stderr, "k9w restore: %s\nNothing was written.\n", errText(err))
-			return 1
-		}
-		src, label = bytes.NewReader(data), target.url()
+		label = target.url()
 	} else if *inPath != "-" {
 		f, err := os.Open(*inPath)
 		if err != nil {
@@ -503,7 +500,21 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	if *force {
 		open = backup.OpenSafety
 	}
-	b, err := open(src, id)
+	var b *backup.Bundle
+	if target != nil {
+		// Streamed from the bucket into the decryption: the ciphertext is
+		// never held whole.
+		b, err = objbackup.OpenObject(ctx, target.client, target.key, objbackup.MaxFetch, func(r io.Reader) (*backup.Bundle, error) { return open(r, id) })
+	} else {
+		b, err = open(src, id)
+	}
+	if err == nil && tracked != nil {
+		if tracked.Used() == nil {
+			err = backup.ErrNoMatch
+		} else {
+			recipient = tracked.Used().Recipient()
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "k9w restore: %s: %s\nNothing was written.\n", termSafe(label), errText(err))
 		if !*force && contentError(err) {

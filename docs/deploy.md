@@ -791,12 +791,17 @@ backup:
 
 The chart projects a ServiceAccount token with the audience `sts.amazonaws.com` into the pod.
 k9w exchanges it with STS for credentials that last one hour. The EKS pod identity webhook is
-not needed. The NetworkPolicy then also allows 443 to STS (`networkPolicy.objectStorage.stsTo`
-narrows it, for example to a VPC endpoint). Turn on **versioning** or **Object Lock** on the
+not needed. If the webhook injects `AWS_ROLE_ARN` anyway and `credentials.existingSecret` is
+set, the Secret is used and the log says the role is ignored. The NetworkPolicy then also allows
+STS, on the port of `webIdentity.stsEndpoint` (443 by default; it must be https), and
+`networkPolicy.objectStorage.stsTo` narrows it, for example to a VPC endpoint. Turn on **versioning** or **Object Lock** on the
 bucket: then a stolen key cannot erase your backups.
 
 Other values: `schedule` (cron, UTC), `keep`, `catchup`, `prefix` (default `k9w/`),
-`conversations: false` to leave the assistant's conversations out. With the Kustomize base or
+`conversations: false` to leave the assistant's conversations out. Give each installation its own
+`prefix`: two installations that share one still delete only their own old backups (each
+upload names its installation in the object metadata), but `keep` applies to each and the
+console lists both. With the Kustomize base or
 plain manifests, set the same as `K9W_BACKUP_*` variables (`k9w serve -h` lists them) and mount
 the Secret as a directory at `K9W_BACKUP_S3_CREDENTIALS_DIR`.
 

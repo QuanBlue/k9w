@@ -28,10 +28,16 @@ type ObjectBackup struct {
 	// RoleARN and WebIdentityTokenFile: temporary credentials from STS for a
 	// projected ServiceAccount token (IRSA). AWS_ROLE_ARN and
 	// AWS_WEB_IDENTITY_TOKEN_FILE, which the EKS pod identity webhook sets,
-	// are used when the flags are not.
+	// are used when neither the flags nor CredentialsDir are set: an
+	// explicit Secret wins over the webhook's role (IgnoredAWSRole).
 	RoleARN              string
 	WebIdentityTokenFile string
 	STSEndpoint          string
+	// IgnoredAWSRole: AWS_ROLE_ARN is set but CredentialsDir is used.
+	IgnoredAWSRole bool
+	// awsRoleARN and awsTokenFile are AWS_ROLE_ARN and
+	// AWS_WEB_IDENTITY_TOKEN_FILE (resolveAWS).
+	awsRoleARN, awsTokenFile string
 	// Schedule is a five-field cron line in UTC.
 	Schedule string
 	// Keep is how many scheduled backups stay.
@@ -71,12 +77,13 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 		Endpoint: env("K9W_BACKUP_S3_ENDPOINT", ""), Bucket: env("K9W_BACKUP_S3_BUCKET", ""),
 		Prefix: env("K9W_BACKUP_S3_PREFIX", DefaultBackupPrefix), Region: env("K9W_BACKUP_S3_REGION", DefaultBackupRegion),
 		CAFile: env("K9W_BACKUP_S3_CA_FILE", ""), CredentialsDir: env("K9W_BACKUP_S3_CREDENTIALS_DIR", ""),
-		RoleARN:              env("K9W_BACKUP_S3_ROLE_ARN", getenv("AWS_ROLE_ARN")),
-		WebIdentityTokenFile: env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", getenv("AWS_WEB_IDENTITY_TOKEN_FILE")),
-		STSEndpoint:          env("K9W_BACKUP_S3_STS_ENDPOINT", ""),
-		Schedule:             env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
-		Recipients:           env("K9W_BACKUP_RECIPIENTS", ""),
-		Keep:                 DefaultBackupKeep, Catchup: DefaultBackupCatchup,
+		RoleARN:              env("K9W_BACKUP_S3_ROLE_ARN", ""),
+		WebIdentityTokenFile: env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", ""),
+		awsRoleARN:           getenv("AWS_ROLE_ARN"), awsTokenFile: getenv("AWS_WEB_IDENTITY_TOKEN_FILE"),
+		STSEndpoint: env("K9W_BACKUP_S3_STS_ENDPOINT", ""),
+		Schedule:    env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
+		Recipients:  env("K9W_BACKUP_RECIPIENTS", ""),
+		Keep:        DefaultBackupKeep, Catchup: DefaultBackupCatchup,
 	}
 	var err error
 	for _, b := range []struct {
@@ -118,6 +125,24 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	return o, nil
 }
 
+// resolveAWS applies AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE after the
+// flags: only when no credentials are configured, so a Secret given with
+// the chart (credentials.existingSecret) wins over a role the EKS webhook
+// injects for the ServiceAccount.
+func (o *ObjectBackup) resolveAWS() {
+	if o.WebIdentityTokenFile == "" {
+		o.WebIdentityTokenFile = o.awsTokenFile
+	}
+	if o.RoleARN != "" || o.awsRoleARN == "" {
+		return
+	}
+	if o.CredentialsDir != "" {
+		o.IgnoredAWSRole = true
+		return
+	}
+	o.RoleARN = o.awsRoleARN
+}
+
 // validate checks the settings that do not need the backup packages.
 func (o ObjectBackup) validate(mode Mode) error {
 	if !o.Enabled() {
@@ -143,6 +168,11 @@ func (o ObjectBackup) validate(mode Mode) error {
 		return errors.New("scheduled backups need credentials: --backup-s3-credentials-dir (a Secret with the access key) or --backup-s3-role-arn with a web identity token (IRSA)")
 	case o.RoleARN != "" && o.WebIdentityTokenFile == "":
 		return errors.New("--backup-s3-role-arn needs --backup-s3-web-identity-token-file (or AWS_WEB_IDENTITY_TOKEN_FILE)")
+	}
+	if o.RoleARN != "" && o.STSEndpoint != "" {
+		if u, err := url.Parse(o.STSEndpoint); err != nil || u.Scheme != "https" || u.Host == "" {
+			return errors.New("--backup-s3-sts-endpoint: need an https URL (the web identity token and the credentials go through it)")
+		}
 	}
 	if strings.TrimSpace(o.Recipients) == "" {
 		return errors.New("scheduled backups need --backup-recipients: the age public keys (age1...) the backups are encrypted to")

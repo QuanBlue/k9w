@@ -46,17 +46,25 @@ func TestObjectBackupConfig(t *testing.T) {
 	if err != nil || !c.ObjectBackup.WebIdentity() || c.ObjectBackup.WebIdentityTokenFile == "" {
 		t.Fatalf("irsa: %v %+v", err, c.ObjectBackup)
 	}
+	// The webhook injects the role, the chart also mounts a Secret: the
+	// Secret wins and the role is reported as ignored.
+	c, err = load(map[string]string{"AWS_ROLE_ARN": "arn:aws:iam::1:role/r", "AWS_WEB_IDENTITY_TOKEN_FILE": "/var/run/secrets/eks.amazonaws.com/serviceaccount/token"})
+	if err != nil || c.ObjectBackup.WebIdentity() || !c.ObjectBackup.IgnoredAWSRole || c.ObjectBackup.CredentialsDir == "" {
+		t.Fatalf("secret and irsa: %v %+v", err, c.ObjectBackup)
+	}
 	for name, c := range map[string]struct {
 		env  map[string]string
 		want string
 	}{
-		"no endpoint":     {map[string]string{"K9W_BACKUP_S3_ENDPOINT": ""}, "endpoint"},
-		"http":            {map[string]string{"K9W_BACKUP_S3_ENDPOINT": "http://minio:9000"}, "allow-http"},
-		"prefix":          {map[string]string{"K9W_BACKUP_S3_PREFIX": "k9w"}, "end with"},
-		"no credentials":  {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": ""}, "credentials"},
-		"both":            {map[string]string{"K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r"}, "exclude"},
-		"role, no token":  {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": "", "K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r"}, "token"},
-		"no recipients":   {map[string]string{"K9W_BACKUP_RECIPIENTS": " "}, "recipients"},
+		"no endpoint":    {map[string]string{"K9W_BACKUP_S3_ENDPOINT": ""}, "endpoint"},
+		"http":           {map[string]string{"K9W_BACKUP_S3_ENDPOINT": "http://minio:9000"}, "allow-http"},
+		"prefix":         {map[string]string{"K9W_BACKUP_S3_PREFIX": "k9w"}, "end with"},
+		"no credentials": {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": ""}, "credentials"},
+		"both":           {map[string]string{"K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r"}, "exclude"},
+		"role, no token": {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": "", "K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r"}, "token"},
+		"no recipients":  {map[string]string{"K9W_BACKUP_RECIPIENTS": " "}, "recipients"},
+		"http sts": {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": "", "K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r",
+			"K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE": "/t", "K9W_BACKUP_S3_STS_ENDPOINT": "http://sts.example"}, "https"},
 		"keep":            {map[string]string{"K9W_BACKUP_KEEP": "0"}, "keep"},
 		"keep not number": {map[string]string{"K9W_BACKUP_KEEP": "x"}, "K9W_BACKUP_KEEP"},
 		"catchup":         {map[string]string{"K9W_BACKUP_CATCHUP": "0s"}, "catchup"},

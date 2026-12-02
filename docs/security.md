@@ -632,8 +632,8 @@ Written today:
 | `password_change` | A user changed their own password |
 | `settings_change`, `settings_confirm`, `settings_rollback` | Settings saved in the admin console, confirmed, or rolled back (local mode) |
 | `backup_export`, `backup_restore` | A backup written (detail `sha256=<the file's>` and counts) and a backup restored over the whole state (`sha256=`, counts, `from=<mode>`, `safety=<hash of the safety backup>`; on a failure `part=` and `written=`). Never the passphrase ([Backups](#backups)). A restore from object storage starts its detail with `source=s3` |
-| `backup_preview` | A backup uploaded to the admin console and checked (`sha256=` of the upload) or refused (`reason=wrong_passphrase`, `backup_too_large`, ...). Nothing is written. Never the passphrase |
 | `backup_upload`, `backup_bucket_preview` | A backup uploaded to object storage, scheduled or not (detail `trigger=schedule\|manual\|cli bytes= sha256=<16 hex> deleted=<n>`, or `error=<storage code>` on a failure; name: the object's file name), and a restore from the bucket previewed (`sha256=`, or `reason=<code>`). Never the identity or a storage credential ([Scheduled backups to object storage](#scheduled-backups-to-object-storage)) |
+| `backup_preview` | A backup uploaded to the admin console and checked (`sha256=` of the upload) or refused (`reason=wrong_passphrase`, `backup_too_large`, ...). Nothing is written. Never the passphrase |
 | `cluster_add`, `cluster_update`, `cluster_remove` | A remote cluster was added, changed or removed; credentials are never logged |
 | `ai_config_change`, `ai_config_reset`, `ai_key_set`, `ai_key_delete` | Assistant configuration and API keys. See [AI assistant](#what-the-audit-log-records) |
 

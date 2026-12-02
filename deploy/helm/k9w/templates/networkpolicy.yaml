@@ -9,7 +9,7 @@
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- if and $obs.on (not ($np.objectStorage).to) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.to is empty, so egress to the object storage is open to any address; narrow it" }}{{ end }}
-{{- if and $obs.webIdentity (not ($np.objectStorage).stsTo) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.stsTo is empty, so egress to STS is open to any address on 443; narrow it" }}{{ end }}
+{{- if and $obs.webIdentity (not ($np.objectStorage).stsTo) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.stsTo is empty, so egress to STS is open to any address on its port; narrow it" }}{{ end }}
 {{- end }}
 # Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
 # Egress: the API server and DNS only. The API server cannot be selected by name:
@@ -126,9 +126,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- if $obs.webIdentity }}
-    # STS, for the credentials of the web identity. Without `stsTo`, any address on 443.
+    # STS, for the credentials of the web identity, on the port of webIdentity.stsEndpoint
+    # (443 by default). Without `stsTo`, any address on that port.
     - ports:
-        - port: 443
+        - port: {{ int $obs.stsPort }}
           protocol: TCP
       {{- with ($np.objectStorage).stsTo }}
       to:

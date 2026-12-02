@@ -37,12 +37,6 @@ change flags, chart values or the API.
   restores with `--force`. The preview names the installation a backup comes from. Works in local mode, in the pod and from a kubeconfig,
   and across environments (local and cluster, another namespace or cluster). Audit actions
   `backup_export` and `backup_restore`.
-- Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
-  (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
-  when the backup comes from another installation, and restores after the typed namespace and
-  a new step-up; the safety backup downloads before anything is written, then everyone is
-  signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
-  sign-in and expires after 10 minutes. Audit action `backup_preview`.
 - Scheduled backups to S3-compatible object storage
   ([ADR 0017](docs/decisions/0017-object-storage-backups.md), Helm `backup.objectStorage`,
   `--backup-s3-*`; off by default). Supported: AWS S3, MinIO, Ceph, R2, and GCS with HMAC keys.
@@ -50,9 +44,12 @@ change flags, chart values or the API.
     backups. `.k9wb` files take X25519 recipients besides the passphrase.
   - It is an in-process cron (default daily 02:00 UTC). Exactly one replica runs each slot. A
     slot missed while k9w was down runs after a restart if it is less than 6 h late.
-  - The newest 14 backups are kept (`keep`); older ones are deleted only after a successful
-    upload.
-  - Credentials come from a Secret, or from IRSA (STS web identity).
+  - The newest 14 backups of the installation are kept (`keep`); older ones are deleted only
+    after a successful upload, and never those of another installation sharing the bucket.
+  - Credentials come from a Secret, or from IRSA (STS web identity). A Secret wins over a role
+    the EKS webhook injects.
+  - The server reads at most 64 MiB of a backup from the bucket, streamed into the decryption;
+    one backup step at a time per server, shared with the admin console's Backup section.
   - The chart opens NetworkPolicy egress to the storage.
   - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
     and `k9w backup keygen`.
@@ -62,6 +59,12 @@ change flags, chart values or the API.
   - A failed upload is audited (`backup_upload`) and shown as a warning in the header
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.
+- Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
+  (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
+  when the backup comes from another installation, and restores after the typed namespace and
+  a new step-up; the safety backup downloads before anything is written, then everyone is
+  signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
+  sign-in and expires after 10 minutes. Audit action `backup_preview`.
 
 ### Changed
 

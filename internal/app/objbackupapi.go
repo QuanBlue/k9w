@@ -6,10 +6,10 @@ package app
 // preview. The UI of the admin console uses it (after P4's Backup section).
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -33,19 +33,25 @@ import (
 
 // Bounds of the bucket API.
 const (
-	// maxBucketRestore bounds a backup read from the bucket by the server
-	// (the same bound as an uploaded one: the decrypted copy must fit in the
-	// pod's memory; the CLI reads up to 128 MiB).
-	maxBucketRestore = 64 << 20
+	// A backup read from the bucket by the server is bounded like an
+	// uploaded one (maxBackupUpload; the CLI reads up to 128 MiB). It streams
+	// from the storage into the decryption, so the server holds the
+	// decrypted copy only, never the ciphertext next to it; see ADR 0017,
+	// "Memory".
+	//
 	// maxIdentityBody bounds the body of a preview or a restore: the key,
 	// an age identity file (a few keys with their comments) and the hash.
 	maxIdentityBody = 16 << 10
 	// bucketPreviewsPerMinute bounds what one admin makes the server
 	// download, decrypt and test.
 	bucketPreviewsPerMinute = 5
-	// bucketIODeadline is the write deadline of a preview or a restore
-	// (a download, the clusters' connection test, the restore's 15 s).
-	bucketIODeadline = 5 * time.Minute
+	// bucketFetchTimeout bounds the download and decryption of a backup.
+	bucketFetchTimeout = 2 * time.Minute
+	// bucketStepTime is the room for the steps after it: the preview's
+	// comparison with the clusters' connection test, or a restore's export
+	// of the current state and its writes. The write deadline of a request
+	// is the sum of its bounded steps, so the browser gets the result.
+	bucketStepTime = 2 * time.Minute
 	// scheduleFile is the scheduler's entry in local mode, next to the users
 	// file (in a cluster: the data key backup-schedule of k9w-activity).
 	scheduleFile = "backup-schedule.json"
@@ -63,8 +69,10 @@ type objBackup struct {
 }
 
 // newObjBackup builds the scheduler when --backup-s3-bucket is set (nil, nil
-// otherwise). A bad schedule, recipient or endpoint stops the start.
-func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.Auditor, paused func() bool, log *slog.Logger, now func() time.Time) (*objBackup, error) {
+// otherwise). A bad schedule, recipient or endpoint stops the start. slot
+// is the process's one backup slot: a scheduled export waits for it, so it
+// never runs next to an export, check or restore of the admin console.
+func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.Auditor, paused func() bool, slot chan struct{}, log *slog.Logger, now func() time.Time) (*objBackup, error) {
 	oc := cfg.ObjectBackup
 	if !oc.Enabled() {
 		return nil, nil
@@ -120,9 +128,20 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 		Recipients: recipients, NoConversations: oc.NoConversations, Env: ob.env, State: state,
 		Audit: al, Log: log, Now: now, Version: d.Version, Replica: cfg.ReplicaName, Paused: paused,
 		Tick: d.ObjectBackupTick,
+		Slot: func(ctx context.Context) (func(), error) {
+			select {
+			case slot <- struct{}{}:
+				return func() { <-slot }, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
 	})
 	if err != nil {
 		return nil, err
+	}
+	if oc.IgnoredAWSRole {
+		log.Warn("scheduled backups: AWS_ROLE_ARN is set (IRSA) but the credentials Secret is used; the role is ignored")
 	}
 	log.Info("scheduled backups to object storage", "endpoint", ob.endpoint, "bucket", oc.Bucket, "prefix", oc.Prefix,
 		"schedule", oc.Schedule+" UTC", "keep", oc.Keep, "recipients", len(recipients), "credentials", ob.creds)
@@ -215,12 +234,23 @@ type objBackupAPI struct {
 	// settle replaces backup.DefaultSettle (tests).
 	settle time.Duration
 	limit  *netLimiter
-	// busy admits one preview or restore at a time in this process.
+	// busy is the process's one backup slot, shared with the Backup section
+	// (backupAPI) and the scheduler: one export, check or restore at a time.
 	busy chan struct{}
+	// reserve makes room for a decrypted backup next to the checked backups
+	// the Backup section holds (backupAPI.reserve; nil: none).
+	reserve func(auth.Session) error
+	// maxObject bounds a backup read from the bucket (maxBackupUpload).
+	maxObject int64
 }
 
 func (b *objBackupAPI) mount(adm *http.ServeMux) {
-	b.busy = make(chan struct{}, 1)
+	if b.busy == nil {
+		b.busy = make(chan struct{}, 1)
+	}
+	if b.maxObject == 0 {
+		b.maxObject = maxBackupUpload
+	}
 	if b.limit == nil {
 		b.limit = newNetLimiter(bucketPreviewsPerMinute, time.Minute)
 	}
@@ -302,13 +332,26 @@ func storageErr(err error) *auth.Error {
 	return bucketErr(http.StatusBadGateway, "storage_error", err.Error())
 }
 
-func (b *objBackupAPI) enter() (func(), error) {
+// enter takes the process's backup slot and makes room for one decrypted
+// backup: 429 backup_busy while an export, a check or a restore (of the
+// Backup section, from the bucket, or a scheduled upload) runs, or while
+// another administrator's checked upload waits for its confirmation. The
+// administrator's own checked upload is dropped.
+func (b *objBackupAPI) enter(sess auth.Session) (func(), error) {
 	select {
 	case b.busy <- struct{}{}:
-		return func() { <-b.busy }, nil
 	default:
-		return nil, bucketErr(http.StatusConflict, "backup_busy", "another restore from the bucket is being checked or written on this server; try again")
+		return nil, &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second,
+			Message: "another backup is being exported, uploaded, checked or restored on this server; try again in a few seconds"}
 	}
+	release := func() { <-b.busy }
+	if b.reserve != nil {
+		if err := b.reserve(sess); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	return release, nil
 }
 
 func (b *objBackupAPI) rate(sess auth.Session) error {
@@ -320,9 +363,10 @@ func (b *objBackupAPI) rate(sess auth.Session) error {
 		Message: "too many restores checked (" + strconv.Itoa(bucketPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(int((wait+time.Second-1)/time.Second)) + " s"}
 }
 
-// open reads, fetches and opens the backup of a request.
-func (b *objBackupAPI) open(r *http.Request, sess auth.Session, body *bucketRestoreBody, act audit.Action) (*backup.Bundle, backup.Identities, error) {
-	fail := func(e *auth.Error) (*backup.Bundle, backup.Identities, error) {
+// open reads the identity of a request, then streams the backup from the
+// bucket into its decryption. It returns the identity that opened it.
+func (b *objBackupAPI) open(r *http.Request, sess auth.Session, body *bucketRestoreBody, act audit.Action) (*backup.Bundle, *backup.X25519Identity, error) {
+	fail := func(e *auth.Error) (*backup.Bundle, *backup.X25519Identity, error) {
 		b.record(r, sess, act, audit.Failure, body.Key, "reason="+e.Code)
 		return nil, nil, e
 	}
@@ -335,22 +379,49 @@ func (b *objBackupAPI) open(r *http.Request, sess auth.Session, body *bucketRest
 	if err != nil {
 		return fail(bucketErr(http.StatusBadRequest, "bad_identity", "the identity is not an age X25519 secret key (AGE-SECRET-KEY-1...)"))
 	}
-	data, err := objbackup.Fetch(r.Context(), b.ob.bucket, body.Key, maxBucketRestore)
-	if err != nil {
-		e := storageErr(err)
-		if !objstore.IsNotFound(err) && !strings.Contains(err.Error(), "more than") {
+	tracked := backup.Track(ids)
+	ctx, cancel := context.WithTimeout(r.Context(), bucketFetchTimeout)
+	defer cancel()
+	bundle, err := objbackup.OpenObject(ctx, b.ob.bucket, body.Key, b.maxObject, func(rd io.Reader) (*backup.Bundle, error) {
+		return backup.Open(rd, tracked)
+	})
+	var se *objbackup.StorageError
+	switch {
+	case errors.Is(err, objbackup.ErrTooLarge):
+		return fail(bucketErr(http.StatusRequestEntityTooLarge, "backup_too_large",
+			fmt.Sprintf("the backup is larger than %d MiB, what the server restores; restore it with the CLI (k9w restore --from s3://%s/%s)", b.maxObject>>20, b.ob.cfg.Bucket, body.Key)))
+	case errors.As(err, &se):
+		if !objstore.IsNotFound(err) {
 			b.log.Error("backup: cannot read the backup from the bucket", "key", body.Key, "err", err)
 		}
-		return fail(e)
-	}
-	bundle, err := backup.Open(bytes.NewReader(data), ids)
-	switch {
+		return fail(storageErr(se.Err))
 	case errors.Is(err, backup.ErrNoMatch):
 		return fail(bucketErr(http.StatusBadRequest, "wrong_identity", "the backup is not encrypted to this key"))
 	case err != nil:
 		return fail(bucketErr(http.StatusBadRequest, "bad_backup", strings.TrimPrefix(err.Error(), "backup: ")))
+	case tracked.Used() == nil:
+		// Not an X25519 file that opened with these keys: refused.
+		return fail(bucketErr(http.StatusBadRequest, "wrong_identity", "the backup is not encrypted to this key"))
 	}
-	return bundle, ids, nil
+	return bundle, tracked.Used(), nil
+}
+
+// safetyRecipients are the keys the safety backup of a restore from the
+// bucket is encrypted to: the one that opened the backup, then the
+// scheduled backups' recipients, without duplicates. A file takes at most
+// backup.MaxRecipients: past that the last configured ones are left out,
+// and the note says so.
+func (b *objBackupAPI) safetyRecipients(used *backup.X25519Identity) (backup.MultiRecipient, string) {
+	rs := dedupRecipients(append([]backup.Recipient{used.Recipient()}, b.ob.recipients...))
+	if len(rs) <= backup.MaxRecipients {
+		return rs, ""
+	}
+	n := len(rs)
+	rs = rs[:backup.MaxRecipients]
+	note := fmt.Sprintf("the safety backup is encrypted to the key that opened this backup and the first %d of the %d configured recipients (a file takes at most %d keys)",
+		backup.MaxRecipients-1, n-1, backup.MaxRecipients)
+	b.log.Warn("backup: "+note, "left out", n-backup.MaxRecipients)
+	return rs, note
 }
 
 func (b *objBackupAPI) record(r *http.Request, sess auth.Session, act audit.Action, out audit.Outcome, key, detail string) {
@@ -365,7 +436,7 @@ func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth
 	if err := decodeBody(r, &body); err != nil {
 		return err
 	}
-	release, err := b.enter()
+	release, err := b.enter(sess)
 	if err != nil {
 		return err
 	}
@@ -378,7 +449,7 @@ func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth
 		b.log.Error("backup: the installation cannot be opened", "err", err)
 		return bucketErr(http.StatusServiceUnavailable, "backup_unavailable", "the state of this installation cannot be opened; see the server log")
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bucketIODeadline))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bucketFetchTimeout + bucketStepTime))
 	bundle, _, err := b.open(r, sess, &body, audit.BackupBucketPreview)
 	if err != nil {
 		return err
@@ -417,13 +488,19 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 	if len(body.SHA256) != 64 {
 		return bucketErr(http.StatusBadRequest, "bad_request", "sha256: the hash of the file the preview showed")
 	}
-	release, err := b.enter()
+	release, err := b.enter(sess)
 	if err != nil {
 		return err
 	}
 	defer release()
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bucketIODeadline))
-	bundle, ids, err := b.open(r, sess, &body, audit.BackupRestore)
+	settle := b.settle
+	if settle <= 0 {
+		settle = backup.DefaultSettle
+	}
+	// Download and decryption, the settle after the lock, the safety
+	// backup's export and upload, the writes.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(bucketFetchTimeout + settle + objbackup.SafetyPutTimeout + bucketStepTime))
+	bundle, used, err := b.open(r, sess, &body, audit.BackupRestore)
 	if err != nil {
 		return err
 	}
@@ -432,7 +509,7 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 	}
 	// The safety backup is encrypted to the key that opened this backup and
 	// to the scheduled backups' recipients, and goes to the bucket.
-	safetyTo := backup.MultiRecipient(dedupRecipients(append(ids.Recipients(), b.ob.recipients...)))
+	safetyTo, note := b.safetyRecipients(used)
 	unhold := b.hold()
 	defer unhold()
 	// A browser that goes away must not leave a mixed state: once started,
@@ -459,6 +536,9 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 			out["lockReleased"] = res.LockReleased
 			out["safety"], out["safetySHA256"] = res.Safety, res.SafetySHA256
 		}
+		if note != "" {
+			out["safetyNote"] = note
+		}
 		writeSettingsJSON(w, http.StatusInternalServerError, out)
 		return nil
 	}
@@ -466,10 +546,14 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 	if skipped == nil {
 		skipped = []string{}
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"written": res.Written, "skipped": skipped, "lockReleased": res.LockReleased,
 		"safety": res.Safety, "safetySHA256": res.SafetySHA256,
-	})
+	}
+	if note != "" {
+		out["safetyNote"] = note
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 

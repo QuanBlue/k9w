@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -118,6 +120,13 @@ type bucketEnv struct {
 // schedule (1 January, 1 minute of catch-up) does not fire in a test.
 func newBucketEnv(t *testing.T, enabled bool) *bucketEnv {
 	t.Helper()
+	return newBucketEnvWith(t, enabled, nil, 0)
+}
+
+// newBucketEnvWith adds recipients to the configured ones (after the
+// environment's own key) and bounds the backups the server reads.
+func newBucketEnvWith(t *testing.T, enabled bool, more []string, maxObject int64) *bucketEnv {
+	t.Helper()
 	id, err := backup.GenerateIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +137,7 @@ func newBucketEnv(t *testing.T, enabled bool) *bucketEnv {
 	args := []string{"--session-idle-timeout=30m", "--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", origin, "--listen", addr}
 	if enabled {
 		args = append(args, "--backup-s3-endpoint=https://s3.example", "--backup-s3-bucket=bkt", "--backup-s3-credentials-dir=/unused",
-			"--backup-recipients="+id.Recipient().String(), "--backup-schedule=0 0 1 1 *", "--backup-catchup=1m")
+			"--backup-recipients="+strings.Join(append([]string{id.Recipient().String()}, more...), ","), "--backup-schedule=0 0 1 1 *", "--backup-catchup=1m")
 	}
 	cfg, err := config.Load(args, func(string) string { return "" }, io.Discard)
 	if err != nil {
@@ -150,6 +159,7 @@ func newBucketEnv(t *testing.T, enabled bool) *bucketEnv {
 		ClusterRateLimit:   envClusterLimit,
 		ObjectBackupBucket: bk, ObjectBackupState: store.NewMemoryBackend(), ObjectBackupSettle: 10 * time.Millisecond,
 		ObjectBackupEnv: func() (*backup.Env, error) { return inst, nil },
+		BackupMaxUpload: maxObject,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -328,5 +338,115 @@ func TestBucketFailureInDiagnostic(t *testing.T) {
 	r = eve.do(http.MethodGet, "/api/diag", "")
 	if r.status != 200 || strings.Contains(string(r.body), "BackupFailed") || strings.Contains(string(r.body), `"k9w"`) {
 		t.Fatalf("a viewer sees it: %d %s", r.status, r.body)
+	}
+}
+
+// putBackup writes a backup of the installation, encrypted to to, into the
+// bucket (as the CLI does with another key).
+func putBackup(t *testing.T, e *bucketEnv, key string, to ...backup.Recipient) {
+	t.Helper()
+	var buf bytes.Buffer
+	if _, err := backup.Export(context.Background(), e.inst, &buf, backup.ExportOptions{Version: "v0.0.0-test"}, to...); err != nil {
+		t.Fatal(err)
+	}
+	e.bucket.mu.Lock()
+	e.bucket.objects[key] = buf.Bytes()
+	e.bucket.mu.Unlock()
+}
+
+func identityBody(key string, id *backup.X25519Identity, extra string) string {
+	b, _ := json.Marshal(map[string]string{"key": key, "identity": id.String() + "\n"})
+	return strings.TrimSuffix(string(b), "}") + extra + "}"
+}
+
+// The safety backup of a restore from the bucket: the key that opened the
+// backup and the configured recipients, at most 16 in all.
+func TestBucketRestoreSafetyRecipients(t *testing.T) {
+	var more []*backup.X25519Identity
+	var keys []string
+	for range 15 {
+		id, _ := backup.GenerateIdentity()
+		more = append(more, id)
+		keys = append(keys, id.Recipient().String())
+	}
+	e := newBucketEnvWith(t, true, keys, 0) // 16 configured
+	opener, _ := backup.GenerateIdentity()
+	const key = "k9w/k9w-backup-20261201-000000.k9wb"
+	putBackup(t, e, key, opener.Recipient())
+	c := adminClient(t, e.env)
+	r := c.post("/api/admin/backup/bucket/preview", identityBody(key, opener, ""))
+	sha, _ := r.json()["sha256"].(string)
+	if r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	r = c.post("/api/admin/backup/bucket/restore", identityBody(key, opener, `,"sha256":"`+sha+`","confirm":"restore"`))
+	res := r.json()
+	if r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if n, _ := res["safetyNote"].(string); !strings.Contains(n, "first 15 of the 16 configured") {
+		t.Fatalf("note %q", n)
+	}
+	safety, _ := res["safety"].(string)
+	data := e.bucket.objects[strings.TrimPrefix(safety, "s3://bkt/")]
+	for _, id := range []*backup.X25519Identity{opener, e.id, more[13]} {
+		if _, err := backup.OpenSafety(bytes.NewReader(data), id); err != nil {
+			t.Fatalf("the safety backup does not open with %s: %v", id.Recipient(), err)
+		}
+	}
+	if _, err := backup.OpenSafety(bytes.NewReader(data), more[14]); err == nil {
+		t.Fatal("the 17th key opens the safety backup")
+	}
+
+	// With the opener among the configured keys: no duplicate, no note.
+	putBackup(t, e, "k9w/k9w-backup-20261201-010000.k9wb", e.id.Recipient())
+	e.clock.Advance(time.Minute)
+	r = c.post("/api/admin/backup/bucket/preview", identityBody("k9w/k9w-backup-20261201-010000.k9wb", e.id, ""))
+	sha, _ = r.json()["sha256"].(string)
+	r = c.post("/api/admin/backup/bucket/restore", identityBody("k9w/k9w-backup-20261201-010000.k9wb", e.id, `,"sha256":"`+sha+`","confirm":"restore"`))
+	if res := r.json(); r.status != 200 || res["safetyNote"] != nil {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
+
+// A backup larger than the server's bound: 413, restore it with the CLI.
+func TestBucketBackupTooLarge(t *testing.T) {
+	e := newBucketEnvWith(t, true, nil, 256)
+	const key = "k9w/k9w-backup-20261201-000000.k9wb"
+	putBackup(t, e, key, e.id.Recipient())
+	c := adminClient(t, e.env)
+	r := c.post("/api/admin/backup/bucket/preview", identityBody(key, e.id, ""))
+	expect(t, r, 413, "backup_too_large")
+	if !strings.Contains(string(r.body), "k9w restore --from s3://bkt/"+key) {
+		t.Fatalf("%s", r.body)
+	}
+}
+
+// The bucket's checks and restores take the process's one backup slot and
+// make room next to the Backup section's checked uploads.
+func TestBucketEnterSharesTheSlot(t *testing.T) {
+	busy := make(chan struct{}, 1)
+	var reserveErr error
+	b := &objBackupAPI{busy: busy, reserve: func(auth.Session) error { return reserveErr }}
+	sess := auth.Session{Username: "root"}
+	release, err := b.enter(sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Taken: by this request, the Backup section or a scheduled upload.
+	var ae *auth.Error
+	if _, err := b.enter(sess); !errors.As(err, &ae) || ae.Status != 429 || ae.Code != "backup_busy" || ae.RetryAfter == 0 {
+		t.Fatalf("%v", err)
+	}
+	release()
+	// Another administrator's checked upload waits: refused, slot freed.
+	reserveErr = &auth.Error{Status: 429, Code: "backup_busy"}
+	if _, err := b.enter(sess); !errors.Is(err, reserveErr) {
+		t.Fatalf("%v", err)
+	}
+	select {
+	case busy <- struct{}{}:
+	default:
+		t.Fatal("the slot is still taken")
 	}
 }

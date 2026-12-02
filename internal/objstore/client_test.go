@@ -402,3 +402,79 @@ func TestWebIdentity(t *testing.T) {
 		t.Fatalf("renewal: %v %d", err, calls)
 	}
 }
+
+// STS: a redirect is not followed (it would replay the token), and a slow
+// exchange does not hold up a caller with fresh credentials.
+func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
+	var elsewhere bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere = true }))
+	defer other.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	tok := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(tok, []byte("jwt"), 0o600)
+	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: redirect.URL}
+	if _, err := w.Retrieve(context.Background()); err == nil || !strings.Contains(err.Error(), "307") || elsewhere {
+		t.Fatalf("redirect: %v, followed %v", err, elsewhere)
+	}
+	if c := STSClient(nil); c.Timeout != stsTimeout || c.CheckRedirect == nil {
+		t.Fatal("the STS client has no timeout or follows redirects")
+	}
+
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer slow.Close()
+	defer close(release)
+	w = &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: slow.URL}
+	go func() { _, _ = w.Retrieve(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		// Free (a short hold to read the cache is fine) while STS hangs.
+		for !w.mu.TryLock() {
+			time.Sleep(time.Millisecond)
+		}
+		w.mu.Unlock()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the mutex is held during the STS exchange")
+	}
+}
+
+func TestListBounds(t *testing.T) {
+	var page strings.Builder
+	page.WriteString(`<ListBucketResult>`)
+	for i := range listPage + 1 {
+		fmt.Fprintf(&page, `<Contents><Key>k/%d</Key><Size>1</Size></Contents>`, i)
+	}
+	page.WriteString(`<IsTruncated>false</IsTruncated></ListBucketResult>`)
+	big := page.String()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, big) }))
+	defer srv.Close()
+	c, err := New(Config{Endpoint: srv.URL, Bucket: "bkt", PathStyle: true, AllowHTTP: true, Creds: staticCreds{Credentials{AccessKeyID: "a", SecretAccessKey: "b"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.List(context.Background(), "k/"); err == nil || !strings.Contains(err.Error(), "more than the 1000 asked for") {
+		t.Fatalf("oversized page: %v", err)
+	}
+	// Endless truncated pages stop at MaxListObjects.
+	var full strings.Builder
+	full.WriteString(`<ListBucketResult>`)
+	for i := range listPage {
+		fmt.Fprintf(&full, `<Contents><Key>k/%d</Key><Size>1</Size></Contents>`, i)
+	}
+	full.WriteString(`<IsTruncated>true</IsTruncated><NextContinuationToken>t</NextContinuationToken></ListBucketResult>`)
+	fp := full.String()
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, fp) }))
+	defer srv2.Close()
+	c, _ = New(Config{Endpoint: srv2.URL, Bucket: "bkt", PathStyle: true, AllowHTTP: true, Creds: staticCreds{Credentials{AccessKeyID: "a", SecretAccessKey: "b"}}})
+	if _, err := c.List(context.Background(), "k/"); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Fatalf("endless listing: %v", err)
+	}
+}

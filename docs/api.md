@@ -517,7 +517,8 @@ preview**. The passphrase is never logged, stored or answered.
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
 only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. One backup step at a time per process, an export, a decryption or a restore, and one
+pass. One backup step at a time per process, an export, a decryption or a restore (shared with
+the preview and restore from a bucket and the scheduled upload, Appendix J), and one
 checked backup per process, the one being decrypted included: the room is reserved before the
 upload is read (`429 backup_busy` for both; argon2 alone takes up to 128 MiB). 5 exports and
 uploads a minute per admin (`429 rate_limited`; a `backup_busy` refusal spends none). Refusals:
@@ -1804,7 +1805,7 @@ error code and message (never a credential).
 
 No body. `202 {"id", "trigger": "manual", "started"}`: the backup runs in the background;
 watch `running` and `last` in J.1. `409 backup_running` while a run, on any replica, or a
-restore is in progress. Audited as below when it ends.
+restore is in progress. The run waits (up to 10 minutes) for this server's backup slot (J.4). Audited as below when it ends.
 
 ### J.4 Preview a restore: `POST /api/admin/backup/bucket/preview`
 
@@ -1814,8 +1815,12 @@ Body (at most 16 KiB): `{"key": "k9w/k9w-backup-20261202-020001.k9wb", "identity
   allowed; several keys are tried).
 - It is used for this request and never stored, logged, audited or echoed back. Errors never
   quote it.
-- The server downloads the object (at most 64 MiB), decrypts it, and runs the checks of a
+- The server streams the object (at most 64 MiB) into its decryption, and runs the checks of a
   restore (ADR 0016).
+- One backup step runs at a time per server: an export, check or restore of the Backup
+  section (H), a preview or restore from the bucket, or a scheduled upload. A preview also
+  drops this admin's own checked upload (H) and is refused while another admin's waits for its
+  confirmation.
 
 ```jsonc
 {"key": "k9w/...", "sha256": "<file SHA-256>", "safetyPrefix": "k9w/safety/",
@@ -1832,7 +1837,8 @@ Errors:
 | 400 | `wrong_identity` | the backup is not encrypted to that key |
 | 400 | `bad_backup` | damaged, changed, newer format, or checks failed |
 | 404 | `not_found` | no such object |
-| 409 | `backup_busy` | another preview or restore runs on this server |
+| 413 | `backup_too_large` | larger than 64 MiB; the message names the CLI command that restores it |
+| 429 | `backup_busy` | another backup step runs on this server, or another admin's checked upload waits; `Retry-After` |
 | 429 | `rate_limited` | 5 previews a minute per admin; `Retry-After` |
 | 502 | `storage_error` | the storage refused |
 | 503 | `backup_unavailable` | the installation's state cannot be read |
@@ -1846,15 +1852,16 @@ Body: `{"key", "identity", "sha256": "<from the preview>", "confirm": "<the name
 - The server keeps nothing between preview and restore. It downloads and decrypts the object
   again, and refuses it if the file is not the one previewed (`409 backup_changed`).
 - It then runs the restore of ADR 0016. The safety backup of the current state goes to
-  `<prefix>safety/k9w-safety-<UTC>.k9wb` in the bucket, encrypted to the identity's public
-  key(s) and the configured recipients.
+  `<prefix>safety/k9w-safety-<UTC>.k9wb` in the bucket, encrypted to the key of the identity
+  that opened the backup and to the configured recipients, at most 16 keys. Past 16 the last
+  configured recipients are left out and `safetyNote` says so.
 - Everyone is signed out, this admin included, once the answer is sent. A browser that
   disconnects does not stop a restore that has started.
 
 ```jsonc
 {"written": ["users", "ai", "...", "keys"], "skipped": ["settings: not used in in-cluster mode"],
  "lockReleased": true, "safety": "s3://k9w-backups/k9w/safety/k9w-safety-20261202-101500.k9wb",
- "safetySHA256": "..."}
+ "safetySHA256": "...", "safetyNote": "..."}  // safetyNote: only when recipients were left out
 ```
 
 Errors are those of J.4, and also:

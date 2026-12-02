@@ -172,13 +172,8 @@ var (
 	// passphrase is never logged.
 	BackupExport  = Action{"backup_export"}
 	BackupRestore = Action{"backup_restore"}
-	// BackupPreview is a backup uploaded to the admin console and checked
-	// for a restore (nothing written): Detail "sha256=<the file's>" on
-	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
-	// newer file, too large).
-	BackupPreview = Action{"backup_preview"}
 	// BackupUpload is a backup made for object storage and uploaded
-	// (Resource "backup", Name the object key, Detail "trigger=schedule|manual|cli
+	// (Resource "backup", Name the object's file name, Detail "trigger=schedule|manual|cli
 	// bytes=.. sha256=<16 hex> deleted=<old ones removed>", or on a failure
 	// "trigger=.. error=<the storage's error code or a short kind>").
 	// BackupBucketPreview is a backup of the bucket checked for a restore in
@@ -187,6 +182,11 @@ var (
 	// "source=s3". The identity (private key) is never logged.
 	BackupUpload        = Action{"backup_upload"}
 	BackupBucketPreview = Action{"backup_bucket_preview"}
+	// BackupPreview is a backup uploaded to the admin console and checked
+	// for a restore (nothing written): Detail "sha256=<the file's>" on
+	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
+	// newer file, too large).
+	BackupPreview = Action{"backup_preview"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -198,8 +198,8 @@ func Actions() []string {
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
-		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore,
-		BackupPreview, BackupUpload, BackupBucketPreview}
+		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
+		BackupUpload, BackupBucketPreview}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

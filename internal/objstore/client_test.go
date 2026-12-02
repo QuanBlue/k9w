@@ -432,7 +432,10 @@ func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	done := make(chan struct{})
 	go func() {
-		w.mu.Lock()
+		// Free (a short hold to read the cache is fine) while STS hangs.
+		for !w.mu.TryLock() {
+			time.Sleep(time.Millisecond)
+		}
 		w.mu.Unlock()
 		close(done)
 	}()

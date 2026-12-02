@@ -13,21 +13,34 @@ import (
 // the keys: that blob is already private to k9w and writable by it.
 const keyRevoked = "revoked-sessions"
 
-// MaxRevocations bounds the persisted list. A session lasts at most 12 hours,
-// so the list holds only the logouts and step-ups of that window; an entry
-// is about 70 bytes, which keeps the blob far below the Secret limit.
-const MaxRevocations = 4000
+// The persisted list is bounded in three steps. A session lasts at most 12
+// hours, so the list holds only the logouts and step-ups of that window.
+//
+//   - An account holds at most MaxRevocationsPerUser entries, so that one
+//     account cannot take the list.
+//   - Past MaxRevocations in all, an account may add entries only up to
+//     ReservedRevocationsPerUser. Accounts that use their whole share (about
+//     MaxRevocations/MaxRevocationsPerUser of them) therefore cannot keep
+//     others from their reserve.
+//   - MaxRevocationsTotal is the end: an entry is at most about 130 bytes, so
+//     that many stay below 800 KiB of the 1 MiB Secret (usually under 600).
+//     The part above MaxRevocations holds the reserves of
+//     (MaxRevocationsTotal-MaxRevocations)/ReservedRevocationsPerUser, 100,
+//     accounts.
+//
+// An account that cannot add gets ErrRevocationsFull: it ends its own sessions
+// by epoch, which affects nobody else. (Replacing its oldest entry would
+// un-revoke a session.)
+const (
+	MaxRevocations             = 4000
+	MaxRevocationsPerUser      = 100
+	ReservedRevocationsPerUser = 20
+	MaxRevocationsTotal        = 6000
+)
 
-// MaxRevocationsPerUser bounds how many live entries one account can hold, so
-// that a few accounts cannot fill the list and make every other user's logout
-// or step-up end their other sessions. An account at its cap gets
-// ErrRevocationsFull for a new entry: it ends its own sessions by epoch, which
-// affects nobody else. (Replacing its oldest entry would un-revoke a session.)
-const MaxRevocationsPerUser = 100
-
-// ErrRevocationsFull is returned by Revoke when the list holds MaxRevocations
-// live entries, or the account holds MaxRevocationsPerUser. The caller ends
-// the account's sessions by its epoch instead.
+// ErrRevocationsFull is returned by Revoke when the list has no room for the
+// account (see above). The caller ends the account's sessions by its epoch
+// instead.
 var ErrRevocationsFull = errors.New("store: revocation list is full")
 
 // Revocation is one revoked session ID.
@@ -142,19 +155,21 @@ func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now
 				user = cur.User
 			}
 		} else {
-			if len(m) >= MaxRevocations {
-				return ErrRevocationsFull
-			}
+			n := 0
 			if user != "" {
-				n := 0
 				for _, rec := range m {
 					if rec.User == user {
 						n++
 					}
 				}
-				if n >= MaxRevocationsPerUser {
-					return ErrRevocationsFull
-				}
+			}
+			switch {
+			case len(m) >= MaxRevocationsTotal, user != "" && n >= MaxRevocationsPerUser:
+				return ErrRevocationsFull
+			case len(m) >= MaxRevocations && (user == "" || n >= ReservedRevocationsPerUser):
+				// Past the shared part only an account's reserve is left. An entry
+				// without an account (written before the caps) has none.
+				return ErrRevocationsFull
 			}
 		}
 		m[id] = revocationRecord{Exp: rev.Expires.Unix(), Rot: rev.Rotated, User: user}

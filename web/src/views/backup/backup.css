@@ -125,3 +125,41 @@
 .bk-done p {
   margin: 4px 0;
 }
+/* The Object storage panel. */
+.bk-bucket {
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.bk-h {
+  margin: 0 0 4px;
+  font-weight: normal;
+  color: var(--title);
+}
+.bk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1ch;
+  margin: 8px 0;
+}
+.bk-actions .bk-keys {
+  margin-left: auto;
+}
+.bk-objs {
+  max-width: 130ch;
+}
+.bk-objs tbody tr {
+  cursor: default;
+}
+.bk-objs td {
+  white-space: nowrap;
+}
+.bk-objs td.bk-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bk-objs tr.bk-cur td {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}

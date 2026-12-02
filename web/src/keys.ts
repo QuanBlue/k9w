@@ -126,6 +126,8 @@ export type Action =
   | "statsRefresh"
   | "backupExport"
   | "backupImport"
+  | "backupRun"
+  | "backupRefresh"
   | "aiaEdit"
   | "aiaAdd"
   | "aiaModel"
@@ -175,7 +177,7 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
- *   backup: the Backup section (e export, i import / restore)
+ *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
  */
@@ -395,6 +397,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "stats", group: "general", hint: true },
   { keys: ["e"], action: "backupExport", help: "Export a backup (download)", ctx: "backup", group: "resource", hint: true },
   { keys: ["i"], action: "backupImport", help: "Import a backup and restore it (replaces everything)", ctx: "backup", group: "resource", hint: true },
+  { keys: ["n"], action: "backupRun", help: "Run a backup to object storage now", ctx: "backup", group: "resource", hint: true },
+  { keys: ["Enter"], action: "select", help: "Restore from the backup in the bucket under the cursor", ctx: "backup", group: "resource", hint: true },
+  { keys: ["r"], action: "backupRefresh", help: "Read the bucket's status and backups again", ctx: "backup", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "backup", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },

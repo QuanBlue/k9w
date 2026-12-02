@@ -116,6 +116,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- Restoring a backup no longer brings back a session of an account that was deleted after the
+  backup.
 - k9w no longer follows a redirect from an API server, which sent the cluster's token and the
   `Impersonate-*` headers to the new address; the redirect is an error.
 - An open WebSocket ends when the access table gives its account another role or other

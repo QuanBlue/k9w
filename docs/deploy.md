@@ -270,7 +270,8 @@ The default bindings give `pods/portforward` to editors (in `rbac.namespaces`, o
 everywhere with `rbac.editorClusterWide`) and admins, not to viewers.
 
 - **Use `portForwardOrigin`.** Without it a hostile application is shown under k9w's own
-  host name. The chart only sets the variable: its Ingress and HTTPRoute do **not** route
+  host name, where it can imitate the sign-in page, and k9w logs a warning at start (outside
+  dev mode) to say so. The chart only sets the variable: its Ingress and HTTPRoute do **not** route
   the second host. Add your own rule that sends it, over TLS, to the same Service, keeps
   the `Host` header and allows WebSocket upgrades. That host serves only forwards and the
   health checks.

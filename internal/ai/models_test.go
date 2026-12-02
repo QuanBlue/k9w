@@ -231,6 +231,14 @@ func TestAdminListModelsKeyHandling(t *testing.T) {
 	if _, err := e.adm.ListModels(context.Background(), q); err != nil || s.auth != "Bearer stored-key-1" {
 		t.Fatalf("stored key: %v auth %q", err, s.auth)
 	}
+	// The stored key is not used when allowInsecure differs from the saved one.
+	q.AllowInsecure = false
+	k0, err0 := e.adm.draftKey(q)
+	var me0 *ModelsError
+	if !errors.As(err0, &me0) || !me0.Invalid || k0 != "" {
+		t.Fatalf("other allowInsecure: key %q err %v", k0, err0)
+	}
+	q.AllowInsecure = true
 	// A typed key wins.
 	q.APIKey = "typed-key-2"
 	if _, err := e.adm.ListModels(context.Background(), q); err != nil || s.auth != "Bearer typed-key-2" {

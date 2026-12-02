@@ -1302,8 +1302,8 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   needs no step-up. Body: `type` (as above), `baseURL` (required for `openai-compatible`; empty means
   the default of `openai` and `anthropic`; checked as in the file), `allowInsecure`, `apiKey` (optional,
   a key typed and not saved yet) and `providerId` (optional). The key is `apiKey` if given; else the
-  stored shared key of `providerId`, but only when `type` and `baseURL` are those of that saved provider
-  (the stored key is never sent to another address); else none. `GET {baseURL}/models` is asked for
+  stored shared key of `providerId`, but only when `type`, `baseURL` and `allowInsecure` are those of that
+  saved provider (the stored key is never sent to another address); else none. `GET {baseURL}/models` is asked for
   `openai` and `openai-compatible` (`Authorization: Bearer` only when there is a key), and
   `GET {baseURL}/v1/models` with `x-api-key` and `anthropic-version` for `anthropic` (which needs a
   key). Redirects are not followed; the whole call takes at most 10 s. The answer is

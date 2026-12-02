@@ -626,8 +626,8 @@ func normBase(typ, s string) string {
 
 // draftKey resolves the key of a request about a provider that may not be
 // saved yet: the typed key, else the stored shared key of q.ProviderID, but
-// only when the type and base URL are the saved ones, so the stored key is
-// never sent to another server by a call that needs no step-up.
+// only when the type, base URL and allowInsecure are the saved ones, so the
+// stored key is never sent to another server by a call that needs no step-up.
 func (a *Admin) draftKey(q ModelsQuery) (string, error) {
 	key := strings.TrimSpace(q.APIKey)
 	if key != "" {
@@ -644,10 +644,10 @@ func (a *Admin) draftKey(q ModelsQuery) (string, error) {
 	a.mu.Unlock()
 	if p := providerOf(st, q.ProviderID); p != nil {
 		if r := st.shared[q.ProviderID]; r.key != "" {
-			if p.Type == q.Type && sameBase(q.Type, p.BaseURL, q.BaseURL) {
+			if p.Type == q.Type && p.AllowInsecure == q.AllowInsecure && sameBase(q.Type, p.BaseURL, q.BaseURL) {
 				return r.key, nil
 			}
-			return "", &ModelsError{Invalid: true, Message: "the saved key is only used with the saved type and base URL; save the provider first, or type the key"}
+			return "", &ModelsError{Invalid: true, Message: "the saved key is only used with the saved type, base URL and allowInsecure; save the provider first, or type the key"}
 		}
 	}
 	return "", nil

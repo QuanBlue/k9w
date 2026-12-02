@@ -385,6 +385,8 @@ The assistant never helps to escalate privileges or to find and exploit vulnerab
 
 An apply that changes what an existing workload runs or may do is not refused but labelled: when the image, command, args, env or securityContext of a container (or the pod securityContext) changes, or a container is added, the card's server-made `impact` line starts with `high risk:` and names what changes (field and container names only, never values), and adds the ServiceAccount the pods run as when it is not `default`. The card is still offered and still needs the person's confirmation and step-up.
 
+The Markdown file of `/export` is read by programs the server does not control, so text of the model and of the person is written with `<` as `&lt;` and `![` as `!\[` (outside code blocks and inline code): an `<img>`, an autolink or an image written by the model, possibly after reading hostile cluster text, is shown as text instead of making a viewer fetch an address the model chose.
+
 Known gaps: reads are unrestricted (RBAC objects can be read for diagnosis, secrets stay masked); the shape list is a floor (it covers privileged, privilege escalation, host namespaces, hostPath, hostPort, capabilities, service accounts, Unconfined seccomp and AppArmor (fields and legacy annotations), shareProcessNamespace, sysctls and running as root against a live runAsNonRoot, on any kind including CRDs that embed pod templates; other fields are not caught); Helm values are only checked through the manifest of an existing revision. Whoever needs these changes does them by hand in the UI or with kubectl, under their own permissions.
 
 ### Metrics from a Prometheus

@@ -22,6 +22,81 @@ export function exportName(d: Date): string {
   return `k9w-assistant-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.md`;
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+/** One line outside a code block: `<` becomes `&lt;` and `![` becomes `!\[`, except inside inline code. */
+function inertLine(line: string): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "\\" && i + 1 < line.length) {
+      out += ch + line[i + 1];
+      i += 2;
+    } else if (ch === "`") {
+      let n = 1;
+      while (line[i + n] === "`") n++;
+      // A code span ends at the next run of exactly as many backticks; without one the run is text.
+      let end = -1;
+      for (let j = i + n; j < line.length; ) {
+        if (line[j] !== "`") {
+          j++;
+          continue;
+        }
+        let m = 1;
+        while (line[j + m] === "`") m++;
+        if (m === n) {
+          end = j + m;
+          break;
+        }
+        j += m;
+      }
+      const stop = end < 0 ? i + n : end;
+      out += line.slice(i, stop);
+      i = stop;
+    } else if (ch === "<") {
+      out += "&lt;";
+      i++;
+    } else if (ch === "!" && line[i + 1] === "[") {
+      out += "!\\[";
+      i += 2;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Model and user text for a file that another program may render: raw HTML (an `<img>`, an
+ * autolink `<https://...>`) and image syntax (`![alt](url)`, `![alt][ref]`) would make that
+ * program fetch an address the model chose, so `<` is written `&lt;` and `![` is written
+ * `!\[`, which every renderer shows as the characters they were. Fenced code blocks and inline
+ * code are left alone (nothing in them is rendered), so code stays readable.
+ */
+export function inert(s: string): string {
+  let fence = "";
+  return s
+    .split("\n")
+    .map((line) => {
+      const m = FENCE.exec(line);
+      if (fence) {
+        if (m && m[1][0] === fence[0] && m[1].length >= fence.length && m[2].trim() === "") fence = "";
+        return line;
+      }
+      if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+        fence = m[1];
+        return line;
+      }
+      return inertLine(line);
+    })
+    .join("\n");
+}
+
+/** What the file may hold of text from the model or the person. */
+const safe = (s: string) => inert(visible(s));
+
 /** A quoted block: every line of s behind "> ". */
 const quote = (s: string) => s.split("\n").map((l) => (l ? "> " + l : ">")).join("\n");
 
@@ -31,7 +106,7 @@ export function toMarkdown(items: readonly Item[], info: ExportInfo): string {
   if (info.model) meta.push(`Model: ${info.model}`);
   if (info.ns) meta.push(`Namespace: ${info.ns}`);
   out.push(meta.join("  \n"), "");
-  if (info.goal) out.push(`**Goal:** ${visible(info.goal)}`, "");
+  if (info.goal) out.push(`**Goal:** ${safe(info.goal)}`, "");
   // A run of read lines is one list, with a blank line before and after it.
   let reads = false;
   const block = (...lines: string[]) => {
@@ -42,38 +117,38 @@ export function toMarkdown(items: readonly Item[], info: ExportInfo): string {
   for (const it of items) {
     switch (it.kind) {
       case "user":
-        block("## You", "", quote(visible(it.text ?? "")));
+        block("## You", "", quote(safe(it.text ?? "")));
         break;
       case "answer":
-        block(`**Your answer:** ${visible(it.text ?? "")}`);
+        block(`**Your answer:** ${safe(it.text ?? "")}`);
         break;
       case "text":
-        block(visible(it.text ?? "").trim());
+        block(safe(it.text ?? "").trim());
         break;
       case "tool": {
         const t = it.tool;
         if (!t || t.name === "ask_user" || t.name === "propose_action") break;
         const state = t.state === "error" ? "failed" : t.state === "start" ? "running" : "ok";
-        out.push(`- read: ${visible(t.target)} (${state}${t.note ? ", " + visible(t.note) : ""})`);
+        out.push(`- read: ${safe(t.target)} (${state}${t.note ? ", " + safe(t.note) : ""})`);
         reads = true;
         break;
       }
       case "question": {
         const q = it.question;
         if (!q) break;
-        block(`**Question:** ${visible(q.text)}`, ...q.options.map((o, i) => `${i + 1}. ${visible(o)}`));
+        block(`**Question:** ${safe(q.text)}`, ...q.options.map((o, i) => `${i + 1}. ${safe(o)}`));
         break;
       }
       case "proposal": {
         const c = it.proposal;
         if (!c) break;
         const outcome = it.outcome ? OUTCOME_WORDS[it.outcome] ?? it.outcome : "pending";
-        block(`**Proposal:** ${ACTION_TITLES[c.kind] ?? c.kind} ${visible(targetOf(c))} (${outcome})`);
+        block(`**Proposal:** ${ACTION_TITLES[c.kind] ?? c.kind} ${safe(targetOf(c))} (${outcome})`);
         break;
       }
       case "note":
       case "notice":
-        block(`_${visible(it.text ?? "")}_`);
+        block(`_${safe(it.text ?? "")}_`);
         break;
     }
   }

@@ -324,7 +324,7 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 		if !h.makeRoomLocked(k.identity) {
 			return ErrTooManyWatches
 		}
-		w = newWatch(h, k, src, hide)
+		w = newWatch(h, k, src, hide, id)
 		h.watches[k] = w
 	}
 	w.mu.Lock()
@@ -617,11 +617,11 @@ type watch struct {
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
 }
 
-func newWatch(h *Hub, k watchKey, src Source, hide func(ns, name string) bool) *watch {
+func newWatch(h *Hub, k watchKey, src Source, hide func(ns, name string) bool, id kube.Identity) *watch {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &watch{
 		hub: h, key: k, src: src, cancel: cancel, hide: hide,
-		ext:     h.extKind(k.gvr, src),
+		ext:     h.extKind(k.gvr, src, id),
 		listed:  make(chan struct{}),
 		subs:    map[*Sub]struct{}{},
 		table:   map[string]entry{},

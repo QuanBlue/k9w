@@ -172,6 +172,50 @@ func TestVolumeRowsPVCAndPV(t *testing.T) {
 	}
 }
 
+// USED on the persistentvolumes table comes from the operator's token and is the
+// claim's figure, which the viewer may not be allowed to read: only k9w:admin gets
+// it. Everyone else gets the server's plain table and starts no poll.
+func TestVolumeUsedOnPVsIsForAdmins(t *testing.T) {
+	src := newFakeSource([]kube.Row{pvRow("v1", "pv-a", "app/data")})
+	src.cols = pvTableCols
+	vs := newFakeVolumes()
+	vs.snap = map[string]volstats.Usage{"app/data": {Used: 5, Capacity: 10}}
+	h := volumeHub(src, vs)
+	defer h.Close()
+	s, r := newSub(t, "1")
+	if err := h.Subscribe(kube.Identity{Username: "eve", Groups: []string{"k9w:editor"}}, pvGVR, "", s); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.next(t); f.T != "cols" || len(f.Cols) != 8 || strings.Contains(string(f.Cols[2]), "USED") {
+		t.Fatalf("a non-admin got the extended table: %+v", f)
+	}
+	r.next(t)
+	r.none(t, 200*time.Millisecond)
+	if a, _ := vs.counts(); a != 0 {
+		t.Fatal("a non-admin's table started the poll")
+	}
+	// The claims table is the viewer's own list, so it keeps USED.
+	pvcSrc := newFakeSource([]kube.Row{pvcRow("c1", "app", "data")})
+	pvcSrc.cols = pvcTableCols
+	h2 := volumeHub(pvcSrc, vs)
+	defer h2.Close()
+	s2, r2 := newSub(t, "2")
+	if err := h2.Subscribe(kube.Identity{Username: "eve", Groups: []string{"k9w:editor"}}, pvcGVR, "", s2); err != nil {
+		t.Fatal(err)
+	}
+	if f := r2.next(t); f.T != "cols" || len(f.Cols) != 9 {
+		t.Fatalf("pvc cols %+v", f)
+	}
+	// An admin gets the figures.
+	s3, r3 := newSub(t, "3")
+	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}, pvGVR, "", s3); err != nil {
+		t.Fatal(err)
+	}
+	if f := r3.next(t); f.T != "cols" || len(f.Cols) != 10 {
+		t.Fatalf("admin cols %+v", f)
+	}
+}
+
 // A volume whose claim is in a namespace the identity must not see shows n/a: the
 // figures would tell it how full a protected namespace's volume is.
 func TestVolumeHiddenClaimShowsNA(t *testing.T) {
@@ -188,7 +232,8 @@ func TestVolumeHiddenClaimShowsNA(t *testing.T) {
 	})
 	defer h.Close()
 	s, r := newSub(t, "1")
-	if err := h.Subscribe(kube.Identity{Username: "eve"}, pvGVR, "", s); err != nil {
+	// Only admins get the figures at all; the hidden claim is a second line of defence.
+	if err := h.Subscribe(kube.Identity{Username: "eve", Groups: []string{"k9w:admin"}}, pvGVR, "", s); err != nil {
 		t.Fatal(err)
 	}
 	r.next(t)
@@ -201,7 +246,7 @@ func TestVolumeHiddenClaimShowsNA(t *testing.T) {
 
 	// An admin sees both.
 	s2, r2 := newSub(t, "2")
-	if err := h.Subscribe(kube.Identity{Username: "root"}, pvGVR, "", s2); err != nil {
+	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}, pvGVR, "", s2); err != nil {
 		t.Fatal(err)
 	}
 	r2.next(t)
@@ -285,7 +330,7 @@ func TestVolumeDisabledLeavesTablesAlone(t *testing.T) {
 	if f.T != "cols" || len(f.Cols) != 7 || strings.Contains(string(f.Cols[3]), "USED") {
 		t.Fatalf("cols %+v", f)
 	}
-	if h.extKind(pvGVR, src) != extNone || h.extKind(pvcGVR, src) != extNone {
+	if h.extKind(pvGVR, src, kube.DevIdentity()) != extNone || h.extKind(pvcGVR, src, kube.DevIdentity()) != extNone {
 		t.Fatal("volume tables are extended while the feature is off")
 	}
 }

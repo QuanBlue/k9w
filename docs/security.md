@@ -640,7 +640,7 @@ The YAML of an edit and the values of a Secret are never logged.
 
 Not recorded: reads (listing, describe, YAML, logs), what is typed in a shell, the container name and the exit code of a shell, and the requests that go through a port forward. The API server's own audit log, if enabled, records requests under the impersonated identity.
 
-On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open ones and waits up to 35 s for shells to end and for writes already sent to be answered, so that their audit lines are written. The Deployment allows 45 s (`terminationGracePeriodSeconds`). A second signal, or a killed process, can still lose lines.
+On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open ones and waits up to 10 s for shells to end and for writes already sent to be answered, so that their audit lines are written. It then has 15 s to save what is pending (unsaved conversations, usage counts, statistics) and close the audit sinks; a step that does not finish in time (a store that does not answer) is logged with its name (`shutdown: a step did not finish in time`) and given up on, and the process exits. The Deployment allows 45 s (`terminationGracePeriodSeconds`), so that the 25 s bound always fits. A second signal, a killed process, or a step given up on can still lose lines.
 
 ### Audit sinks
 

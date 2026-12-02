@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
@@ -172,6 +173,10 @@ type App struct {
 	// restoreID is the restore ID of the keys this generation was built from.
 	restoreID string
 	restore   *restoreWatch
+	log       *slog.Logger // nil: discard
+	// closeOnce runs the steps of Close once: a Close after a CloseWithin
+	// that gave up waits for the one still running.
+	closeOnce sync.Once
 }
 
 // Flush writes what this process has counted to the central stores now. A
@@ -205,30 +210,81 @@ func (a *App) pauseForRestore(log *slog.Logger) func() {
 
 // Close stops the port forwards, the assistant's turns and the watches, writes
 // what is pending and closes the audit sinks.
-func (a *App) Close() {
+func (a *App) Close() { a.close(func(string) {}) }
+
+// CloseWithin runs Close but returns after d at most, and reports whether
+// Close finished. A step that does not end (a store that does not answer, a
+// lock held by a stuck write) must not keep the process past the pod's
+// terminationGracePeriodSeconds, when it is killed with nothing logged: the
+// step given up on is logged instead. The steps after it are skipped, which
+// at exit loses at most what they would have written.
+func (a *App) CloseWithin(d time.Duration) bool {
+	var step atomic.Pointer[string]
+	step.Store(new(string))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.close(func(s string) { step.Store(&s) })
+	}()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		a.logger().Warn("shutdown: a step did not finish in time; it is given up on", "step", *step.Load(), "timeout", d)
+		return false
+	}
+}
+
+func (a *App) logger() *slog.Logger {
+	if a.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return a.log
+}
+
+// slowCloseStep is how long a step of close may take before it is logged.
+const slowCloseStep = 2 * time.Second
+
+// close runs the steps of Close in order, once, naming each to at before it
+// runs.
+func (a *App) close(at func(step string)) {
+	a.closeOnce.Do(func() { a.closeSteps(at) })
+}
+
+func (a *App) closeSteps(at func(step string)) {
+	run := func(name string, f func()) {
+		at(name)
+		start := time.Now()
+		f()
+		if d := time.Since(start); d > slowCloseStep {
+			a.logger().Warn("shutdown: a step was slow", "step", name, "took", d.Round(time.Millisecond))
+		}
+	}
 	// Before the audit sinks: a forward's end is audited.
 	if a.Server != nil {
-		a.Server.Close()
+		run("port forwards", a.Server.Close)
 	}
 	if a.monCancel != nil {
 		a.monCancel()
 	}
 	if a.stopSync != nil {
-		a.stopSync()
+		run("store sync", a.stopSync)
 	}
-	a.restore.stop()
+	run("restore watch", a.restore.stop)
 	if a.ai != nil {
-		a.ai.Close()
+		run("assistant", a.ai.Close)
 	}
 	if a.hub != nil {
-		a.hub.Close()
+		run("watch hub", a.hub.Close)
 	}
 	if a.Auth != nil {
-		a.Auth.Close()
+		run("auth", a.Auth.Close)
 	}
-	_ = a.stats.Close()
+	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
-	a.sinks.close()
+	run("audit sinks", a.sinks.close)
 }
 
 // startupTimeout bounds reading the stores at start.
@@ -273,7 +329,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		maxStale = clustersMaxStale
 	}
 	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale})
-	a := &App{Factory: factory, Clusters: reg}
+	a := &App{Factory: factory, Clusters: reg, log: log}
 	central, err := centralState(ctx, cfg, d)
 	if err != nil {
 		return nil, err

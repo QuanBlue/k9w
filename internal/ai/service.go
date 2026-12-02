@@ -293,7 +293,7 @@ func (s *Service) Close() {
 		return
 	}
 	if s.cs != nil {
-		s.flushAll(dirty)
+		s.flushAll(dirty, closeFlushTimeout)
 	}
 	func() {
 		s.mu.Lock()

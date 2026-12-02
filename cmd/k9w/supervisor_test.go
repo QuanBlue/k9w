@@ -539,3 +539,117 @@ func TestRestartReasonsMergeRestoreFirst(t *testing.T) {
 	default:
 	}
 }
+
+// A restore lands (it writes settings.json outside the store) while the
+// rollback of an unconfirmed change is built. The rollback must not write the
+// old settings over the restored file: the reload that follows the restore
+// has to start from it.
+func TestRestoreDuringPendingConfirmKeepsTheRestoredSettings(t *testing.T) {
+	h := startSup(t, func(st *settings.Store) {
+		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
+			&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(400 * time.Millisecond), Keys: []string{"session-idle-timeout"}})
+	})
+	h.waitFor(h.addr, "gen=1 idle=45m0s")
+	var once sync.Once
+	h.apps.setFail(func(c *config.Config) error {
+		if c.SessionIdle == config.DefaultSessionIdle { // the rollback's build
+			once.Do(func() {
+				// The restored settings.json, which the restore watch then asks to reload.
+				if _, err := h.st.Update(func(f *settings.File) error {
+					f.Values, f.Pending = map[string]string{"session-idle-timeout": "10m"}, nil
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+				h.sup.Restart(app.RestoreReason)
+			})
+		}
+		return nil
+	})
+	h.clk.Advance(time.Second) // past the deadline: the timer rolls the change back
+	h.waitFor(h.addr, "gen=3 idle=10m0s")
+	if f, _ := h.st.Load(); f.Values["session-idle-timeout"] != "10m" || len(f.Values) != 1 || f.Pending != nil {
+		t.Fatalf("the restored settings were overwritten: %+v", f)
+	}
+}
+
+// The same when the restart cannot start anything: the rewrite that makes the
+// file match the running settings must not replace a restored file.
+func TestRestoreDuringFailedRestartKeepsTheRestoredSettings(t *testing.T) {
+	h := startSup(t, nil)
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	var once sync.Once
+	h.apps.setFail(func(c *config.Config) error {
+		once.Do(func() {
+			if _, err := h.st.Update(func(f *settings.File) error {
+				f.Values, f.Pending = map[string]string{"session-idle-timeout": "10m"}, nil
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+			h.sup.Restart(app.RestoreReason)
+		})
+		if c.SessionIdle == 10*time.Minute { // the restored settings start
+			return nil
+		}
+		return errors.New("boom")
+	})
+	setValues(t, h.st, map[string]string{"read-only": "false"}, nil)
+	h.sup.Restart("test")
+	h.waitFor(h.addr, "gen=2 idle=10m0s")
+	if f, _ := h.st.Load(); f.Values["session-idle-timeout"] != "10m" || len(f.Values) != 1 {
+		t.Fatalf("the restored settings were overwritten: %+v", f)
+	}
+}
+
+const execKubeconfig = `apiVersion: v1
+kind: Config
+current-context: c
+clusters:
+- name: c
+  cluster: {server: "https://127.0.0.1:6443"}
+users:
+- name: u
+  user:
+    exec: {apiVersion: client.authentication.k8s.io/v1, command: /bin/true}
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+`
+
+// A kubeconfig set on the web passed the policy when it was saved, but the
+// file is read again at every restart. If it now signs in with a command, the
+// restart refuses it and falls back like for any other bad setting.
+func TestRestartRefusesAWebKubeconfigThatNowRunsACommand(t *testing.T) {
+	h := startSup(t, nil)
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	kc := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kc, []byte(execKubeconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setValues(t, h.st, map[string]string{"kubeconfig": kc, "session-idle-timeout": "45m"}, nil)
+	h.sup.Restart("test")
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // the settings before it, not 45m
+	if f, _ := h.st.Load(); len(f.Values) != 0 {
+		t.Fatalf("file not reverted: %+v", f)
+	}
+	got := rollbacks(h)
+	if len(got) != 1 || !strings.Contains(got[0], "kubeconfig") {
+		t.Fatalf("rollback audit %v", got)
+	}
+}
+
+// The supervisor's loop may be busy (a restart, a restore's backoff) when the
+// deadline passes; a confirm that arrives meanwhile does not keep the change.
+func TestConfirmAfterTheDeadlineIsRefused(t *testing.T) {
+	h := startSup(t, func(st *settings.Store) {
+		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
+			&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(400 * time.Millisecond), Keys: []string{"session-idle-timeout"}})
+	})
+	h.waitFor(h.addr, "gen=1 idle=45m0s")
+	h.clk.Advance(time.Second) // past the deadline; the armed timer has not fired yet
+	if err := h.sup.Confirm(); !errors.Is(err, settings.ErrExpired) {
+		t.Fatalf("confirm: %v", err)
+	}
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // rolled back all the same
+}

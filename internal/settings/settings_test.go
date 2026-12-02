@@ -178,7 +178,7 @@ func TestPendingAndConfirm(t *testing.T) {
 	}
 
 	st := NewStore(filepath.Join(t.TempDir(), "settings.json"))
-	if _, err := st.Confirm(); !errors.Is(err, ErrNothingPending) {
+	if _, err := st.Confirm(now); !errors.Is(err, ErrNothingPending) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := st.Update(func(f *File) error {
@@ -188,7 +188,15 @@ func TestPendingAndConfirm(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := st.Confirm()
+	// After the deadline a confirmation is refused and the pending change stays,
+	// for the supervisor to roll back.
+	if _, err := st.Confirm(now.Add(time.Minute)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("confirm at the deadline: %v", err)
+	}
+	if f, _ := st.Load(); f.Pending == nil {
+		t.Fatal("an expired confirm cleared the pending change")
+	}
+	keys, err := st.Confirm(now)
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("%v %v", keys, err)
 	}
@@ -212,5 +220,41 @@ func TestPendingAndConfirm(t *testing.T) {
 	}
 	if err := st.Quarantine(); err != nil {
 		t.Fatalf("second quarantine: %v", err)
+	}
+}
+
+// UpdateIf and QuarantineIf write only while the file is the one the token
+// names.
+func TestStoreWritesOnlyIfTheFileIsUnchanged(t *testing.T) {
+	st := NewStore(filepath.Join(t.TempDir(), FileName))
+	if _, err := st.Update(func(f *File) error { f.Values["read-only"] = "false"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := st.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unchanged: the write goes through, and the token no longer fits.
+	if _, err := st.UpdateIf(token, func(f *File) error { f.Values["read-only"] = "true"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Someone else wrote in between.
+	_, err = st.UpdateIf(token, func(f *File) error { f.Values["feature-exec"] = "true"; return nil })
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("UpdateIf on a changed file: %v", err)
+	}
+	if err := st.QuarantineIf(token); !errors.Is(err, ErrChanged) {
+		t.Fatalf("QuarantineIf on a changed file: %v", err)
+	}
+	f, err := st.Load()
+	if err != nil || f.Values["read-only"] != "true" || len(f.Values) != 1 {
+		t.Fatalf("file %+v, err %v", f, err)
+	}
+	_, token, _ = st.Snapshot()
+	if err := st.QuarantineIf(token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.Path() + ".failed"); err != nil {
+		t.Fatal(err)
 	}
 }

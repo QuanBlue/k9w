@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Features } from "./api";
 import { bindingFor, bindingsFor, type KeyCtx } from "./keys";
-import { armReveal, decodeSecret, disabledReason, hiddenActions, takeReveal, writeCtxs, writeErrorText } from "./writes";
+import { armReveal, armShell, decodeSecret, disabledReason, hiddenActions, SHELL_ARM_MS, takeReveal, takeShell, writeCtxs, writeErrorText } from "./writes";
 
 const ro: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false };
 const rw: Features = { ...ro, readOnly: false };
@@ -147,5 +147,31 @@ describe("decode", () => {
   it("marks binary and invalid values instead of printing garbage", () => {
     expect(decodeSecret({ data: { bin: btoa("\xff\xfe\x00"), bad: "!!" } })).toBe("bad: <not valid base64>\nbin: <binary, 3 bytes>\n");
     expect(decodeSecret({})).toBe("# this Secret has no data\n");
+  });
+});
+
+describe("armShell", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is used once, for the route it was armed for", () => {
+    armShell("/shell/a");
+    expect(takeShell("/shell/b")).toBe(false);
+    armShell("/shell/a");
+    expect(takeShell("/shell/a")).toBe(true);
+    expect(takeShell("/shell/a")).toBe(false);
+  });
+
+  it("expires when no shell view consumed it", () => {
+    vi.useFakeTimers();
+    armShell("/shell/a");
+    vi.advanceTimersByTime(SHELL_ARM_MS + 1);
+    expect(takeShell("/shell/a")).toBe(false);
+  });
+
+  it("still holds just before it expires", () => {
+    vi.useFakeTimers();
+    armShell("/shell/a");
+    vi.advanceTimersByTime(SHELL_ARM_MS - 1);
+    expect(takeShell("/shell/a")).toBe(true);
   });
 });

@@ -7,6 +7,8 @@ package settings
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +37,10 @@ const ConfirmWindow = 60 * time.Second
 
 // ErrNothingPending is returned by Confirm when no change awaits confirmation.
 var ErrNothingPending = errors.New("settings: nothing pending")
+
+// ErrExpired is returned by Confirm when the deadline of the pending change has
+// passed: the supervisor rolls it back, and a late confirmation must not keep it.
+var ErrExpired = errors.New("settings: the confirmation window has passed")
 
 // Kinds of value.
 const (
@@ -509,11 +515,76 @@ func (s *Store) Update(fn func(*File) error) (*File, error) {
 	return f, nil
 }
 
+// ErrChanged is returned by UpdateIf and QuarantineIf when the file is no
+// longer the one the caller read: someone else wrote it in between.
+var ErrChanged = errors.New("settings: the file changed since it was read")
+
+// token names the exact bytes of the file (a hash); s.mu is held. A missing
+// file has its own token.
+func (s *Store) token() string {
+	b, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "absent"
+	}
+	if err != nil {
+		return "unreadable"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Snapshot is Load that also returns a token for the file it read (also when
+// the file is unusable). A writer that must not overwrite what it did not see,
+// such as a restore that lands while a restart is built, passes the token to
+// UpdateIf or QuarantineIf.
+func (s *Store) Snapshot() (*File, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.load()
+	return f, s.token(), err
+}
+
+// UpdateIf is Update that applies only if the file still is the one the token
+// names; otherwise it returns ErrChanged and writes nothing.
+func (s *Store) UpdateIf(token string, fn func(*File) error) (*File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token() != token {
+		return nil, ErrChanged
+	}
+	f, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	if err := fn(f); err != nil {
+		return nil, err
+	}
+	if err := save(s.path, f, s.key); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
 // Quarantine moves an unusable file aside, to <path>.failed, keeping it for
 // inspection.
 func (s *Store) Quarantine() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.quarantine()
+}
+
+// QuarantineIf is Quarantine that applies only if the file still is the one the
+// token names; otherwise it returns ErrChanged.
+func (s *Store) QuarantineIf(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token() != token {
+		return ErrChanged
+	}
+	return s.quarantine()
+}
+
+func (s *Store) quarantine() error {
 	err := os.Rename(s.path, s.path+".failed")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -522,11 +593,16 @@ func (s *Store) Quarantine() error {
 }
 
 // Confirm clears the pending change and returns its keys, or ErrNothingPending.
-func (s *Store) Confirm() ([]string, error) {
+// A change whose deadline has passed at now is not confirmed (ErrExpired): the
+// supervisor, which may be busy with another restart, still has to roll it back.
+func (s *Store) Confirm(now time.Time) ([]string, error) {
 	var keys []string
 	_, err := s.Update(func(f *File) error {
 		if f.Pending == nil {
 			return ErrNothingPending
+		}
+		if f.Pending.Expired(now) {
+			return ErrExpired
 		}
 		keys = f.Pending.Keys
 		f.Pending = nil

@@ -22,7 +22,7 @@ const StoreSchema = recordVersion
 // anything.
 func CheckStored(data map[string][]byte, key []byte) ([]string, error) {
 	s := &Store{key: key}
-	legacyOK := len(data[migratedKey]) == 0
+	legacyOK := s.legacyAllowed(data)
 	var ids []string
 	for name, raw := range data {
 		if !strings.HasPrefix(name, entryPrefix) {

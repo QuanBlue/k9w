@@ -56,8 +56,9 @@ type restoreWatch struct {
 	paused   atomic.Bool
 	reloaded atomic.Bool
 	// stale: the state was restored and this generation waits to reload
-	// (a reload deferred by hold): it would serve with the replaced keys,
-	// so it answers 503 as if paused.
+	// (deferred by hold, or asked of the supervisor, which may retry for some
+	// time): it would serve with the replaced keys, so it answers 503 as if
+	// paused until it is replaced.
 	stale atomic.Bool
 	// holds counts the restores this server is running itself (the admin
 	// console): their request must end before the server reloads, or the
@@ -136,6 +137,7 @@ func (w *restoreWatch) check(ctx context.Context) {
 			return
 		}
 		w.mu.Unlock()
+		w.stale.Store(true) // until the reload replaces this generation, also while it retries
 		w.log.Warn("restore: the state was restored; reloading")
 		w.reload(RestoreReason)
 	}
@@ -187,7 +189,8 @@ func (w *restoreWatch) hold() func() {
 }
 
 // Paused reports whether a restore holds the lock, or the state was restored
-// and the reload waits for this server's own restore request to end.
+// and this generation has not been replaced yet (the reload waits for this
+// server's own restore request to end, or is being retried).
 func (w *restoreWatch) Paused() bool { return w != nil && (w.paused.Load() || w.stale.Load()) }
 
 // allowWrite reads the keys now and refuses a write while a restore holds the

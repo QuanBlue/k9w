@@ -79,6 +79,7 @@ var (
 	errSettingsManaged     = settingsErr(http.StatusConflict, "settings_managed", "in a cluster the settings come from the Helm chart values: change them with helm upgrade --set")
 	errNothingToChange     = settingsErr(http.StatusBadRequest, "nothing_to_change", "no setting would change")
 	errNothingPending      = settingsErr(http.StatusConflict, "nothing_pending", "no change is waiting for confirmation")
+	errConfirmExpired      = settingsErr(http.StatusConflict, "confirm_expired", "the time to confirm has passed; the previous settings come back")
 	errChangePending       = settingsErr(http.StatusConflict, "change_pending", "a previous change is waiting for confirmation; confirm it or wait for the rollback first")
 )
 
@@ -310,10 +311,12 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}
-	keys, err := s.sup.Store().Confirm()
+	keys, err := s.sup.Store().Confirm(s.now())
 	switch {
 	case errors.Is(err, settings.ErrNothingPending):
 		return errNothingPending
+	case errors.Is(err, settings.ErrExpired):
+		return errConfirmExpired
 	case err != nil:
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
@@ -405,17 +408,27 @@ func (s *settingsAPI) logWarn(msg string, err error) {
 	}
 }
 
-// kubeconfigPolicy reads the kubeconfig as data (no client, no command run)
-// and refuses a context that needs an external program or auth provider, or
-// that does not exist.
+// kubeconfigPolicy is KubeconfigPolicy with the read error logged.
 func (s *settingsAPI) kubeconfigPolicy(path, ctxName string) error {
+	return KubeconfigPolicy(path, ctxName, s.logWarn)
+}
+
+// KubeconfigPolicy reads the kubeconfig as data (no client, no command run)
+// and refuses a context that needs an external program or auth provider, or
+// that does not exist. It is checked when an admin saves a kubeconfig or
+// context on the web and again by the supervisor each time it builds an app
+// from one, as the file may have changed since. logErr, if set, gets the
+// detail of a read failure (it can carry paths).
+func KubeconfigPolicy(path, ctxName string, logErr func(msg string, err error)) error {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if path != "" {
 		rules.ExplicitPath = path
 	}
 	raw, err := rules.Load()
 	if err != nil {
-		s.logWarn("settings: reading the kubeconfig", err)
+		if logErr != nil {
+			logErr("settings: reading the kubeconfig", err)
+		}
 		return settingsErr(http.StatusBadRequest, "kubeconfig_unusable", "the kubeconfig cannot be read (see the server log for the reason)")
 	}
 	name := ctxName

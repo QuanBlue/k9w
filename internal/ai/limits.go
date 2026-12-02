@@ -39,7 +39,7 @@ const (
 var retryDelays = []time.Duration{1 * time.Second, 3 * time.Second}
 
 // limiter keeps the counters of this process alone: the requests per minute,
-// whose limit each replica holds a share of, and the refused messages, which
+// whose full limit applies on each replica (ADR 0015), and the refused messages, which
 // back the central cooldown when its store cannot be reached. Tokens and the
 // central cooldown are in the ledger. It is not safe for concurrent use: the
 // Service guards it with its own mutex.

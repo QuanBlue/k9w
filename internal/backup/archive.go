@@ -32,9 +32,19 @@ const (
 	partDir       = "parts/"
 	// Bounds of what a reader accepts: a part is at most a few MiB (a Secret
 	// holds 1 MiB, a local file 2 MiB, base64 in JSON adds a third).
-	maxEntry   = 16 << 20
-	maxTotal   = 128 << 20
-	maxEntries = 64
+	maxEntry    = 16 << 20
+	maxTotal    = 128 << 20
+	maxEntries  = 64
+	maxManifest = 1 << 20
+	// maxDecoded bounds what the parts of a whole bundle decode to: the
+	// bytes of every data key and value, each entry counted entryCost more
+	// for its place in a Go map. The encoded bounds alone do not bound
+	// memory: a part of short keys with empty values grows about 5 times
+	// when decoded (run-3 F5: 64 MiB became 349 MiB of heap). A real state
+	// is about 22 stores of at most 1 MiB (2 MiB a local file) with few
+	// entries, far below.
+	maxDecoded = 64 << 20
+	entryCost  = 128
 )
 
 // Manifest describes a backup.
@@ -168,6 +178,7 @@ func readArchive(r io.Reader) (*Bundle, error) {
 	var want map[string]EntryDigest
 	seen := map[string]bool{}
 	total := 0
+	budget := maxDecoded
 	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -185,10 +196,6 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		if total += int(h.Size); total > maxTotal {
 			return nil, fmt.Errorf("%w: too large", ErrInvalid)
 		}
-		body, err := io.ReadAll(io.LimitReader(tr, h.Size))
-		if err != nil {
-			return nil, wrapRead(err)
-		}
 		if seen[h.Name] {
 			return nil, fmt.Errorf("%w: entry %q appears twice", ErrInvalid, h.Name)
 		}
@@ -196,6 +203,13 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		if n == 0 {
 			if h.Name != manifestEntry {
 				return nil, fmt.Errorf("%w: the manifest is not the first entry", ErrInvalid)
+			}
+			if h.Size > maxManifest {
+				return nil, fmt.Errorf("%w: the manifest is too large", ErrInvalid)
+			}
+			body, err := io.ReadAll(io.LimitReader(tr, h.Size))
+			if err != nil {
+				return nil, wrapRead(err)
 			}
 			dec := json.NewDecoder(bytes.NewReader(body))
 			if err := dec.Decode(&b.Manifest); err != nil {
@@ -206,6 +220,11 @@ func readArchive(r io.Reader) (*Bundle, error) {
 			}
 			want = map[string]EntryDigest{}
 			for _, p := range b.Manifest.Parts {
+				// Refused before anything is decoded: only the parts this
+				// build knows are read.
+				if _, ok := partByName(p.Name); !ok {
+					return nil, fmt.Errorf("%w: unknown part %q", ErrInvalid, p.Name)
+				}
 				name := partDir + p.Name + ".json"
 				if _, dup := want[name]; dup {
 					return nil, fmt.Errorf("%w: part %q listed twice", ErrInvalid, p.Name)
@@ -221,20 +240,38 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: entry %q is not in the manifest", ErrInvalid, h.Name)
 		}
-		if got := digest(body); got != d {
-			return nil, fmt.Errorf("%w: entry %q does not match the SHA-256 of the manifest", ErrInvalid, h.Name)
+		mismatch := fmt.Errorf("%w: entry %q does not match the SHA-256 of the manifest", ErrInvalid, h.Name)
+		if h.Size != d.Size {
+			return nil, mismatch
 		}
 		if h.Name == valuesEntry {
+			body, err := io.ReadAll(io.LimitReader(tr, h.Size))
+			if err != nil {
+				return nil, wrapRead(err)
+			}
+			if digest(body) != d {
+				return nil, mismatch
+			}
 			b.Values = body
 			continue
 		}
+		// A part is decoded as it streams, its hash taken on the way: the
+		// encoded entry is never held next to what it decodes to.
 		name := strings.TrimSuffix(strings.TrimPrefix(h.Name, partDir), ".json")
-		var data map[string][]byte
-		if err := json.Unmarshal(body, &data); err != nil {
-			return nil, fmt.Errorf("%w: part %q is unreadable", ErrInvalid, name)
+		hs := sha256.New()
+		src := &readErr{r: io.TeeReader(io.LimitReader(tr, h.Size), hs)}
+		data, err := decodePart(name, src, &budget)
+		if src.err != nil {
+			return nil, wrapRead(src.err)
 		}
-		if data == nil {
-			data = map[string][]byte{}
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(io.Discard, src); err != nil {
+			return nil, wrapRead(err)
+		}
+		if hex.EncodeToString(hs.Sum(nil)) != d.SHA256 {
+			return nil, mismatch
 		}
 		b.Parts[name] = data
 	}
@@ -251,6 +288,68 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		return nil, wrapRead(err)
 	}
 	return b, nil
+}
+
+// decodePart decodes a part, a JSON object of base64 values (or null), from
+// r, spending budget on every entry (its key, its value and entryCost); past
+// the budget it stops. A key that appears twice is refused.
+func decodePart(name string, r io.Reader, budget *int) (map[string][]byte, error) {
+	bad := fmt.Errorf("%w: part %q is unreadable", ErrInvalid, name)
+	dec := json.NewDecoder(r)
+	t, err := dec.Token()
+	if err != nil {
+		return nil, bad
+	}
+	data := map[string][]byte{}
+	if t != nil {
+		if t != json.Delim('{') {
+			return nil, bad
+		}
+		for dec.More() {
+			t, err := dec.Token()
+			k, ok := t.(string)
+			if err != nil || !ok {
+				return nil, bad
+			}
+			if _, dup := data[k]; dup {
+				return nil, bad
+			}
+			if *budget -= len(k) + entryCost; *budget < 0 {
+				return nil, fmt.Errorf("%w: the parts decode to more than %d MiB", ErrInvalid, maxDecoded>>20)
+			}
+			var v []byte
+			if err := dec.Decode(&v); err != nil {
+				return nil, bad
+			}
+			if *budget -= len(v); *budget < 0 {
+				return nil, fmt.Errorf("%w: the parts decode to more than %d MiB", ErrInvalid, maxDecoded>>20)
+			}
+			data[k] = v
+		}
+		if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+			return nil, bad
+		}
+	}
+	// Nothing but white space after it.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, bad
+	}
+	return data, nil
+}
+
+// readErr keeps the first error of r other than EOF: the envelope's, which
+// a decoder would hide behind its own.
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (e *readErr) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && e.err == nil {
+		e.err = err
+	}
+	return n, err
 }
 
 // wrapRead keeps the envelope's errors (tampered, truncated) recognisable.

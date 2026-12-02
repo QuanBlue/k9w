@@ -1088,7 +1088,7 @@ It applies to `PUT /api/object/...` (apply), `DELETE /api/object/...`,
 On anything else (Secret reveal, Helm values, Helm uninstall), with a malformed value, with
 more than one value, or when the assistant is off, the answer is `400 bad_request`.
 
-The request passes the gates of D.2 first (CSRF, feature flag, step-up, path). Then the
+The request passes the gates of D.2 first (Origin and CSRF, authentication, path, protected namespaces, feature flag, step-up). Then the
 handler validates the request as always and, just before it writes, the server compares
 what it is about to do (kind, resource, resolved namespace and name, `replicas`, the exact
 YAML body of an apply, the revision of a rollback) with the proposal. A proposal is used

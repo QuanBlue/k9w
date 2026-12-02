@@ -230,9 +230,13 @@ Changes in the admin console (accounts, groups, settings, clusters, the assistan
 Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field manager `k9w`), `DELETE /api/object/...`, `POST /api/scale/...`, `POST /api/restart/...`, and `GET /api/object/...?reveal=true` for Secrets. Every one passes the same gates, in this order, and stops at the first refusal:
 
 1. Method and CSRF token (`403 csrf_failed`), and the Origin check.
-2. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
-3. Step-up outside dev mode (`401 stepup_required`).
-4. Kubernetes RBAC, through impersonation. A 403 from the API server is passed through as it is.
+2. Authentication (`401`) and the cluster the request is for: no access to it is `403 cluster_forbidden`, an unknown one `404 unknown_cluster`.
+3. The path (`400 bad_request`).
+4. Protected namespaces and RBAC objects, for accounts outside `k9w:admin` (`403 namespace_protected`).
+5. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
+6. Step-up outside dev mode (`401 stepup_required`).
+7. The assistant proposal the request names, which must be the card the person confirmed (checked by the handler, just before it writes).
+8. Kubernetes RBAC, through impersonation. A 403 from the API server is passed through as it is.
 
 Each attempt writes one audit line, refusals included. Request checks:
 

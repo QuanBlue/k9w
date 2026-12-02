@@ -172,10 +172,13 @@ func (s *Server) write(op writeOp) http.Handler {
 	})
 }
 
-// gate runs the gates in order: authentication, path, feature flag, step-up
-// outside dev mode, then the action with the user's client (Kubernetes RBAC
-// decides there). Every attempt writes one audit line. The CSRF check ran
-// before, in the middleware.
+// gate runs the gates in order: authentication (and the cluster the request is
+// for, from the account's access table), the path, protected namespaces and
+// RBAC objects, the feature flag, the step-up outside dev mode, the assistant
+// proposal the request names (checked by the handler, before it writes), then
+// the action with the user's client (Kubernetes RBAC decides there). Every
+// attempt writes one audit line. The Origin and CSRF checks ran before, in the
+// middleware.
 func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	w.Header().Set("Cache-Control", "no-store")
 	ev := a.ev

@@ -1778,7 +1778,7 @@ answer `409 backup_bucket_off`.
   "nextRun": "2026-12-03T02:00:00Z",
   "running": {"id": "...", "trigger": "schedule", "slot": "2026-12-02T02:00:00Z",
               "by": "k9w-7c9-x2", "at": "2026-12-02T02:00:01Z", "ttlSeconds": 1800},   // absent when idle
-  "last":   {"id": "...", "trigger": "schedule", "slot": "...", "by": "<pod or user>",
+  "last":   {"id": "...", "trigger": "schedule", "slot": "...", "by": "<pod>",
              "started": "...", "finished": "...", "ok": false,
              "key": "k9w/k9w-backup-20261202-020001.k9wb",        // also when the upload failed
              "error": "object storage: put ...: HTTP 403 AccessDenied: Access Denied"},
@@ -1789,7 +1789,8 @@ answer `409 backup_bucket_off`.
 
 `trigger` is `schedule` (also a catch-up after a restart and the retries; `slot` names the
 slot) or `manual`. `by`
-is the pod (scheduled) or the admin (manual). `503 backup_state_unavailable` means the shared
+is the replica (pod) that made the run, for a manual run too, not the admin who asked for it
+(the audit event names the admin). `503 backup_state_unavailable` means the shared
 state could not be read.
 
 ### J.2 Objects: `GET /api/admin/backup/bucket/objects`

@@ -358,6 +358,7 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	busy := c != nil && (c.running || c.dirty || c.local)
 	s.mu.Unlock()
 	if busy {
+		s.dropDeleted(ctx, key, conv)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, convStoreTimeout)
@@ -391,9 +392,58 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	return nil
 }
 
+// dropDeleted drops the idle copies of identity key that this replica holds
+// without the store having them (unsaved changes, or too large to store) when
+// their owner's conversations were deleted after they were started, on any
+// replica: DeleteUser only reaches the copies of the replica it runs on, and
+// the deletion marker of the store is what the others see. only limits it to
+// one conversation. A marker that cannot be read leaves the copy as it is; the
+// next access, and its save, check again.
+func (s *Service) dropDeleted(ctx context.Context, key, only string) {
+	if s.cs == nil {
+		return
+	}
+	type cand struct {
+		c    *conv
+		id   string
+		user string
+		born time.Time
+	}
+	var cands []cand
+	s.mu.Lock()
+	for _, c := range s.convs {
+		if c.key == key && (only == "" || c.id == only) && (c.dirty || c.local) && !c.running {
+			cands = append(cands, cand{c, c.id, c.user, c.born})
+		}
+	}
+	s.mu.Unlock()
+	for _, x := range cands {
+		cctx, cancel := context.WithTimeout(ctx, convStoreTimeout)
+		dead, err := s.cs.deletedAfter(cctx, x.id, x.user, x.born)
+		cancel()
+		if err != nil {
+			s.log.Warn("ai: the deletion markers cannot be read", "err", err)
+			continue
+		}
+		if !dead {
+			continue
+		}
+		s.mu.Lock()
+		if s.convs[x.id] == x.c && !x.c.running {
+			if x.c.saveTimer != nil {
+				x.c.saveTimer.Stop()
+			}
+			x.c.dirty = false
+			s.dropLocked(x.c)
+		}
+		s.mu.Unlock()
+	}
+}
+
 // DeleteUser removes every conversation of a username, here and in the store:
 // the account was deleted, disabled, had its second factors reset, or signed
-// out everywhere.
+// out everywhere. Other replicas drop their copies when they next see the
+// deletion marker (dropDeleted).
 func (s *Service) DeleteUser(ctx context.Context, username string) error {
 	dropped := s.dropUser(username, true)
 	if s.cs == nil {

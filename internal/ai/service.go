@@ -370,6 +370,7 @@ func (s *Service) Conversations(id kube.Identity) []Summary {
 	rows := map[string]row{}
 	stored := false
 	if s.cs != nil {
+		s.dropDeleted(context.Background(), key, "")
 		ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 		list, err := s.cs.list(ctx, id.Username, id.Cluster, key)
 		cancel()

@@ -47,8 +47,14 @@ type Manifest struct {
 	Namespace   string    `json:"namespace,omitempty"`
 	ExternalURL string    `json:"externalURL,omitempty"`
 	// Installation is the installation ID of the keys (store.KeyInstallation;
-	// "" before k9w recorded one).
+	// "" before k9w recorded one). It is public: it names an installation,
+	// Origin proves it.
 	Installation string `json:"installation,omitempty"`
+	// Origin is a MAC of the manifest keyed from the integrity key of the
+	// installation that wrote the backup (origin.go): the preview treats a
+	// backup as this installation's only when it verifies with the current
+	// keys. "" before k9w signed its backups.
+	Origin string `json:"origin,omitempty"`
 	// Safety marks a safety backup: the state a restore replaced, as it was
 	// (not checked when written). Only such a file may be restored with its
 	// content problems (OpenSafety, 'k9w restore --force').
@@ -133,6 +139,7 @@ func writeArchive(w io.Writer, b *Bundle) error {
 		entries = append(entries, entry{valuesEntry, b.Values})
 	}
 	b.Manifest.Schema = SchemaVersion
+	signOrigin(&b.Manifest, b.Parts[PartKeys])
 	mb, err := json.MarshalIndent(b.Manifest, "", "  ")
 	if err != nil {
 		return err

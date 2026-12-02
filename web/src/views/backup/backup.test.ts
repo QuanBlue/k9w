@@ -279,6 +279,9 @@ describe("preview and confirmation", () => {
     expect(originOf(a.preview)).toBe("other");
     expect(originOf({ ...a.preview, backup: { ...a.preview.backup, installation: undefined } })).toBe("unknown");
     expect(originOf({ ...a.preview, sameInstallation: true })).toBe("same");
+    expect(originOf({ ...a.preview, originUnproven: true })).toBe("unproven");
+    const unproven = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, originUnproven: true } }, onGo() {}, onCancel() {} });
+    expect(textOf(unproven)).toContain("UNPROVEN ORIGIN");
     const same = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, sameInstallation: true, safety: true } }, onGo() {}, onCancel() {} });
     const o = findAll(same, "div").find((n) => n.props["data-origin"] !== undefined)!;
     expect(o.props["data-origin"]).toBe("same");

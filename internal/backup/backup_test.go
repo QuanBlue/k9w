@@ -871,6 +871,53 @@ func TestInstallationID(t *testing.T) {
 	}
 }
 
+// The installation ID is public: a backup that copies it, made with other
+// keys, is not this installation's (run-3 F1). Neither is a backup without an
+// origin MAC (an older k9w) nor one whose manifest was changed: both are
+// shown as unproven, with the warning of another installation.
+func TestCopiedInstallationIDIsNotAProof(t *testing.T) {
+	ctx := context.Background()
+	victim := clusterEnv("a")
+	seed(t, victim, "a")
+	id := store.InstallationID(load(t, victim.Backends[PartKeys]))
+	planter := clusterEnv("b")
+	seed(t, planter, "b")
+	keys := load(t, planter.Backends[PartKeys])
+	keys[store.KeyInstallation] = []byte(id)
+	put(t, planter.Backends[PartKeys], keys)
+
+	unproven := func(what string, b *Bundle) {
+		t.Helper()
+		pv, err := MakePreview(ctx, b, victim, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.SameInstallation || !pv.OriginUnproven || !slices.ContainsFunc(pv.Warnings, func(w string) bool {
+			return strings.HasPrefix(w, "This backup comes from an installation k9w cannot prove is this one")
+		}) {
+			t.Fatalf("%s: same %v, unproven %v, %q", what, pv.SameInstallation, pv.OriginUnproven, pv.Warnings)
+		}
+	}
+	file, res := export(t, planter, ExportOptions{})
+	if res.Manifest.Installation != id || res.Manifest.Origin == "" {
+		t.Fatalf("manifest %q origin %q", res.Manifest.Installation, res.Manifest.Origin)
+	}
+	unproven("planted", open(t, file))
+
+	file, _ = export(t, victim, ExportOptions{})
+	b := open(t, file)
+	pv, err := MakePreview(ctx, b, victim, PreviewOptions{})
+	if err != nil || !pv.SameInstallation || pv.OriginUnproven {
+		t.Fatalf("own backup: %v %v %v", err, pv.SameInstallation, pv.OriginUnproven)
+	}
+	old := open(t, file)
+	old.Manifest.Origin = ""
+	unproven("no origin MAC", old)
+	changed := open(t, file)
+	changed.Manifest.Created = changed.Manifest.Created.Add(time.Second)
+	unproven("changed manifest", changed)
+}
+
 // A safety backup of a damaged state fails Open's checks; OpenSafety lists the
 // problems and lets it be restored as it was, without re-signing the record
 // that does not verify.

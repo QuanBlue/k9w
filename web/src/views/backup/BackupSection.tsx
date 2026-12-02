@@ -473,11 +473,28 @@ function whereOf(s: Summary): string {
 
 const list = (v: string[] | undefined) => (v && v.length ? v.join(", ") : "-");
 
-/** Where the backup comes from: "same", "other" or "unknown" (no ID recorded). */
-export function originOf(pv: Preview): "same" | "other" | "unknown" {
+/** Where the backup comes from: "same", "unproven" (names this installation, proves nothing), "other" or "unknown" (no ID recorded). */
+export function originOf(pv: Preview): "same" | "unproven" | "other" | "unknown" {
   if (pv.sameInstallation) return "same";
+  if (pv.originUnproven) return "unproven";
   return pv.backup.installation ? "other" : "unknown";
 }
+
+/** The title and the sentence of the origin banner, by origin. */
+const originBanner: Record<ReturnType<typeof originOf>, [string, string]> = {
+  same: ["", ""],
+  unproven: ["UNPROVEN ORIGIN.", "This backup names this installation but does not prove it was made here (an older k9w did not sign its backups; the installation ID is public, anyone can copy it)."],
+  other: ["ANOTHER INSTALLATION.", "This backup was not made here."],
+  unknown: ["UNKNOWN INSTALLATION.", "This backup does not say which installation made it (an older k9w): maybe another one."],
+};
+
+/** The confirmation's line about an origin other than this installation. */
+const originConfirm: Record<ReturnType<typeof originOf>, string> = {
+  same: "",
+  unproven: "This backup does not prove that this installation made it.",
+  other: "This backup comes from another installation.",
+  unknown: "This backup does not say which installation made it.",
+};
 
 const shortID = (id?: string) => (id ? id.slice(0, 12) : "-");
 
@@ -488,7 +505,7 @@ function Origin(props: { pv: Preview }): JSX.Element {
     <div class={o() === "same" ? "bk-origin" : "bk-origin bk-origin-bad"} role={o() === "same" ? undefined : "alert"} data-origin={o()}>
       <Show when={o() !== "same"} fallback={<p>This backup was made by this installation{props.pv.safety ? " (a safety backup, written by an earlier restore)" : ""}.</p>}>
         <p>
-          <b>{o() === "other" ? "ANOTHER INSTALLATION." : "UNKNOWN INSTALLATION."}</b> {o() === "other" ? "This backup was not made here." : "This backup does not say which installation made it (an older k9w): maybe another one."} A restore
+          <b>{originBanner[o()][0]}</b> {originBanner[o()][1]} A restore
           installs all of its keys and cluster credentials: whoever made or can change the file, and knows its passphrase, could sign in here as anyone. Restore it only if you trust where it comes from.
         </p>
       </Show>
@@ -628,7 +645,7 @@ export function ConfirmRestoreDialog(props: {
         <div class="confirm-msg">
           <Show when={originOf(props.a.preview) !== "same"}>
             <p class="bk-bad" data-origin-confirm>
-              <b>{originOf(props.a.preview) === "other" ? "This backup comes from another installation." : "This backup does not say which installation made it."}</b> Its keys and credentials will be trusted here.
+              <b>{originConfirm[originOf(props.a.preview)]}</b> Its keys and credentials will be trusted here.
             </p>
           </Show>
           <p>

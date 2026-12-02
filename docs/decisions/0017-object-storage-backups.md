@@ -164,7 +164,8 @@ A scheduled backup needs three things the manual one does not:
 - Whoever can write to the bucket can delete backups, or add a backup encrypted to the
   configured public keys with any content. Restoring such a file installs its keys (ADR 0016:
   a restore trusts the file). Bucket versioning or object lock protects against the deletion,
-  and the preview shows which installation made a backup. See docs/security.md.
+  and the preview shows whether this installation made a backup (its origin MAC, ADR 0016; the
+  installation ID in the metadata is public). See docs/security.md.
 - The chart opens egress to the storage. Its default port comes from the endpoint URL, so a
   rule without a port, which would allow any port, is never rendered. It also opens egress to
   STS for a web identity.

@@ -505,7 +505,8 @@ preview**. The passphrase is never logged, stored or answered.
     "warnings": ["The external URL differs (...): passkeys ... will not work here; ...", "Every session ends: ..."],
     "valuesDiff": ["server.readOnly: true -> false"],
     "reach": [{"id": "prod", "name": "Prod", "ok": false, "error": "..."}],   // the backup's remote clusters, tested from this server
-    "sameInstallation": false,         // made by this installation; false: another one, or the ID is unknown
+    "sameInstallation": false,         // made by this installation: the same ID and an origin MAC that verifies with its keys
+    "originUnproven": false,           // names this installation but proves nothing (an older k9w's backup): treated as another one
     "safety": false,                   // a safety backup, written by an earlier restore
     "confirm": "restore"
   },

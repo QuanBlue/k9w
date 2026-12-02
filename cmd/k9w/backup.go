@@ -675,6 +675,8 @@ func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 	switch {
 	case pv.SameInstallation:
 		fmt.Fprintln(out, "  Made by this installation.")
+	case pv.OriginUnproven:
+		fmt.Fprintln(out, "  Names this installation, but does NOT prove it was made here (an older k9w did not sign its backups; the ID is public).")
 	case pv.Backup.Installation != "":
 		fmt.Fprintf(out, "  Made by ANOTHER installation (%s; this one is %s).\n", pv.Backup.Installation, dash(pv.Current.Installation))
 	}

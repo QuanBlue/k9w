@@ -249,6 +249,10 @@ type watchKey struct {
 	gvr      kube.GVR
 	ns       string
 	sel      kube.Selectors
+	// hidden is whether the row filter of protected namespaces applies. The
+	// identity key leaves out the account's own groups, which decide it, so
+	// watches are never shared across it.
+	hidden bool
 }
 
 // NewHub creates a hub.
@@ -311,15 +315,16 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 	if ns != "" && !namespacedOrUnknown(src, gvr) {
 		ns = ""
 	}
-	k := watchKey{identity: id.Key(), cluster: id.Cluster, gvr: gvr, ns: ns, sel: s.Selectors}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	hide := h.hideFor(id, gvr)
+	k := watchKey{identity: id.Key(), cluster: id.Cluster, gvr: gvr, ns: ns, sel: s.Selectors, hidden: hide != nil}
 	w := h.watches[k]
 	if w == nil {
 		if !h.makeRoomLocked(k.identity) {
 			return ErrTooManyWatches
 		}
-		w = newWatch(h, k, src, h.hideFor(id, gvr))
+		w = newWatch(h, k, src, hide)
 		h.watches[k] = w
 	}
 	w.mu.Lock()
@@ -1155,7 +1160,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // SetHidden installs the row filter for protected namespaces. For every
 // watch the hub opens, f(id, gvr) returns the function that says which rows
 // (by namespace and name) id must not see, or nil to show all. A watch is
-// keyed by identity, so the answer holds for every subscriber of that watch.
+// keyed by identity and by whether a filter applies, so the answer holds for
+// every subscriber of that watch.
 func (h *Hub) SetHidden(f func(id kube.Identity, gvr kube.GVR) func(ns, name string) bool) {
 	h.mu.Lock()
 	h.hidden = f

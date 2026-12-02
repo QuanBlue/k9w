@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -130,6 +132,26 @@ func TestDiagScopedAndAdmin(t *testing.T) {
 	ea, _ := diagEnv(t, "k9w:admin")
 	if w, rep := getDiag(t, ea, "/api/diag"); !strings.Contains(w.Body.String(), "vault-0") || rep.Pods.Counts["total"] != 2 {
 		t.Errorf("admin: %s", w.Body)
+	}
+}
+
+// A report is not shared between identities with the same key but another
+// protect decision: a user who lost k9w:admin but keeps an all-namespaces
+// admin entry in the access table is impersonated with the same groups.
+func TestDiagReportNotSharedAcrossProtectDecisions(t *testing.T) {
+	api := newDiagAPI(t)
+	id := kube.Identity{Username: "alice", Groups: []string{"k9w:admin"}}
+	e := newEnvFor(t, api.srv.URL, false, &writeAuth{id: &id}, "--protected-namespaces=k9w")
+	table := []clusters.AccessEntry{{Subject: "user", Name: "alice", Role: "admin", Namespaces: []string{}}}
+	if _, err := e.s.clusters.SetAccess(context.Background(), "default", table); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := getDiag(t, e, "/api/diag"); !strings.Contains(w.Body.String(), "vault-0") {
+		t.Fatalf("admin: %s", w.Body)
+	}
+	id = kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
+	if w, rep := getDiag(t, e, "/api/diag"); strings.Contains(w.Body.String(), "vault-0") || rep.Pods.Counts["total"] != 1 {
+		t.Errorf("a protected namespace leaked from the admin's report: %s", w.Body)
 	}
 }
 

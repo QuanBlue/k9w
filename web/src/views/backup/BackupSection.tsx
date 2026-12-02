@@ -595,6 +595,9 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
               )}
             </For>
           </ul>
+          <Show when={pv().reachNotChecked}>
+            <p class="bk-note">{pv().reachNotChecked} more were not tested (a check tests at most 20, within 20 s).</p>
+          </Show>
         </Show>
         <Show when={pv().valuesDiff.length} fallback={<p class="bk-note">Reference values: the same as here (never applied anyway).</p>}>
           <p class="bk-note">Reference values that differ (current → backup; a restore never applies them):</p>

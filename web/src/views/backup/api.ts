@@ -51,6 +51,8 @@ export interface Preview {
   warnings: string[];
   valuesDiff: string[];
   reach?: { id: string; name: string; ok: boolean; error?: string }[];
+  /** Clusters of the backup that were not tested (at most 20 are, within 20 s). */
+  reachNotChecked?: number;
   /** The backup was made by this installation: the same installation ID, and proof made with its keys. */
   sameInstallation: boolean;
   /** The backup names this installation but does not prove it (an older k9w did not sign its backups): treated as another one. */

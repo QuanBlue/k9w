@@ -159,7 +159,7 @@ func newObjectClient(oc config.ObjectBackup, ua string) (*objstore.Client, error
 	}
 	c, err := objstore.New(objstore.Config{
 		Endpoint: oc.Endpoint, Bucket: oc.Bucket, Region: oc.Region, PathStyle: oc.PathStyle,
-		CAFile: oc.CAFile, AllowHTTP: oc.AllowHTTP, Creds: creds, UserAgent: ua,
+		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: creds, UserAgent: ua,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scheduled backups: %w", err)
@@ -317,7 +317,8 @@ func (b *objBackupAPI) run(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	}
 	c, err := b.ob.sched.RunNow(r.Context(), sess.Username)
 	if errors.Is(err, objbackup.ErrBusy) {
-		return bucketErr(http.StatusConflict, "backup_running", "a backup to object storage is running (or a restore is); try again when it ends")
+		return &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_running", RetryAfter: 30 * time.Second,
+			Message: "a backup to object storage is running (or a restore is); try again when it ends"}
 	}
 	if err != nil {
 		b.log.Error("backup: cannot start a run", "err", err)

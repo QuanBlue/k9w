@@ -753,6 +753,9 @@ func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 			}
 			fmt.Fprintf(out, "  %s (%s): %s\n", r.ID, r.Name, st)
 		}
+		if pv.ReachNotChecked > 0 {
+			fmt.Fprintf(out, "  %d more not tested (a check tests at most %d, within %d s)\n", pv.ReachNotChecked, backup.MaxReachChecks, int(backup.ReachDeadline/time.Second))
+		}
 	}
 	if b.Values != nil {
 		if env.Values == nil {

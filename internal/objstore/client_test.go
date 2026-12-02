@@ -34,24 +34,24 @@ const listPage2 = `<?xml version="1.0" encoding="UTF-8"?>
 </ListBucketResult>`
 
 func TestParseList(t *testing.T) {
-	objs, next, err := parseList([]byte(listPage1))
+	objs, next, _, err := parseList([]byte(listPage1))
 	if err != nil || next != "1ueGcxLPRx1Tr/XYExHnhbYLgveDs2J/wm36Hy4vbOwM=" || len(objs) != 2 {
 		t.Fatalf("%v %q %d", err, next, len(objs))
 	}
 	if objs[1].Key != "k9w/k9w-backup-20261202-020000.k9wb" || objs[1].Size != 5120 || !objs[1].LastModified.Equal(time.Date(2026, 12, 2, 2, 0, 2, 512e6, time.UTC)) {
 		t.Errorf("%+v", objs[1])
 	}
-	objs, next, err = parseList([]byte(listPage2))
+	objs, next, _, err = parseList([]byte(listPage2))
 	if err != nil || next != "" || len(objs) != 1 || objs[0].LastModified.IsZero() {
 		t.Fatalf("%v %q %+v", err, next, objs)
 	}
-	if _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`)); err == nil {
+	if _, _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`)); err == nil {
 		t.Error("truncated without a token")
 	}
-	if _, _, err := parseList([]byte(`<Error><Code>X</Code></Error>`)); err == nil {
+	if _, _, _, err := parseList([]byte(`<Error><Code>X</Code></Error>`)); err == nil {
 		t.Error("another document")
 	}
-	if objs, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)); err != nil || len(objs) != 0 {
+	if objs, _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)); err != nil || len(objs) != 0 {
 		t.Errorf("empty: %v", err)
 	}
 }
@@ -385,7 +385,7 @@ func TestWebIdentity(t *testing.T) {
 	tok := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tok, []byte("jwt-1\n"), 0o600)
 	now := time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)
-	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/k9w-backup", TokenFile: tok, STSEndpoint: sts.URL, Now: func() time.Time { return now }}
+	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/k9w-backup", TokenFile: tok, STSEndpoint: sts.URL, AllowLoopbackHTTP: true, Now: func() time.Time { return now }}
 	c, err := w.Retrieve(context.Background())
 	if err != nil || c.AccessKeyID != "ASIAEXAMPLE" || c.SessionToken != "temp-token" || gotToken != "jwt-1" {
 		t.Fatalf("%v %v %q", err, c, gotToken)
@@ -415,7 +415,7 @@ func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
 	defer redirect.Close()
 	tok := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tok, []byte("jwt"), 0o600)
-	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: redirect.URL}
+	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: redirect.URL, AllowLoopbackHTTP: true}
 	if _, err := w.Retrieve(context.Background()); err == nil || !strings.Contains(err.Error(), "307") || elsewhere {
 		t.Fatalf("redirect: %v, followed %v", err, elsewhere)
 	}
@@ -427,7 +427,7 @@ func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
 	defer slow.Close()
 	defer close(release)
-	w = &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: slow.URL}
+	w = &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: slow.URL, AllowLoopbackHTTP: true}
 	go func() { _, _ = w.Retrieve(context.Background()) }()
 	time.Sleep(50 * time.Millisecond)
 	done := make(chan struct{})

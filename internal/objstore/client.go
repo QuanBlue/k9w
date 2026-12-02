@@ -35,6 +35,9 @@ type Config struct {
 	// CAFile holds PEM certificates that sign the storage's certificate,
 	// instead of the system roots.
 	CAFile string
+	// STSCAFile holds PEM certificates added to the system roots for the STS
+	// exchange of a web identity. The storage's CAFile is never used for it.
+	STSCAFile string
 	// AllowHTTP accepts an http endpoint. The requests are signed, not
 	// encrypted (the backups themselves are encrypted to the recipients):
 	// for a storage on the cluster's own network only.
@@ -109,6 +112,9 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
 	}
+	if !ValidRegion(cfg.Region) {
+		return nil, errors.New("objstore: " + errRegion.Error())
+	}
 	if cfg.Creds == nil {
 		return nil, errors.New("objstore: no credentials")
 	}
@@ -135,10 +141,15 @@ func New(cfg Config) (*Client, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
-	// STS goes through the same transport (its CA bundle), with its own
-	// timeout and no redirects.
+	// STS has its own transport: the system roots, and STSCAFile if set, never
+	// the storage's CA (it vouches for the storage, not for the endpoint that
+	// receives the token); its own timeout and no redirects.
 	if w, ok := cfg.Creds.(*WebIdentity); ok && w.HTTP == nil {
-		w.HTTP = STSClient(hc.Transport)
+		tr, err := STSTransport(cfg.STSCAFile)
+		if err != nil {
+			return nil, err
+		}
+		w.HTTP = STSClient(tr)
 	}
 	now := cfg.Now
 	if now == nil {
@@ -389,34 +400,41 @@ type listResult struct {
 	} `xml:"Contents"`
 }
 
-// parseList reads one page.
-func parseList(b []byte) ([]Object, string, error) {
+// parseList reads one page. It returns the objects whose key this client can
+// use (ValidKey: at most 1024 bytes of the characters k9w writes); the others
+// are left out, since a request for them is refused anyway and an object
+// someone else put there must not break the listing. seen is how many entries
+// the page held, those left out included: the bounds of List count them.
+func parseList(b []byte) (objs []Object, next string, seen int, err error) {
 	var r listResult
 	if err := xml.Unmarshal(b, &r); err != nil {
-		return nil, "", fmt.Errorf("object storage: list: unreadable answer: %w", err)
+		return nil, "", 0, fmt.Errorf("object storage: list: unreadable answer: %w", err)
 	}
 	out := make([]Object, 0, len(r.Contents))
 	for _, c := range r.Contents {
+		if !ValidKey(c.Key) {
+			continue
+		}
 		o := Object{Key: c.Key, Size: c.Size}
 		if t, err := time.Parse(time.RFC3339Nano, c.LastModified); err == nil {
 			o.LastModified = t.UTC()
 		}
 		out = append(out, o)
 	}
-	next := ""
 	if r.IsTruncated {
 		if r.NextContinuationToken == "" {
-			return nil, "", errors.New("object storage: list: truncated answer without a continuation token")
+			return nil, "", 0, errors.New("object storage: list: truncated answer without a continuation token")
 		}
 		next = r.NextContinuationToken
 	}
-	return out, next, nil
+	return out, next, len(r.Contents), nil
 }
 
 // List returns every object whose key starts with prefix (ListObjectsV2).
 func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 	var out []Object
 	token := ""
+	total := 0
 	for page := 0; ; page++ {
 		if page == maxListPages {
 			return nil, fmt.Errorf("object storage: list %s: more than %d pages", prefix, maxListPages)
@@ -437,14 +455,14 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 		if err != nil {
 			return nil, fmt.Errorf("object storage: list: %w", err)
 		}
-		objs, next, err := parseList(b)
+		objs, next, seen, err := parseList(b)
 		if err != nil {
 			return nil, err
 		}
-		if len(objs) > listPage {
-			return nil, fmt.Errorf("object storage: list %s: a page of %d objects, more than the %d asked for", prefix, len(objs), listPage)
+		if seen > listPage {
+			return nil, fmt.Errorf("object storage: list %s: a page of %d objects, more than the %d asked for", prefix, seen, listPage)
 		}
-		if len(out)+len(objs) > MaxListObjects {
+		if total += seen; total > MaxListObjects {
 			return nil, fmt.Errorf("object storage: list %s: more than %d objects", prefix, MaxListObjects)
 		}
 		out = append(out, objs...)

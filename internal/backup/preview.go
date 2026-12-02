@@ -50,8 +50,12 @@ type Preview struct {
 	Warnings []string `json:"warnings"`
 	// ValuesDiff lists the reference values that differ ("key: current ->
 	// backup"). They are never applied.
-	ValuesDiff []string         `json:"valuesDiff"`
-	Reach      []clusters.Reach `json:"reach,omitempty"`
+	ValuesDiff []string `json:"valuesDiff"`
+	// Reach is the connection test of the backup's remote clusters, at most
+	// MaxReachChecks of them; ReachNotChecked counts the others (more records
+	// than that, or the deadline ran out).
+	Reach           []Reach `json:"reach,omitempty"`
+	ReachNotChecked int     `json:"reachNotChecked,omitempty"`
 	// SameInstallation: the backup was made by this installation: same
 	// installation ID, and its origin MAC verifies with this installation's
 	// integrity key (the ID alone is public). A backup of another one
@@ -86,6 +90,9 @@ type PreviewOptions struct {
 	NetPolicy *clusters.NetPolicy
 	// Version is the release of this binary.
 	Version string
+	// reachMax and reachDeadline replace MaxReachChecks and ReachDeadline (tests).
+	reachMax      int
+	reachDeadline time.Duration
 }
 
 // MakePreview compares a verified bundle with env.
@@ -182,11 +189,14 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	pv.ValuesDiff = valuesDiff(env.Values, b.Values)
 
 	if opts.CheckClusters && m.Counts.Clusters > 0 {
-		pv.Reach = clusters.CheckReachable(ctx, b.Parts[PartClusters], store.KeyOf(b.Parts[PartKeys], store.DataKeyTOTP), opts.UserAgent, opts.NetPolicy)
+		pv.Reach, pv.ReachNotChecked = checkReach(ctx, b.Parts[PartClusters], store.KeyOf(b.Parts[PartKeys], store.DataKeyTOTP), opts.UserAgent, opts.NetPolicy, opts)
 		for _, r := range pv.Reach {
 			if !r.OK {
 				*w = append(*w, fmt.Sprintf("Remote cluster %s (%s) does not answer from here: %s.", r.ID, r.Name, r.Error))
 			}
+		}
+		if pv.ReachNotChecked > 0 {
+			*w = append(*w, reachNote(pv.ReachNotChecked))
 		}
 	}
 	return pv, nil

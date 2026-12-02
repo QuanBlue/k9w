@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -86,6 +87,37 @@ func TestKeyStrings(t *testing.T) {
 	}
 }
 
+// A mistyped secret key: the error does not say which character was wrong, so
+// no part of the key is in it (the same error for every wrong character).
+func TestParseIdentityErrorHoldsNoKeyCharacter(t *testing.T) {
+	id, _ := GenerateIdentity()
+	s := id.String()
+	var first string
+	// b, i and o are not in the bech32 alphabet; the key is in upper case.
+	for _, c := range []string{"B", "I", "O"} {
+		bad := s[:20] + c + s[21:]
+		_, err := ParseIdentity(bad)
+		if err == nil {
+			t.Fatalf("%q accepted", c)
+		}
+		if strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), "'") || strings.Contains(err.Error(), `"`) {
+			t.Errorf("the error quotes the input: %v", err)
+		}
+		if first == "" {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Errorf("the error depends on the character: %q and %q", first, err.Error())
+		}
+		// The decoder alone says nothing of the character either.
+		if _, _, err := bech32Decode(bad); err == nil || strings.ContainsAny(err.Error(), "'\"") {
+			t.Errorf("bech32Decode: %v", err)
+		}
+	}
+	if first == "" || strings.Contains(first, s[:20]) {
+		t.Errorf("error %q", first)
+	}
+}
+
 func TestParseIdentities(t *testing.T) {
 	a, _ := GenerateIdentity()
 	b, _ := GenerateIdentity()
@@ -125,6 +157,39 @@ func openX(file []byte, id Identity) ([]byte, error) {
 		return nil, err
 	}
 	return io.ReadAll(r)
+}
+
+// The reader opens every chunk into one buffer: what a read allocates does not
+// grow with the number of chunks (a 64 MiB backup is 64 chunks of 1 MiB).
+func TestDecryptReusesItsChunkBuffer(t *testing.T) {
+	id, _ := GenerateIdentity()
+	const chunk, chunks = 4096, 400
+	var buf bytes.Buffer
+	w, err := encrypt(&buf, chunk, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, chunk*chunks)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Decrypt(bytes.NewReader(buf.Bytes()), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	n, err := io.Copy(io.Discard, r)
+	runtime.ReadMemStats(&after)
+	if err != nil || n != chunk*chunks {
+		t.Fatal(n, err)
+	}
+	// A buffer per chunk would be 400 x 4 KiB = 1.6 MB.
+	if got := after.TotalAlloc - before.TotalAlloc; got > 400<<10 {
+		t.Fatalf("reading %d chunks of %d bytes allocated %d bytes: a buffer per chunk", chunks, chunk, got)
+	}
 }
 
 func TestX25519RoundTrip(t *testing.T) {

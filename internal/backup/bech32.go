@@ -7,7 +7,6 @@ package backup
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -108,7 +107,8 @@ func bech32Decode(s string) (string, []byte, error) {
 	for i := pos + 1; i < len(s); i++ {
 		c := strings.IndexByte(bech32Charset, s[i])
 		if c < 0 {
-			return "", nil, fmt.Errorf("bech32: invalid character %q", s[i])
+			// Not which one, nor where: the string may be a mistyped secret key.
+			return "", nil, errors.New("bech32: invalid character")
 		}
 		values = append(values, byte(c))
 	}

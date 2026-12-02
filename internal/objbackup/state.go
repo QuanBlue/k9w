@@ -105,7 +105,11 @@ func (c *claimClock) active(cl *Claim, now time.Time) bool {
 	if cl.ID != c.id {
 		c.id, c.first = cl.ID, now
 	}
-	return now.Sub(c.first) < time.Duration(cl.TTLSeconds)*time.Second
+	// The entry is shared and writable by whoever can write the Secret: a TTL
+	// of years (or one that overflows a Duration) would hold off every replica
+	// for good. Never longer than twice what this build claims for.
+	secs := min(cl.TTLSeconds, int64(2*ClaimTTL/time.Second))
+	return now.Sub(c.first) < time.Duration(secs)*time.Second
 }
 
 // errNotNow: the entry changed so that this process must not run (another

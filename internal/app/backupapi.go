@@ -321,7 +321,8 @@ func (b *backupAPI) export(w http.ResponseWriter, r *http.Request, sess auth.Ses
 		panic(http.ErrAbortHandler)
 	}
 	if errors.Is(err, backup.ErrBusy) {
-		return backupErr(http.StatusConflict, "backup_busy", "the state kept changing while it was read; try again")
+		return &auth.Error{Status: http.StatusTooManyRequests, Code: "backup_busy", RetryAfter: 5 * time.Second,
+			Message: "the state kept changing while it was read; try again in a few seconds"}
 	}
 	b.log.Error("backup: export failed", "err", err)
 	return backupErr(http.StatusInternalServerError, "backup_failed", "the backup could not be made: "+strings.TrimPrefix(err.Error(), "backup: "))

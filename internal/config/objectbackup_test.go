@@ -65,9 +65,13 @@ func TestObjectBackupConfig(t *testing.T) {
 		"no recipients":  {map[string]string{"K9W_BACKUP_RECIPIENTS": " "}, "recipients"},
 		"http sts": {map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": "", "K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r",
 			"K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE": "/t", "K9W_BACKUP_S3_STS_ENDPOINT": "http://sts.example"}, "https"},
-		"keep":            {map[string]string{"K9W_BACKUP_KEEP": "0"}, "keep"},
-		"keep not number": {map[string]string{"K9W_BACKUP_KEEP": "x"}, "K9W_BACKUP_KEEP"},
-		"catchup":         {map[string]string{"K9W_BACKUP_CATCHUP": "0s"}, "catchup"},
+		"region with a dot":   {map[string]string{"K9W_BACKUP_S3_REGION": "x.evil.example"}, "region"},
+		"region with a slash": {map[string]string{"K9W_BACKUP_S3_REGION": "us/east"}, "region"},
+		"region in capitals":  {map[string]string{"K9W_BACKUP_S3_REGION": "US-EAST-1"}, "region"},
+		"sts ca without role": {map[string]string{"K9W_BACKUP_S3_STS_CA_FILE": "/ca.crt"}, "sts-ca-file"},
+		"keep":                {map[string]string{"K9W_BACKUP_KEEP": "0"}, "keep"},
+		"keep not number":     {map[string]string{"K9W_BACKUP_KEEP": "x"}, "K9W_BACKUP_KEEP"},
+		"catchup":             {map[string]string{"K9W_BACKUP_CATCHUP": "0s"}, "catchup"},
 	} {
 		if _, err := load(c.env); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
@@ -75,6 +79,14 @@ func TestObjectBackupConfig(t *testing.T) {
 	}
 	if c, err := load(map[string]string{"K9W_BACKUP_S3_ENDPOINT": "http://minio:9000", "K9W_BACKUP_S3_ALLOW_HTTP": "true", "K9W_BACKUP_S3_PATH_STYLE": "true"}, "--backup-keep", "3"); err != nil || c.ObjectBackup.Keep != 3 || !c.ObjectBackup.PathStyle {
 		t.Fatalf("flags: %v", err)
+	}
+	// "auto" (R2) is a region; a CA file for STS goes with a web identity.
+	if c, err := load(map[string]string{"K9W_BACKUP_S3_REGION": "auto"}); err != nil || c.ObjectBackup.Region != "auto" {
+		t.Fatalf("auto: %v", err)
+	}
+	if c, err := load(map[string]string{"K9W_BACKUP_S3_CREDENTIALS_DIR": "", "K9W_BACKUP_S3_ROLE_ARN": "arn:aws:iam::1:role/r",
+		"K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE": "/t", "K9W_BACKUP_S3_STS_ENDPOINT": "https://sts.internal", "K9W_BACKUP_S3_STS_CA_FILE": "/sts/ca.crt"}); err != nil || c.ObjectBackup.STSCAFile != "/sts/ca.crt" {
+		t.Fatalf("sts ca: %v", err)
 	}
 	// The conversations are left out of scheduled backups unless included.
 	if o.IncludeConversations {

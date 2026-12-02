@@ -504,7 +504,9 @@ preview**. The passphrase is never logged, stored or answered.
     "parts": [{"name": "users", "action": "replace"}, {"name": "settings", "action": "clear", "note": "the backup has none"}],
     "warnings": ["The external URL differs (...): passkeys ... will not work here; ...", "Every session ends: ..."],
     "valuesDiff": ["server.readOnly: true -> false"],
-    "reach": [{"id": "prod", "name": "Prod", "ok": false, "error": "..."}],   // the backup's remote clusters, tested from this server
+    "reach": [{"id": "prod", "name": "Prod", "ok": false, "error": "..."}],   // the backup's remote clusters, tested from this server:
+                                       // 4 at a time, at most 20 of them (by id), all within 20 s
+    "reachNotChecked": 0,              // the clusters not tested: more than 20, or the 20 s ran out (also a warning)
     "sameInstallation": false,         // made by this installation: the same ID and an origin MAC that verifies with its keys
     "originUnproven": false,           // names this installation but proves nothing (an older k9w's backup): treated as another one
     "safety": false,                   // a safety backup, written by an earlier restore
@@ -518,8 +520,8 @@ preview**. The passphrase is never logged, stored or answered.
 ```
 
 **Export.** `400 weak_passphrase` (fewer than 16 characters, or more than 1 KiB), `429 backup_busy`
-(this process runs another backup step; `Retry-After`), `429 rate_limited`, `409 backup_busy` (the
-state kept changing while it was read, three rounds: try again), `500 backup_failed`, `503
+(this process runs another backup step, or the state kept changing while it was read, three
+rounds; `Retry-After` in both cases), `429 rate_limited`, `500 backup_failed`, `503
 backup_unavailable` (also for `GET /api/admin/backup`: the state cannot be opened). The headers
 are sent with the first byte of the file; a failure after that ends the answer as broken (the
 connection is aborted, the file has no last chunk and never opens), not as complete.
@@ -1823,8 +1825,9 @@ error code and message (never a credential).
 ### J.3 Run now: `POST /api/admin/backup/bucket/run`
 
 No body. `202 {"id", "trigger": "manual", "started"}`: the backup runs in the background;
-watch `running` and `last` in J.1. `409 backup_running` while a run, on any replica, or a
-restore is in progress. The run waits (up to 10 minutes) for this server's backup slot (J.4). Audited as below when it ends.
+watch `running` and `last` in J.1. `429 backup_running` (with `Retry-After`) while a run, on any
+replica, or a restore is in progress. Every "try again later" of the backup routes is a 429 with
+`Retry-After`: `backup_busy`, `backup_running` and `rate_limited`. The run waits (up to 10 minutes) for this server's backup slot (J.4). Audited as below when it ends.
 
 ### J.4 Preview a restore: `POST /api/admin/backup/bucket/preview`
 

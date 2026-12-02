@@ -450,9 +450,19 @@ backup:
     # The chart projects the token itself; the EKS pod identity webhook is not needed.
     webIdentity:
       roleArn: ""
+      # The audience of the projected token. The token goes to the STS endpoint, which is not the
+      # API server: NEVER set an audience an API server accepts (such as the cluster's default
+      # audience, https://kubernetes.default.svc), or whoever runs the STS endpoint, or listens
+      # on its connection, holds a token that works as this ServiceAccount against the cluster.
+      # Use the audience of the identity provider you registered with the cloud
+      # (sts.amazonaws.com on AWS).
       audience: sts.amazonaws.com
-      # Default https://sts.<region>.amazonaws.com.
+      # Default https://sts.<region>.amazonaws.com. Must be https.
       stsEndpoint: ""
+      # An existing ConfigMap with the key ca.crt: certificates ADDED to the system roots for the STS
+      # endpoint only (an STS with a private CA, such as MinIO's). caConfigMap above is the storage's
+      # CA and is not used for STS.
+      stsCaConfigMap: ""
 
 podAnnotations: {}
 podLabels: {}

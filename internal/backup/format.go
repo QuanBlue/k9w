@@ -387,10 +387,13 @@ type reader struct {
 	ad      []byte
 	size    int
 	counter uint64
-	plain   []byte
-	ct      []byte
-	done    bool
-	err     error
+	// plain is what is left of the last chunk; it points into pbuf, which every
+	// chunk is opened into in turn (a chunk is read only when plain is empty).
+	plain []byte
+	pbuf  []byte
+	ct    []byte
+	done  bool
+	err   error
 }
 
 // Decrypt reads the header of r, unwraps the file key with id and returns the
@@ -458,7 +461,8 @@ func Decrypt(r io.Reader, id Identity) (io.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &reader{r: br, aead: aead, prefix: h.Nonce, ad: ad.Sum(nil), size: h.ChunkSize, ct: make([]byte, h.ChunkSize+tagSize)}, nil
+	return &reader{r: br, aead: aead, prefix: h.Nonce, ad: ad.Sum(nil), size: h.ChunkSize,
+		ct: make([]byte, h.ChunkSize+tagSize), pbuf: make([]byte, 0, h.ChunkSize)}, nil
 }
 
 func (r *reader) Read(p []byte) (int, error) {
@@ -500,7 +504,7 @@ func (r *reader) next() error {
 	if n < tagSize {
 		return ErrTruncated
 	}
-	plain, oerr := r.aead.Open(r.ct[:0:0], chunkNonce(r.prefix, r.counter, last), r.ct[:n], r.ad)
+	plain, oerr := r.aead.Open(r.pbuf[:0], chunkNonce(r.prefix, r.counter, last), r.ct[:n], r.ad)
 	if oerr != nil {
 		if last {
 			// Either changed, or a chunk sealed as "not last" with the

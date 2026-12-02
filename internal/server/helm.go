@@ -235,7 +235,10 @@ func (s *Server) helmRollback(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	if err := claimProposal(r, ai.Executed{Kind: ai.ActionHelmRollback, GVR: kube.HelmGVR.String(), Namespace: ns, Name: name, Revision: *body.Revision}); err != nil {
 		return err
 	}
-	n, err := c.HelmRollback(r.Context(), ns, name, *body.Revision, s.manifestGuard(r))
+	// A client that goes away must not stop the rollback half-way.
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	n, err := c.HelmRollback(ctx, ns, name, *body.Revision, s.manifestGuard(r))
 	if err != nil {
 		return err
 	}
@@ -247,7 +250,10 @@ func (s *Server) helmUninstall(w http.ResponseWriter, r *http.Request, c *kube.C
 	if err := decodeBody(r, &struct{}{}, true); err != nil {
 		return err
 	}
-	if err := c.HelmUninstall(r.Context(), ns, name, s.manifestGuard(r)); err != nil {
+	// A client that goes away must not stop the uninstall half-way.
+	ctx, cancel := mutationContext(r)
+	defer cancel()
+	if err := c.HelmUninstall(ctx, ns, name, s.manifestGuard(r)); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})

@@ -273,6 +273,10 @@ func wrapOp(what string, err error) error {
 	if err == nil {
 		return nil
 	}
+	// A write whose outcome is unknown stays so (a gateway status included).
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return fmt.Errorf("%s: %w", what, err)
+	}
 	if se, ok := AsStatus(err); ok {
 		c := *se
 		c.Message = what + ": " + se.Message
@@ -599,6 +603,12 @@ func (c *Client) HelmUninstall(ctx context.Context, ns, name string, guard Objec
 			msg = msg[:512]
 		}
 		_ = c.setStatus(bk, ns, name, last.version, "failed", msg, false)
+		// One deletion with no clear answer makes the whole outcome unknown.
+		for _, e := range errs {
+			if errors.Is(e, ErrOutcomeUnknown) {
+				return fmt.Errorf("uninstall: %w", errors.Join(errs...))
+			}
+		}
 		if se, ok := AsStatus(errs[0]); ok {
 			return se
 		}

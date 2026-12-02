@@ -1448,7 +1448,8 @@ of that cluster.
 Any signed-in user (in dev mode too, where only the primary cluster exists).
 The clusters the user may see: those whose access table (G.5) lists the user or one of its groups,
 the primary one included (members of `k9w:admin` see all). A user the table does not list does not see
-the cluster at all, and its API and websocket answer `403 cluster_forbidden`. `role` is the user's
+the cluster at all, and its API and websocket answer `404 unknown_cluster`, as for a cluster that does
+not exist (the primary cluster answers `403 cluster_forbidden`). `role` is the user's
 highest role there, `all` says whether a role covers every namespace and `namespaces` lists those of the
 namespace-scoped roles. `server` is returned to admins only; for everyone else it is empty.
 
@@ -1623,9 +1624,10 @@ enforces it.
 ```
 
 - **No entry, no access.** An account that no entry names has no access: the cluster is not listed for it
-  (`GET /api/clusters`, `:ctx`, the header), and every API request and websocket for it gets `403
-  cluster_forbidden` (an unknown cluster is `404 unknown_cluster`). `GET /api/me` still answers `200`, with
-  `noAccess:true` and no cluster fields, so the page can say who is signed in and offer the other clusters.
+  (`GET /api/clusters`, `:ctx`, the header). Every API request and websocket for a stored cluster gets `404
+  unknown_cluster`, the answer for a cluster that does not exist, `GET /api/me` included. For the primary
+  cluster they get `403 cluster_forbidden`, and `GET /api/me` still answers `200`, with `noAccess:true` and no
+  cluster fields, so the page can say who is signed in and offer the other clusters.
 - **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
   are joined. The role on a cluster replaces the account's global role group there.
 - **`k9w:admin` is always cluster admin** on every cluster and namespace. It is the fixed row of the table,

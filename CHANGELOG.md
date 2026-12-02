@@ -116,6 +116,22 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- A table page whose rows are larger in all than the WebSocket send queue (4 MiB) no longer
+  ends the connection as too slow: pages and cached tables are split into frames of about
+  512 KiB and paced, as changes already were.
+- A stored cluster the account may not use answers `404 unknown_cluster`, like a missing one,
+  instead of `403 cluster_forbidden`, so its id cannot be found by guessing. The primary cluster
+  still answers `403`.
+- A write whose target the protected-namespace check cannot read is refused (`400`) instead
+  of skipping the check.
+- A Helm rollback or uninstall is no longer stopped half-way when the browser disconnects, and
+  an uninstall with a deletion that got no clear answer is audited as `unknown`, not `failure`.
+- Restoring a backup no longer brings back a session of an account that was deleted after the
+  backup.
+- k9w no longer follows a redirect from an API server, which sent the cluster's token and the
+  `Impersonate-*` headers to the new address; the redirect is an error.
+- An open WebSocket ends when the access table gives its account another role or other
+  namespaces on that cluster, instead of keeping the old groups until it closes.
 - A table or Pulses tile refused by the subscription rate limit (many view or namespace
   switches in a few seconds) is asked for again by itself instead of staying in error.
 - `k9w user delete` removes the account's rows from the access tables of the clusters, as the

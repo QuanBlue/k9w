@@ -5,6 +5,8 @@ package store
 // both in the keys blob, and the checks and renumbering of the user records.
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -243,7 +245,11 @@ var ErrNewerSchema = errors.New("store: record written by a newer k9w")
 // blob now stored. Each record gets a version (User.Ver) above both its own
 // and the current record's of the same name, so the rollback check of a
 // process that has not reloaded yet does not take it for an older copy; and a
-// session epoch above both, which ends every session of the account. No clock
+// session epoch above both, which ends every session of the account. An
+// account that is not stored now, or is stored with another ID (deleted, maybe
+// made again, after the backup), may have issued cookies with epochs above
+// both that nothing records any more: its epoch jumps by at least 2^32 (plus a
+// random amount), out of reach of any of them. No clock
 // is used: the restoring host's may be ahead of the servers', and a version in
 // their future would make a later Create there (which starts at the server's
 // time) look like a rollback. A process's rollback memory starts empty with
@@ -266,15 +272,26 @@ func RestampUsers(data, current map[string][]byte, key []byte) (map[string][]byt
 			return nil, fmt.Errorf("%w: user %q: %v", ErrCorrupt, name, err)
 		}
 		var cur struct {
+			ID           string `json:"id"`
 			Ver          uint64 `json:"ver"`
 			SessionEpoch uint64 `json:"sessionEpoch"`
 		}
-		if c, ok := current[name]; ok {
+		c, ok := current[name]
+		if ok {
 			_ = json.Unmarshal(c, &cur) // a damaged current record has nothing to stay above
+		}
+		step := uint64(1)
+		if !ok || cur.ID != u.ID {
+			// The epochs this account reached after the backup are unknown.
+			var b [4]byte
+			if _, err := rand.Read(b[:]); err != nil {
+				return nil, err
+			}
+			step = 1<<32 + uint64(binary.BigEndian.Uint32(b[:]))
 		}
 		u.MAC = ""
 		u.Ver = max(u.Ver, cur.Ver) + 1
-		u.SessionEpoch = max(u.SessionEpoch, cur.SessionEpoch) + 1
+		u.SessionEpoch = max(u.SessionEpoch, cur.SessionEpoch) + step
 		enc, err := s.encodeUser(u)
 		if err != nil {
 			return nil, err

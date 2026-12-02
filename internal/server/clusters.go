@@ -26,19 +26,21 @@ type scope struct {
 	grant clusters.Grant
 }
 
-// errNoClusterAccess is the answer for a cluster that exists but whose access
-// table gives the account nothing.
+// errNoClusterAccess is the answer for the primary cluster when its access
+// table gives the account nothing. Everyone knows the primary cluster exists,
+// so the page can say why it is refused.
 var errNoClusterAccess = &AuthError{Status: http.StatusForbidden, Code: "cluster_forbidden", Message: "you have no access to this cluster"}
 var errUnknownCluster = &AuthError{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
 
 // resolve turns the account of id into its identity on the cluster id names:
 // the groups that are impersonated come from the access table of that cluster
 // alone (see clusters.Registry.Resolve), so every client, watch and cache keyed
-// by the identity follows the table.
+// by the identity follows the table. A stored cluster the account may not use
+// answers as one that does not exist: its id is not revealed to whoever guesses it.
 func (s *Server) resolve(id kube.Identity) (clusters.Resolved, error) {
 	res, err := s.clusters.Resolve(id)
 	switch {
-	case errors.Is(err, clusters.ErrNoAccess):
+	case errors.Is(err, clusters.ErrNoAccess) && id.Cluster == "":
 		return res, errNoClusterAccess
 	case err != nil:
 		return res, errUnknownCluster
@@ -63,13 +65,14 @@ func clusterSelector(r *http.Request) (string, error) {
 // scoped resolves the cluster of r for id, once, in one place: it sets
 // id.Cluster, which keys every client and watch, and puts the factory in the
 // request context. A cluster that does not exist and one the user's groups may
-// not see answer the same 404. It writes the error itself.
+// not see answer the same 404 (the primary cluster, which everyone knows,
+// answers 403 cluster_forbidden). It writes the error itself.
 func (s *Server) scoped(w http.ResponseWriter, r *http.Request, id kube.Identity) (*http.Request, kube.Identity, bool) {
 	return s.scopedFor(w, r, id, false)
 }
 
-// scopedFor is scoped. With lenient, a cluster the account has no access to is
-// not an error: the request comes back without a scope (see meAPI).
+// scopedFor is scoped. With lenient, a primary cluster the account has no
+// access to is not an error: the request comes back without a scope (see meAPI).
 func (s *Server) scopedFor(w http.ResponseWriter, r *http.Request, id kube.Identity, lenient bool) (*http.Request, kube.Identity, bool) {
 	sel, err := clusterSelector(r)
 	if err != nil {

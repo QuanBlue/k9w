@@ -243,6 +243,24 @@ func rowsBody(rows []entry, more bool) []byte {
 	return b.Bytes()
 }
 
+// rowsBodies encodes rows as rows frames of at most kube.PageSize rows and
+// about maxDiffBytes each, all but the last with "more" (the last has more):
+// a page whose cells are large must not become one frame larger than the
+// send queue of a connection, which would end it as too slow. No rows is one
+// empty frame.
+func rowsBodies(rows []entry, more bool) [][]byte {
+	var out [][]byte
+	start, size := 0, 0
+	for i, r := range rows {
+		if n := i - start; n == kube.PageSize || (n > 0 && size+len(r.row) > maxDiffBytes) {
+			out = append(out, rowsBody(rows[start:i], true))
+			start, size = i, 0
+		}
+		size += len(r.row) + 1
+	}
+	return append(out, rowsBody(rows[start:], more))
+}
+
 // diffBodies encodes a change as diff frames of at most kube.PageSize rows and
 // about maxDiffBytes each: one frame for an ordinary change, none for an empty
 // one. A UID is in one frame only, so the client may apply them one by one.

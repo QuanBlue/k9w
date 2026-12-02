@@ -208,10 +208,16 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	}
 	// Protected namespaces and RBAC objects come first: they answer the same
 	// to a request that would also be refused for another reason.
+	// A target the check cannot read is refused, never let through unchecked.
 	if s.protect.Enabled() {
 		gvr, perr := kube.ParseGVR(ev.Resource)
+		if perr != nil {
+			finish(audit.Failure)
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid resource")
+			return
+		}
 		write := ev.Action != audit.SecretReveal && ev.Action != audit.HelmValues
-		if msg := s.protect.Target(id, gvr, ev.Namespace, ev.Name, write); perr == nil && msg != "" {
+		if msg := s.protect.Target(id, gvr, ev.Namespace, ev.Name, write); msg != "" {
 			ev.Action = audit.ProtectedNamespaceDenied
 			finish(audit.Denied)
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)

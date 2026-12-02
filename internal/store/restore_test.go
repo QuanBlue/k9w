@@ -73,8 +73,20 @@ func TestRestampUsersUsesNoClock(t *testing.T) {
 	}
 	var u User
 	_ = json.Unmarshal(out["ann"], &u)
-	if u.Ver != 11 || u.SessionEpoch != 3 {
-		t.Fatalf("restamped %+v, want ver 11 epoch 3", u)
+	// Not stored now: the epoch jumps out of reach of the cookies the account
+	// may have had after the backup.
+	if u.Ver != 11 || u.SessionEpoch < 2+1<<32 || u.SessionEpoch >= 2+1<<33 {
+		t.Fatalf("restamped %+v, want ver 11 and an epoch jump of at least 2^32", u)
+	}
+	// Stored now with another ID (deleted and made again): the same.
+	cur := map[string][]byte{"ann": mustMarshal(t, User{Username: "ann", ID: "other", SessionEpoch: 50})}
+	out, err = RestampUsers(data, cur, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(out["ann"], &u)
+	if u.SessionEpoch < 50+1<<32 {
+		t.Fatalf("another ID: epoch %d", u.SessionEpoch)
 	}
 }
 
@@ -107,7 +119,7 @@ func TestCheckAndRestampUsers(t *testing.T) {
 	}
 
 	root, _ := s.Get(ctx, "root")
-	cur := map[string][]byte{"root": mustMarshal(t, User{Username: "root", Ver: root.Ver + 1000, SessionEpoch: 40})}
+	cur := map[string][]byte{"root": mustMarshal(t, User{Username: "root", ID: root.ID, Ver: root.Ver + 1000, SessionEpoch: 40})}
 	out, err := RestampUsers(snap.Data, cur, keys.Integrity)
 	if err != nil {
 		t.Fatal(err)

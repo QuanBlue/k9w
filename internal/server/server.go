@@ -276,31 +276,24 @@ func New(o Options) (*Server, error) {
 		assistant = o.AI
 	}
 
-	recheck := o.WSRecheck
-	if recheck == nil && !o.Config.Dev {
-		recheck = func(r *http.Request) error {
-			id, err := s.identifyScoped(r)
-			if err != nil {
-				return err
-			}
-			if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
-				return errors.New("identity changed")
-			}
-			return nil
-		}
-	}
-	// A cluster that was removed, or that the user's groups may no longer see,
-	// ends the socket at the next check.
-	baseRecheck := recheck
-	recheck = func(r *http.Request) error {
-		if baseRecheck != nil {
-			if err := baseRecheck(r); err != nil {
+	// Every check of a socket, whatever WSRecheck adds, requires the identity
+	// of the upgrade: a change of the cluster's access table (a lowered role,
+	// fewer namespaces) changes the key, and the socket must not keep acting
+	// with the groups it had. A cluster that was removed, or that
+	// the user's groups may no longer see, also ends the socket at the next check.
+	base := o.WSRecheck
+	recheck := func(r *http.Request) error {
+		if base != nil {
+			if err := base(r); err != nil {
 				return err
 			}
 		}
 		id, err := s.identifyScoped(r)
 		if err != nil {
 			return err
+		}
+		if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
+			return errors.New("identity changed")
 		}
 		if _, err := s.clusters.FactoryFor(id); err != nil {
 			return errors.New("cluster no longer available")
@@ -397,7 +390,7 @@ func New(o Options) (*Server, error) {
 type identityKey struct{}
 
 // rememberIdentity stores the upgrade's identity key in the request
-// context, so the default re-check can require the same identity later.
+// context, so every re-check of the socket can require the same identity later.
 func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identifyScoped(r)

@@ -30,5 +30,5 @@ func (f *Factory) ClientsetFor(id Identity) (kubernetes.Interface, error) {
 		}
 		return &impersonationGuard{next: rt, user: user, groups: slices.Clone(groups)}
 	}
-	return kubernetes.NewForConfig(cfg)
+	return NewClientset(cfg)
 }

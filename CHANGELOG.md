@@ -116,6 +116,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- A write whose target the protected-namespace check cannot read is refused (`400`) instead
+  of skipping the check.
 - A Helm rollback or uninstall is no longer stopped half-way when the browser disconnects, and
   an uninstall with a deletion that got no clear answer is audited as `unknown`, not `failure`.
 - Restoring a backup no longer brings back a session of an account that was deleted after the

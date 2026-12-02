@@ -74,3 +74,17 @@ func provenOrigin(m *Manifest, keys map[string][]byte) bool {
 	}
 	return hmac.Equal(got, originMAC(k, m))
 }
+
+// OriginTag is the tag of a bucket object that holds this backup under key
+// (its metadata k9w-origin): a MAC of the key and sha (the file's SHA-256)
+// keyed from the integrity key of the installation that wrote the backup.
+// Only that installation can make it, and a tag copied to another key or
+// file does not match. "" when the keys have no integrity key.
+func (r *ExportResult) OriginTag(key, sha string) string {
+	if r.origin == nil {
+		return ""
+	}
+	h := hmac.New(sha256.New, r.origin)
+	_, _ = h.Write([]byte("object\x00" + key + "\x00" + sha))
+	return hex.EncodeToString(h.Sum(nil))
+}

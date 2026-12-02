@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -295,10 +296,10 @@ func (s *Scheduler) RunNow(ctx context.Context, by string) (*Claim, error) {
 // result. Old backups are removed only after the upload succeeded.
 func (s *Scheduler) run(ctx context.Context, c *Claim, by string) Result {
 	r := Result{ID: c.ID, Trigger: c.Trigger, Slot: c.Slot, By: c.By, Started: s.o.Now().UTC()}
-	inst, err := s.upload(ctx, &r)
+	tag, err := s.upload(ctx, &r)
 	if err == nil {
 		r.OK = true
-		r.Deleted, err = s.prune(ctx, r.Key, inst)
+		r.Deleted, err = s.prune(ctx, r.Key, tag)
 		if err != nil {
 			r.PruneError = short(err.Error(), 300)
 			s.o.Log.Warn("backup schedule: the backup was uploaded, but old ones could not be removed", "key", r.Key, "err", err)
@@ -332,30 +333,34 @@ const slotWait = 10 * time.Minute
 // run in the same second as a scheduled one) takes the next second.
 const nameTries = 3
 
-func (s *Scheduler) upload(ctx context.Context, r *Result) (string, error) {
+// upload makes the backup and puts it in the bucket. It returns how the
+// objects of this installation are tagged (ExportResult.OriginTag), for prune.
+func (s *Scheduler) upload(ctx context.Context, r *Result) (func(key, sha string) string, error) {
 	if s.o.Slot != nil {
 		wctx, cancel := context.WithTimeout(ctx, slotWait)
 		release, err := s.o.Slot(wctx)
 		cancel()
 		if err != nil {
-			return "", fmt.Errorf("another backup or restore of this server is in progress: %w", err)
+			return nil, fmt.Errorf("another backup or restore of this server is in progress: %w", err)
 		}
 		defer release()
 	}
 	// A restore may have started while the run waited: it is not backed up
 	// half written (the export also refuses a restore lock it finds).
 	if s.o.Paused() {
-		return "", errors.New("a restore is in progress")
+		return nil, errors.New("a restore is in progress")
 	}
 	env, err := s.o.Env()
 	if err != nil {
-		return "", fmt.Errorf("opening the installation: %w", err)
+		return nil, fmt.Errorf("opening the installation: %w", err)
 	}
 	var buf bytes.Buffer
 	res, err := backup.Export(ctx, env, &buf, backup.ExportOptions{NoConversations: s.o.NoConversations, Version: s.o.Version, Now: s.o.Now, RefuseLocked: true}, backup.MultiRecipient(s.o.Recipients))
 	if err != nil {
-		return "", fmt.Errorf("making the backup: %w", err)
+		return nil, fmt.Errorf("making the backup: %w", err)
 	}
+	// k9w-installation names the installation, for people (it is public and
+	// proves nothing); k9w-origin is the tag prune trusts.
 	inst := res.Manifest.Installation
 	meta := map[string]string{"k9w-version": metaValue(s.o.Version), "k9w-sha256": res.SHA256}
 	if inst != "" {
@@ -364,19 +369,22 @@ func (s *Scheduler) upload(ctx context.Context, r *Result) (string, error) {
 	for i := range nameTries {
 		key := s.o.Prefix + backup.FileName(r.Started.Add(time.Duration(i)*time.Second))
 		r.Key = key // also when the upload fails: the status and the audit name it
+		if tag := res.OriginTag(key, res.SHA256); tag != "" {
+			meta["k9w-origin"] = tag
+		}
 		err = s.o.Bucket.Put(ctx, key, buf.Bytes(), objstore.PutOptions{Meta: meta, IfNoneMatch: true})
 		if !objstore.IsExists(err) {
 			break
 		}
 	}
 	if objstore.IsExists(err) {
-		return "", fmt.Errorf("%s and the next seconds already have a backup: %w", r.Key, err)
+		return nil, fmt.Errorf("%s and the next seconds already have a backup: %w", r.Key, err)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	r.Bytes, r.SHA256 = res.Bytes, res.SHA256
-	return metaValue(inst), nil
+	return res.OriginTag, nil
 }
 
 // backupName matches the scheduled backups directly under the prefix.
@@ -385,13 +393,18 @@ var backupName = regexp.MustCompile(`^k9w-backup-\d{8}-\d{6}\.k9wb$`)
 // prune removes this installation's scheduled backups beyond the newest
 // Keep. The names carry their UTC time, so they sort by age; keep (the
 // backup just uploaded) is never removed, even when a replica whose clock is
-// behind named it older. Only objects whose k9w-installation metadata is
-// inst are counted and removed: another installation sharing the bucket and
-// prefix keeps its backups, and an object without the metadata (written by
-// hand, or by another tool) is never removed. With no installation ID (a
-// state without one) nothing is removed.
-func (s *Scheduler) prune(ctx context.Context, keep, inst string) (int, error) {
-	if inst == "" {
+// behind named it older. Only objects this installation can prove it wrote
+// are counted and removed: their metadata k9w-origin is the tag of their key
+// and k9w-sha256 (ExportResult.OriginTag), which only a holder of the
+// integrity key can make. Metadata is not signed by the storage, and the
+// installation ID in it is public: an object another installation, a
+// person or a bucket writer put there (planted with a later date, or with a
+// copied ID or tag) is never counted nor removed. Neither is an object
+// written before the tag existed, or with keys this installation no longer
+// has (a restore of another installation's backup). With no integrity key
+// nothing is removed.
+func (s *Scheduler) prune(ctx context.Context, keep string, tag func(key, sha string) string) (int, error) {
+	if tag == nil || tag(keep, "") == "" {
 		return 0, nil
 	}
 	objs, err := s.o.Bucket.List(ctx, s.o.Prefix)
@@ -417,7 +430,8 @@ func (s *Scheduler) prune(ctx context.Context, keep, inst string) (int, error) {
 			}
 			continue
 		}
-		if h.Meta["k9w-installation"] != inst {
+		want, got := tag(k, h.Meta["k9w-sha256"]), h.Meta["k9w-origin"]
+		if h.Meta["k9w-sha256"] == "" || subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
 			continue
 		}
 		if n < s.o.Keep {

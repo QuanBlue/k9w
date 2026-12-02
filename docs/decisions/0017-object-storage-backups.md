@@ -106,12 +106,20 @@ A scheduled backup needs three things the manual one does not:
      uploaded, even when a replica's clock named it older than the rest.
    - Objects of other names, including `PREFIX/safety/`, are never deleted.
    - A failed deletion is recorded and retried at the next run. It does not fail the backup.
-   - **Retention is per installation.** Each upload carries the installation ID in the object
-     metadata `k9w-installation`. Pruning counts and deletes only objects whose metadata names
-     this installation; objects without it (uploaded by the CLI, or by hand) or of another
-     installation are kept. Two installations may share a bucket and prefix without deleting
-     each other's backups, but `keep` then applies to each, and the list in the admin API
-     shows both: a separate prefix per installation is clearer.
+   - **Retention is per installation, and only for objects it can prove it wrote.** Each upload
+     carries the installation ID in the object metadata `k9w-installation` (for people: it is
+     public and proves nothing), its file's SHA-256 in `k9w-sha256`, and in `k9w-origin` an
+     HMAC of the object key and that SHA-256 keyed from the installation's integrity key.
+     Pruning counts and deletes only objects whose `k9w-origin` verifies. The storage does not
+     sign metadata, so an object someone else put under the prefix, with this installation's ID
+     or with the metadata of a real backup copied (the tag is bound to its key), is neither
+     counted nor deleted: a later-dated planted object cannot push real backups out. Objects
+     without a tag that verifies (uploaded by the CLI or by hand, written before the tag
+     existed, or with keys this installation no longer has after a restore of another
+     installation's backup) and those of another installation are kept: remove them by hand.
+     Two installations may share a bucket and prefix without deleting each other's backups,
+     but `keep` then applies to each, and the list in the admin API shows both: a separate
+     prefix per installation is clearer.
    - A listing is bounded: a page with more entries than asked for, or more than 50,000
      objects in all, is refused, so a hostile endpoint cannot exhaust the pod's memory.
 6. **Restore from the bucket** reuses ADR 0016's verify, preview, confirm and safety-backup

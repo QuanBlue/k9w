@@ -92,6 +92,8 @@ type ExportResult struct {
 	// SHA256 is the SHA-256 of the whole file, for the audit log.
 	SHA256 string
 	Bytes  int64
+	// origin keys OriginTag (nil without an integrity key).
+	origin []byte
 }
 
 // Export takes a consistent snapshot of env and writes it to w as an encrypted
@@ -179,7 +181,7 @@ func Write(w io.Writer, b *Bundle, chunk int, recipients ...Recipient) (*ExportR
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
-	return &ExportResult{Manifest: b.Manifest, SHA256: sum(h), Bytes: cw.n}, nil
+	return &ExportResult{Manifest: b.Manifest, SHA256: sum(h), Bytes: cw.n, origin: originKey(b.Parts[PartKeys])}, nil
 }
 
 func sum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }

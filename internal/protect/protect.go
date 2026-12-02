@@ -28,6 +28,18 @@ const rbacGroup = "rbac.authorization.k8s.io"
 
 var rbacResources = []string{"roles", "rolebindings", "clusterroles", "clusterrolebindings"}
 
+// admissionGroup holds the webhook configurations and admission policies. They
+// are cluster-scoped and intercept requests to every namespace, so a user who
+// can write one can change or deny what is created in a protected namespace, or
+// send what is created there to a server of their own.
+const admissionGroup = "admissionregistration.k8s.io"
+
+var admissionResources = []string{
+	"mutatingwebhookconfigurations", "validatingwebhookconfigurations",
+	"validatingadmissionpolicies", "validatingadmissionpolicybindings",
+	"mutatingadmissionpolicies", "mutatingadmissionpolicybindings",
+}
+
 // openshiftProjectGroup holds Project and ProjectRequest, which mirror
 // namespaces: a project has the name of its namespace, and creating a
 // ProjectRequest creates the namespace.
@@ -95,6 +107,12 @@ func RBACMessage() string {
 	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
 }
 
+// AdmissionMessage is the answer to a write on webhook configurations and
+// admission policies.
+func AdmissionMessage() string {
+	return "webhook configurations and admission policies cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+}
+
 // home reports whether id is on the cluster k9w runs in: protected namespaces
 // name namespaces there. On the remote clusters only the RBAC rule applies.
 func home(id kube.Identity) bool { return id.Cluster == "" || id.Cluster == "default" }
@@ -116,7 +134,9 @@ func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
 //     are the OpenShift Project and ProjectRequest of that name;
 //   - roles, rolebindings, clusterroles and clusterrolebindings cannot be
 //     written by non-admins while protection is on: with them a user could
-//     bind themselves to a role in the protected namespace.
+//     bind themselves to a role in the protected namespace;
+//   - webhook configurations and admission policies likewise, because they
+//     intercept requests to every namespace, the protected ones included.
 func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write bool) string {
 	if !p.Enabled() || IsAdmin(id) {
 		return ""
@@ -129,6 +149,9 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 	}
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
 		return RBACMessage()
+	}
+	if write && gvr.Group == admissionGroup && slices.Contains(admissionResources, gvr.Resource) {
+		return AdmissionMessage()
 	}
 	return ""
 }

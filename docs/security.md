@@ -242,7 +242,7 @@ Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field man
 1. Method and CSRF token (`403 csrf_failed`), and the Origin check.
 2. Authentication (`401`) and the cluster the request is for: no access to it is `403 cluster_forbidden`, an unknown one `404 unknown_cluster`.
 3. The path (`400 bad_request`).
-4. Protected namespaces and RBAC objects, for accounts outside `k9w:admin` (`403 namespace_protected`).
+4. Protected namespaces, RBAC objects and admission objects (webhook configurations, admission policies), for accounts outside `k9w:admin` (`403 namespace_protected`).
 5. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
 6. Step-up outside dev mode (`401 stepup_required`).
 7. The assistant proposal the request names, which must be the card the person confirmed (checked by the handler, just before it writes).
@@ -561,9 +561,9 @@ For anyone not in `k9w:admin` (the dev identity counts as admin), a request that
 
 Reads are covered, so a non-admin cannot even list Secrets or ConfigMaps there. In all-namespaces lists and watches the rows of protected namespaces are dropped, and the namespace list does not contain them (decision: hidden rather than shown greyed out, so the name of k9w's namespace is not advertised). The error body keeps the API's usual shape `{"error":{"code":"namespace_protected","message":"..."}}`.
 
-While protection is on (at least one protected namespace), non-admins also cannot write RBAC objects at all (`roles`, `rolebindings`, `clusterroles`, `clusterrolebindings`), because a binding is how one escalates into a protected namespace. This is deliberate and blunter than parsing subjects: `edit` cannot write them anyway, so only a custom role is affected. Every refusal writes an audit line `protected_namespace_denied` (resource, namespace, name; outcome `denied`).
+While protection is on (at least one protected namespace), non-admins also cannot write RBAC objects at all (`roles`, `rolebindings`, `clusterroles`, `clusterrolebindings`), because a binding is how one escalates into a protected namespace. This is deliberate and blunter than parsing subjects: `edit` cannot write them anyway, so only a custom role is affected. The same holds for the admission objects of `admissionregistration.k8s.io` (`mutatingwebhookconfigurations`, `validatingwebhookconfigurations`, `validatingadmissionpolicies`, `validatingadmissionpolicybindings` and the `mutatingadmissionpolicies` pair): they are cluster-scoped and intercept requests to every namespace, so whoever writes one can alter or deny what is created in a protected namespace, or send it to a server of their own. Reads stay open. Both rules apply on every cluster, not only the one k9w runs in. Every refusal writes an audit line `protected_namespace_denied` (resource, namespace, name; outcome `denied`).
 
-Helm rollback and uninstall write or delete every object their release manifests name, at the namespace and kind each object states, not only the release itself. A release revision is a Secret a user may be able to write, so k9w does not trust it: before any write, it runs the same rules over every object of the current and the target manifest (protected namespaces on the home cluster, the Namespace object of a protected namespace, RBAC kinds on every cluster). If any object is refused, the whole operation is refused with `403 namespace_protected` and nothing is written, not even the new revision Secret.
+Helm rollback and uninstall write or delete every object their release manifests name, at the namespace and kind each object states, not only the release itself. A release revision is a Secret a user may be able to write, so k9w does not trust it: before any write, it runs the same rules over every object of the current and the target manifest (protected namespaces on the home cluster, the Namespace object of a protected namespace, RBAC and admission kinds on every cluster). If any object is refused, the whole operation is refused with `403 namespace_protected` and nothing is written, not even the new revision Secret.
 
 ### 2. Least-privilege chart RBAC
 

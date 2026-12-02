@@ -16,6 +16,10 @@ var (
 	pods   = kube.GVR{Version: "v1", Resource: "pods"}
 	nsGVR  = kube.GVR{Version: "v1", Resource: "namespaces"}
 	crb    = kube.GVR{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}
+	mwc    = kube.GVR{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "mutatingwebhookconfigurations"}
+	vwc    = kube.GVR{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingwebhookconfigurations"}
+	vap    = kube.GVR{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}
+	vapb   = kube.GVR{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}
 )
 
 func TestTarget(t *testing.T) {
@@ -34,8 +38,15 @@ func TestTarget(t *testing.T) {
 		{editor, nsGVR, "", "default", false, false},
 		{editor, crb, "", "x", true, true},
 		{editor, crb, "", "x", false, false},
+		{editor, mwc, "", "x", true, true},
+		{editor, mwc, "", "x", false, false},
+		{editor, vwc, "", "x", true, true},
+		{editor, vap, "", "x", true, true},
+		{editor, vapb, "", "x", true, true},
+		{editor, kube.GVR{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "somethingelse"}, "", "x", true, false},
 		{admin, pods, "k9w", "x", true, false},
 		{admin, crb, "", "x", true, false},
+		{admin, mwc, "", "x", true, false},
 		{kube.DevIdentity(), pods, "k9w", "x", true, false},
 	} {
 		if got := p.Target(tt.id, tt.gvr, tt.ns, tt.name, tt.write) != ""; got != tt.deny {
@@ -152,6 +163,9 @@ func TestRemoteClustersOnlyKeepTheRBACRule(t *testing.T) {
 	rb := kube.GVR{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}
 	if p.Target(remote, rb, "", "x", true) == "" {
 		t.Fatal("RBAC writes stay refused on remote clusters")
+	}
+	if p.Target(remote, mwc, "", "x", true) == "" {
+		t.Fatal("webhook configuration writes stay refused on remote clusters")
 	}
 	home := remote
 	home.Cluster = ""

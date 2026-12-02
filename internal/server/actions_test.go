@@ -746,6 +746,39 @@ func TestDrain(t *testing.T) {
 	})
 }
 
+// Cordon and uncordon of a node that runs a pod of a protected namespace follow
+// the rule of the drain: only k9w:admin, with the same refusal and audit line.
+func TestCordonProtectedPods(t *testing.T) {
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	for _, verb := range []string{"cordon", "uncordon"} {
+		e, api := newActionsEnv(t, &writeAuth{stepUp: true}, "--read-only=false", "--protected-namespaces=vault")
+		api.add("default", "web-1", "ReplicaSet", "")
+		api.add("vault", "secret-agent", "DaemonSet", "")
+		w := e.do("POST", "/api/"+verb+"/"+nodePath, "", true)
+		if w.Code != 403 || errorCode(t, w) != "namespace_protected" || strings.Contains(w.Body.String(), "secret-agent") || strings.Contains(w.Body.String(), "vault") {
+			t.Fatalf("%s: %d %s", verb, w.Code, w.Body)
+		}
+		if len(api.calls()) != 0 {
+			t.Fatalf("%s: writes %q", verb, api.calls())
+		}
+		if lines := actionAudit(e); len(lines) != 1 || !strings.HasPrefix(lines[0], "protected_namespace_denied denied v1/nodes  n1") {
+			t.Fatalf("%s: audit %q", verb, lines)
+		}
+
+		// A node without protected pods, and k9w:admin, are not affected.
+		e, api = newActionsEnv(t, &writeAuth{stepUp: true}, "--read-only=false", "--protected-namespaces=vault")
+		api.add("default", "web-1", "ReplicaSet", "")
+		if w := e.do("POST", "/api/"+verb+"/"+nodePath, "", true); w.Code != 200 || len(api.calls()) != 1 {
+			t.Fatalf("%s, no protected pod: %d %s", verb, w.Code, w.Body)
+		}
+		e, api = newActionsEnv(t, &writeAuth{stepUp: true, id: &admin}, "--read-only=false", "--protected-namespaces=vault")
+		api.add("vault", "app", "ReplicaSet", "")
+		if w := e.do("POST", "/api/"+verb+"/"+nodePath, "", true); w.Code != 200 || len(api.calls()) != 1 {
+			t.Fatalf("%s, admin: %d %s", verb, w.Code, w.Body)
+		}
+	}
+}
+
 // A trigger in a protected namespace is refused at the gate like every write.
 func TestActionsProtectedNamespace(t *testing.T) {
 	for _, a := range actionRequests {

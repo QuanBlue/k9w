@@ -265,7 +265,7 @@ The actions of docs/api.md D.3 ([ADR 0009](decisions/0009-more-write-actions.md)
 
 | Action | Kubernetes rights the user needs | Extra rules |
 |---|---|---|
-| Cordon, uncordon | `patch` nodes | Nodes only |
+| Cordon, uncordon | `patch` nodes, and `list` pods in all namespaces while protected namespaces are set (non-admins) | Nodes only; refused for non-admins when the node runs a pod of a protected namespace |
 | Drain | `get` and `patch` nodes, `list` pods in all namespaces, `create` `pods/eviction` in each namespace | Eviction API only, so PodDisruptionBudgets hold; no force delete; refused whole for non-admins when the node runs a pod of a protected namespace |
 | Rollout undo | `get` and `patch` the workload, `list` replicasets or controllerrevisions | The template comes from a revision the workload owns |
 | Set image | `get` and `patch` the object | Only `image` fields; references are checked for length and spaces, not for the registry they name |
@@ -273,7 +273,7 @@ The actions of docs/api.md D.3 ([ADR 0009](decisions/0009-more-write-actions.md)
 | Suspend, resume | `patch` cronjobs | |
 
 - **A drain acts on many namespaces.** The protected-namespace check covers every pod of the node, DaemonSet and static pods included, and runs again after the cordon. The refusal names neither the namespace nor the pod. A pod created in a protected namespace after that check is not evicted (only the pods of the plan are).
-- **Cordon is not limited by protected namespaces.** It moves no pod; cluster-scoped objects are governed by RBAC alone. With the chart's default bindings only `k9w:admin` may patch nodes.
+- **Cordon and uncordon follow the drain's rule.** They move no pod, but a cordon is the first step of a drain and an uncordon undoes it, so a non-admin is refused (`403 namespace_protected`, audited as `protected_namespace_denied`) on a node that runs a pod of a protected namespace, the same check as the drain's. The check lists the pods of the node with the user's own rights. Other nodes are governed by RBAC alone; with the chart's default bindings only `k9w:admin` may patch nodes.
 - **Images are code.** Whoever may set an image or edit a workload chooses what runs with its ServiceAccount and Secrets, as with `kubectl`.
 - **Long requests.** A drain holds one request for at most 10 minutes plus a margin; it stops when the client disconnects, the session ends (checked every 10 s) or the server shuts down. The node stays cordoned. Other requests are not blocked.
 - **Rollout history** is a read: it works on a read-only server, without step-up, with the user's identity, and a protected namespace refuses it. It shows revision numbers, image names and change-cause annotations.

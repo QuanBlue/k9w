@@ -181,11 +181,17 @@ start_server() { # name, args...
   server=$!
   echo "$server" >"$E2E_SERVER_PIDFILE"
   for _ in $(seq 100); do
-    curl -sf -o /dev/null "$E2E_BASE/healthz" && return 0
+    if curl -sf -o /dev/null "$E2E_BASE/healthz"; then
+      # Another server on the port would answer too: ours must be alive after a moment (it exits at
+      # once when it cannot listen), or the specs would run against that other server.
+      sleep 0.3
+      kill -0 "$server" 2>/dev/null && return 0
+      break
+    fi
     kill -0 "$server" 2>/dev/null || break
     sleep 0.1
   done
-  echo "error: server ($name) did not start:" >&2
+  echo "error: server ($name) did not start (or the port is taken by another server):" >&2
   cat "$work/$name.log" >&2
   keep_logs "$name"
   return 1
@@ -271,9 +277,10 @@ start_fake_s3() {
   export E2E_BACKUP_IDENTITY="$d/identity.txt" E2E_BACKUP_WRONG_IDENTITY="$d/identity-other.txt"
   pub="$(sed -n 's/^# public key: //p' "$d/identity.txt")"
   LEAKS+=("$E2E_S3_SECRET" "$(grep '^AGE-SECRET-KEY-1' "$d/identity.txt")" "$(grep '^AGE-SECRET-KEY-1' "$d/identity-other.txt")")
-  # Yearly (1 January 03:00 UTC): no scheduled run during a spec, the runs are the spec's own.
+  # The rarest slot (29 February 03:00 UTC) and the smallest catch-up (1m): no scheduled run, and no
+  # catch-up of a missed one at the start, during a spec. The runs are the spec's own.
   s3_flags=(--backup-s3-endpoint "$E2E_FAKE_S3" --backup-s3-allow-http --backup-s3-path-style --backup-s3-bucket "$E2E_S3_BUCKET"
-    --backup-s3-credentials-dir "$d/creds" --backup-recipients "$pub" --backup-schedule "0 3 1 1 *")
+    --backup-s3-credentials-dir "$d/creds" --backup-recipients "$pub" --backup-schedule "0 3 29 2 *" --backup-catchup 1m)
 }
 
 rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev/null)/status" 2>/dev/null || echo "n/a"; }

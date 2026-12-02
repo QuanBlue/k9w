@@ -130,6 +130,10 @@ change flags, chart values or the API.
 - The backup reader refuses unknown manifest fields, keeps the characters of a mistyped age key
   out of the error, and reuses one buffer for its chunks; a bucket listing skips keys the client
   cannot use, and a run claim lasts at most twice the claim time.
+- In local mode, a restore that lands while a settings restart is being built (the rollback of
+  an unconfirmed change, or a restart that starts nothing) is no longer overwritten by the old
+  settings: the supervisor writes `settings.json` only if it still is the file it read, so the
+  reload after the restore starts from the restored settings.
 
 ## [0.1.0] - 2026-12-01
 

@@ -539,3 +539,65 @@ func TestRestartReasonsMergeRestoreFirst(t *testing.T) {
 	default:
 	}
 }
+
+// A restore lands (it writes settings.json outside the store) while the
+// rollback of an unconfirmed change is built. The rollback must not write the
+// old settings over the restored file: the reload that follows the restore
+// has to start from it.
+func TestRestoreDuringPendingConfirmKeepsTheRestoredSettings(t *testing.T) {
+	h := startSup(t, func(st *settings.Store) {
+		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
+			&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(400 * time.Millisecond), Keys: []string{"session-idle-timeout"}})
+	})
+	h.waitFor(h.addr, "gen=1 idle=45m0s")
+	var once sync.Once
+	h.apps.setFail(func(c *config.Config) error {
+		if c.SessionIdle == config.DefaultSessionIdle { // the rollback's build
+			once.Do(func() {
+				// The restored settings.json, which the restore watch then asks to reload.
+				if _, err := h.st.Update(func(f *settings.File) error {
+					f.Values, f.Pending = map[string]string{"session-idle-timeout": "10m"}, nil
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+				h.sup.Restart(app.RestoreReason)
+			})
+		}
+		return nil
+	})
+	h.clk.Advance(time.Second) // past the deadline: the timer rolls the change back
+	h.waitFor(h.addr, "gen=3 idle=10m0s")
+	if f, _ := h.st.Load(); f.Values["session-idle-timeout"] != "10m" || len(f.Values) != 1 || f.Pending != nil {
+		t.Fatalf("the restored settings were overwritten: %+v", f)
+	}
+}
+
+// The same when the restart cannot start anything: the rewrite that makes the
+// file match the running settings must not replace a restored file.
+func TestRestoreDuringFailedRestartKeepsTheRestoredSettings(t *testing.T) {
+	h := startSup(t, nil)
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	var once sync.Once
+	h.apps.setFail(func(c *config.Config) error {
+		once.Do(func() {
+			if _, err := h.st.Update(func(f *settings.File) error {
+				f.Values, f.Pending = map[string]string{"session-idle-timeout": "10m"}, nil
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+			h.sup.Restart(app.RestoreReason)
+		})
+		if c.SessionIdle == 10*time.Minute { // the restored settings start
+			return nil
+		}
+		return errors.New("boom")
+	})
+	setValues(t, h.st, map[string]string{"read-only": "false"}, nil)
+	h.sup.Restart("test")
+	h.waitFor(h.addr, "gen=2 idle=10m0s")
+	if f, _ := h.st.Load(); f.Values["session-idle-timeout"] != "10m" || len(f.Values) != 1 {
+		t.Fatalf("the restored settings were overwritten: %+v", f)
+	}
+}

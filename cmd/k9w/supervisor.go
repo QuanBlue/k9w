@@ -171,6 +171,10 @@ type candidate struct {
 	rollback bool
 	keys     []string
 	failed   bool // the file on disk is unusable: keep a copy aside
+	// token names the file as it was read to make the list (settings.Store.Snapshot).
+	// A write the candidate causes applies only if the file still is that one: a
+	// restore may have replaced it while the candidate was built.
+	token string
 }
 
 func emptyFile() *settings.File {
@@ -185,10 +189,10 @@ func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate 
 	if s.store == nil {
 		return []candidate{{file: emptyFile()}}
 	}
-	f, err := s.store.Load()
+	f, token, err := s.store.Snapshot()
 	if err != nil {
 		s.log.Error("settings file unusable; starting without it", "file", s.store.Path(), "err", err)
-		return []candidate{{file: emptyFile(), rollback: true, failed: true}}
+		return []candidate{{file: emptyFile(), rollback: true, failed: true, token: token}}
 	}
 	var out []candidate
 	rolled := func() candidate {
@@ -217,6 +221,9 @@ func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate 
 	if cur == nil && len(f.Values) > 0 {
 		out = append(out, candidate{file: emptyFile(), rollback: true, failed: true})
 	}
+	for i := range out {
+		out[i].token = token
+	}
 	return out
 }
 
@@ -224,12 +231,21 @@ func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate 
 // any, keeps running; its listener is reused when the address is the same.
 // The returned generation is serving; the caller retires cur.
 func (s *supervisor) start(ctx context.Context, cur *generation) (*generation, error) {
-	return s.startFrom(ctx, cur, true)
+	g, _, err := s.startFrom(ctx, cur, true)
+	return g, err
 }
 
-func (s *supervisor) startFrom(ctx context.Context, cur *generation, fallback bool) (*generation, error) {
+// startFrom is start with the choice of a fallback. It also returns the token of
+// the settings file it read (empty without a store), for a write that must not
+// overwrite a file changed since.
+func (s *supervisor) startFrom(ctx context.Context, cur *generation, fallback bool) (*generation, string, error) {
 	var first error
-	for i, c := range s.candidatesFrom(cur, fallback) {
+	cands := s.candidatesFrom(cur, fallback)
+	token := ""
+	if len(cands) > 0 {
+		token = cands[0].token
+	}
+	for i, c := range cands {
 		out := io.Discard
 		if cur == nil && i == 0 {
 			out = s.stderr
@@ -240,7 +256,7 @@ func (s *supervisor) startFrom(ctx context.Context, cur *generation, fallback bo
 				first = err
 			}
 			if errors.Is(err, flag.ErrHelp) {
-				return nil, err
+				return nil, token, err
 			}
 			s.log.Error("cannot start with these settings", "err", err)
 			continue
@@ -252,30 +268,48 @@ func (s *supervisor) startFrom(ctx context.Context, cur *generation, fallback bo
 		// Only now can a client reach the generation: the file and the
 		// audit log already tell what happened before it.
 		s.activate(g)
-		return g, nil
+		return g, token, nil
 	}
-	return nil, first
+	return nil, token, first
 }
 
-// persistRollback writes a fallback to disk and queues the audit line.
+// persistRollback writes a fallback to disk and queues the audit line. It
+// writes only if the file is still the one the candidates were made from: a
+// restore that landed while the candidate was built has replaced it, and the
+// reload that follows the restore must find the restored settings.
 func (s *supervisor) persistRollback(c candidate) {
 	if s.store == nil {
 		return
 	}
+	token := c.token
 	if c.failed {
-		if err := s.store.Quarantine(); err != nil {
+		switch err := s.store.QuarantineIf(token); {
+		case errors.Is(err, settings.ErrChanged):
+			s.log.Warn("the settings file changed while the app was started; it is left as it is", "file", s.store.Path())
+			s.queueRollback(c)
+			return
+		case err != nil:
 			s.log.Error("cannot move the unusable settings file aside", "err", err)
+		default:
+			token = "absent" // the file is gone now
 		}
 	}
-	if _, err := s.store.Update(func(f *settings.File) error {
+	if _, err := s.store.UpdateIf(token, func(f *settings.File) error {
 		f.Values, f.Pending = maps.Clone(c.file.Values), nil
 		if f.Values == nil {
 			f.Values = map[string]string{}
 		}
 		return nil
-	}); err != nil {
+	}); errors.Is(err, settings.ErrChanged) {
+		s.log.Warn("the settings file changed while the app was started; it is left as it is", "file", s.store.Path())
+	} else if err != nil {
 		s.log.Error("cannot save the restored settings", "err", err)
 	}
+	s.queueRollback(c)
+}
+
+// queueRollback logs a rollback of the running settings and queues its audit line.
+func (s *supervisor) queueRollback(c candidate) {
 	s.log.Warn("settings rolled back", "keys", strings.Join(c.keys, ","))
 	s.mu.Lock()
 	s.queued = append(s.queued, audit.Event{Action: audit.SettingsRollback, Resource: "settings", Name: strings.Join(c.keys, ","), Outcome: audit.Success})
@@ -414,7 +448,7 @@ func (s *supervisor) reloadAfterRestore(ctx context.Context, cur *generation) (_
 		if s.rekey != nil {
 			s.rekey()
 		}
-		next, err := s.startFrom(ctx, cur, false)
+		next, _, err := s.startFrom(ctx, cur, false)
 		if err == nil {
 			s.retire(cur, next)
 			return next, true
@@ -440,12 +474,13 @@ func (s *supervisor) restart(ctx context.Context, cur *generation, reason string
 	if s.rekey != nil {
 		s.rekey()
 	}
-	next, err := s.start(ctx, cur)
+	next, token, err := s.startFrom(ctx, cur, true)
 	if err != nil {
 		s.log.Error("restart failed; the running server stays", "err", err)
 		if s.store != nil {
-			// Make the file match what is running.
-			_, _ = s.store.Update(func(f *settings.File) error {
+			// Make the file match what is running, unless it is not the file
+			// the restart read: a restore may have replaced it meanwhile.
+			_, err := s.store.UpdateIf(token, func(f *settings.File) error {
 				had := f.Pending != nil
 				live := f.Values
 				*f = *cur.file.Clone()
@@ -455,6 +490,9 @@ func (s *supervisor) restart(ctx context.Context, cur *generation, reason string
 				}
 				return nil
 			})
+			if errors.Is(err, settings.ErrChanged) {
+				s.log.Warn("the settings file changed while the restart was tried; it is left as it is", "file", s.store.Path())
+			}
 		}
 		return cur
 	}

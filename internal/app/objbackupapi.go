@@ -140,6 +140,9 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	if err != nil {
 		return nil, err
 	}
+	if oc.IgnoredAWSRole {
+		log.Warn("scheduled backups: AWS_ROLE_ARN is set (IRSA) but the credentials Secret is used; the role is ignored")
+	}
 	log.Info("scheduled backups to object storage", "endpoint", ob.endpoint, "bucket", oc.Bucket, "prefix", oc.Prefix,
 		"schedule", oc.Schedule+" UTC", "keep", oc.Keep, "recipients", len(recipients), "credentials", ob.creds)
 	return ob, nil

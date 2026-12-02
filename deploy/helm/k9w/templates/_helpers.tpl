@@ -136,11 +136,12 @@ has the whole audit log, which is their stdout and the webhook.
 {{- /*
 Scheduled backups to object storage (backup.objectStorage, ADR 0017), nil-safe with
 `helm upgrade --reuse-values` from a chart without it. Refuses an incomplete configuration.
-JSON: on, webIdentity, port (the endpoint's port, for the NetworkPolicy).
+JSON: on, webIdentity, port and stsPort (the ports of the endpoint and of STS, for the
+NetworkPolicy).
 */ -}}
 {{- define "k9w.objectStorage" -}}
 {{- $ob := ((.Values.backup).objectStorage) | default dict -}}
-{{- $r := dict "on" false "webIdentity" false "port" 443 -}}
+{{- $r := dict "on" false "webIdentity" false "port" 443 "stsPort" 443 -}}
 {{- if $ob.enabled -}}
 {{- if not $ob.endpoint }}{{ fail "backup.objectStorage.enabled needs backup.objectStorage.endpoint, e.g. https://s3.eu-west-1.amazonaws.com" }}{{ end -}}
 {{- if not $ob.bucket }}{{ fail "backup.objectStorage.enabled needs backup.objectStorage.bucket" }}{{ end -}}
@@ -157,6 +158,11 @@ JSON: on, webIdentity, port (the endpoint's port, for the NetworkPolicy).
 {{- $_ := set $r "on" true -}}
 {{- $_ := set $r "webIdentity" (not (empty $role)) -}}
 {{- $_ := set $r "port" $port -}}
+{{- with ($ob.webIdentity).stsEndpoint -}}
+{{- $su := urlParse . -}}
+{{- if ne $su.scheme "https" }}{{ fail "backup.objectStorage.webIdentity.stsEndpoint must be an https URL (the web identity token and the credentials go through it)" }}{{ end -}}
+{{- with regexFind ":[0-9]+$" $su.host }}{{ $_ := set $r "stsPort" (trimPrefix ":" . | atoi) }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- toJson $r -}}
 {{- end -}}

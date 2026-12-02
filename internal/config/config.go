@@ -565,6 +565,7 @@ func (c *Config) Validate() error {
 	if c.Features.AI && c.AIConfig == "" && c.Dev {
 		return errors.New("--feature-ai requires --ai-config in dev mode")
 	}
+	c.ObjectBackup.resolveAWS()
 	if err := c.ObjectBackup.validate(c.Mode); err != nil {
 		return err
 	}

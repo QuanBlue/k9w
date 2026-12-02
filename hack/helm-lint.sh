@@ -138,6 +138,11 @@ grep -A1 'name: K9W_BACKUP_S3_ROLE_ARN' "$f" | grep -q 'arn:aws:iam::12345678901
 grep -A2 'serviceAccountToken:' "$f" | grep -q 'audience: sts.amazonaws.com' || { echo "FAIL  obs-irsa: no projected token"; fail=1; }
 grep -A8 '# STS, for the credentials' "$f" | grep -q 'cidr: 10.0.5.0/24' || { echo "FAIL  obs-irsa: no STS egress"; fail=1; }
 ! grep -q 'K9W_BACKUP_S3_CREDENTIALS_DIR' "$f" || { echo "FAIL  obs-irsa: a credentials dir"; fail=1; }
+grep -A3 '# STS, for the credentials' "$f" | grep -q 'port: 443' || { echo "FAIL  obs-irsa: STS egress not on 443"; fail=1; }
+# A regional or private STS endpoint: the STS egress port comes from it.
+good obs-sts-port "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup \
+  --set backup.objectStorage.webIdentity.stsEndpoint=https://sts.internal.example:8443
+grep -A4 '# STS, for the credentials' "$out/obs-sts-port.yaml" | grep -q 'port: 8443' || { echo "FAIL  obs-sts-port: STS egress not on 8443"; fail=1; }
 # An in-cluster MinIO: the egress port comes from the endpoint.
 good obs-minio "${url[@]}" "${obs[@]}" --set backup.objectStorage.endpoint=http://minio.minio:9000 --set backup.objectStorage.allowHTTP=true \
   --set backup.objectStorage.pathStyle=true --set backup.objectStorage.credentials.existingSecret=minio \
@@ -166,6 +171,8 @@ bad obs-endpoint-userinfo "endpoint" "${url[@]}" "${obs[@]}" --set backup.object
 bad obs-unknown-key "additional properties" "${url[@]}" --set backup.objectStorage.secretKey=x
 bad obs-strict-open "networkPolicy.objectStorage.to" "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3 \
   --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+bad obs-sts-http "stsEndpoint" "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r \
+  --set backup.objectStorage.webIdentity.stsEndpoint=http://sts.example
 bad obs-strict-sts-open "networkPolicy.objectStorage.stsTo" "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r \
   --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
   --set 'networkPolicy.objectStorage.to[0].ipBlock.cidr=52.218.0.0/17'

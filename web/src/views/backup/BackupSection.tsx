@@ -272,7 +272,7 @@ export default function BackupSection(): JSX.Element {
           )}
         </Match>
         <Match when={dialog()?.d === "brestore" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string; word: string })}>
-          {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} sha256={d().a.sha256} word={d().word} onClose={close} />}
+          {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} token={d().a.token} sha256={d().a.sha256} word={d().word} onClose={close} />}
         </Match>
       </Switch>
     </Frame>
@@ -661,7 +661,7 @@ export function ConfirmRestoreDialog(props: {
           >
             <p data-bucket-safety>
               Before anything is written, the current state is uploaded to the bucket as a <b>safety backup</b> under <code>{props.toBucket}</code>, encrypted to the key that opened this backup and to the configured recipients; it does not come down to this browser. A new two-factor
-              verification may be asked first.
+              verification is asked first.
             </p>
           </Show>
         </div>

@@ -838,7 +838,7 @@ tools. It shows the endpoint, bucket and prefix (never a credential), the schedu
 backups are kept, the age public keys, the last run and the warning of a failed upload. `n` runs a backup
 now (a two-factor verification may be asked), `j` `k` move along the backups in the bucket and `r` reads
 them again. `Enter` on one asks for its age secret key, shows the preview (nothing is written), asks for
-the typed namespace (and a new verification when the last one is older than 5 minutes) and restores, then signs everyone out, as with a file. The key is not stored by the
+the typed namespace and a new verification (made after the preview) and restores, then signs everyone out, as with a file. The key is not stored by the
 server. When the feature is off, the panel says how to turn it on. See [keybindings](keybindings.md#backup-backup-section-8).
 
 Memory: a backup is built in memory before the upload (a few MiB for most installations; at

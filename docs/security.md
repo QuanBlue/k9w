@@ -741,7 +741,7 @@ This covers `backup.objectStorage` ([ADR 0017](decisions/0017-object-storage-bac
   - Such an attacker can also **plant** a backup. It would be encrypted to the configured recipients (the public keys are public) and hold state of their choosing, including their own session and integrity keys and cluster credentials. A restore trusts the file (see above).
   - Defences against a planted backup:
     - The preview says a backup comes from this installation only when its origin MAC verifies with this installation's integrity key; the installation ID in the metadata and the manifest is public and is not a proof. Otherwise it warns, as for another installation.
-    - The restore needs an admin's identity, `k9w:admin`, CSRF and a fresh step-up. In the CLI it needs write access to the `k9w-*` Secrets.
+    - The restore needs an admin's identity, `k9w:admin`, CSRF, the preview's single-use token (this login, 10 minutes) and a step-up made after the preview. In the CLI it needs write access to the `k9w-*` Secrets.
     - The restore refuses a file other than the one the preview showed (its SHA-256).
 
     Restore only backups whose name, time and hash match what the audit log (`backup_upload`, with the hash prefix) or the status recorded.

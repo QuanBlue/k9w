@@ -446,8 +446,8 @@ test("l: restore from the bucket: typed word, the safety backup goes to the buck
   await page.keyboard.type("e");
   await bothThemes("bucket-confirm");
   await page.keyboard.press("Enter");
-  // The check shortly before made the step-up: within its window the restore goes straight through.
-  await stepUpIfAsked(1500);
+  // The restore is bound to its preview: it asks for a step-up made after the check.
+  expect(await stepUpIfAsked(10_000)).toBe(true);
   const res = page.locator("[data-restore-phase]");
   await expect(res).toHaveAttribute("data-restore-phase", "done", { timeout: 90_000 });
   await expect(res).toContainText("Everyone is signed out");

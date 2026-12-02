@@ -344,7 +344,7 @@ const lost = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.statu
 
 /** Runs the restore from the bucket and shows its result. As with a restore of a file, the end of the
  * session (everyone is signed out) is held until the admin leaves: the result is on this page. */
-export function BucketRestoreDialog(props: { objKey: string; identity: string; sha256: string; word: string; onClose: () => void }): JSX.Element {
+export function BucketRestoreDialog(props: { objKey: string; identity: string; token: string; sha256: string; word: string; onClose: () => void }): JSX.Element {
   const [phase, setPhase] = createSignal<Phase>({ p: "running" });
   const [ready, setReady] = createSignal(false);
   const [note, setNote] = createSignal("");
@@ -371,7 +371,7 @@ export function BucketRestoreDialog(props: { objKey: string; identity: string; s
     setNote("");
     guard(true);
     try {
-      const r = await withStepUp(() => restoreBucket(props.objKey, props.identity, props.sha256, props.word));
+      const r = await withStepUp(() => restoreBucket(props.objKey, props.identity, props.token, props.sha256, props.word));
       guard(false);
       if (!alive) return;
       setPhase({ p: "done", r });

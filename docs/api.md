@@ -1826,6 +1826,7 @@ Body (at most 16 KiB): `{"key": "k9w/k9w-backup-20261202-020001.k9wb", "identity
 
 ```jsonc
 {"key": "k9w/...", "sha256": "<file SHA-256>", "safetyPrefix": "k9w/safety/",
+ "token": "...", "expiresAt": "2026-12-02T10:25:00Z",   // for the restore: this login only, once, 10 minutes
  "preview": { /* the preview of the backup restore (P3): backup and current summaries, parts,
                  reference values, reachability of the backup's clusters, warnings, confirm word */ }}
 ```
@@ -1841,18 +1842,26 @@ Errors:
 | 404 | `not_found` | no such object |
 | 413 | `backup_too_large` | larger than 64 MiB; the message names the CLI command that restores it |
 | 429 | `backup_busy` | another backup step runs on this server, or another admin's checked upload waits; `Retry-After` |
-| 429 | `rate_limited` | 5 previews a minute per admin; `Retry-After` |
+| 429 | `rate_limited` | 5 previews and restores a minute per admin; `Retry-After` |
 | 502 | `storage_error` | the storage refused |
 | 503 | `backup_unavailable` | the installation's state cannot be read |
 
 Audited as `backup_bucket_preview` (name: the object's file name; detail `sha256=…` or `reason=<code>`).
 
+A new preview of the same login replaces its previous token.
+
 ### J.5 Restore: `POST /api/admin/backup/bucket/restore`
 
-Body: `{"key", "identity", "sha256": "<from the preview>", "confirm": "<the namespace, or restore in local mode>"}`.
+Body: `{"key", "identity", "token": "<from the preview>", "sha256": "<from the preview>", "confirm": "<the namespace, or restore in local mode>"}`.
 
-- The server keeps nothing between preview and restore. It downloads and decrypts the object
-  again, and refuses it if the file is not the one previewed (`409 backup_changed`).
+- The restore is bound to its preview, as the restore of an upload (H): the token is this
+  login's, for this key and hash, and expires after 10 minutes. The step-up must be newer than
+  the preview (`401 stepup_required` otherwise: verify again). The token is used once the
+  object has been downloaded again and matched; a refusal before that (a wrong identity, a busy
+  server, the rate limit) leaves it for another try.
+- The server keeps only the key and hash between preview and restore, not the backup. It
+  downloads and decrypts the object again, and refuses it if the file is not the one previewed
+  (`409 backup_changed`).
 - It then runs the restore of ADR 0016. The safety backup of the current state goes to
   `<prefix>safety/k9w-safety-<UTC>.k9wb` in the bucket, encrypted to the key of the identity
   that opened the backup and to the configured recipients, at most 16 keys. Past 16 the last
@@ -1870,6 +1879,9 @@ Errors are those of J.4, and also:
 
 - `400 confirm_mismatch`
 - `400 bad_request` (no `sha256`)
+- `401 stepup_required` (no step-up since the preview)
+- `404 preview_gone` (no token, or used, expired, replaced, or another session's)
+- `409 preview_mismatch` (the key or hash differs from the token's preview)
 - `409 backup_changed`
 - `409 restore_locked` (another restore holds the lock)
 - `500` with `{"error": "restore_failed", "message", "part"?, "written", "lockReleased", "safety"?, "safetySHA256"?}`

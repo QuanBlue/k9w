@@ -118,11 +118,14 @@ A scheduled backup needs three things the manual one does not:
    path.
    - CLI: `k9w restore --from s3://BUCKET/KEY --identity FILE`.
    - Admin API: `POST /api/admin/backup/bucket/preview` and `/restore`. They require `k9w:admin`,
-     CSRF, and a step-up within 5 minutes, and allow 5 previews a minute per admin.
+     CSRF, and a step-up within 5 minutes, and allow 5 previews and restores a minute per admin.
    - **The identity travels in the request body only.** It is parsed, used, and dropped with the
      request. It is never stored, logged or audited.
-   - The API keeps no state between preview and restore. The restore downloads and opens the
-     object again, and refuses it unless its SHA-256 is the one the preview showed.
+   - The restore is bound to its preview, as the restore of an upload (ADR 0016 f): the preview
+     answers a token for this login, key and SHA-256, used once, for 10 minutes, and the restore
+     needs a step-up made after the preview. The server keeps only that, not the backup: the
+     restore downloads and opens the object again, and refuses it unless its SHA-256 is the one
+     the preview showed.
    - The safety backup goes to `PREFIX/safety/` in the bucket. It is encrypted to the one key
      of the identity file that opened the backup, then to the configured recipients, without
      duplicates, so the same key undoes the restore. A file takes at most 16 keys: with 16

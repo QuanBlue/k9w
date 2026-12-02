@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/store"
@@ -57,6 +58,10 @@ type Store struct {
 	b   store.Backend
 	key []byte
 	log *slog.Logger
+	// migrated: this Store has seen the marker, or written it. From then on a
+	// version 1 record is refused even if the marker disappears from the data
+	// (see legacyAllowed).
+	migrated atomic.Bool
 }
 
 const (
@@ -151,6 +156,42 @@ func (s *Store) encode(c Stored) ([]byte, error) {
 	return json.Marshal(r)
 }
 
+// legacyAllowed says whether version 1 records (sealed without the group list)
+// may be accepted: only in a store the migration has not run on. The marker is
+// kept in the data, so anyone who can write the data could delete it to
+// replay a version 1 record with edited groups. Three things keep a missing
+// marker from reopening them:
+//   - this Store has seen the marker, or written it (migrated), so a deletion
+//     while the process runs changes nothing;
+//   - a store with a version 3 record has been migrated, since that migration
+//     writes the marker together with the records, and a new store gets the
+//     marker at its first start, before it can hold a record;
+//   - Migrate writes the marker again when it is missing.
+//
+// What remains: someone who removes the marker and every version 3 record while
+// k9w is stopped.
+func (s *Store) legacyAllowed(data map[string][]byte) bool {
+	if len(data[migratedKey]) != 0 {
+		s.migrated.Store(true)
+		return false
+	}
+	if s.migrated.Load() {
+		return false
+	}
+	for name, raw := range data {
+		if !strings.HasPrefix(name, entryPrefix) {
+			continue
+		}
+		var v struct {
+			V int `json:"v"`
+		}
+		if json.Unmarshal(raw, &v) == nil && v.V >= recordVersion {
+			return false
+		}
+	}
+	return true
+}
+
 // decode opens one entry. legacyOK accepts a version 1 record (before Migrate
 // has run); the bool result says the record was one.
 func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, error) {
@@ -211,7 +252,7 @@ func (s *Store) Load(ctx context.Context) ([]Stored, error) {
 // parse reads the clusters of one snapshot, as Load does.
 func (s *Store) parse(snap store.Snapshot) []Stored {
 	var out []Stored
-	legacyOK := len(snap.Data[migratedKey]) == 0
+	legacyOK := s.legacyAllowed(snap.Data)
 	for name, raw := range snap.Data {
 		if !strings.HasPrefix(name, entryPrefix) {
 			continue
@@ -257,7 +298,7 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 	n := 0
 	err := s.mutate(ctx, func(data map[string][]byte) error {
 		n = 0
-		legacyOK := len(data[migratedKey]) == 0
+		legacyOK := s.legacyAllowed(data)
 		for name, raw := range data {
 			if !strings.HasPrefix(name, entryPrefix) {
 				continue
@@ -273,11 +314,14 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 			data[name] = enc
 			n++
 		}
-		if legacyOK {
+		if len(data[migratedKey]) == 0 {
 			data[migratedKey] = []byte(time.Now().UTC().Format(time.RFC3339))
 		}
 		return nil
 	})
+	if err == nil {
+		s.migrated.Store(true)
+	}
 	if n > 0 {
 		s.log.Info("clusters store: records bound to their credentials", "records", n)
 	}
@@ -327,7 +371,7 @@ func (s *Store) replaceIf(ctx context.Context, c Stored, unchanged func(Stored) 
 		if !ok {
 			return ErrUnknown
 		}
-		now, _, err := s.decode(entryPrefix+c.ID, cur, len(data[migratedKey]) == 0)
+		now, _, err := s.decode(entryPrefix+c.ID, cur, s.legacyAllowed(data))
 		if err != nil || !unchanged(now) {
 			return store.ErrConflict
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -358,6 +359,70 @@ func TestStoreMigratesVersion1RecordsOnce(t *testing.T) {
 	}
 	if got, _ := st.Load(ctx); len(got) != 0 {
 		t.Fatalf("a version 1 record was accepted after the migration: %+v", got)
+	}
+}
+
+// Deleting the marker does not make the store accept version 1 records again:
+// not in the running process, which has seen the marker, and not after a
+// restart while a version 3 record shows that the migration has run.
+func TestMissingMarkerDoesNotReopenVersion1Records(t *testing.T) {
+	ctx := context.Background()
+	b := store.NewMemoryBackend()
+	st, _ := NewStore(b, testKey(1), nil)
+	f := newFakeAPI(t, true)
+	now := time.Now().UTC().Truncate(time.Second)
+	mk := func(id string) Stored {
+		return Stored{ID: id, DisplayName: id, AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
+			Creds: Credentials{Server: "https://" + id + ".example.com:6443", Token: "t", CAData: f.ca()}}
+	}
+	if _, err := st.Migrate(ctx); err != nil { // a store with no records gets the marker
+		t.Fatal(err)
+	}
+	if err := st.Create(ctx, mk("real")); err != nil {
+		t.Fatal(err)
+	}
+	// A genuine old record, replayed with the marker deleted (the groups of a
+	// version 1 record are not bound, so an edit of them would not be noticed).
+	replay := legacyRecord(t, st, mk("replayed"))
+	snap, _ := b.Load(ctx)
+	data := maps.Clone(snap.Data)
+	data["cluster.replayed"] = replay
+	delete(data, migratedKey)
+	if err := b.Save(ctx, snap, data); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(s *Store) []string {
+		got, err := s.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range got {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+	// The running process has seen the marker.
+	if got := ids(st); len(got) != 1 || got[0] != "real" {
+		t.Fatalf("the running store accepted a version 1 record: %v", got)
+	}
+	// After a restart there is no memory, but the version 3 record shows the
+	// migration has run; Migrate puts the marker back.
+	st2, _ := NewStore(b, testKey(1), nil)
+	if got := ids(st2); len(got) != 1 || got[0] != "real" {
+		t.Fatalf("a restarted store accepted a version 1 record: %v", got)
+	}
+	if n, err := st2.Migrate(ctx); err != nil || n != 0 {
+		t.Fatalf("migrate: %d %v", n, err)
+	}
+	if snap, _ = b.Load(ctx); len(snap.Data[migratedKey]) == 0 {
+		t.Fatal("the marker was not put back")
+	}
+	// The check of a backup's clusters part agrees.
+	data = maps.Clone(snap.Data)
+	delete(data, migratedKey)
+	if _, err := CheckStored(data, testKey(1)); err == nil {
+		t.Fatal("CheckStored accepted a version 1 record in a migrated store")
 	}
 }
 

@@ -143,6 +143,10 @@ change flags, chart values or the API.
 - After a restore, the server answers `503` from the moment it asks for the reload until the new
   generation serves, also while the reload is being retried (up to about 15 s), not only when
   the reload waits for the restore's own request.
+- Deleting the migration marker (`meta.integrity`) of the stored clusters no longer makes the
+  store accept old unbound (version 1) records again: the running process remembers the
+  marker, a store that holds a current record counts as migrated, and the next start writes
+  the marker back.
 
 ## [0.1.0] - 2026-12-01
 

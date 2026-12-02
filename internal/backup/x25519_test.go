@@ -86,6 +86,37 @@ func TestKeyStrings(t *testing.T) {
 	}
 }
 
+// A mistyped secret key: the error does not say which character was wrong, so
+// no part of the key is in it (the same error for every wrong character).
+func TestParseIdentityErrorHoldsNoKeyCharacter(t *testing.T) {
+	id, _ := GenerateIdentity()
+	s := id.String()
+	var first string
+	// b, i and o are not in the bech32 alphabet; the key is in upper case.
+	for _, c := range []string{"B", "I", "O"} {
+		bad := s[:20] + c + s[21:]
+		_, err := ParseIdentity(bad)
+		if err == nil {
+			t.Fatalf("%q accepted", c)
+		}
+		if strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), "'") || strings.Contains(err.Error(), `"`) {
+			t.Errorf("the error quotes the input: %v", err)
+		}
+		if first == "" {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Errorf("the error depends on the character: %q and %q", first, err.Error())
+		}
+		// The decoder alone says nothing of the character either.
+		if _, _, err := bech32Decode(bad); err == nil || strings.ContainsAny(err.Error(), "'\"") {
+			t.Errorf("bech32Decode: %v", err)
+		}
+	}
+	if first == "" || strings.Contains(first, s[:20]) {
+		t.Errorf("error %q", first)
+	}
+}
+
 func TestParseIdentities(t *testing.T) {
 	a, _ := GenerateIdentity()
 	b, _ := GenerateIdentity()

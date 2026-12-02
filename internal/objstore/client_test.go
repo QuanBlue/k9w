@@ -34,24 +34,24 @@ const listPage2 = `<?xml version="1.0" encoding="UTF-8"?>
 </ListBucketResult>`
 
 func TestParseList(t *testing.T) {
-	objs, next, err := parseList([]byte(listPage1))
+	objs, next, _, err := parseList([]byte(listPage1))
 	if err != nil || next != "1ueGcxLPRx1Tr/XYExHnhbYLgveDs2J/wm36Hy4vbOwM=" || len(objs) != 2 {
 		t.Fatalf("%v %q %d", err, next, len(objs))
 	}
 	if objs[1].Key != "k9w/k9w-backup-20261202-020000.k9wb" || objs[1].Size != 5120 || !objs[1].LastModified.Equal(time.Date(2026, 12, 2, 2, 0, 2, 512e6, time.UTC)) {
 		t.Errorf("%+v", objs[1])
 	}
-	objs, next, err = parseList([]byte(listPage2))
+	objs, next, _, err = parseList([]byte(listPage2))
 	if err != nil || next != "" || len(objs) != 1 || objs[0].LastModified.IsZero() {
 		t.Fatalf("%v %q %+v", err, next, objs)
 	}
-	if _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`)); err == nil {
+	if _, _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`)); err == nil {
 		t.Error("truncated without a token")
 	}
-	if _, _, err := parseList([]byte(`<Error><Code>X</Code></Error>`)); err == nil {
+	if _, _, _, err := parseList([]byte(`<Error><Code>X</Code></Error>`)); err == nil {
 		t.Error("another document")
 	}
-	if objs, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)); err != nil || len(objs) != 0 {
+	if objs, _, _, err := parseList([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)); err != nil || len(objs) != 0 {
 		t.Errorf("empty: %v", err)
 	}
 }

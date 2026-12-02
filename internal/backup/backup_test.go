@@ -1229,3 +1229,61 @@ func TestEmptyBodyAndExactChunks(t *testing.T) {
 		}
 	}
 }
+
+// hookBackend calls before ahead of each Save of its backend.
+type hookBackend struct {
+	store.Backend
+	before func()
+}
+
+func (h hookBackend) Save(ctx context.Context, s store.Snapshot, data map[string][]byte) error {
+	h.before()
+	return h.Backend.Save(ctx, s, data)
+}
+
+// A restore re-checks its lock before every part: one that ran past LockFor,
+// or whose lock was removed (k9w restore --unlock) or taken over, stops before
+// its next write, as a restore that failed part way (run-3 hardening).
+func TestRestoreStopsWhenItLosesTheLock(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	file, _ := export(t, src, ExportOptions{})
+	for _, c := range []struct {
+		name string
+		lose func(clk *time.Time, dst *Env)
+	}{
+		{"expired", func(clk *time.Time, _ *Env) { *clk = clk.Add(DefaultLockFor) }},
+		{"removed", func(_ *time.Time, dst *Env) {
+			if _, err := Unlock(ctx, dst); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dst := clusterEnv("b")
+			seed(t, dst, "b")
+			clk := t0
+			once := false
+			users := dst.Backends[PartUsers]
+			dst.Backends[PartUsers] = hookBackend{users, func() {
+				if !once {
+					once = true
+					c.lose(&clk, dst)
+				}
+			}}
+			keysBefore := load(t, dst.Backends[PartKeys])
+			opts := restoreOpts(t, &memSafety{}, nil)
+			opts.Now = func() time.Time { return clk }
+			res, err := Restore(ctx, open(t, file), dst, opts)
+			var pe *PartialError
+			if !errors.Is(err, ErrLockLost) || !errors.As(err, &pe) || pe.Part != PartAI || !slices.Equal(pe.Written, []string{PartUsers}) {
+				t.Fatalf("got %v (%+v)", err, res)
+			}
+			// The keys, written last, are untouched: no replica reloads into a mixed state.
+			if keys := load(t, dst.Backends[PartKeys]); !bytes.Equal(store.KeyOf(keys, store.DataKeyTOTP), store.KeyOf(keysBefore, store.DataKeyTOTP)) || len(keys[store.KeyRestoreID]) != 0 {
+				t.Fatal("the keys were written after the lock was lost")
+			}
+		})
+	}
+}

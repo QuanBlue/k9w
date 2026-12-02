@@ -2,8 +2,15 @@ package ai
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -794,6 +801,82 @@ func TestMetricsSecretFollowsItsServer(t *testing.T) {
 		if err := e.adm.SetMetricsSecret(ctx, bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// A stored secret is also bound to how the connection is trusted and to the
+// user name: a change of the extra CA, of the certificate check or of the user
+// deletes it, like a change of the URL.
+func TestMetricsSecretFollowsTrustAndUser(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test ca"}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM := strings.ReplaceAll(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "\n", `\n`)
+	basic := func(user, ca string, insecure bool) string {
+		return fmt.Sprintf(`{"providers":[{"id":"p","type":"openai","baseURL":"http://llm:1/v1","allowInsecure":true,"models":[{"id":"m"}]}],
+"metrics":{"prometheus":{"url":"https://prom:9090","authType":"basic","username":%q,"caPEM":"%s","insecureSkipTLSVerify":%v,"timeout":"10s"}}}`, user, ca, insecure)
+	}
+	ctx := context.Background()
+	for name, changed := range map[string]string{
+		"another user":                 basic("ops2", "", false),
+		"an extra CA":                  basic("ops", caPEM, false),
+		"the certificate check is off": basic("ops", "", true),
+	} {
+		e := newAdminEnv(t, nil)
+		e.put(basic("ops", "", false))
+		if err := e.adm.SetMetricsSecret(ctx, "pw-1234567890"); err != nil {
+			t.Fatal(err)
+		}
+		// The same server again, with another timeout, keeps it.
+		e.put(strings.Replace(basic("ops", "", false), `"10s"`, `"20s"`, 1))
+		if !slices.Contains(e.entries(), entryPromSecret) {
+			t.Fatalf("%s: the secret was dropped by an unrelated change", name)
+		}
+		d, err := DecodeDoc([]byte(changed))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, clears, err := e.adm.PutConfig(ctx, d)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if slices.Contains(e.entries(), entryPromSecret) || len(clears) != 1 || !clears[0].Metrics {
+			t.Errorf("%s: entries %v, clears %+v", name, e.entries(), clears)
+		}
+		if v := e.adm.View(ctx); v.MetricsSecret != SourceNone {
+			t.Errorf("%s: source %q", name, v.MetricsSecret)
+		}
+	}
+	// A secret bound to the old fingerprint (URL and type only) is not used.
+	e := newAdminEnv(t, nil)
+	e.put(basic("ops", "", false))
+	pc := e.svc.state().cfg.Prom()
+	if err := e.adm.store.setPromSecret(ctx, "pw-1234567890", bindFP("prometheus", strings.ToLower(pc.URL), false)+"/"+pc.Auth.Type); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.adm.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.svc.state().promSecret.key; got != "" {
+		t.Errorf("a secret bound to a weaker fingerprint is used")
+	}
+	// The check of a Prometheus does not send the stored secret to one that
+	// trusts another CA.
+	if err := e.adm.SetMetricsSecret(ctx, "pw-1234567890"); err != nil {
+		t.Fatal(err)
+	}
+	same := MetricsCheck{URL: "https://prom:9090", AuthType: PromAuthBasic, Username: "ops"}
+	other := same
+	other.CAPEM = strings.ReplaceAll(caPEM, `\n`, "\n")
+	if !e.adm.MetricsUsesStored(same) || e.adm.MetricsUsesStored(other) {
+		t.Errorf("stored secret used for: same %v, other CA %v", e.adm.MetricsUsesStored(same), e.adm.MetricsUsesStored(other))
 	}
 }
 

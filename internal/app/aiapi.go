@@ -601,31 +601,37 @@ func (a *App) storeConversations(cfg *config.Config, d Deps, central []store.Bac
 // deleted, disabled, has its second factors reset or signs out everywhere. It
 // deletes through the assistant when it is on; when it is off, or that fails,
 // from the shards alone (no key is needed to delete), like `k9w user`. It
-// runs to the end even if the request that caused it is cancelled.
+// runs to the end even if the request that caused it is cancelled. A deletion
+// that fails is tried again in the background, with a growing wait, until it
+// succeeds or the 7 days of the retention have passed (convretry.go).
 func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string) {
-	return func(ctx context.Context, name string) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
+	try := func(ctx context.Context, name string) error {
 		if a.ai != nil {
 			err := a.ai.DeleteUser(ctx, name)
 			if err == nil {
-				return
+				return nil
 			}
 			log.Warn("assistant: cannot delete the conversations of an account; trying without the assistant", "user", name, "err", err)
 		}
 		if a.convShards == nil {
-			return
+			return nil
 		}
 		shards, err := a.convShards()
 		if err == nil && shards != nil {
 			_, err = ai.DeleteStoredOwner(ctx, shards, name)
 		}
-		switch {
-		case err == nil:
-		case a.ai == nil && errors.Is(err, store.ErrNotFound):
+		if a.ai == nil && errors.Is(err, store.ErrNotFound) {
 			// The assistant is off and the Secrets were never created.
-		default:
-			log.Error("assistant: cannot delete the conversations of an account", "user", name, "err", err)
+			return nil
+		}
+		return err
+	}
+	return func(ctx context.Context, name string) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := try(ctx, name); err != nil {
+			log.Error("assistant: cannot delete the conversations of an account; trying again later", "user", name, "err", err)
+			a.convRetry.start(name, log, func(ctx context.Context) error { return try(ctx, name) })
 		}
 	}
 }

@@ -174,8 +174,10 @@ type App struct {
 	// assistant off (an account change deletes them without the key); nil in
 	// dev mode.
 	convShards func() ([]store.Backend, error)
-	sinks      *auditSinks
-	stats      *stats.Collector
+	// convRetry tries again the deletions of conversations that failed.
+	convRetry convRetry
+	sinks     *auditSinks
+	stats     *stats.Collector
 	// stopSync ends the polling of the shared stores; nil with one replica.
 	stopSync func()
 	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
@@ -288,6 +290,8 @@ func (a *App) closeSteps(at func(step string)) {
 	run("restore watch", a.restore.stop)
 	// Before the audit sinks: a run cut short is audited.
 	run("object backups", a.objBackup.stop)
+	// Before the assistant: a retry deletes through it.
+	run("conversation deletions", a.convRetry.stop)
 	if a.ai != nil {
 		run("assistant", a.ai.Close)
 	}

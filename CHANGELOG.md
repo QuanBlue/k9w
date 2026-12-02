@@ -116,6 +116,9 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- A table page whose rows are larger in all than the WebSocket send queue (4 MiB) no longer
+  ends the connection as too slow: pages and cached tables are split into frames of about
+  512 KiB and paced, as changes already were.
 - A stored cluster the account may not use answers `404 unknown_cluster`, like a missing one,
   instead of `403 cluster_forbidden`, so its id cannot be found by guessing. The primary cluster
   still answers `403`.

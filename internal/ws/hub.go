@@ -297,7 +297,7 @@ const (
 	maxBacklogBytes  = 16 << 20
 )
 
-// A diff frame holds at most kube.PageSize rows and about this many bytes, so
+// A diff or rows frame holds at most kube.PageSize rows and about this many bytes, so
 // that a change of a whole table (a metrics poll updates nearly every pod)
 // does not become one frame larger than the send queue of a connection.
 const maxDiffBytes = 512 << 10
@@ -732,7 +732,7 @@ func (w *watch) apply(m msg) {
 		w.table[e.uid] = e
 	}
 	w.syncRowsLocked()
-	w.broadcastFrames(paged, rowsBody(m.rows, m.more))
+	w.broadcastFrames(paged, rowsBodies(m.rows, m.more)...)
 	if !m.more {
 		w.carried = nil
 		w.once.Do(func() { close(w.listed) })
@@ -782,41 +782,36 @@ func (w *watch) snapshotLocked(s *Sub) {
 	slices.SortFunc(rows, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.ns, b.ns), cmp.Compare(a.name, b.name))
 	})
-	more := w.listing
-	if s.Wait != nil && len(rows) > kube.PageSize {
+	// Chunks of at most a page of rows and about maxDiffBytes each.
+	bodies := rowsBodies(rows, w.listing)
+	if s.Wait != nil && len(bodies) > 1 {
 		// A big table: replay it from a goroutine, a chunk each time the
 		// subscriber has room, and hold the live frames back meanwhile. Nothing
 		// blocks while the hub or the watch is locked.
 		s.replaying = true
-		go w.replay(s, rows, more)
+		go w.replay(s, bodies)
 		return
 	}
-	for i := 0; ; i += kube.PageSize {
-		end := min(i+kube.PageSize, len(rows))
-		last := end == len(rows)
-		s.Send(withID(s.ID, rowsBody(rows[i:end], !last || more)))
-		if last {
-			return
-		}
+	for _, b := range bodies {
+		s.Send(withID(s.ID, b))
 	}
 }
 
-// replay sends the snapshot rows chunk by chunk, then the frames held back
+// replay sends the snapshot chunk by chunk, then the frames held back
 // meanwhile.
-func (w *watch) replay(s *Sub, rows []entry, more bool) {
-	for i := 0; i < len(rows); i += kube.PageSize {
+func (w *watch) replay(s *Sub, bodies [][]byte) {
+	for _, b := range bodies {
 		if !s.Wait() {
 			w.abortReplay(s)
 			return
 		}
-		end := min(i+kube.PageSize, len(rows))
 		w.mu.Lock()
 		if _, ok := w.subs[s]; !ok {
 			s.stopHolding()
 			w.mu.Unlock()
 			return
 		}
-		s.Send(withID(s.ID, rowsBody(rows[i:end], end < len(rows) || more)))
+		s.Send(withID(s.ID, b))
 		w.mu.Unlock()
 	}
 	w.drain(s)

@@ -81,12 +81,14 @@ export function inert(s: string): string {
     .split("\n")
     .map((line) => {
       const m = FENCE.exec(line);
+      const run = m?.[1] ?? "";
+      const rest = m?.[2] ?? "";
       if (fence) {
-        if (m && m[1][0] === fence[0] && m[1].length >= fence.length && m[2].trim() === "") fence = "";
+        if (run && run.startsWith(fence[0] ?? "") && run.length >= fence.length && rest.trim() === "") fence = "";
         return line;
       }
-      if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
-        fence = m[1];
+      if (run && !(run.startsWith("`") && rest.includes("`"))) {
+        fence = run;
         return line;
       }
       return inertLine(line);

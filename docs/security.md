@@ -722,7 +722,7 @@ A valid signature says that this repository's image workflow built the image at 
 
 ## Backups
 
-`k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup)).
+`k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup-and-restore)).
 
 **Threat model.** A backup file holds **every key** k9w has (session sealing, CSRF, TOTP, integrity, AI and conversation keys) with the data they protect: password hashes, TOTP secrets, passkeys, recovery code hashes, API keys, remote cluster credentials, stored conversations, statistics. Whoever has the file **and** the passphrase can forge sessions of any account (also of a later installation restored from it), read every TOTP secret and API key and reach every remote cluster with k9w's credentials. Without the passphrase the file shows only its size and the argon2 parameters.
 

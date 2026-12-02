@@ -348,7 +348,7 @@ users.json --in FILE` checks it, shows what changes (`--dry-run` stops there), a
 `restore`, saves the current state as `k9w-safety-<time>.k9wb` next to the users file, and
 replaces everything; a running server pauses for a few seconds and reloads by itself, and
 everyone signs in again. A backup of a cluster restores here and the other way round
-([deploy.md](deploy.md#backup), [ADR 0016](decisions/0016-backup-restore.md)). The admin
+([deploy.md](deploy.md#backup-and-restore), [ADR 0016](decisions/0016-backup-restore.md)). The admin
 console's Backup section (`:backup`) does the same from the browser; there the safety backup
 downloads and is also kept next to the users file.
 

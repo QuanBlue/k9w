@@ -298,19 +298,6 @@ func (r *Registry) Access(id string) ([]AccessEntry, error) {
 	return cloneAccess(r.accessOf(e).entries), nil
 }
 
-// Grants lists, for an account, the clusters it may use and how: for the
-// read-only view of the admin console. ids are sorted, the primary one first.
-func (r *Registry) Grants(username string, member []string) map[string]Grant {
-	out := map[string]Grant{}
-	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
-		g := Compute(r.accessOf(e).entries, username, member, r.groupSource().Allowed())
-		if !g.None() {
-			out[e.id] = g
-		}
-	}
-	return out
-}
-
 // accessFromSpec is the table a spec carries: access, or the old allowedGroups
 // as the table that gives those groups the role they had. given is false when
 // the spec has neither; a spec with both is refused.

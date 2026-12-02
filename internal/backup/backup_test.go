@@ -596,6 +596,64 @@ func TestContentChecks(t *testing.T) {
 	})
 }
 
+// The manifest decoder is strict like the header's: a field this build does not
+// know is refused (nothing outside the struct, so outside the origin MAC,
+// travels in a manifest), except in a manifest of a newer format, which is
+// refused as newer. Manifests of older writers (without the later fields) read.
+func TestManifestIsStrict(t *testing.T) {
+	edit := func(t *testing.T, f func(m map[string]any)) [][2][]byte {
+		t.Helper()
+		e := entriesOf(t, nil)
+		var m map[string]any
+		if err := json.Unmarshal(e[0][1], &m); err != nil {
+			t.Fatal(err)
+		}
+		f(m)
+		e[0][1], _ = json.Marshal(m)
+		return e
+	}
+	open := func(e [][2][]byte) (*Bundle, error) {
+		return Open(bytes.NewReader(rawArchive(t, e...)), testPass(t, pass1))
+	}
+	t.Run("unknown field", func(t *testing.T) {
+		_, err := open(edit(t, func(m map[string]any) { m["hidden"] = "x" }))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("unknown field of a part", func(t *testing.T) {
+		_, err := open(edit(t, func(m map[string]any) { m["parts"].([]any)[0].(map[string]any)["hidden"] = true }))
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("unknown field of a newer manifest is newer", func(t *testing.T) {
+		_, err := open(edit(t, func(m map[string]any) { m["schema"] = 2; m["hidden"] = "x" }))
+		if !errors.Is(err, ErrNewer) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("a manifest without the later fields reads", func(t *testing.T) {
+		// The fields added since the first format: origin, installation, safety.
+		b, err := open(edit(t, func(m map[string]any) {
+			delete(m, "origin")
+			delete(m, "installation")
+			delete(m, "safety")
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.Manifest.Origin != "" || b.Manifest.Installation != "" {
+			t.Fatalf("manifest %+v", b.Manifest)
+		}
+	})
+	t.Run("a manifest as written now reads", func(t *testing.T) {
+		if _, err := open(entriesOf(t, nil)); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestOlderSchemaIsMigrated(t *testing.T) {
 	// Records as k9w wrote them before passkeys and record versions: no
 	// "schema", no "ver"; the manifest names the users part format 1.

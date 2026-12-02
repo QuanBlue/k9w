@@ -211,12 +211,22 @@ func readArchive(r io.Reader) (*Bundle, error) {
 			if err != nil {
 				return nil, wrapRead(err)
 			}
+			// A manifest of a newer format may have fields this build does not
+			// know: its version is read first, and it is refused as newer. At
+			// the formats this build reads, an unknown field is refused:
+			// nothing outside the struct (and so outside the origin MAC)
+			// travels in a manifest.
+			var head struct {
+				Schema     int    `json:"schema"`
+				K9WVersion string `json:"k9wVersion"`
+			}
+			if err := json.Unmarshal(body, &head); err == nil && head.Schema > SchemaVersion {
+				return nil, fmt.Errorf("%w: the manifest has format %d; this k9w reads up to %d (needs k9w >= %s)", ErrNewer, head.Schema, SchemaVersion, head.K9WVersion)
+			}
 			dec := json.NewDecoder(bytes.NewReader(body))
+			dec.DisallowUnknownFields()
 			if err := dec.Decode(&b.Manifest); err != nil {
 				return nil, fmt.Errorf("%w: unreadable manifest: %v", ErrInvalid, err)
-			}
-			if b.Manifest.Schema > SchemaVersion {
-				return nil, fmt.Errorf("%w: the manifest has format %d; this k9w reads up to %d (needs k9w >= %s)", ErrNewer, b.Manifest.Schema, SchemaVersion, b.Manifest.K9WVersion)
 			}
 			want = map[string]EntryDigest{}
 			for _, p := range b.Manifest.Parts {

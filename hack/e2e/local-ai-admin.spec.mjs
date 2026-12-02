@@ -999,6 +999,8 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
 
 test("no console errors and no CSP violations in the admin's page", async () => {
   // 502: the model list of the server that wanted a key (test g) was refused, as it should be.
-  await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404|502)/]);
+  // 429: the connection checks of an administrator are limited to 20 a minute and this file uses
+  // them up (see test m); on a slow run a model list asked for by the later tests can be refused.
+  await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404|429|502)/]);
   await expectClean(ed1.page, ed1.w, [/Failed to load resource: the server responded with a status of (401|403|404)/]);
 });

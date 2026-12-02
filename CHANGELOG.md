@@ -134,6 +134,9 @@ change flags, chart values or the API.
   an unconfirmed change, or a restart that starts nothing) is no longer overwritten by the old
   settings: the supervisor writes `settings.json` only if it still is the file it read, so the
   reload after the restore starts from the restored settings.
+- A kubeconfig or context set in the admin console is checked again each time k9w starts from
+  it, not only when it is saved: if the file now signs in with an `exec` plugin or an auth
+  provider, the restart refuses it, logs why and goes back to the previous settings.
 
 ## [0.1.0] - 2026-12-01
 

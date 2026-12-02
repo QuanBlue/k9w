@@ -405,17 +405,27 @@ func (s *settingsAPI) logWarn(msg string, err error) {
 	}
 }
 
-// kubeconfigPolicy reads the kubeconfig as data (no client, no command run)
-// and refuses a context that needs an external program or auth provider, or
-// that does not exist.
+// kubeconfigPolicy is KubeconfigPolicy with the read error logged.
 func (s *settingsAPI) kubeconfigPolicy(path, ctxName string) error {
+	return KubeconfigPolicy(path, ctxName, s.logWarn)
+}
+
+// KubeconfigPolicy reads the kubeconfig as data (no client, no command run)
+// and refuses a context that needs an external program or auth provider, or
+// that does not exist. It is checked when an admin saves a kubeconfig or
+// context on the web and again by the supervisor each time it builds an app
+// from one, as the file may have changed since. logErr, if set, gets the
+// detail of a read failure (it can carry paths).
+func KubeconfigPolicy(path, ctxName string, logErr func(msg string, err error)) error {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if path != "" {
 		rules.ExplicitPath = path
 	}
 	raw, err := rules.Load()
 	if err != nil {
-		s.logWarn("settings: reading the kubeconfig", err)
+		if logErr != nil {
+			logErr("settings: reading the kubeconfig", err)
+		}
 		return settingsErr(http.StatusBadRequest, "kubeconfig_unusable", "the kubeconfig cannot be read (see the server log for the reason)")
 	}
 	name := ctxName

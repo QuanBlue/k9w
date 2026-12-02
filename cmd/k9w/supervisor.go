@@ -338,6 +338,15 @@ func (s *supervisor) prepare(ctx context.Context, f *settings.File, cur *generat
 	if err != nil {
 		return nil, err
 	}
+	// A kubeconfig or context set on the web is checked when it is saved, but
+	// the file it names is read again at every start, and may have changed:
+	// building a client from one that signs in with a command would run it.
+	if s.refuseKubeconfig(f) {
+		if err := app.KubeconfigPolicy(cfg.Kubeconfig, cfg.Context, func(msg string, err error) { s.log.Warn(msg, "err", err) }); err != nil {
+			s.log.Error("the kubeconfig set in the settings is refused", "err", err)
+			return nil, fmt.Errorf("kubeconfig from the settings: %w", err)
+		}
+	}
 	b, err := s.build(ctx, cfg, s)
 	if err != nil {
 		return nil, fmt.Errorf("%s mode: %w", cfg.Mode, err)
@@ -354,6 +363,15 @@ func (s *supervisor) prepare(ctx context.Context, f *settings.File, cur *generat
 		rl = newRelay(ln)
 	}
 	return &generation{cfg: cfg, file: f, b: b, relay: rl, errc: make(chan error, 1)}, nil
+}
+
+// refuseKubeconfig reports whether the settings set a kubeconfig or context,
+// which then must pass app.KubeconfigPolicy (one given on the command line is
+// the operator's, as at the first start).
+func (s *supervisor) refuseKubeconfig(f *settings.File) bool {
+	_, kc := f.Values["kubeconfig"]
+	_, cx := f.Values["context"]
+	return kc || cx
 }
 
 // activate starts serving g; from here on the old generation gets no new

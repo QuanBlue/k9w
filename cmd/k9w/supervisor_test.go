@@ -601,3 +601,40 @@ func TestRestoreDuringFailedRestartKeepsTheRestoredSettings(t *testing.T) {
 		t.Fatalf("the restored settings were overwritten: %+v", f)
 	}
 }
+
+const execKubeconfig = `apiVersion: v1
+kind: Config
+current-context: c
+clusters:
+- name: c
+  cluster: {server: "https://127.0.0.1:6443"}
+users:
+- name: u
+  user:
+    exec: {apiVersion: client.authentication.k8s.io/v1, command: /bin/true}
+contexts:
+- name: c
+  context: {cluster: c, user: u}
+`
+
+// A kubeconfig set on the web passed the policy when it was saved, but the
+// file is read again at every restart. If it now signs in with a command, the
+// restart refuses it and falls back like for any other bad setting.
+func TestRestartRefusesAWebKubeconfigThatNowRunsACommand(t *testing.T) {
+	h := startSup(t, nil)
+	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	kc := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kc, []byte(execKubeconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setValues(t, h.st, map[string]string{"kubeconfig": kc, "session-idle-timeout": "45m"}, nil)
+	h.sup.Restart("test")
+	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // the settings before it, not 45m
+	if f, _ := h.st.Load(); len(f.Values) != 0 {
+		t.Fatalf("file not reverted: %+v", f)
+	}
+	got := rollbacks(h)
+	if len(got) != 1 || !strings.Contains(got[0], "kubeconfig") {
+		t.Fatalf("rollback audit %v", got)
+	}
+}

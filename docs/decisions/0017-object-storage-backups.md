@@ -63,6 +63,13 @@ A scheduled backup needs three things the manual one does not:
      5 minutes before they expire. This is AWS IRSA; the EKS webhook is not needed;
    - for the CLI only, the `AWS_*` environment.
 
+   The server uses `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE`, which the EKS webhook
+   injects, only when no credentials Secret is configured. With both, the Secret is used and
+   the server logs that the role is ignored. The STS endpoint must be https; the chart's STS
+   egress port comes from it (443 by default). The STS exchange has its own HTTP client: the
+   storage's transport and CA, a 30 s timeout, no redirects, and the credential cache's lock is
+   not held during the call.
+
    GKE Workload Identity does not issue S3 credentials. On GCS, use HMAC keys.
 4. **Scheduler: in process, one writer per slot.**
    - The schedule is a five-field cron line in UTC (default `0 2 * * *`), checked every 30 s.
@@ -76,6 +83,17 @@ A scheduled backup needs three things the manual one does not:
    - A slot missed while k9w was down runs once after the start if it is less than `catchup`
      late (default 6 h). Older missed slots are skipped, not queued.
    - "Run now" uses the same claim. It is refused while a run or a restore is in progress.
+   - **One backup slot per process.** The scheduled export, the admin console's export, check
+     and restore (ADR 0016) and the bucket's preview and restore take the same slot, so they
+     never run at the same time in one pod. A scheduled run waits up to 10 min for it; the
+     admin routes answer `429 backup_busy` at once.
+   - A scheduled export refuses to run while a restore holds its lock (it does not strip the
+     lock from the copy), and checks again right before it reads the state that no restore
+     started meanwhile.
+   - Stopping the scheduler (shutdown, the reload after a restore) cancels a running manual
+     run as well as a scheduled one.
+   - A manual run in the same second as another gets the next second's name (3 tries), never
+     a refused upload.
 
    We considered a Lease object and chose this. A Lease would need a new RBAC rule and the
    coordination API. `k9w-activity` already exists, every replica already reads and writes it,
@@ -88,6 +106,14 @@ A scheduled backup needs three things the manual one does not:
      uploaded, even when a replica's clock named it older than the rest.
    - Objects of other names, including `PREFIX/safety/`, are never deleted.
    - A failed deletion is recorded and retried at the next run. It does not fail the backup.
+   - **Retention is per installation.** Each upload carries the installation ID in the object
+     metadata `k9w-installation`. Pruning counts and deletes only objects whose metadata names
+     this installation; objects without it (uploaded by the CLI, or by hand) or of another
+     installation are kept. Two installations may share a bucket and prefix without deleting
+     each other's backups, but `keep` then applies to each, and the list in the admin API
+     shows both: a separate prefix per installation is clearer.
+   - A listing is bounded: a page with more entries than asked for, or more than 50,000
+     objects in all, is refused, so a hostile endpoint cannot exhaust the pod's memory.
 6. **Restore from the bucket** reuses ADR 0016's verify, preview, confirm and safety-backup
    path.
    - CLI: `k9w restore --from s3://BUCKET/KEY --identity FILE`.
@@ -97,9 +123,29 @@ A scheduled backup needs three things the manual one does not:
      request. It is never stored, logged or audited.
    - The API keeps no state between preview and restore. The restore downloads and opens the
      object again, and refuses it unless its SHA-256 is the one the preview showed.
-   - The safety backup goes to `PREFIX/safety/` in the bucket. It is encrypted to the identity
-     that opened the backup and to the configured recipients, so the same key undoes the
-     restore.
+   - The safety backup goes to `PREFIX/safety/` in the bucket. It is encrypted to the one key
+     of the identity file that opened the backup, then to the configured recipients, without
+     duplicates, so the same key undoes the restore. A file takes at most 16 keys: with 16
+     configured recipients and an opening key that is not one of them, the last configured
+     one is left out, the server logs it, and the response's `safetyNote` says so. The CLI
+     encrypts its safety backup to the opening key only.
+   - The server reads at most 64 MiB from the bucket (the bound of an upload, ADR 0016);
+     a larger backup answers `413 backup_too_large` and is restored with the CLI, which reads
+     up to 128 MiB. The download has 2 minutes; the response's write deadline is the sum of
+     the bounded steps (download, the settle after the lock, the safety backup's upload, which
+     has 3 minutes, and 2 minutes for the writes), so the browser gets the result.
+   - **Memory.** The object is streamed from the storage into the decryption: the server never
+     holds the ciphertext and the decrypted copy together. The bounds, estimated from the code
+     and not measured: a restore from the bucket holds the decrypted backup (at most 64 MiB,
+     in practice the size of the state, about 30 MiB at most in a cluster: some 30 Secrets of
+     at most 1 MiB) plus the safety backup (the current state read, and its encrypted copy
+     buffered for the single PUT: about twice the state). That is at most about 125 MiB, and
+     about 90 MiB for a full cluster state, next to the server's own baseline, inside the
+     chart's 192 MiB limit. A scheduled export holds about twice the state. The shared slot
+     keeps any two of these from running together; a checked upload of the admin console
+     waiting for its confirmation (at most one, 64 MiB) can sit next to a scheduled export,
+     and the bucket routes refuse with `429 backup_busy` while another administrator's one
+     waits.
 7. **Visibility.**
    - Each run is audited as `backup_upload` (trigger, size, hash prefix, deletions, or the error
      code). A preview is audited as `backup_bucket_preview`. A restore is audited as

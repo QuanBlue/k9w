@@ -44,9 +44,12 @@ change flags, chart values or the API.
     backups. `.k9wb` files take X25519 recipients besides the passphrase.
   - It is an in-process cron (default daily 02:00 UTC). Exactly one replica runs each slot. A
     slot missed while k9w was down runs after a restart if it is less than 6 h late.
-  - The newest 14 backups are kept (`keep`); older ones are deleted only after a successful
-    upload.
-  - Credentials come from a Secret, or from IRSA (STS web identity).
+  - The newest 14 backups of the installation are kept (`keep`); older ones are deleted only
+    after a successful upload, and never those of another installation sharing the bucket.
+  - Credentials come from a Secret, or from IRSA (STS web identity). A Secret wins over a role
+    the EKS webhook injects.
+  - The server reads at most 64 MiB of a backup from the bucket, streamed into the decryption;
+    one backup step at a time per server, shared with the admin console's Backup section.
   - The chart opens NetworkPolicy egress to the storage.
   - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
     and `k9w backup keygen`.

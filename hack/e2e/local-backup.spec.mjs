@@ -88,6 +88,9 @@ test("b: export: passphrase twice, Esc and an outside click close, then the down
   await expect(dlg).toHaveCount(0);
 
   await page.keyboard.press("e");
+  // The dialog takes the focus a tick after it opens: keys typed before that go to the page, and a
+  // Tab would land on a button of the page (a space then presses it, e.g. <Run now>).
+  await expect(page.locator("#bk-pass")).toBeFocused();
   await page.keyboard.type("too short");
   await page.keyboard.press("Tab");
   await page.keyboard.type("too short");

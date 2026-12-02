@@ -715,9 +715,8 @@ func MaskManifest(manifest string) (string, bool) {
 	parts := reManifestSep.Split(manifest, -1)
 	masked := false
 	for i, p := range parts {
-		if !strings.Contains(p, "Secret") {
-			continue
-		}
+		// Every document is parsed and decided by its decoded kind: the text
+		// "Secret" need not appear in it (a YAML escape spells "Secr\x65t").
 		if np, hit := maskDoc(p); hit {
 			parts[i], masked = np, true
 		}

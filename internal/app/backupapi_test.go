@@ -12,10 +12,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -364,6 +367,40 @@ func TestBackupPreviewExpiresAndIsCancelled(t *testing.T) {
 	e.clock.Advance(backupPreviewTTL + time.Second)
 	root.stepUp()
 	expect(t, root.post(restorePath, `{"token":"`+t3+`","confirm":"restore"}`), 404, "preview_gone")
+}
+
+// churning changes its data on every load, like replicas that keep writing.
+type churning struct {
+	*store.MemoryBackend
+	n atomic.Int64
+}
+
+func (c *churning) Load(ctx context.Context) (store.Snapshot, error) {
+	s, _ := c.MemoryBackend.Load(ctx)
+	d := maps.Clone(s.Data)
+	if d == nil {
+		d = map[string][]byte{}
+	}
+	d["tick"] = []byte(strconv.FormatInt(c.n.Add(1), 10))
+	_ = c.MemoryBackend.Save(ctx, s, d)
+	return c.MemoryBackend.Load(ctx)
+}
+
+// "Try again later" is one status for the backup routes: an export that finds
+// the state changing says 429 backup_busy with Retry-After, like the refusal
+// of a busy process (it was a 409).
+func TestBackupExportStateChangingIs429(t *testing.T) {
+	e, benv := newBackupEnv(t, 0)
+	benv.Backends[backup.PartAI] = &churning{MemoryBackend: store.NewMemoryBackend()}
+	e.addUser("root", "k9w:admin")
+	root := e.client()
+	root.enroll("root")
+	root.stepUp()
+	r := root.exportBackup(false)
+	expect(t, r, http.StatusTooManyRequests, "backup_busy")
+	if r.header.Get("Retry-After") == "" {
+		t.Fatalf("no Retry-After: %v", r.header)
+	}
 }
 
 // One checked backup per process, reserved before the upload is read: a

@@ -220,7 +220,7 @@ describe("the client's helpers", () => {
   it("gives the server's words for a refusal, with the wait only when they do not say it", () => {
     expect(refusalText(new ApiError(429, "backup_busy", "another backup runs; try again in a few seconds", 5), "x")).toBe("another backup runs; try again in a few seconds");
     expect(refusalText(new ApiError(429, "rate_limited", "slow down", 12), "x")).toBe("slow down (try again in 12 s)");
-    expect(refusalText(new ApiError(409, "backup_running", "a backup is running"), "x")).toBe("a backup is running");
+    expect(refusalText(new ApiError(429, "backup_running", "a backup is running", 30), "x")).toBe("a backup is running (try again in 30 s)");
     expect(refusalText(new Error("boom"), "fallback")).toBe("fallback");
   });
 
@@ -402,7 +402,7 @@ describe("the model", () => {
     h.status = enabled();
     const m = createBucketModel();
     await m.load();
-    h.runError = new ApiError(409, "backup_running", "a backup to object storage is running (or a restore is); try again when it ends");
+    h.runError = new ApiError(429, "backup_running", "a backup to object storage is running (or a restore is); try again when it ends", 30);
     await m.runNow();
     expect(m.run()).toEqual({ p: "refused", message: "a backup to object storage is running (or a restore is); try again when it ends" });
     expect(m.busy()).toBe(false);

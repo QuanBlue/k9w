@@ -29,10 +29,19 @@ type bucketMem struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	putErr  error
+	// block, when set, holds Put until it is closed or the context ends.
+	block chan struct{}
 }
 
 func (m *bucketMem) Bucket() string { return "bkt" }
-func (m *bucketMem) Put(_ context.Context, key string, body []byte, o objstore.PutOptions) error {
+func (m *bucketMem) Put(ctx context.Context, key string, body []byte, o objstore.PutOptions) error {
+	if m.block != nil {
+		select {
+		case <-m.block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.putErr != nil {
@@ -301,6 +310,24 @@ func TestBucketAPI(t *testing.T) {
 	c.me()
 	expect(t, c.post("/api/admin/backup/bucket/preview", body(key, e.id, "")), 401, "stepup_required")
 	expect(t, c.post("/api/admin/backup/bucket/run", ""), 401, "stepup_required")
+}
+
+// Run now while a run goes on: the same "try again later" as the other backup
+// routes, 429 with Retry-After (it was a 409).
+func TestBucketRunWhileRunningIs429(t *testing.T) {
+	e := newBucketEnv(t, true)
+	e.bucket.block = make(chan struct{})
+	c := adminClient(t, e.env)
+	if r := c.post("/api/admin/backup/bucket/run", ""); r.status != 202 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	r := c.post("/api/admin/backup/bucket/run", "")
+	expect(t, r, http.StatusTooManyRequests, "backup_running")
+	if r.header.Get("Retry-After") == "" {
+		t.Fatalf("no Retry-After: %v", r.header)
+	}
+	close(e.bucket.block)
+	waitFor(t, "the upload", func() bool { return len(e.bucket.keys()) == 1 })
 }
 
 func toStrings(v any) []string {

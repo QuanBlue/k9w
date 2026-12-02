@@ -14,6 +14,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/store"
@@ -35,6 +36,12 @@ const (
 	loginReservation = time.Minute
 	// loginWriteTimeout bounds one write, retries included.
 	loginWriteTimeout = 10 * time.Second
+	// loginSettleTries times loginSettleGap is the time to settle an outcome
+	// that could not be written, well inside loginReservation.
+	loginSettleTries = 20
+	loginSettleGap   = 2 * time.Second
+	// maxSettling bounds the outcomes being settled at once.
+	maxSettling = 256
 	// maxSharedNames bounds the names that are not known to be accounts,
 	// maxSharedAccounts the accounts; both keep the Secret far below 1 MiB.
 	maxSharedNames    = 1000
@@ -46,8 +53,10 @@ type sharedGate struct {
 	cfg RateLimits
 	key []byte
 	gap time.Duration
-	now func() time.Time
-	log *slog.Logger
+	// retryGap spaces the tries of settleLater.
+	retryGap time.Duration
+	now      func() time.Time
+	log      *slog.Logger
 	// reset reports a damaged document that was replaced; locked a lockout
 	// started by attempts whose outcome never arrived.
 	reset  func(error)
@@ -59,6 +68,9 @@ type sharedGate struct {
 	queue   []*loginOp
 	busy    bool
 	written time.Time
+
+	// settling counts the settleLater calls running.
+	settling atomic.Int32
 }
 
 // loginOp is one change of the state. apply may run again on a fresh state
@@ -78,7 +90,7 @@ func newSharedGate(b store.Backend, cfg RateLimits, csrfKey []byte, gap time.Dur
 	case gap < 0:
 		gap = 0
 	}
-	return &sharedGate{b: b, cfg: cfg, key: m.Sum(nil), gap: gap, now: now, log: log, reset: func(error) {}, locked: func() {}}
+	return &sharedGate{b: b, cfg: cfg, key: m.Sum(nil), gap: gap, retryGap: loginSettleGap, now: now, log: log, reset: func(error) {}, locked: func() {}}
 }
 
 // nameKey is the key a name is stored under.
@@ -98,6 +110,10 @@ func (g *sharedGate) admit(name string, now time.Time) (loginTry, error) {
 	})
 	if err != nil {
 		g.log.Error("auth: cannot write the shared sign-in limits; refusing the attempt", "err", err)
+		// The write may have gone through before the error: the attempt is
+		// refused and never checked, so a reservation left behind must not
+		// count as a failure once it expires.
+		go g.settleLater(func(s *loginState) bool { return s.release(t.key, t.id, false) })
 		return nil, ErrUnavailable
 	}
 	if !ok {
@@ -129,11 +145,13 @@ func (t *sharedTry) fail(exists bool, now time.Time) time.Duration {
 
 func (t *sharedTry) succeed() {
 	t.settled = true
-	if err := t.g.do(func(s *loginState) bool {
-		s.succeed(t.key, t.id)
-		return true
-	}); err != nil {
-		t.g.log.Error("auth: clearing the shared sign-in limits after a success; the attempt counts as a failure when its reservation expires", "err", err)
+	apply := func(s *loginState) bool { return s.succeed(t.key, t.id) }
+	if err := t.g.do(apply); err != nil {
+		// The person is signed in: keep trying, so that the attempt does not
+		// count as a failure when its reservation expires. The write may also
+		// have gone through; apply then finds no reservation and does nothing.
+		t.g.log.Warn("auth: clearing the shared sign-in limits after a success; trying again", "err", err)
+		go t.g.settleLater(apply)
 	}
 }
 
@@ -145,6 +163,27 @@ func (t *sharedTry) release(exists bool) {
 	if err := t.g.do(func(s *loginState) bool { return s.release(t.key, t.id, exists) }); err != nil {
 		t.g.log.Error("auth: releasing an attempt in the shared sign-in limits; it counts as a failure when its reservation expires", "err", err)
 	}
+}
+
+// settleLater tries a change again while its reservation is still open, for a
+// little less than the reservation lasts. The change must do nothing once the
+// reservation is gone: an earlier write that reported an error may have
+// happened, and the reservation may have expired as a failure meanwhile.
+func (g *sharedGate) settleLater(apply func(*loginState) bool) {
+	// While the store is down every attempt would add one; the rest simply
+	// count when their reservation expires.
+	if g.settling.Add(1) > maxSettling {
+		g.settling.Add(-1)
+		return
+	}
+	defer g.settling.Add(-1)
+	for range loginSettleTries {
+		time.Sleep(g.retryGap)
+		if g.do(apply) == nil {
+			return
+		}
+	}
+	g.log.Error("auth: the shared sign-in limits could not be written; the attempt counts as a failure when its reservation expires")
 }
 
 // do applies a change and waits until it is written.
@@ -403,13 +442,27 @@ func (s *loginState) release(k, id string, exists bool) bool {
 	return true
 }
 
+// fail counts a failure unless the attempt's reservation is gone: it expired
+// and was counted as a failure already, or an earlier write of this outcome
+// went through.
 func (s *loginState) fail(k, id string, exists bool, now time.Time) time.Duration {
+	if _, ok := s.reserved[k][id]; !ok {
+		return 0
+	}
 	d := s.l.fail(k, exists, now)
 	s.release(k, id, exists)
 	return d
 }
 
-func (s *loginState) succeed(k, id string) {
+// succeed forgets the failures of the name, if the attempt's reservation is
+// still open; it reports whether it changed anything. Without one the outcome
+// was written already or counted as a failure, and a repeat must not clear the
+// failures of attempts that came after.
+func (s *loginState) succeed(k, id string) bool {
+	if _, ok := s.reserved[k][id]; !ok {
+		return false
+	}
 	s.l.success(k)
 	s.release(k, id, true)
+	return true
 }

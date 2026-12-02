@@ -100,6 +100,52 @@ func (f *s3Fake) keys() []string {
 	return out
 }
 
+// A CLI upload carries the tag the scheduler's retention verifies (ADR 0020):
+// the same MAC of key and file hash, from the installation's integrity key.
+func TestBackupUploadOriginTag(t *testing.T) {
+	fake, srv := newS3Fake(t)
+	env := map[string]string{
+		"K9W_BACKUP_S3_ENDPOINT": srv.URL, "K9W_BACKUP_S3_PATH_STYLE": "true", "K9W_BACKUP_S3_ALLOW_HTTP": "true",
+		"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": "not-a-real-secret-0123456789",
+	}
+	getenv := func(k string) string { return env[k] }
+	src := localInstall(t, "alice")
+	id, err := backup.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["K9W_BACKUP_RECIPIENTS"] = id.Recipient().String()
+	var so, se bytes.Buffer
+	if code := backupCommand([]string{"--users-file", src, "--to", "s3://bkt/k9w/"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 {
+		t.Fatalf("backup: %d %s", code, se.String())
+	}
+	keys := fake.keys()
+	if len(keys) != 1 {
+		t.Fatalf("keys %v", keys)
+	}
+	h := fake.meta[keys[0]]
+	sha, got := h.Get("X-Amz-Meta-K9w-Sha256"), h.Get("X-Amz-Meta-K9w-Origin")
+	if sha == "" || got == "" {
+		t.Fatalf("no origin tag on the upload: %v", h)
+	}
+	// What the scheduler would compute for this object, from the same keys.
+	le, err := backup.LocalEnv(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := backup.Export(context.Background(), le, io.Discard, backup.ExportOptions{Version: "test"}, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := res.OriginTag(keys[0], sha); got != want {
+		t.Fatalf("origin %q, want %q", got, want)
+	}
+	// Bound to the key: the tag of another key does not verify.
+	if got == res.OriginTag("k9w/other.k9wb", sha) {
+		t.Fatal("the tag does not depend on the key")
+	}
+}
+
 func TestBackupRestoreS3(t *testing.T) {
 	fake, srv := newS3Fake(t)
 	env := map[string]string{

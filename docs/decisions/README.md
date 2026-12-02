@@ -25,3 +25,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0017](0017-object-storage-backups.md) | Scheduled backups to object storage, encrypted to age keys | Accepted |
 | [0018](0018-assistant-policy-access-objects.md) | Assistant policy: objects that grant access or set admission (extends 0008) | Accepted |
 | [0019](0019-backup-conversations-opt-in.md) | Stored AI conversations in a backup only when the admin includes them (supersedes part of 0016, 0017) | Accepted |
+| [0020](0020-backup-leftovers.md) | CLI uploads are tagged and pruned (supersedes part of 0017) | Accepted |

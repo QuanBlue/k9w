@@ -775,7 +775,12 @@ How it runs:
 - Exactly one pod makes each scheduled backup: daily at 02:00 UTC by default, a slot missed
   while k9w was down runs once after the start if it is less than 6 h late, and a failure is
   retried twice, 15 minutes apart.
-- After a successful upload, the backups beyond the newest 14 (`keep`) are deleted.
+- After a successful upload, the backups beyond the newest 14 (`keep`) are deleted. This counts the
+  backups of this installation directly under the prefix that are named `k9w-backup-YYYYMMDD-HHMMSS.k9wb`
+  and carry its origin tag: the scheduled ones and those of `k9w backup --to s3://BUCKET/PREFIX/`
+  (the default name). To keep a CLI backup for good, give it a name of its own
+  (`--to s3://BUCKET/PREFIX/before-upgrade.k9wb`) or another prefix; retention never touches those.
+  Objects without the tag (uploaded by hand, or by a k9w older than 0.2) are never deleted.
 - The stored AI conversations are left out unless `includeConversations: true`; whoever holds a
   backup and a private key then reads every user's conversations. Restoring a backup without
   them deletes the conversations stored at that time.

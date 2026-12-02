@@ -165,6 +165,12 @@ func uploadBackup(ctx context.Context, t *s3Target, res *backup.ExportResult, bu
 	if id := res.Manifest.Installation; id != "" {
 		meta["k9w-installation"] = id
 	}
+	// The tag of the scheduler's uploads (ADR 0020): the retention of the
+	// scheduled backups counts and removes an upload of the CLI with the
+	// default name under its prefix like one of its own.
+	if tag := res.OriginTag(t.key, res.SHA256); tag != "" {
+		meta["k9w-origin"] = tag
+	}
 	err := t.client.Put(ctx, t.key, buf, objstore.PutOptions{Meta: meta, IfNoneMatch: true})
 	ev := audit.Event{Action: audit.BackupUpload, Resource: "backup", Name: objbackup.AuditName(t.key), Outcome: audit.Success,
 		Detail: fmt.Sprintf("trigger=cli bytes=%d sha256=%.16s conversations=%s", res.Bytes, res.SHA256, backup.ConversationsWord(res.Manifest.Conversations))}

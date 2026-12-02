@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -156,6 +157,39 @@ func openX(file []byte, id Identity) ([]byte, error) {
 		return nil, err
 	}
 	return io.ReadAll(r)
+}
+
+// The reader opens every chunk into one buffer: what a read allocates does not
+// grow with the number of chunks (a 64 MiB backup is 64 chunks of 1 MiB).
+func TestDecryptReusesItsChunkBuffer(t *testing.T) {
+	id, _ := GenerateIdentity()
+	const chunk, chunks = 4096, 400
+	var buf bytes.Buffer
+	w, err := encrypt(&buf, chunk, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, chunk*chunks)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Decrypt(bytes.NewReader(buf.Bytes()), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	n, err := io.Copy(io.Discard, r)
+	runtime.ReadMemStats(&after)
+	if err != nil || n != chunk*chunks {
+		t.Fatal(n, err)
+	}
+	// A buffer per chunk would be 400 x 4 KiB = 1.6 MB.
+	if got := after.TotalAlloc - before.TotalAlloc; got > 400<<10 {
+		t.Fatalf("reading %d chunks of %d bytes allocated %d bytes: a buffer per chunk", chunks, chunk, got)
+	}
 }
 
 func TestX25519RoundTrip(t *testing.T) {

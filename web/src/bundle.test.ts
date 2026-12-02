@@ -78,6 +78,8 @@ describe("the initial bundle", () => {
     "ai/admin/AdminAI.tsx",
     "views/backup/BackupSection.tsx",
     "views/backup/api.ts",
+    "views/backup/BucketPanel.tsx",
+    "views/backup/bucket.ts",
     "editor/cm.ts",
     "term/xterm.ts",
   ])("does not include %s", (file) => {

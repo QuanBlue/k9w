@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   objectCalls: 0,
   runs: 0,
   runError: undefined as Error | undefined,
+  listGates: [] as Promise<void>[],
   previews: [] as { key: string; identity: string }[],
   previewError: undefined as Error | undefined,
   restores: [] as { key: string; identity: string; sha256: string; confirm: string }[],
@@ -41,7 +42,11 @@ vi.mock("./api", async (orig) => {
     getBucketObjects: async () => {
       h.objectCalls++;
       if (h.objectsError) throw h.objectsError;
-      return { bucket: "k9w-backups", prefix: "k9w/", objects: structuredClone(h.objects) };
+      // The answer is what the bucket held when asked, even when it arrives late.
+      const objects = structuredClone(h.objects);
+      const gate = h.listGates.shift();
+      if (gate) await gate;
+      return { bucket: "k9w-backups", prefix: "k9w/", objects };
     },
     runBucketBackup: async () => {
       h.runs++;
@@ -242,7 +247,7 @@ describe("the client's helpers", () => {
     expect(shortKey("age1" + "q".repeat(58))).toMatch(/^age1q{8}…q{6}$/);
     expect(runText(run() as never)).toContain("uploaded k9w/k9w-backup-20261202-020000.k9wb (2 KiB), 1 old removed");
     expect(runText(run({ ok: false, error: "put: HTTP 403 AccessDenied" }) as never)).toContain("failed: put: HTTP 403 AccessDenied");
-    expect(runText(run({ trigger: "manual", by: "alice" }) as never)).toContain("run now by alice");
+    expect(runText(run({ trigger: "manual", by: "alice" }) as never)).toContain("run now on alice");
     expect(restorable({ key: "k9w/x.k9wb" } as BucketObject)).toBe(true);
     expect(restorable({ key: "k9w/notes.txt" } as BucketObject)).toBe(false);
     expect(restorable(undefined)).toBe(false);
@@ -327,6 +332,55 @@ describe("the model", () => {
     expect(h.statusCalls).toBe(calls);
     await vi.advanceTimersByTimeAsync(200);
     expect(h.statusCalls).toBe(calls + 1);
+    m.dispose();
+  });
+
+  it("a slow read of the list does not replace the answer of a newer one", async () => {
+    h.status = enabled({ last: run({ id: "r0" }) });
+    const old = objs();
+    h.objects = old;
+    const m = createBucketModel();
+    await m.load();
+    // A background read is slow (it saw the old list); a refresh asked for meanwhile is quick.
+    let release!: () => void;
+    h.listGates.push(new Promise<void>((r) => (release = r)));
+    h.status = enabled({ last: run({ id: "r1" }) });
+    const slow = m.load(true);
+    await flush();
+    h.objects = [{ key: "k9w/k9w-backup-20261202-100001.k9wb", size: 4000, lastModified: "2026-12-02T10:00:03Z", kind: "scheduled" }, ...old];
+    await m.load();
+    expect(m.objects()).toHaveLength(old.length + 1);
+    release();
+    await slow;
+    await flush();
+    expect(m.objects()).toHaveLength(old.length + 1);
+    m.dispose();
+  });
+
+  it("run now: when another run's result replaced this one's between two reads, it says finished, not lost", async () => {
+    h.status = enabled({ last: run({ id: "r0" }) });
+    const m = createBucketModel();
+    await m.load();
+    await m.runNow();
+    expect(m.run()?.p).toBe("waiting");
+    // Its claim was never seen; a later run finished and is now the last one.
+    h.status = enabled({ last: run({ id: "later", trigger: "schedule", started: "2026-12-02T10:00:04Z", finished: "2026-12-02T10:00:09Z" }) });
+    await vi.advanceTimersByTimeAsync(BUSY_MS);
+    expect(m.run()?.p).toBe("finished");
+    expect(m.busy()).toBe(false);
+    m.dispose();
+  });
+
+  it("run now: an older last run and a run of another replica that is going on leave it waiting", async () => {
+    h.status = enabled({ last: run({ id: "r0" }) });
+    const m = createBucketModel();
+    await m.load();
+    await m.runNow();
+    await vi.advanceTimersByTimeAsync(BUSY_MS);
+    expect(m.run()?.p).toBe("waiting");
+    h.status = enabled({ running: { id: "other", trigger: "schedule", at: "2026-12-02T10:00:05Z", ttlSeconds: 1800 }, last: run({ id: "r1", finished: "2026-12-02T10:00:06Z" }) });
+    await vi.advanceTimersByTimeAsync(BUSY_MS);
+    expect(m.run()?.p).toBe("waiting");
     m.dispose();
   });
 
@@ -467,7 +521,10 @@ describe("the key dialog", () => {
     const onCancel = vi.fn();
     const root = mount(IdentityDialog, { obj, bucket: "k9w-backups", onPreview, onCancel });
     const field = byId(root, "bk-identity");
-    expect(field.props.type).toBe("password");
+    // Not a password field: a browser would offer to save the key. A masked textarea (CSS) instead.
+    expect(field.tag).toBe("textarea");
+    expect(field.props.type).toBeUndefined();
+    expect(field.props.autocomplete).toBe("off");
     field.value = "";
     await submit(root);
     expect(errText(root)).toContain("no age secret key");
@@ -486,6 +543,22 @@ describe("the key dialog", () => {
     expect(textOf(root)).toContain("k9w-backup-20261202-020000.k9wb");
     overlay(root).props.onKeyDown(key("Escape"));
     expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("Enter in the field checks the key, Shift+Enter and the other keys do not; a pasted file keeps its lines", async () => {
+    const onPreview = vi.fn();
+    const root = mount(IdentityDialog, { obj, bucket: "k9w-backups", onPreview, onCancel() {} });
+    const field = byId(root, "bk-identity");
+    field.value = `# created: 2026\n# public key: age1xyz\n${KEY}\n`;
+    const prevented = vi.fn();
+    field.props.onKeyDown({ key: "Enter", shiftKey: true, preventDefault: prevented });
+    field.props.onKeyDown({ key: "a", shiftKey: false, preventDefault: prevented });
+    await flush();
+    expect(h.previews).toHaveLength(0);
+    field.props.onKeyDown({ key: "Enter", shiftKey: false, preventDefault: prevented });
+    await flush();
+    expect(prevented).toHaveBeenCalledTimes(1);
+    expect(h.previews).toEqual([{ key: obj.key, identity: KEY }]);
   });
 
   it("shows the server's words: wrong key (cleared), busy and rate limit (kept, with the wait)", async () => {
@@ -690,6 +763,22 @@ describe("the section", () => {
     act("select");
     expect(textOf(root)).not.toContain("Restore from the bucket");
     expect(h.runs).toBe(0);
+  });
+
+  it("Enter on a focused button presses that button instead of opening the restore", async () => {
+    h.status = enabled();
+    h.objects = objs();
+    const root = await section();
+    const click = vi.fn();
+    view!.act({ action: "select" } as Binding, { target: { closest: (sel: string) => (sel.includes("button") ? { click } : null) } } as unknown as KeyboardEvent);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(textOf(root)).not.toContain("Age secret key");
+    expect(flash).not.toHaveBeenCalled();
+    // Not on a button (the page itself has the focus): the restore from the object under the cursor.
+    view!.act({ action: "select" } as Binding, { target: { closest: () => null } } as unknown as KeyboardEvent);
+    await flush();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(textOf(root)).toContain("Age secret key");
   });
 
   it("n runs a backup; j k move the cursor; Enter opens the key dialog for the object under it; a note is not restorable", async () => {

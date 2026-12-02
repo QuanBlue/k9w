@@ -149,6 +149,26 @@
 .bk-objs {
   max-width: 130ch;
 }
+/* The age secret key: shown as dots without being a password field (no offer to save it). */
+.auth-form textarea.bk-secret {
+  -webkit-text-security: disc;
+  text-security: disc;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--text);
+  font: inherit;
+  padding: 3px 8px;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.auth-form textarea.bk-secret:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.auth-form textarea.bk-secret:disabled {
+  opacity: 0.5;
+}
 .bk-objs tbody tr {
   cursor: default;
 }

@@ -169,4 +169,6 @@ A scheduled backup needs three things the manual one does not:
   rule without a port, which would allow any port, is never rendered. It also opens egress to
   STS for a web identity.
 - One more writer to `k9w-activity`: a backup run causes a handful of CAS updates.
-- The admin console (P4) gets the API. Its UI comes in a later change.
+- The admin console (P4) gets the API, and its Backup section an Object storage panel on it: status, run now,
+  the list of backups, and a restore from one (the identity is typed for the preview and again for the
+  restore, and kept by the page only while those dialogs are open).

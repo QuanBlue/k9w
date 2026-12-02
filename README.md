@@ -159,7 +159,8 @@ Back up the whole state into one encrypted file with `k9w backup`, and restore i
 another cluster or local mode, with `k9w restore` ([docs/deploy.md](docs/deploy.md#backup)), or from
 the admin console's Backup section (`:backup`).
 Or let k9w upload one every night to S3-compatible storage, encrypted to age keys that never
-enter the cluster ([scheduled backups](docs/deploy.md#scheduled-backups-to-object-storage)).
+enter the cluster ([scheduled backups](docs/deploy.md#scheduled-backups-to-object-storage)); the Backup
+section shows them, runs one now and restores from the bucket.
 
 ## Security defaults
 

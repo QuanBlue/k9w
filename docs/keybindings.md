@@ -408,10 +408,22 @@ Export the whole state of k9w into one encrypted file, and import such a file to
 - **Import** (`i`): pick the file (at most 64 MiB; larger: the CLI) and type its passphrase. The server checks it and shows a **preview**; nothing is written yet. The preview says first whether the backup was made **by this installation**; for another installation, or a backup that does not say (an older k9w), a red warning: a restore installs every key in the file. Then backup and installation side by side, what each part does, warnings (a different external URL makes passkeys useless), the reference values that differ and whether the backup's remote clusters answer. The check waits 10 minutes, for you only.
 - **Restore** (`<Restore…>` in the preview): type the namespace (`restore` in local mode) and verify again. Before anything is written the current state downloads as a **safety backup** (same passphrase; in local mode also kept in the data directory). Then everyone is signed out: the dialog shows what was written and `<Sign in>`. If it fails part way, it names the parts written and the way back (`k9w restore --in <safety backup>`). A damaged safety backup is restored only with the CLI (`k9w restore --force`).
 
+**Object storage.** Below the file tools, the panel of the scheduled backups to S3-compatible storage ([deploy.md](deploy.md#scheduled-backups-to-object-storage), [api.md](api.md#appendix-j-backups-to-object-storage)). When they are not configured it says how to turn them on (`backup.objectStorage` in the Helm values, `--backup-s3-bucket` in local mode) and has no button.
+
+- **Status**: the endpoint, bucket and prefix (never a credential), where the credentials come from, the schedule (UTC) with the next run, how many backups are kept, the age public keys the backups are encrypted to, the last run and the last success, and a warning when the last upload failed (the same one the header's diagnostic shows to admins).
+- **Run now** (`n`, `<Run now>`): makes a backup and uploads it. A two-factor verification may be asked. The panel shows it queued, running and then done, or the storage's error, and reads the status every 2 seconds meanwhile. While a run (on any replica) or a restore is going on it is refused with the server's message.
+- **The list** (`j` `k` `g` `G` `Ctrl-f` `Ctrl-b` move the cursor, `r` reads the status and the list again, a click picks a row): the bucket's backups, newest first, with the time, age, size, kind and the k9w version that wrote it. The kind is `scheduled`, `safety` (the safety backups of restores from the bucket, never deleted) or `other`.
+- **Restore from a backup** (`Enter` on the row, `<Restore…>`, a double click): paste the **age secret key** of the backup (the `AGE-SECRET-KEY-1…` line, or the whole identity file; the field hides it). The server downloads the object (at most 64 MiB; larger: `k9w restore --from s3://…`), decrypts it with the key and shows the same **preview** as an import, with the bucket it came from and its hash; nothing is written yet. Then `<Restore…>`, the typed namespace (`restore` in local mode), and the restore: the server downloads the object again and refuses it if it is not the file you saw (`backup_changed`). The **safety backup** of the current state goes to the bucket under `<prefix>safety/`, encrypted to the key that opened the backup and the configured recipients (the dialog shows a note when a file's limit of 16 keys left some out); nothing comes down to the browser. Then everyone is signed out and the page leads to the sign-in, as after an import. This page keeps the key in memory only until the dialogs close; the server never stores or logs it.
+- **Busy and limits**: one backup step runs at a time on a server (an upload, an export, a check or a restore). A check or restore that meets another answers with the server's words and `try again`; a field with the key keeps it for the next try. Five checks a minute per admin.
+
 | Key | Action |
 |---|---|
 | `e` | Export a backup |
 | `i` | Import a backup (preview, then restore) |
+| `n` | Run a backup to object storage now |
+| `j` `k` `g` `G` | Move the cursor in the bucket's list (scroll when there is none) |
+| `Enter` | Restore from the backup under the cursor (key, preview, confirmation) |
+| `r` | Read the bucket's status and list again |
 | `Tab` `Shift-Tab` `Enter` | Move between the fields and buttons of a dialog, choose |
 | `Esc` | Close the dialog (a click outside too); in the section: back |
 

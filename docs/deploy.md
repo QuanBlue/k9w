@@ -833,6 +833,14 @@ local instead); retention never deletes it. The admin API does the same from a b
 ([api.md, Appendix J](api.md#appendix-j-backups-to-object-storage)). There the identity is sent
 in the request body for that request only, and is never stored.
 
+**In the admin console.** The **Backup** section (`:backup`) has an **Object storage** panel below the file
+tools. It shows the endpoint, bucket and prefix (never a credential), the schedule and next run, how many
+backups are kept, the age public keys, the last run and the warning of a failed upload. `n` runs a backup
+now (a two-factor verification may be asked), `j` `k` move along the backups in the bucket and `r` reads
+them again. `Enter` on one asks for its age secret key, shows the preview (nothing is written), asks for
+the typed namespace and restores, then signs everyone out, as with a file. The key is not stored by the
+server. When the feature is off, the panel says how to turn it on. See [keybindings](keybindings.md#backup-backup-section-8).
+
 Memory: a backup is built in memory before the upload (a few MiB for most installations; at
 most the size of the `k9w-*` Secrets). The default 192Mi limit has room for it.
 

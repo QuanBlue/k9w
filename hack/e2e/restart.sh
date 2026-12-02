@@ -25,7 +25,10 @@ if alive "$pid"; then
   sleep 2
   exit 1
 fi
-echo "--- restart.sh: server stopped in $((($(date +%s%N) - t0) / 1000000)) ms ---" >>"$E2E_SERVER_LOG"
+stopped="server stopped in $((($(date +%s%N) - t0) / 1000000)) ms"
+echo "--- restart.sh: $stopped ---" >>"$E2E_SERVER_LOG"
+# The server log goes with a passing run; E2E_RESTART_LOG, if set, keeps the times.
+[ -z "${E2E_RESTART_LOG:-}" ] || echo "$stopped" >>"$E2E_RESTART_LOG"
 echo "--- restart.sh: server restarted ---" >>"$E2E_SERVER_LOG"
 setsid bash -c "exec $(cat "$E2E_SERVER_CMD")" </dev/null >>"$E2E_SERVER_LOG" 2>&1 &
 echo $! >"$E2E_SERVER_PIDFILE"

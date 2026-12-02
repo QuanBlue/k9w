@@ -106,11 +106,24 @@ func (s *supervisor) integrityEvent(migrated bool) {
 
 // app.Supervisor.
 
-// Restart asks for a restart; requests made while one is queued merge.
+// Restart asks for a restart; requests made while one is queued merge into
+// it. A restore's reload takes priority: it is never lost behind a queued
+// settings restart (only the reload reads the restored keys without falling
+// back to the running settings).
 func (s *supervisor) Restart(reason string) {
-	select {
-	case s.restartc <- reason:
-	default:
+	for {
+		select {
+		case s.restartc <- reason:
+			return
+		default:
+		}
+		select {
+		case queued := <-s.restartc:
+			if queued == app.RestoreReason {
+				reason = queued
+			}
+		default:
+		}
 	}
 }
 

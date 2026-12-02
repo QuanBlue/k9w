@@ -376,7 +376,7 @@ test("i: while a backup runs: a second run is refused, and the check of a restor
   await stepUpIfAsked();
   await expect(runBanner()).toContainText(/queued|running/);
   const second = await api(page, "POST", "/api/admin/backup/bucket/run");
-  expect(second.status).toBe(409);
+  expect(second.status).toBe(429);
   expect(second.body.error.code).toBe("backup_running");
   expect(second.cacheControl).toContain("no-store");
   // The restore check needs the slot the upload holds.
@@ -534,7 +534,7 @@ test("m: signed in again, the account added after the backup is gone; no secret 
     expect(log).not.toContain(secret);
     expect(w.received.join("\n")).not.toContain(secret);
   }
-  // Expected refusals: the wrong key (400), the step-ups (401), a second run (409), a busy server (429),
+  // Expected refusals: the wrong key (400), the step-ups (401), a second run (429), a busy server (429),
   // the servers while the restore holds the lock (503).
   await expectClean(page, w, [/status of (400|401|409|429|503)/]);
 });

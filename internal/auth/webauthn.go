@@ -33,6 +33,9 @@ import (
 const (
 	// MaxPasskeys is how many passkeys an account may register.
 	MaxPasskeys = 10
+	// passkeyRecordOverhead is what the JSON of a passkey adds to its ID and data,
+	// and what the first one adds to a record (recovery codes), rounded up.
+	passkeyRecordOverhead = 1 << 10
 	// maxPasskeyLabel bounds the name a user gives a passkey, in characters.
 	maxPasskeyLabel = 64
 	// passkeyChallengeTTL is how long a challenge can be answered.

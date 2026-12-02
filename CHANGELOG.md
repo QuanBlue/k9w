@@ -116,6 +116,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- An open WebSocket ends when the access table gives its account another role or other
+  namespaces on that cluster, instead of keeping the old groups until it closes.
 - A table or Pulses tile refused by the subscription rate limit (many view or namespace
   switches in a few seconds) is asked for again by itself instead of staying in error.
 - `k9w user delete` removes the account's rows from the access tables of the clusters, as the

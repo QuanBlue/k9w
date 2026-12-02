@@ -77,7 +77,7 @@ type scopeEnv struct {
 func newScopeEnv(t *testing.T, id kube.Identity) *scopeEnv { return newScopeEnvWith(t, id, nil) }
 
 // newScopeEnvWith is newScopeEnv with the assistant on (nil: off).
-func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service) *scopeEnv {
+func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service, opts ...func(*Options)) *scopeEnv {
 	t.Helper()
 	e := &scopeEnv{primary: newRecordingAPI(t, "primary"), prod: newRecordingAPI(t, "prod"), ops: newRecordingAPI(t, "ops")}
 	cfg, err := config.Load([]string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}, func(string) string { return "" }, io.Discard)
@@ -109,9 +109,13 @@ func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service) *scopeEnv 
 	hub := ws.NewHub(ws.ClusterSource(e.reg.FactoryFor), ws.HubOptions{})
 	t.Cleanup(hub.Close)
 	e.auth = &fakeAuth{id: id}
-	e.s, err = New(Options{Config: cfg, Kube: f, Clusters: e.reg, Auth: e.auth, Hub: hub, Version: "v0.1.0", AI: svc, Audit: &audit.Recorder{},
+	o := Options{Config: cfg, Kube: f, Clusters: e.reg, Auth: e.auth, Hub: hub, Version: "v0.1.0", AI: svc, Audit: &audit.Recorder{},
 		AuthMiddleware: func(h http.Handler) http.Handler { return h },
-		AuthHandler:    http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })})
+		AuthHandler:    http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	e.s, err = New(o)
 	if err != nil {
 		t.Fatal(err)
 	}

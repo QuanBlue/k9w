@@ -350,6 +350,48 @@ func TestApplyCard(t *testing.T) {
 	}
 }
 
+// An apply that changes what an existing workload runs or may do is offered,
+// labelled high risk; a change of anything else carries no label.
+func TestApplyCardFlagsWorkloadChanges(t *testing.T) {
+	dep := func(sa string) kube.Object {
+		d := deployment(3)
+		ps := d["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		if sa != "" {
+			ps["serviceAccountName"] = sa
+		}
+		return d
+	}
+	withSpec := func(podExtra, ctrExtra string) string {
+		return strings.Replace(strings.Replace(applyYAML, "        image: web:2\n", "        image: web:1\n"+ctrExtra, 1),
+			"    spec:\n      containers:", "    spec:\n"+podExtra+"      containers:", 1)
+	}
+	for _, c := range []struct {
+		name, sa, yaml, want string
+	}{
+		{"image", "", applyYAML, "high risk: changes image of container app"},
+		{"env", "", withSpec("", "        env:\n        - name: A\n          value: b\n"), "high risk: changes env of container app"},
+		{"command", "", withSpec("", "        command: [sh]\n"), "high risk: changes command of container app"},
+		{"args", "", withSpec("", "        args: [-x]\n"), "high risk: changes args of container app"},
+		{"container securityContext", "", withSpec("", "        securityContext:\n          readOnlyRootFilesystem: true\n"), "high risk: changes securityContext of container app"},
+		{"pod securityContext", "", withSpec("      securityContext:\n        fsGroup: 1\n", ""), "high risk: changes the pod securityContext"},
+		{"new container", "", withSpec("", "      - name: side\n        image: x:1\n"), "high risk: changes a new container side"},
+		{"non-default account", "builder", applyYAML, "high risk: changes image of container app; the pods run as ServiceAccount builder, not the namespace default"},
+		{"replicas only", "", strings.Replace(withSpec("", ""), "replicas: 3", "replicas: 4", 1), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.put("apps/v1/deployments", "default", "web", dep(c.sa))
+			card, _ := e.proposal(actionJSON("apply", "apps/v1/deployments", "default", "web", `"yaml":`+jsonStr(c.yaml)))
+			if !card.Executable || card.Blocked != "" {
+				t.Fatalf("the card is still offered: %+v", card)
+			}
+			if card.Impact != c.want {
+				t.Fatalf("impact %q, want %q", card.Impact, c.want)
+			}
+		})
+	}
+}
+
 func TestApplyCardPinsGeneration(t *testing.T) {
 	dep := kube.GVR{Group: "apps", Version: "v1", Resource: "deployments"}
 	withYAML := func(extra string) string {

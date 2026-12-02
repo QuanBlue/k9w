@@ -391,6 +391,7 @@ func applyCard(act Action, gvr kube.GVR, res kube.APIResource, live kube.Object,
 		return
 	}
 	card.Before, card.After, card.ResourceVersion = by, ay, rv
+	card.Impact = workloadChange(live, obj)
 	switch {
 	case len(ay) > maxCardYAML:
 		card.Blocked = "the YAML is too large"
@@ -399,6 +400,116 @@ func applyCard(act Action, gvr kube.GVR, res kube.APIResource, live kube.Object,
 	case by == ay:
 		card.Blocked = "no change"
 	}
+}
+
+// podSpecOf finds the pod spec of a workload object: its own spec (a Pod), a
+// template (Deployment, StatefulSet, DaemonSet, Job) or a CronJob's job
+// template. It is nil for any other object.
+func podSpecOf(o map[string]any) map[string]any {
+	spec, _ := o["spec"].(map[string]any)
+	if spec == nil {
+		return nil
+	}
+	if _, ok := spec["containers"]; ok {
+		return spec
+	}
+	if jt, _ := spec["jobTemplate"].(map[string]any); jt != nil {
+		spec, _ = jt["spec"].(map[string]any)
+	}
+	tpl, _ := spec["template"].(map[string]any)
+	ps, _ := tpl["spec"].(map[string]any)
+	return ps
+}
+
+// unset is true for the values the API treats as absent.
+func unset(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		return len(x) == 0
+	case []any:
+		return len(x) == 0
+	case string:
+		return x == ""
+	}
+	return false
+}
+
+// differs reports whether two decoded values are not the same, with an empty
+// value and an absent one counted as the same.
+func differs(a, b any) bool {
+	if unset(a) && unset(b) {
+		return false
+	}
+	return canonAny(a) != canonAny(b)
+}
+
+func canonAny(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// workloadChange is the server-made impact note of an apply that changes an
+// existing workload: what the pods run (image, command, args, env) or what
+// they may do (securityContext) is not what the person reads in a summary, so
+// the card says it, as high risk, with the ServiceAccount the pods run as when
+// it is not the default one. It is a label, not a refusal; "" when the object
+// is no workload or none of this changes. Only names of fields and containers
+// are given, never values.
+func workloadChange(live, proposed map[string]any) string {
+	lp, pp := podSpecOf(live), podSpecOf(proposed)
+	if lp == nil || pp == nil {
+		return ""
+	}
+	var what []string
+	if differs(lp["securityContext"], pp["securityContext"]) {
+		what = append(what, "the pod securityContext")
+	}
+	for _, list := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		old := map[string]map[string]any{}
+		ol, _ := lp[list].([]any)
+		for _, e := range ol {
+			if c, _ := e.(map[string]any); c != nil {
+				n, _ := c["name"].(string)
+				old[n] = c
+			}
+		}
+		pl, _ := pp[list].([]any)
+		for _, e := range pl {
+			c, _ := e.(map[string]any)
+			if c == nil {
+				continue
+			}
+			n, _ := c["name"].(string)
+			name := clipRunes(keepNameChars(n), 63)
+			o, had := old[n]
+			if !had {
+				what = append(what, "a new container "+name)
+				continue
+			}
+			for _, f := range []string{"image", "command", "args", "env", "securityContext"} {
+				if differs(o[f], c[f]) {
+					what = append(what, f+" of container "+name)
+				}
+			}
+		}
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	if len(what) > 6 {
+		what = append(what[:6], "more")
+	}
+	out := "high risk: changes " + strings.Join(what, ", ")
+	sa, _ := lp["serviceAccountName"].(string)
+	if sa == "" {
+		sa, _ = lp["serviceAccount"].(string)
+	}
+	if sa != "" && sa != "default" {
+		out += "; the pods run as ServiceAccount " + clipRunes(keepNameChars(sa), 63) + ", not the namespace default"
+	}
+	return out
 }
 
 // hasPlaceholder reports whether some string in proposed holds the redaction

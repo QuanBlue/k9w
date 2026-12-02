@@ -1050,7 +1050,8 @@ in order:
   it: read-only server, Secret, missing object) with `blocked` saying why, `typeName` (the
   person must type the object name to confirm), `replicasFrom`/`replicasTo` (scale),
   `before`/`after`/`resourceVersion` (apply, as YAML), `revisionFrom`/`revisionTo` (Helm
-  rollback), `impact`, `expires` (RFC 3339).
+  rollback), `impact` (a server-made note; for an apply that changes the image, command, args, env
+  or securityContext of an existing workload it starts with `high risk:`), `expires` (RFC 3339).
 - Consecutive `text` events are merged and sent at most every 50 ms; any other event
   flushes the text before it, so the order is kept.
 - The turn is a stream under the message `id`. `close` (or `unsub`) with that id stops the

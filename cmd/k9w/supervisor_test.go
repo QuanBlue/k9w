@@ -517,3 +517,25 @@ func TestRelaySwitchesViews(t *testing.T) {
 		t.Fatalf("after close: %v", err)
 	}
 }
+
+// Restart requests merge while one is queued, and a restore's reload wins: a
+// settings restart queued first does not swallow it (critic, audit run-3).
+func TestRestartReasonsMergeRestoreFirst(t *testing.T) {
+	s := &supervisor{restartc: make(chan string, 1)}
+	s.Restart("settings change")
+	s.Restart(app.RestoreReason)
+	s.Restart("settings change")
+	if got := <-s.restartc; got != app.RestoreReason {
+		t.Fatalf("queued %q, want the restore's reload", got)
+	}
+	s.Restart("a")
+	s.Restart("b")
+	if got := <-s.restartc; got != "b" {
+		t.Fatalf("queued %q, want the latest", got)
+	}
+	select {
+	case got := <-s.restartc:
+		t.Fatalf("a second request is queued: %q", got)
+	default:
+	}
+}

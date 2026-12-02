@@ -105,6 +105,11 @@ func check(b *Bundle) (Counts, error) {
 		if !ok {
 			return c, fmt.Errorf("%w: unknown part %q", ErrInvalid, name)
 		}
+		// The manifest records the admin's choice: a backup made without the
+		// conversations holds none (a missing shard is then intended).
+		if isConv(name) && !m.Conversations {
+			return c, fmt.Errorf("%w: part %s in a backup made without the conversations", ErrInvalid, name)
+		}
 		// A new export fills the manifest when it is written.
 		if pi, ok := listed[name]; ok && pi.Schema > p.schema {
 			return c, fmt.Errorf("%w: part %s has format %d and this k9w reads up to %d; restore it with k9w %s or later", ErrNewer, name, pi.Schema, p.schema, versionOr(m.K9WVersion))

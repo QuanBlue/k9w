@@ -191,7 +191,7 @@ export default function BackupSection(): JSX.Element {
             <dt>External URL</dt>
             <dd>{i()!.externalURL || "-"}</dd>
             <dt>A backup holds</dt>
-            <dd>every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and (unless left out) the assistant's conversations, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).</dd>
+            <dd>every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).</dd>
             <dt>A restore</dt>
             <dd>
               <b>replaces everything</b> with the backup and signs everyone out. You check the file first (nothing is written), then type <code>{i()!.confirm}</code> and verify again. Before anything is written, the current state comes down to your browser as a safety backup
@@ -272,7 +272,7 @@ export default function BackupSection(): JSX.Element {
           )}
         </Match>
         <Match when={dialog()?.d === "brestore" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string; word: string })}>
-          {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} sha256={d().a.sha256} word={d().word} onClose={close} />}
+          {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} token={d().a.token} sha256={d().a.sha256} word={d().word} onClose={close} />}
         </Match>
       </Switch>
     </Frame>
@@ -293,7 +293,8 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
   let pass!: HTMLInputElement;
   let again!: HTMLInputElement;
   const [typed, setTyped] = createSignal("");
-  const [conv, setConv] = createSignal(true);
+  // The stored conversations are left out unless the admin includes them.
+  const [conv, setConv] = createSignal(false);
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal<{ name: string; size: number; sha: string } | null>(null);
@@ -346,8 +347,11 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
             <label for="bk-pass2">Passphrase again</label>
             <input ref={again} id="bk-pass2" type="password" autocomplete="new-password" onInput={() => setErr("")} />
             <label class="bk-check">
-              <input id="bk-conv" type="checkbox" checked={conv()} onChange={(e) => setConv(e.currentTarget.checked)} /> include the assistant's conversations
+              <input id="bk-conv" type="checkbox" checked={conv()} aria-describedby="bk-conv-why" onChange={(e) => setConv(e.currentTarget.checked)} /> Include stored AI conversations
             </label>
+            <p id="bk-conv-why" class="acct-hint">
+              Gives whoever holds the file and its passphrase every user's conversations.
+            </p>
             <p class="acct-hint">
               At least {MIN_PASSPHRASE} characters; a phrase of a few words is best. It is stored nowhere and there is no other way to open the file: keep it apart from the file. The file holds every key of k9w. A new two-factor verification may be asked.
             </p>
@@ -473,11 +477,28 @@ function whereOf(s: Summary): string {
 
 const list = (v: string[] | undefined) => (v && v.length ? v.join(", ") : "-");
 
-/** Where the backup comes from: "same", "other" or "unknown" (no ID recorded). */
-export function originOf(pv: Preview): "same" | "other" | "unknown" {
+/** Where the backup comes from: "same", "unproven" (names this installation, proves nothing), "other" or "unknown" (no ID recorded). */
+export function originOf(pv: Preview): "same" | "unproven" | "other" | "unknown" {
   if (pv.sameInstallation) return "same";
+  if (pv.originUnproven) return "unproven";
   return pv.backup.installation ? "other" : "unknown";
 }
+
+/** The title and the sentence of the origin banner, by origin. */
+const originBanner: Record<ReturnType<typeof originOf>, [string, string]> = {
+  same: ["", ""],
+  unproven: ["UNPROVEN ORIGIN.", "This backup names this installation but does not prove it was made here (an older k9w did not sign its backups; the installation ID is public, anyone can copy it)."],
+  other: ["ANOTHER INSTALLATION.", "This backup was not made here."],
+  unknown: ["UNKNOWN INSTALLATION.", "This backup does not say which installation made it (an older k9w): maybe another one."],
+};
+
+/** The confirmation's line about an origin other than this installation. */
+const originConfirm: Record<ReturnType<typeof originOf>, string> = {
+  same: "",
+  unproven: "This backup does not prove that this installation made it.",
+  other: "This backup comes from another installation.",
+  unknown: "This backup does not say which installation made it.",
+};
 
 const shortID = (id?: string) => (id ? id.slice(0, 12) : "-");
 
@@ -488,7 +509,7 @@ function Origin(props: { pv: Preview }): JSX.Element {
     <div class={o() === "same" ? "bk-origin" : "bk-origin bk-origin-bad"} role={o() === "same" ? undefined : "alert"} data-origin={o()}>
       <Show when={o() !== "same"} fallback={<p>This backup was made by this installation{props.pv.safety ? " (a safety backup, written by an earlier restore)" : ""}.</p>}>
         <p>
-          <b>{o() === "other" ? "ANOTHER INSTALLATION." : "UNKNOWN INSTALLATION."}</b> {o() === "other" ? "This backup was not made here." : "This backup does not say which installation made it (an older k9w): maybe another one."} A restore
+          <b>{originBanner[o()][0]}</b> {originBanner[o()][1]} A restore
           installs all of its keys and cluster credentials: whoever made or can change the file, and knows its passphrase, could sign in here as anyone. Restore it only if you trust where it comes from.
         </p>
       </Show>
@@ -522,7 +543,9 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
     ["external URL", b().externalURL || "-", c().externalURL || "-"],
     ["users (admins)", `${b().users} (${b().admins})`, `${c().users} (${c().admins})`],
     ["remote clusters", String(b().clusters), String(c().clusters)],
-    ["conversations", String(b().conversations), String(c().conversations)],
+    pv().noConversations
+      ? ["AI conversations", "not in this backup", `${c().conversations} (deleted)`]
+      : ["AI conversations", String(b().conversations), String(c().conversations)],
     ["AI providers", list(b().aiProviders), list(c().aiProviders)],
     ["AI API keys", String(b().aiKeys), String(c().aiKeys)],
     ["settings.json", b().settings ? "yes" : "-", c().settings ? "yes" : "-"],
@@ -628,7 +651,7 @@ export function ConfirmRestoreDialog(props: {
         <div class="confirm-msg">
           <Show when={originOf(props.a.preview) !== "same"}>
             <p class="bk-bad" data-origin-confirm>
-              <b>{originOf(props.a.preview) === "other" ? "This backup comes from another installation." : "This backup does not say which installation made it."}</b> Its keys and credentials will be trusted here.
+              <b>{originConfirm[originOf(props.a.preview)]}</b> Its keys and credentials will be trusted here.
             </p>
           </Show>
           <p>
@@ -644,7 +667,7 @@ export function ConfirmRestoreDialog(props: {
           >
             <p data-bucket-safety>
               Before anything is written, the current state is uploaded to the bucket as a <b>safety backup</b> under <code>{props.toBucket}</code>, encrypted to the key that opened this backup and to the configured recipients; it does not come down to this browser. A new two-factor
-              verification may be asked first.
+              verification is asked first.
             </p>
           </Show>
         </div>

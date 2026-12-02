@@ -565,7 +565,7 @@ several, and needs no database and no volume.
 | `k9w-activity` | Sessions in use and when they were last used, and the state of the scheduled backups (the claimed slot, the last runs) | no |
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
-| `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | yes, unless `--no-conversations` |
+| `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
 at most two statistics updates and six usage updates a minute from a pod that has something to
@@ -616,8 +616,8 @@ kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 `k9w backup` writes the whole state into one encrypted file; `k9w restore` checks such a file,
 shows what would change, and replaces everything with it
 ([ADR 0016](decisions/0016-backup-restore.md)). The file holds the Secrets marked *yes* in
-[the table above](#where-k9w-keeps-its-data) (the conversations unless `--no-conversations`),
-a manifest, and reference Helm values derived from the running configuration, without
+[the table above](#where-k9w-keeps-its-data) (the stored AI conversations only with
+`--include-conversations`), a manifest, and reference Helm values derived from the running configuration, without
 secrets. It is encrypted with a passphrase of at least 16 characters (argon2id,
 XChaCha20-Poly1305 in 1 MiB chunks). Keep the passphrase apart from the file: nothing else opens it.
 
@@ -681,6 +681,11 @@ passphrase is asked twice):
 k9w backup --namespace k9w            # writes k9w-backup-<UTC time>.k9wb here, mode 0600
 ```
 
+**Stored AI conversations** are left out unless you add `--include-conversations`
+([ADR 0019](decisions/0019-backup-conversations-opt-in.md)): they hold cluster data people read
+and what they asked, and whoever has the file and its passphrase reads them all. A restore of a
+backup without them deletes the conversations stored at that time (the preview says so).
+
 **Restore** — always look first; `--dry-run` decrypts, checks and shows, and writes nothing:
 
 ```sh
@@ -702,8 +707,8 @@ What a restore does:
    keys, users, assistant settings and clusters are all there, the records are of formats this
    release reads (a backup of a **newer** k9w is refused: upgrade first), and they verify with
    the keys inside the backup. A wrong passphrase or a damaged file stops here.
-2. **Shows** backup and installation side by side (users and admins, clusters, conversations,
-   AI providers, settings), the reference values that differ (never applied: change the Helm
+2. **Shows** backup and installation side by side (users and admins, clusters, conversations
+   or "not in this backup", AI providers, settings), the reference values that differ (never applied: change the Helm
    values yourself), whether the backup's remote clusters answer, and warnings. **A different
    external URL makes passkeys useless** (they are bound to the address): those users sign in
    with TOTP or a recovery code and register a new passkey.
@@ -715,8 +720,8 @@ What a restore does:
    last, and lets go. The whole restore takes about 15 seconds.
    Every pod reloads by itself; one that cannot start with the restored state retries for about
    15 seconds, then exits so Kubernetes restarts it (it never goes back to the old settings).
-   **Everyone is signed out**. Parts the backup does not have (conversations of a
-   `--no-conversations` backup, statistics) are emptied: a restore replaces everything. The
+   **Everyone is signed out**. Parts the backup does not have (the conversations of a
+   backup made without them, statistics) are emptied: a restore replaces everything. The
    command prints `Written:` and what it wrote; check the pods (`kubectl get pods`) to see them
    back.
 
@@ -736,7 +741,8 @@ A backup restores anywhere ([runbook, step 4](#runbook)): `--users-file` selects
 
 **In the admin console.** The **Backup** section (`:backup`, `k9w:admin` and a two-factor
 verification) does the same from the browser, through the pod's own ServiceAccount. **Export**
-(`e`) downloads the file. **Import** (`i`) uploads one (at most 64 MiB; a larger one, or a
+(`e`) downloads the file; the stored AI conversations go in only when you check **Include
+stored AI conversations** (unchecked by default). **Import** (`i`) uploads one (at most 64 MiB; a larger one, or a
 damaged safety backup (`--force`), needs the CLI), shows the same preview, with a red warning
 when the backup was not made by this installation, and restores after you type the namespace
 and verify again. The safety backup comes down to your browser before anything is written (a
@@ -751,7 +757,8 @@ time per pod, and one checked backup per pod, which fits the chart's 192 MiB mem
 usual states; raise it if your state nears the 64 MiB upload limit.
 
 Store backups with the same care as cluster credentials: a backup and its passphrase give every
-key k9w has (sessions, TOTP secrets, API keys, cluster credentials, conversations).
+key k9w has (sessions, TOTP secrets, API keys, cluster credentials, and the conversations when
+included).
 
 ## Scheduled backups to object storage
 
@@ -769,6 +776,9 @@ How it runs:
   while k9w was down runs once after the start if it is less than 6 h late, and a failure is
   retried twice, 15 minutes apart.
 - After a successful upload, the backups beyond the newest 14 (`keep`) are deleted.
+- The stored AI conversations are left out unless `includeConversations: true`; whoever holds a
+  backup and a private key then reads every user's conversations. Restoring a backup without
+  them deletes the conversations stored at that time.
 - Failures show in the pod log, the audit log (`backup_upload`), and, for admins, in the header
   diagnostic.
 
@@ -901,7 +911,7 @@ tools. It shows the endpoint, bucket and prefix (never a credential), the schedu
 backups are kept, the age public keys, the last run and the warning of a failed upload. `n` runs a backup
 now (a two-factor verification may be asked), `j` `k` move along the backups in the bucket and `r` reads
 them again. `Enter` on one asks for its age secret key, shows the preview (nothing is written), asks for
-the typed namespace (and a new verification when the last one is older than 5 minutes) and restores, then signs everyone out, as with a file. The key is not stored by the
+the typed namespace and a new verification (made after the preview) and restores, then signs everyone out, as with a file. The key is not stored by the
 server. When the feature is off, the panel says how to turn it on. See [keybindings](keybindings.md#backup-backup-section-8).
 
 Memory: a backup is built in memory before the upload (a few MiB for most installations; at

@@ -32,8 +32,10 @@ change flags, chart values or the API.
 - Backup and restore of the whole state, in one passphrase-encrypted file
   ([ADR 0016](docs/decisions/0016-backup-restore.md)):
   - `k9w backup` and `k9w restore`: the keys, accounts, assistant settings and API keys, remote
-    clusters, statistics, usage counts, conversations (unless `--no-conversations`) and, in
-    local mode, `settings.json`, with a manifest and reference Helm values. Argon2id with a
+    clusters, statistics, usage counts, in local mode `settings.json`, and the stored AI conversations
+    only when the admin includes them (`--include-conversations`, the export dialog's
+    checkbox, Helm `backup.objectStorage.includeConversations`;
+    [ADR 0019](docs/decisions/0019-backup-conversations-opt-in.md)), with a manifest and reference Helm values. Argon2id with a
     passphrase of at least 16 characters, XChaCha20-Poly1305 in 1 MiB chunks. A restore checks
     the file (format, SHA-256 of every part, complete set, integrity with its own keys, k9w
     version), shows what changes (`--dry-run` stops there), asks for the namespace, saves a
@@ -60,7 +62,8 @@ change flags, chart values or the API.
     installation are kept (`keep`); older ones are deleted only after a successful upload, and
     never those of another installation sharing the bucket. Credentials come from a Secret, or
     from IRSA (STS web identity); a Secret wins over a role the EKS webhook injects. The
-    chart opens NetworkPolicy egress to the storage.
+    server reads at most 64 MiB of a backup from the bucket, streamed into the decryption, one
+    backup step at a time per server. The chart opens NetworkPolicy egress to the storage.
   - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
     and `k9w backup keygen`. The admin API under `/api/admin/backup/bucket` gives the status,
     the objects, run now, and a preview and restore from the bucket (the identity is sent per

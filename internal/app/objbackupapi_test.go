@@ -252,15 +252,23 @@ func TestBucketAPI(t *testing.T) {
 	r = c.post("/api/admin/backup/bucket/preview", body(key, e.id, ""))
 	pv := r.json()
 	sha, _ := pv["sha256"].(string)
-	if r.status != 200 || len(sha) != 64 || pv["preview"].(map[string]any)["confirm"] != "restore" {
+	tok, _ := pv["token"].(string)
+	if r.status != 200 || len(sha) != 64 || tok == "" || pv["preview"].(map[string]any)["confirm"] != "restore" {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 
-	// Restore: the file the preview showed, the confirmation word.
-	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+strings.Repeat("0", 64)+`","confirm":"restore"`)), 409, "backup_changed")
-	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+sha+`","confirm":"yes"`)), 400, "confirm_mismatch")
-	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, other, `,"sha256":"`+sha+`","confirm":"restore"`)), 400, "wrong_identity")
-	r = c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+sha+`","confirm":"restore"`))
+	// Restore: its preview's token, the file the preview showed, the
+	// confirmation word, a step-up made after the preview.
+	withTok := func(id *backup.X25519Identity, extra string) string { return body(key, id, `,"token":"`+tok+`"`+extra) }
+	expect(t, c.post("/api/admin/backup/bucket/restore", body(key, e.id, `,"sha256":"`+sha+`","confirm":"restore"`)), 404, "preview_gone")
+	expect(t, c.post("/api/admin/backup/bucket/restore", withTok(e.id, `,"sha256":"`+strings.Repeat("0", 64)+`","confirm":"restore"`)), 409, "preview_mismatch")
+	expect(t, c.post("/api/admin/backup/bucket/restore", withTok(e.id, `,"sha256":"`+sha+`","confirm":"yes"`)), 400, "confirm_mismatch")
+	expect(t, c.post("/api/admin/backup/bucket/restore", withTok(e.id, `,"sha256":"`+sha+`","confirm":"restore"`)), 401, "stepup_required")
+	// The checks above spent the minute's limit, which the restores share.
+	e.clock.Advance(time.Minute)
+	c.stepUp()
+	expect(t, c.post("/api/admin/backup/bucket/restore", withTok(other, `,"sha256":"`+sha+`","confirm":"restore"`)), 400, "wrong_identity")
+	r = c.post("/api/admin/backup/bucket/restore", withTok(e.id, `,"sha256":"`+sha+`","confirm":"restore"`))
 	res := r.json()
 	if r.status != 200 || !slices.Contains(toStrings(res["written"]), "keys") || res["lockReleased"] != true {
 		t.Fatalf("%d %s", r.status, r.body)
@@ -283,6 +291,8 @@ func TestBucketAPI(t *testing.T) {
 	if strings.Contains(log, "AGE-SECRET-KEY") || strings.Contains(log, strings.ToLower(e.id.String()[15:40])) {
 		t.Fatal("the identity is in the audit log")
 	}
+	// Used once.
+	expect(t, c.post("/api/admin/backup/bucket/restore", withTok(e.id, `,"sha256":"`+sha+`","confirm":"restore"`)), 404, "preview_gone")
 
 	// The step-up lapses after 5 minutes.
 	e.clock.Advance(3 * time.Minute)
@@ -376,10 +386,12 @@ func TestBucketRestoreSafetyRecipients(t *testing.T) {
 	c := adminClient(t, e.env)
 	r := c.post("/api/admin/backup/bucket/preview", identityBody(key, opener, ""))
 	sha, _ := r.json()["sha256"].(string)
+	tok, _ := r.json()["token"].(string)
 	if r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
-	r = c.post("/api/admin/backup/bucket/restore", identityBody(key, opener, `,"sha256":"`+sha+`","confirm":"restore"`))
+	c.stepUp()
+	r = c.post("/api/admin/backup/bucket/restore", identityBody(key, opener, `,"token":"`+tok+`","sha256":"`+sha+`","confirm":"restore"`))
 	res := r.json()
 	if r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.body)
@@ -401,11 +413,81 @@ func TestBucketRestoreSafetyRecipients(t *testing.T) {
 	// With the opener among the configured keys: no duplicate, no note.
 	putBackup(t, e, "k9w/k9w-backup-20261201-010000.k9wb", e.id.Recipient())
 	e.clock.Advance(time.Minute)
+	c.stepUp()
 	r = c.post("/api/admin/backup/bucket/preview", identityBody("k9w/k9w-backup-20261201-010000.k9wb", e.id, ""))
 	sha, _ = r.json()["sha256"].(string)
-	r = c.post("/api/admin/backup/bucket/restore", identityBody("k9w/k9w-backup-20261201-010000.k9wb", e.id, `,"sha256":"`+sha+`","confirm":"restore"`))
+	tok, _ = r.json()["token"].(string)
+	c.stepUp()
+	r = c.post("/api/admin/backup/bucket/restore", identityBody("k9w/k9w-backup-20261201-010000.k9wb", e.id, `,"token":"`+tok+`","sha256":"`+sha+`","confirm":"restore"`))
 	if res := r.json(); r.status != 200 || res["safetyNote"] != nil {
 		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
+
+// The restore from the bucket is bound to its preview, as the restore of an
+// upload: a token of this login, for this object and file, used once, gone
+// after 10 minutes; a step-up made after the preview; the rate limit of the
+// checks.
+func TestBucketRestoreNeedsItsPreview(t *testing.T) {
+	e := newBucketEnv(t, true)
+	const key = "k9w/k9w-backup-20261201-000000.k9wb"
+	const key2 = "k9w/k9w-backup-20261201-010000.k9wb"
+	putBackup(t, e, key, e.id.Recipient())
+	putBackup(t, e, key2, e.id.Recipient())
+	c := adminClient(t, e.env)
+	preview := func(c *client, k string) (tok, sha string) {
+		t.Helper()
+		r := c.post("/api/admin/backup/bucket/preview", identityBody(k, e.id, ""))
+		if r.status != 200 {
+			t.Fatalf("preview: %d %s", r.status, r.body)
+		}
+		return r.json()["token"].(string), r.json()["sha256"].(string)
+	}
+	restore := func(c *client, k, tok, sha string) resp {
+		return c.post("/api/admin/backup/bucket/restore", identityBody(k, e.id, `,"token":"`+tok+`","sha256":"`+sha+`","confirm":"restore"`))
+	}
+	tok, sha := preview(c, key)
+	// Another login of the same administrator: not its preview.
+	other := e.client()
+	if r := other.login("root", testPassword); r.json()["next"] != "totp" {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	e.clock.Advance(31 * time.Second)
+	if r := other.post("/api/auth/totp", `{"code":"`+e.code(c.totp)+`"}`); r.status != 200 {
+		t.Fatalf("totp: %d %s", r.status, r.body)
+	}
+	other.totp = c.totp
+	other.me()
+	other.stepUp()
+	expect(t, restore(other, key, tok, sha), 404, "preview_gone")
+	// A new preview of the login replaces its previous one.
+	c.stepUp()
+	_, sha2 := preview(c, key2)
+	expect(t, restore(c, key, tok, sha), 404, "preview_gone")
+	// Another object or file with this token: refused.
+	tok, sha = preview(c, key)
+	c.stepUp()
+	expect(t, restore(c, key2, tok, sha2), 409, "preview_mismatch")
+	// The object changed in the bucket since the preview.
+	putBackup(t, e, key, e.id.Recipient())
+	expect(t, restore(c, key, tok, sha), 409, "backup_changed")
+	// Gone after 10 minutes.
+	tok, sha = preview(c, key)
+	e.clock.Advance(backupPreviewTTL)
+	c.stepUp()
+	expect(t, restore(c, key, tok, sha), 404, "preview_gone")
+	// The restores spend the rate limit of the checks.
+	e.clock.Advance(time.Minute)
+	tok, sha = preview(c, key)
+	c.stepUp()
+	for range bucketPreviewsPerMinute - 1 {
+		expect(t, c.post("/api/admin/backup/bucket/restore", `{"key":"`+key+`","identity":"x","token":"`+tok+`","sha256":"`+sha+`","confirm":"restore"}`), 400, "bad_identity")
+	}
+	expect(t, restore(c, key, tok, sha), 429, "rate_limited")
+	for _, l := range strings.Split(e.audit.String(), "\n") {
+		if strings.Contains(l, `"action":"backup_restore"`) && strings.Contains(l, `"outcome":"success"`) {
+			t.Fatalf("a restore ran: %s", l)
+		}
 	}
 }
 

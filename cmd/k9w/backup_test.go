@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -128,6 +130,68 @@ func TestBackupRestoreCLILocal(t *testing.T) {
 	se.Reset()
 	if code := restoreCommand([]string{"--users-file", dst, "--unlock"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 || !strings.Contains(se.String(), "no restore lock") {
 		t.Fatalf("unlock: %d %s", code, se.String())
+	}
+}
+
+// k9w backup leaves the stored conversations out unless
+// --include-conversations; the manifest and the audit line record the
+// choice, and the preview of a backup without them says the current ones go.
+func TestBackupCLIConversationsChoice(t *testing.T) {
+	getenv := func(string) string { return "" }
+	src := localInstall(t, "alice")
+	pf := filepath.Join(t.TempDir(), "pass")
+	const pass = "a passphrase of some length"
+	if err := os.WriteFile(pf, []byte(pass+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(file string) backup.Manifest {
+		t.Helper()
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		p, err := backup.NewPassphrase(pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := backup.Open(f, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Manifest
+	}
+	var so, se bytes.Buffer
+	without := filepath.Join(t.TempDir(), "without.k9wb")
+	if code := backupCommand([]string{"--users-file", src, "--out", without, "--passphrase-file", pf}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 {
+		t.Fatalf("backup: %d %s", code, se.String())
+	}
+	if manifest(without).Conversations || !strings.Contains(se.String(), "conversations=excluded") || !strings.Contains(se.String(), "no conversations (not included)") {
+		t.Fatalf("default backup: %s", se.String())
+	}
+	se.Reset()
+	with := filepath.Join(t.TempDir(), "with.k9wb")
+	if code := backupCommand([]string{"--users-file", src, "--out", with, "--passphrase-file", pf, "--include-conversations"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 {
+		t.Fatalf("backup: %d %s", code, se.String())
+	}
+	if !manifest(with).Conversations || !strings.Contains(se.String(), "conversations=included") || !strings.Contains(se.String(), "0 conversations") || !strings.Contains(se.String(), "every user's AI conversations") {
+		t.Fatalf("--include-conversations: %s", se.String())
+	}
+
+	dst := localInstall(t, "bob")
+	se.Reset()
+	if code := restoreCommand([]string{"--users-file", dst, "--in", without, "--passphrase-file", pf, "--dry-run"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 {
+		t.Fatalf("dry run: %d %s", code, se.String())
+	}
+	if !strings.Contains(se.String(), "Stored AI conversations: not in this backup; the current ones will be deleted.") || !regexp.MustCompile(`AI conversations +not in this backup +0 \(deleted\)`).MatchString(se.String()) {
+		t.Fatalf("dry run of a backup without conversations: %s", se.String())
+	}
+	se.Reset()
+	if code := restoreCommand([]string{"--users-file", dst, "--in", with, "--passphrase-file", pf, "--dry-run"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 0 {
+		t.Fatalf("dry run: %d %s", code, se.String())
+	}
+	if strings.Contains(se.String(), "not in this backup") || !regexp.MustCompile(`AI conversations +0 +0`).MatchString(se.String()) {
+		t.Fatalf("dry run of a backup with conversations: %s", se.String())
 	}
 }
 

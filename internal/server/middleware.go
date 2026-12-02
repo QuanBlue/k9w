@@ -80,8 +80,17 @@ func isLoopbackName(h string) bool {
 	return err == nil && a.IsLoopback()
 }
 
+// ownBodyLimit are the routes whose handler bounds the body itself, above
+// maxBodyBytes: the upload of a backup to restore (auth.AdminUpload, 64 MiB;
+// docs/api.md H). The generic limit would refuse any backup over 1 MiB.
+var ownBodyLimit = map[string]bool{"POST /api/admin/backup/preview": true}
+
 func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ownBodyLimit[r.Method+" "+r.URL.Path] {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.ContentLength > maxBodyBytes {
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "request body too large")
 			return

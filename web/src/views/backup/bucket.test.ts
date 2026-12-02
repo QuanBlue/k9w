@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
   listGates: [] as Promise<void>[],
   previews: [] as { key: string; identity: string }[],
   previewError: undefined as Error | undefined,
-  restores: [] as { key: string; identity: string; sha256: string; confirm: string }[],
+  restores: [] as { key: string; identity: string; token: string; sha256: string; confirm: string }[],
   restoreError: undefined as Error | undefined,
   restoreResult: undefined as Record<string, unknown> | undefined,
   stepUps: 0,
@@ -59,8 +59,8 @@ vi.mock("./api", async (orig) => {
       if (h.previewError) throw h.previewError;
       return bucketAnswer(key);
     },
-    restoreBucket: async (key: string, identity: string, sha256: string, confirm: string) => {
-      h.restores.push({ key, identity, sha256, confirm });
+    restoreBucket: async (key: string, identity: string, token: string, sha256: string, confirm: string) => {
+      h.restores.push({ key, identity, token, sha256, confirm });
       if (h.gate) await h.gate;
       if (h.restoreError) throw h.restoreError;
       return h.restoreResult ?? restored();
@@ -120,6 +120,8 @@ function bucketAnswer(key: string): BucketPreviewAnswer {
   return {
     key,
     sha256: "cd".repeat(32),
+    token: "tok-" + key,
+    expiresAt: "2026-12-02T10:25:00Z",
     safetyPrefix: "k9w/safety/",
     preview: {
       backup: { ...s, version: "v1.2.3", installation: "inst-same-0001" },
@@ -476,7 +478,7 @@ describe("the panel", () => {
     expect(text).toContain("an access key from a mounted Secret");
     expect(text).toContain("0 2 * * *");
     expect(text).toContain("keeps the newest 14");
-    expect(text).toContain("with the assistant's conversations");
+    expect(text).toContain("with the stored AI conversations");
     expect(text).toContain("failed: put: HTTP 403 AccessDenied");
     expect(textOf(byAttr(root, "data-bucket-warning")!)).toContain("failed");
     // Public keys only, shortened.
@@ -635,14 +637,14 @@ describe("the preview and the confirmation of a bucket restore", () => {
 });
 
 describe("the restore dialog", () => {
-  const base = { objKey: "k9w/k9w-backup-20261202-020000.k9wb", identity: KEY, sha256: "cd".repeat(32), word: "restore" };
+  const base = { objKey: "k9w/k9w-backup-20261202-020000.k9wb", identity: KEY, token: "tok-1", sha256: "cd".repeat(32), word: "restore" };
   const phase = (root: Node) => byAttr(root, "data-restore-phase")!.props["data-restore-phase"];
 
-  it("restores with the confirmation word and the hash of the preview, behind a step-up, and waits for the server", async () => {
+  it("restores with the confirmation word, the preview's token and hash, behind a step-up, and waits for the server", async () => {
     const root = mount(BucketRestoreDialog, { ...base, onClose() {} });
     expect(phase(root)).toBe("running");
     await flush();
-    expect(h.restores).toEqual([{ key: base.objKey, identity: KEY, sha256: base.sha256, confirm: "restore" }]);
+    expect(h.restores).toEqual([{ key: base.objKey, identity: KEY, token: "tok-1", sha256: base.sha256, confirm: "restore" }]);
     expect(h.stepUps).toBe(1);
     expect(phase(root)).toBe("done");
     const text = textOf(root);
@@ -836,7 +838,7 @@ describe("the section", () => {
     byId(root, "bk-word").props.onInput({ currentTarget: { value: "restore" } });
     submit(root);
     await flush();
-    expect(h.restores).toEqual([{ key: obj.key, identity: KEY, sha256: "cd".repeat(32), confirm: "restore" }]);
+    expect(h.restores).toEqual([{ key: obj.key, identity: KEY, token: "tok-" + obj.key, sha256: "cd".repeat(32), confirm: "restore" }]);
     expect(textOf(root)).toContain("Restored: users, ai, keys.");
     expect(h.stepUps).toBe(2); // the preview, the restore
   });

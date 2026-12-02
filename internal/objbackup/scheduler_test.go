@@ -248,6 +248,16 @@ func (f *fixture) inst(t *testing.T) string {
 	return b.Manifest.Installation
 }
 
+// tag tags objects as the fixture's installation does (ExportResult.OriginTag).
+func (f *fixture) tag(t *testing.T) func(key, sha string) string {
+	t.Helper()
+	res, err := backup.Export(context.Background(), f.env, io.Discard, backup.ExportOptions{}, f.id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.OriginTag
+}
+
 func (f *fixture) scheduler(t *testing.T, replica string, mut func(*Options)) *Scheduler {
 	t.Helper()
 	cr, _ := ParseCron(DefaultSchedule)
@@ -313,6 +323,33 @@ func TestOneReplicaRunsASlot(t *testing.T) {
 	ev := f.audit.events()
 	if len(ev) != 2 || ev[0].Action != audit.BackupUpload || ev[0].Outcome != audit.Success || !strings.Contains(ev[0].Detail, "trigger=schedule") {
 		t.Fatalf("%+v", ev)
+	}
+}
+
+// Scheduled backups leave the stored conversations out unless the
+// configuration includes them; the status and the manifest say which.
+func TestScheduledConversationsChoice(t *testing.T) {
+	ctx := context.Background()
+	for _, include := range []bool{false, true} {
+		f := newFixture(t)
+		s := f.scheduler(t, "pod-a", func(o *Options) { o.Conversations = include })
+		s.Tick(ctx)
+		keys := f.bucket.keys(DefaultPrefix)
+		if len(keys) != 1 {
+			t.Fatalf("include %v: %v", include, keys)
+		}
+		bnd, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, f.id) })
+		if err != nil || bnd.Manifest.Conversations != include {
+			t.Fatalf("include %v: manifest %+v, %v", include, bnd, err)
+		}
+		st, err := s.Status(ctx, "", "")
+		if err != nil || st.Conversations != include {
+			t.Fatalf("include %v: status %+v, %v", include, st, err)
+		}
+		ev := f.audit.events()
+		if len(ev) != 1 || !strings.HasSuffix(ev[0].Detail, " conversations="+backup.ConversationsWord(include)) {
+			t.Fatalf("include %v: audit %+v", include, ev)
+		}
 	}
 }
 
@@ -383,13 +420,14 @@ func TestMissedSlotCatchUp(t *testing.T) {
 	}
 }
 
-// fill puts days of scheduled backups of inst in the bucket, and objects that
-// are not scheduled backups.
-func fill(b *memBucket, days int, inst string) {
+// fill puts days of scheduled backups of inst, tagged by tag, in the bucket,
+// and objects that are not scheduled backups.
+func fill(b *memBucket, days int, inst string, tag func(key, sha string) string) {
 	for i := range days {
 		k := fmt.Sprintf("k9w/k9w-backup-202611%02d-020000.k9wb", i+1)
+		sha := fmt.Sprintf("%064x", i)
 		b.objects[k] = []byte("old")
-		b.meta[k] = map[string]string{"k9w-installation": inst}
+		b.meta[k] = map[string]string{"k9w-installation": inst, "k9w-sha256": sha, "k9w-origin": tag(k, sha)}
 	}
 	b.objects["k9w/safety/k9w-safety-20261101-101010.k9wb"] = []byte("safety")
 	b.objects["k9w/notes.txt"] = []byte("someone else's")
@@ -399,7 +437,7 @@ func fill(b *memBucket, days int, inst string) {
 
 func TestDeleteOnlyAfterUploadSucceeded(t *testing.T) {
 	f := newFixture(t)
-	fill(f.bucket, 20, f.inst(t))
+	fill(f.bucket, 20, f.inst(t), f.tag(t))
 	before := len(f.bucket.keys(""))
 	f.bucket.putErr = &objstore.Error{Op: "put", Status: 404, Code: "NoSuchBucket", Message: "The specified bucket does not exist"}
 	var logs bytes.Buffer
@@ -488,7 +526,7 @@ func TestRetriesThenGivesUp(t *testing.T) {
 // replica's clock is behind and names it older than the others.
 func TestRetentionKeepsTheNewUpload(t *testing.T) {
 	f := newFixture(t)
-	fill(f.bucket, 20, f.inst(t))
+	fill(f.bucket, 20, f.inst(t), f.tag(t))
 	f.clk.set("2026-10-01T02:00:10Z")
 	s := f.scheduler(t, "pod-slow", func(o *Options) { o.Keep = 3 })
 	s.Tick(context.Background())
@@ -651,11 +689,13 @@ func TestSafetyWriter(t *testing.T) {
 // old backups; objects without the installation metadata are never removed.
 func TestPruneOnlyThisInstallation(t *testing.T) {
 	f := newFixture(t)
-	fill(f.bucket, 10, f.inst(t))
+	fill(f.bucket, 10, f.inst(t), f.tag(t))
+	other := newFixture(t)
 	for i := range 10 {
 		k := fmt.Sprintf("k9w/k9w-backup-202610%02d-020000.k9wb", i+1)
+		sha := fmt.Sprintf("%064x", i)
 		f.bucket.objects[k] = []byte("theirs")
-		f.bucket.meta[k] = map[string]string{"k9w-installation": "ANOTHERINSTALLATION"}
+		f.bucket.meta[k] = map[string]string{"k9w-installation": "ANOTHERINSTALLATION", "k9w-sha256": sha, "k9w-origin": other.tag(t)(k, sha)}
 	}
 	f.bucket.objects["k9w/k9w-backup-20260901-020000.k9wb"] = []byte("no metadata")
 	s := f.scheduler(t, "pod-a", func(o *Options) { o.Keep = 3 })
@@ -678,6 +718,53 @@ func TestPruneOnlyThisInstallation(t *testing.T) {
 	}
 	if _, ok := f.bucket.objects["k9w/k9w-backup-20260901-020000.k9wb"]; !ok {
 		t.Fatal("an object without metadata was removed")
+	}
+}
+
+// Objects planted under the prefix with this installation's metadata (its
+// ID is public; a tag copied from a real backup is bound to that backup's key
+// and hash) are neither counted nor removed: they cannot make k9w delete its
+// own backups (run-3 hardening).
+func TestPruneNeverTrustsPlantedMetadata(t *testing.T) {
+	f := newFixture(t)
+	inst := f.inst(t)
+	fill(f.bucket, 10, inst, f.tag(t))
+	real := f.bucket.meta["k9w/k9w-backup-20261110-020000.k9wb"]
+	var planted []string
+	for i := range 6 {
+		k := fmt.Sprintf("k9w/k9w-backup-2027010%d-020000.k9wb", i+1)
+		planted = append(planted, k)
+		f.bucket.objects[k] = []byte("planted")
+		switch i % 3 {
+		case 0: // the ID only, as before the tag existed
+			f.bucket.meta[k] = map[string]string{"k9w-installation": inst, "k9w-sha256": real["k9w-sha256"]}
+		case 1: // the metadata of a real backup, copied whole
+			f.bucket.meta[k] = maps.Clone(real)
+		default: // a tag of its own making
+			f.bucket.meta[k] = map[string]string{"k9w-installation": inst, "k9w-sha256": real["k9w-sha256"], "k9w-origin": strings.Repeat("ab", 32)}
+		}
+	}
+	s := f.scheduler(t, "pod-a", func(o *Options) { o.Keep = 3 })
+	s.Tick(context.Background())
+	for _, k := range planted {
+		if _, ok := f.bucket.objects[k]; !ok {
+			t.Errorf("planted %s was removed", k)
+		}
+	}
+	// The new backup and the two newest real ones stay: the planted ones,
+	// named later, do not take their places.
+	for _, k := range []string{"k9w/k9w-backup-20261202-020020.k9wb", "k9w/k9w-backup-20261110-020000.k9wb", "k9w/k9w-backup-20261109-020000.k9wb"} {
+		if _, ok := f.bucket.objects[k]; !ok {
+			t.Errorf("%s was removed: %v", k, f.bucket.keys("k9w/"))
+		}
+	}
+	if len(f.bucket.deletes) != 8 {
+		t.Fatalf("deleted %v", f.bucket.deletes)
+	}
+	// The new backup carries the tag of its own key and hash.
+	m := f.bucket.meta["k9w/k9w-backup-20261202-020020.k9wb"]
+	if m["k9w-origin"] == "" || m["k9w-origin"] != f.tag(t)("k9w/k9w-backup-20261202-020020.k9wb", m["k9w-sha256"]) {
+		t.Fatalf("metadata %v", m)
 	}
 }
 

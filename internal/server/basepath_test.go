@@ -198,3 +198,36 @@ func TestBasePathLoopbackAlias(t *testing.T) {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
 	}
 }
+
+// The upload of a backup bounds its body itself (64 MiB): the generic 1 MiB
+// limit is not in its way. Every other route keeps it, the same path with
+// another method too.
+func TestBackupUploadBypassesTheBodyLimit(t *testing.T) {
+	s := &Server{}
+	var got int
+	h := s.limitBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		got = int(n)
+	}))
+	big := strings.Repeat("x", 2*maxBodyBytes)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"POST", "/api/admin/backup/preview", 200},
+		{"PUT", "/api/admin/backup/preview", 413},
+		{"POST", "/api/admin/backup/preview/x", 413},
+		{"POST", "/api/auth/login", 413},
+	} {
+		got = 0
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, strings.NewReader(big)))
+		if rec.Code != c.want || (c.want == 200 && got != len(big)) {
+			t.Errorf("%s %s: %d (read %d)", c.method, c.path, rec.Code, got)
+		}
+	}
+}

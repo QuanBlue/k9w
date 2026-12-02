@@ -347,10 +347,10 @@ Conversations of the assistant are stored, so a restart keeps them: in `conversa
 ## Backup and restore
 
 `k9w backup --users-file users.json` writes everything in the directory that matters (keys,
-accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json`, the conversations and
-`settings.json`; not the audit log) into one encrypted file, `k9w-backup-<UTC time>.k9wb`, mode
-`0600`; the passphrase (at least 16 characters) is asked twice (`--passphrase-file` reads it,
-`--no-conversations` leaves the conversations out). `k9w restore --users-file
+accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json` and `settings.json`, and
+the conversations only with `--include-conversations`; not the audit log) into one encrypted file, `k9w-backup-<UTC time>.k9wb`, mode
+`0600`; the passphrase (at least 16 characters) is asked twice (`--passphrase-file` reads it).
+A backup without the conversations deletes the stored ones when it is restored. `k9w restore --users-file
 users.json --in FILE` checks it, shows what changes (`--dry-run` stops there), asks you to type
 `restore`, saves the current state as `k9w-safety-<time>.k9wb` next to the users file, and
 replaces everything; a running server pauses for a few seconds and reloads by itself, and

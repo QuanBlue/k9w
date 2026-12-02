@@ -166,7 +166,8 @@ var (
 	WebAuthnDelete   = Action{"webauthn_delete"}
 	WebAuthnRename   = Action{"webauthn_rename"}
 	// BackupExport is a backup written (Resource "backup", Name the namespace
-	// or "local", Detail "sha256=<the file's> users=.. conversations=yes").
+	// or "local", Detail "sha256=<the file's> users=.. clusters=..
+	// conversations=included|excluded").
 	// BackupRestore is a backup restored over the whole state (Detail with the
 	// file's SHA-256, what it held and the safety backup's hash). The
 	// passphrase is never logged.
@@ -174,7 +175,8 @@ var (
 	BackupRestore = Action{"backup_restore"}
 	// BackupUpload is a backup made for object storage and uploaded
 	// (Resource "backup", Name the object's file name, Detail "trigger=schedule|manual|cli
-	// bytes=.. sha256=<16 hex> deleted=<old ones removed>", or on a failure
+	// bytes=.. sha256=<16 hex> deleted=<old ones removed> conversations=included|excluded"
+	// (the CLI: no deleted=), or on a failure
 	// "trigger=.. error=<the storage's error code or a short kind>").
 	// BackupBucketPreview is a backup of the bucket checked for a restore in
 	// the admin console (nothing written; Name the key, Detail "sha256=.."

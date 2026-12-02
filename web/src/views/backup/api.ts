@@ -51,8 +51,12 @@ export interface Preview {
   warnings: string[];
   valuesDiff: string[];
   reach?: { id: string; name: string; ok: boolean; error?: string }[];
-  /** The backup was made by this installation (the same installation ID). */
+  /** The backup was made by this installation: the same installation ID, and proof made with its keys. */
   sameInstallation: boolean;
+  /** The backup names this installation but does not prove it (an older k9w did not sign its backups): treated as another one. */
+  originUnproven?: boolean;
+  /** The backup was made without the stored AI conversations: a restore deletes the current ones. */
+  noConversations?: boolean;
   /** A safety backup, written by an earlier restore. */
   safety?: boolean;
   /** What the checks found in a damaged safety backup (only the CLI opens one). */
@@ -349,6 +353,9 @@ export interface BucketObjects {
 export interface BucketPreviewAnswer {
   key: string;
   sha256: string;
+  /** For the restore: this login only, once, 10 minutes (docs/api.md J.5). */
+  token: string;
+  expiresAt: string;
   safetyPrefix: string;
   preview: Preview;
 }
@@ -368,8 +375,8 @@ export const getBucketStatus = (o: { background?: boolean } = {}) => request<Buc
 export const getBucketObjects = (o: { background?: boolean } = {}) => request<BucketObjects>("/api/admin/backup/bucket/objects", o);
 export const runBucketBackup = () => request<{ id: string; trigger: string; started: string }>("/api/admin/backup/bucket/run", { method: "POST" });
 export const previewBucket = (key: string, identity: string) => request<BucketPreviewAnswer>("/api/admin/backup/bucket/preview", { method: "POST", body: { key, identity } });
-export const restoreBucket = (key: string, identity: string, sha256: string, confirm: string) =>
-  request<BucketRestored>("/api/admin/backup/bucket/restore", { method: "POST", body: { key, identity, sha256, confirm } });
+export const restoreBucket = (key: string, identity: string, token: string, sha256: string, confirm: string) =>
+  request<BucketRestored>("/api/admin/backup/bucket/restore", { method: "POST", body: { key, identity, token, sha256, confirm } });
 
 const KEY_RE = /AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}/g;
 

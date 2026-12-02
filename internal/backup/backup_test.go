@@ -230,7 +230,7 @@ func restoredUsers(t *testing.T, env *Env) (*store.UserStore, *store.Keys, *[]st
 func TestRoundTripLocalToLocal(t *testing.T) {
 	src := localEnv(t)
 	sd := seed(t, src, "a")
-	file, res := export(t, src, ExportOptions{})
+	file, res := export(t, src, ExportOptions{Conversations: true})
 	if !bytes.HasPrefix(file, magic[:]) {
 		t.Fatal("no magic")
 	}
@@ -324,7 +324,7 @@ func TestDeletionMarkersAreRestoredWithTheirShard(t *testing.T) {
 	d["deleted"] = srcMarks
 	put(t, src.Backends[shard], d)
 
-	file, res := export(t, src, ExportOptions{})
+	file, res := export(t, src, ExportOptions{Conversations: true})
 	if res.Manifest.Counts.Conversations != 1 {
 		t.Fatalf("the markers were counted as a conversation: %+v", res.Manifest.Counts)
 	}
@@ -356,7 +356,7 @@ func TestDeletionMarkersAreRestoredWithTheirShard(t *testing.T) {
 	d["deleted"] = []byte("not json")
 	put(t, src.Backends[shard], d)
 	var buf bytes.Buffer
-	if _, err := Export(ctx, src, &buf, ExportOptions{Version: "0.2.0", Now: func() time.Time { return t0 }}, testPass(t, pass1)); err == nil || !strings.Contains(err.Error(), "deletion markers") {
+	if _, err := Export(ctx, src, &buf, ExportOptions{Conversations: true, Version: "0.2.0", Now: func() time.Time { return t0 }}, testPass(t, pass1)); err == nil || !strings.Contains(err.Error(), "deletion markers") {
 		t.Fatalf("export of unreadable markers: %v", err)
 	}
 }
@@ -871,6 +871,53 @@ func TestInstallationID(t *testing.T) {
 	}
 }
 
+// The installation ID is public: a backup that copies it, made with other
+// keys, is not this installation's (run-3 F1). Neither is a backup without an
+// origin MAC (an older k9w) nor one whose manifest was changed: both are
+// shown as unproven, with the warning of another installation.
+func TestCopiedInstallationIDIsNotAProof(t *testing.T) {
+	ctx := context.Background()
+	victim := clusterEnv("a")
+	seed(t, victim, "a")
+	id := store.InstallationID(load(t, victim.Backends[PartKeys]))
+	planter := clusterEnv("b")
+	seed(t, planter, "b")
+	keys := load(t, planter.Backends[PartKeys])
+	keys[store.KeyInstallation] = []byte(id)
+	put(t, planter.Backends[PartKeys], keys)
+
+	unproven := func(what string, b *Bundle) {
+		t.Helper()
+		pv, err := MakePreview(ctx, b, victim, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.SameInstallation || !pv.OriginUnproven || !slices.ContainsFunc(pv.Warnings, func(w string) bool {
+			return strings.HasPrefix(w, "This backup comes from an installation k9w cannot prove is this one")
+		}) {
+			t.Fatalf("%s: same %v, unproven %v, %q", what, pv.SameInstallation, pv.OriginUnproven, pv.Warnings)
+		}
+	}
+	file, res := export(t, planter, ExportOptions{})
+	if res.Manifest.Installation != id || res.Manifest.Origin == "" {
+		t.Fatalf("manifest %q origin %q", res.Manifest.Installation, res.Manifest.Origin)
+	}
+	unproven("planted", open(t, file))
+
+	file, _ = export(t, victim, ExportOptions{})
+	b := open(t, file)
+	pv, err := MakePreview(ctx, b, victim, PreviewOptions{})
+	if err != nil || !pv.SameInstallation || pv.OriginUnproven {
+		t.Fatalf("own backup: %v %v %v", err, pv.SameInstallation, pv.OriginUnproven)
+	}
+	old := open(t, file)
+	old.Manifest.Origin = ""
+	unproven("no origin MAC", old)
+	changed := open(t, file)
+	changed.Manifest.Created = changed.Manifest.Created.Add(time.Second)
+	unproven("changed manifest", changed)
+}
+
 // A safety backup of a damaged state fails Open's checks; OpenSafety lists the
 // problems and lets it be restored as it was, without re-signing the record
 // that does not verify.
@@ -999,35 +1046,92 @@ func TestConsistentSnapshotReadsAgain(t *testing.T) {
 	}
 }
 
-func TestNoConversations(t *testing.T) {
+// The stored conversations are in a backup only when the admin includes
+// them. A backup without them still replaces everything: the preview says the
+// current ones are deleted, and the restore deletes them.
+func TestConversationsAreOptIn(t *testing.T) {
 	ctx := context.Background()
-	src := clusterEnv("a")
-	seed(t, src, "a")
-	file, res := export(t, src, ExportOptions{NoConversations: true})
-	if res.Manifest.Conversations || res.Manifest.Counts.Conversations != 0 {
-		t.Fatalf("manifest %+v", res.Manifest)
-	}
-	b := open(t, file)
-	for name := range b.Parts {
-		if isConv(name) {
-			t.Fatalf("part %s in a backup without conversations", name)
+	t.Run("left out by default", func(t *testing.T) {
+		src := clusterEnv("a")
+		seed(t, src, "a")
+		file, res := export(t, src, ExportOptions{})
+		if res.Manifest.Conversations || res.Manifest.Counts.Conversations != 0 {
+			t.Fatalf("manifest %+v", res.Manifest)
 		}
-	}
-	dst := clusterEnv("b")
-	seed(t, dst, "b")
-	pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(pv.Warnings, func(w string) bool { return strings.Contains(w, "without assistant conversations") }) {
-		t.Fatalf("warnings %v", pv.Warnings)
-	}
-	if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
-		t.Fatal(err)
-	}
-	if n := countConv(t, dst); n != 0 {
-		t.Fatalf("%d conversations left: a restore replaces everything", n)
-	}
+		b := open(t, file)
+		if b.Manifest.Conversations {
+			t.Fatal("the manifest does not record the choice")
+		}
+		for name := range b.Parts {
+			if isConv(name) {
+				t.Fatalf("part %s in a backup without conversations", name)
+			}
+		}
+		dst := clusterEnv("b")
+		seed(t, dst, "b")
+		if n := countConv(t, dst); n != 1 {
+			t.Fatalf("%d conversations before the restore", n)
+		}
+		pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pv.NoConversations || !slices.Contains(pv.Warnings, "Stored AI conversations: not in this backup; the current ones will be deleted.") {
+			t.Fatalf("noConversations %v, warnings %v", pv.NoConversations, pv.Warnings)
+		}
+		if pv.Current.Conversations != 1 {
+			t.Fatalf("current conversations %d", pv.Current.Conversations)
+		}
+		for _, p := range pv.Parts {
+			if isConv(p.Name) && p.Action != "clear" {
+				t.Fatalf("part %+v", p)
+			}
+		}
+		if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countConv(t, dst); n != 0 {
+			t.Fatalf("%d conversations left: a restore replaces everything", n)
+		}
+	})
+	t.Run("included", func(t *testing.T) {
+		src := clusterEnv("a")
+		sd := seed(t, src, "a")
+		file, res := export(t, src, ExportOptions{Conversations: true})
+		if !res.Manifest.Conversations || res.Manifest.Counts.Conversations != 1 {
+			t.Fatalf("manifest %+v", res.Manifest)
+		}
+		b := open(t, file)
+		dst := clusterEnv("b")
+		seed(t, dst, "b")
+		pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.NoConversations || slices.Contains(pv.Warnings, NoConversationsWarning) || pv.Backup.Conversations != 1 {
+			t.Fatalf("noConversations %v, backup %d, warnings %v", pv.NoConversations, pv.Backup.Conversations, pv.Warnings)
+		}
+		if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countConv(t, dst); n != 1 {
+			t.Fatalf("%d conversations after the restore", n)
+		}
+		shard := load(t, dst.Backends[convPrefix+strconv.Itoa(shardOf(sd.conv))])
+		if _, ok := shard[sd.conv]; !ok {
+			t.Fatal("the backup's conversation was not restored")
+		}
+	})
+	t.Run("a manifest without them holds none", func(t *testing.T) {
+		src := clusterEnv("a")
+		seed(t, src, "a")
+		file, _ := export(t, src, ExportOptions{Conversations: true})
+		b := open(t, file)
+		b.Manifest.Conversations = false
+		if _, err := check(b); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "made without the conversations") {
+			t.Fatalf("err %v", err)
+		}
+	})
 }
 
 func TestCrossEnvironment(t *testing.T) {
@@ -1072,7 +1176,7 @@ func TestCrossEnvironment(t *testing.T) {
 	t.Run("cluster to local", func(t *testing.T) {
 		src := clusterEnv("k9w")
 		seed(t, src, "a")
-		file, _ := export(t, src, ExportOptions{})
+		file, _ := export(t, src, ExportOptions{Conversations: true})
 		dst := localEnv(t)
 		seed(t, dst, "b")
 		b := open(t, file)
@@ -1150,6 +1254,14 @@ func TestExportAudit(t *testing.T) {
 	if strings.Contains(al.ev[0].Detail, pass1) {
 		t.Fatal("passphrase in the audit line")
 	}
+	// The audit line records the admin's choice about the conversations.
+	if !strings.HasSuffix(al.ev[0].Detail, " conversations=excluded") {
+		t.Fatalf("detail %q", al.ev[0].Detail)
+	}
+	_, _ = export(t, env, ExportOptions{Audit: al, By: "alice", Conversations: true})
+	if len(al.ev) != 2 || !strings.HasSuffix(al.ev[1].Detail, " conversations=included") {
+		t.Fatalf("audit %+v", al.ev)
+	}
 }
 
 func TestReferenceValuesDiff(t *testing.T) {
@@ -1180,5 +1292,63 @@ func TestEmptyBodyAndExactChunks(t *testing.T) {
 		if err != nil || !bytes.Equal(got, data) {
 			t.Fatalf("n=%d: %v (%d bytes back)", n, err, len(got))
 		}
+	}
+}
+
+// hookBackend calls before ahead of each Save of its backend.
+type hookBackend struct {
+	store.Backend
+	before func()
+}
+
+func (h hookBackend) Save(ctx context.Context, s store.Snapshot, data map[string][]byte) error {
+	h.before()
+	return h.Backend.Save(ctx, s, data)
+}
+
+// A restore re-checks its lock before every part: one that ran past LockFor,
+// or whose lock was removed (k9w restore --unlock) or taken over, stops before
+// its next write, as a restore that failed part way (run-3 hardening).
+func TestRestoreStopsWhenItLosesTheLock(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	file, _ := export(t, src, ExportOptions{})
+	for _, c := range []struct {
+		name string
+		lose func(clk *time.Time, dst *Env)
+	}{
+		{"expired", func(clk *time.Time, _ *Env) { *clk = clk.Add(DefaultLockFor) }},
+		{"removed", func(_ *time.Time, dst *Env) {
+			if _, err := Unlock(ctx, dst); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dst := clusterEnv("b")
+			seed(t, dst, "b")
+			clk := t0
+			once := false
+			users := dst.Backends[PartUsers]
+			dst.Backends[PartUsers] = hookBackend{users, func() {
+				if !once {
+					once = true
+					c.lose(&clk, dst)
+				}
+			}}
+			keysBefore := load(t, dst.Backends[PartKeys])
+			opts := restoreOpts(t, &memSafety{}, nil)
+			opts.Now = func() time.Time { return clk }
+			res, err := Restore(ctx, open(t, file), dst, opts)
+			var pe *PartialError
+			if !errors.Is(err, ErrLockLost) || !errors.As(err, &pe) || pe.Part != PartAI || !slices.Equal(pe.Written, []string{PartUsers}) {
+				t.Fatalf("got %v (%+v)", err, res)
+			}
+			// The keys, written last, are untouched: no replica reloads into a mixed state.
+			if keys := load(t, dst.Backends[PartKeys]); !bytes.Equal(store.KeyOf(keys, store.DataKeyTOTP), store.KeyOf(keysBefore, store.DataKeyTOTP)) || len(keys[store.KeyRestoreID]) != 0 {
+				t.Fatal("the keys were written after the lock was lost")
+			}
+		})
 	}
 }

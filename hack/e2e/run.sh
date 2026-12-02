@@ -5,7 +5,8 @@
 #   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai ...]
 #   (default: all eleven). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
-#   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups.
+#   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
+#   scripted model provider too (stored AI conversations to leave out of a backup or keep).
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/k9w; default the root).
@@ -204,7 +205,7 @@ keep_logs() { # mode
   cp "$work/$1.log" "$results/$1/server.log"
   case "$1" in
     *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
-    local-backup) cp "$work/fakes3.log" "$results/$1/" 2>/dev/null || true ;;
+    local-backup) cp "$work/fakes3.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
   esac
 }
 
@@ -379,9 +380,11 @@ run_mode() {
     local-backup)
       # A restore replaces the whole state: its own server and data directory. The scheduled backups go
       # to a scripted S3 (fake-s3.mjs), encrypted to a new age key; the spec holds the identity.
+      # The scripted model provider makes stored AI conversations, left out of a backup or kept.
       start_fake_s3 || { result[$mode]=1; return 0; }
+      start_fake || { result[$mode]=1; return 0; }
       add_users "$work/local-backup/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --cluster-allow-cidrs 127.0.0.0/8 "${s3_flags[@]}"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --cluster-allow-cidrs 127.0.0.0/8 --feature-ai --ai-config "$ai_config" "${s3_flags[@]}"
       ;;
     dev-ai)
       start_fake || { result[$mode]=1; return 0; }

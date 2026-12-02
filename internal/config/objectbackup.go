@@ -43,8 +43,10 @@ type ObjectBackup struct {
 	// Keep is how many scheduled backups stay.
 	Keep int
 	// Recipients are the age public keys (age1...), comma-separated.
-	Recipients      string
-	NoConversations bool
+	Recipients string
+	// IncludeConversations puts the stored assistant conversations in the
+	// scheduled backups (off by default).
+	IncludeConversations bool
 	// Catchup is how late a missed slot may still run.
 	Catchup time.Duration
 }
@@ -89,7 +91,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	for _, b := range []struct {
 		k string
 		v *bool
-	}{{"K9W_BACKUP_S3_PATH_STYLE", &o.PathStyle}, {"K9W_BACKUP_S3_ALLOW_HTTP", &o.AllowHTTP}, {"K9W_BACKUP_NO_CONVERSATIONS", &o.NoConversations}} {
+	}{{"K9W_BACKUP_S3_PATH_STYLE", &o.PathStyle}, {"K9W_BACKUP_S3_ALLOW_HTTP", &o.AllowHTTP}, {"K9W_BACKUP_INCLUDE_CONVERSATIONS", &o.IncludeConversations}} {
 		if s := getenv(b.k); s != "" {
 			if *b.v, err = strconv.ParseBool(s); err != nil {
 				return nil, fmt.Errorf("%s: invalid boolean %q", b.k, s)
@@ -120,7 +122,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	fs.StringVar(&o.Schedule, "backup-schedule", o.Schedule, "scheduled backups: when, as a five-field cron line in UTC (default daily at 02:00) (env K9W_BACKUP_SCHEDULE)")
 	fs.IntVar(&o.Keep, "backup-keep", o.Keep, "scheduled backups: how many to keep; older ones are removed after a new one is uploaded (env K9W_BACKUP_KEEP)")
 	fs.StringVar(&o.Recipients, "backup-recipients", o.Recipients, "scheduled backups: the age public keys (age1..., comma-separated) the backups are encrypted to; the private keys stay outside the cluster (env K9W_BACKUP_RECIPIENTS)")
-	fs.BoolVar(&o.NoConversations, "backup-no-conversations", o.NoConversations, "scheduled backups: leave the assistant's conversations out (env K9W_BACKUP_NO_CONVERSATIONS)")
+	fs.BoolVar(&o.IncludeConversations, "backup-include-conversations", o.IncludeConversations, "scheduled backups: include the stored assistant conversations; whoever holds a backup and an age private key it is encrypted to then reads every user's conversations (env K9W_BACKUP_INCLUDE_CONVERSATIONS)")
 	fs.DurationVar(&o.Catchup, "backup-catchup", o.Catchup, "scheduled backups: how late a slot missed while k9w was down may still run (env K9W_BACKUP_CATCHUP)")
 	return o, nil
 }

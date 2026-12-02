@@ -52,10 +52,19 @@ type Preview struct {
 	// backup"). They are never applied.
 	ValuesDiff []string         `json:"valuesDiff"`
 	Reach      []clusters.Reach `json:"reach,omitempty"`
-	// SameInstallation: the backup was made by this installation (same
-	// installation ID). A backup of another one installs keys and
-	// credentials someone else chose: see the warning.
+	// SameInstallation: the backup was made by this installation: same
+	// installation ID, and its origin MAC verifies with this installation's
+	// integrity key (the ID alone is public). A backup of another one
+	// installs keys and credentials someone else chose: see the warning.
 	SameInstallation bool `json:"sameInstallation"`
+	// OriginUnproven: the backup names this installation but does not prove
+	// it (no origin MAC: an older k9w; or one this installation's keys do not
+	// verify). It is treated like a backup of another installation.
+	OriginUnproven bool `json:"originUnproven,omitempty"`
+	// NoConversations: the backup was made without the stored assistant
+	// conversations (the admin did not include them). A restore still
+	// replaces everything: the conversations stored here are deleted.
+	NoConversations bool `json:"noConversations,omitempty"`
 	// Safety: the file is a safety backup; Problems are what its checks
 	// found (OpenSafety).
 	Safety   bool     `json:"safety,omitempty"`
@@ -63,6 +72,10 @@ type Preview struct {
 	// Confirm is what the operator types to go ahead.
 	Confirm string `json:"confirm"`
 }
+
+// NoConversationsWarning is the preview's line for a backup made without the
+// stored assistant conversations.
+const NoConversationsWarning = "Stored AI conversations: not in this backup; the current ones will be deleted."
 
 // PreviewOptions are the choices of a preview.
 type PreviewOptions struct {
@@ -103,8 +116,11 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	pv.Current.Mode, pv.Current.Namespace, pv.Current.ExternalURL, pv.Current.Version = env.Mode, env.Namespace, env.ExternalURL, opts.Version
 	pv.Backup.Installation = m.Installation
 	pv.Current.Installation = store.InstallationID(cur[PartKeys])
-	pv.SameInstallation = m.Installation != "" && m.Installation == pv.Current.Installation
+	named := m.Installation != "" && m.Installation == pv.Current.Installation
+	pv.SameInstallation = named && provenOrigin(&m, cur[PartKeys])
+	pv.OriginUnproven = named && !pv.SameInstallation
 	pv.Safety, pv.Problems = m.Safety, b.Problems
+	pv.NoConversations = !m.Conversations
 	if env.Mode == ModeLocal {
 		pv.Current.Dir = env.Dir
 	}
@@ -129,7 +145,10 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	}
 	if !pv.SameInstallation {
 		from := "another installation"
-		if m.Installation == "" {
+		switch {
+		case pv.OriginUnproven:
+			from = "an installation k9w cannot prove is this one: it names this installation, but the installation ID is public and the file carries no proof made with this installation's keys (an older k9w did not sign its backups)"
+		case m.Installation == "":
 			from = "an installation that did not record its ID (an older k9w), maybe another one"
 		}
 		*w = append(*w, "This backup comes from "+from+". A restore installs every key in the file (sessions, integrity, TOTP, assistant and conversation keys) and its cluster credentials: whoever made the file, or can change it and knows its passphrase, could then sign in here as anyone. Restore only a file you trust.")
@@ -147,7 +166,7 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 		*w = append(*w, "The backup has no settings.json: the local settings saved in the admin console are removed, so the flags and environment apply.")
 	}
 	if !m.Conversations {
-		*w = append(*w, "The backup was made without assistant conversations: every conversation stored here is deleted.")
+		*w = append(*w, NoConversationsWarning)
 	}
 	if b.Manifest.Counts.Admins == 0 {
 		*w = append(*w, "The backup has no enabled account in "+auth.AdminGroup+": nobody can use the admin console afterwards (create one with 'k9w user add').")

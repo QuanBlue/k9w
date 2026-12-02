@@ -32,6 +32,10 @@ const (
 // ErrLocked: another restore holds the lock.
 var ErrLocked = errors.New("backup: another restore is running")
 
+// ErrLockLost: the restore no longer holds its lock (it ran past LockFor,
+// or the lock was removed or taken over): it stops before the next write.
+var ErrLockLost = errors.New("backup: the restore lock was lost")
+
 // RestoreOptions are the inputs of a restore.
 type RestoreOptions struct {
 	// Recipient encrypts the safety backup: the same passphrase as the
@@ -126,7 +130,10 @@ func (o *RestoreOptions) defaults() {
 //
 // A failure before any part is written releases the lock and changes nothing.
 // A failure after returns a *PartialError naming what was written; the lock
-// is left to expire.
+// is left to expire. Before each write the restore checks that it still holds
+// the lock, within LockFor by its clock: past that, replicas resume with the
+// old keys and another restore may take the lock over, so it stops
+// (ErrLockLost) as a restore that failed part way.
 func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Result, error) {
 	opts.defaults()
 	if opts.Recipient == nil || opts.Safety == nil {
@@ -175,6 +182,9 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 	res.Skipped = skipped
 
 	for _, w := range writes {
+		if err := holdsLock(ctx, keysB, lock, opts.Now()); err != nil {
+			return fail(w.name, err)
+		}
 		var err error
 		if w.name == PartKeys {
 			err = writeKeys(ctx, keysB, w.data, lock)
@@ -371,6 +381,22 @@ func writeKeys(ctx context.Context, b store.Backend, data map[string][]byte, loc
 		return err
 	}
 	return store.ErrConflict
+}
+
+// holdsLock reports ErrLockLost unless the keys still hold this restore's
+// lock and now is within its time (lock.At is this restore's clock).
+func holdsLock(ctx context.Context, b store.Backend, lock store.RestoreLock, now time.Time) error {
+	if !now.Before(lock.At.Add(lock.TTL())) {
+		return fmt.Errorf("%w: the restore ran past its %s; replicas may have written meanwhile", ErrLockLost, lock.TTL())
+	}
+	snap, err := b.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the keys: %w", err)
+	}
+	if l, ok := store.ReadRestoreLock(snap.Data); !ok || l.ID != lock.ID {
+		return fmt.Errorf("%w (removed, or taken over as abandoned)", ErrLockLost)
+	}
+	return nil
 }
 
 // takeLock writes the lock into the keys, unless another restore holds one.

@@ -1,6 +1,6 @@
 # 0017. Scheduled backups to object storage, encrypted to age keys
 
-Status: Accepted (2026-12-02). Builds on [0016](0016-backup-restore.md) (the `.k9wb` format,
+Status: Accepted (2026-12-02; the conversations of scheduled backups: see [0019](0019-backup-conversations-opt-in.md), `includeConversations`, default false). Builds on [0016](0016-backup-restore.md) (the `.k9wb` format,
 restore and its safety backup) and [0015](0015-central-state.md) (the state in Secrets).
 
 ## Context
@@ -106,23 +106,34 @@ A scheduled backup needs three things the manual one does not:
      uploaded, even when a replica's clock named it older than the rest.
    - Objects of other names, including `PREFIX/safety/`, are never deleted.
    - A failed deletion is recorded and retried at the next run. It does not fail the backup.
-   - **Retention is per installation.** Each upload carries the installation ID in the object
-     metadata `k9w-installation`. Pruning counts and deletes only objects whose metadata names
-     this installation; objects without it (uploaded by the CLI, or by hand) or of another
-     installation are kept. Two installations may share a bucket and prefix without deleting
-     each other's backups, but `keep` then applies to each, and the list in the admin API
-     shows both: a separate prefix per installation is clearer.
+   - **Retention is per installation, and only for objects it can prove it wrote.** Each upload
+     carries the installation ID in the object metadata `k9w-installation` (for people: it is
+     public and proves nothing), its file's SHA-256 in `k9w-sha256`, and in `k9w-origin` an
+     HMAC of the object key and that SHA-256 keyed from the installation's integrity key.
+     Pruning counts and deletes only objects whose `k9w-origin` verifies. The storage does not
+     sign metadata, so an object someone else put under the prefix, with this installation's ID
+     or with the metadata of a real backup copied (the tag is bound to its key), is neither
+     counted nor deleted: a later-dated planted object cannot push real backups out. Objects
+     without a tag that verifies (uploaded by the CLI or by hand, written before the tag
+     existed, or with keys this installation no longer has after a restore of another
+     installation's backup) and those of another installation are kept: remove them by hand.
+     Two installations may share a bucket and prefix without deleting each other's backups,
+     but `keep` then applies to each, and the list in the admin API shows both: a separate
+     prefix per installation is clearer.
    - A listing is bounded: a page with more entries than asked for, or more than 50,000
      objects in all, is refused, so a hostile endpoint cannot exhaust the pod's memory.
 6. **Restore from the bucket** reuses ADR 0016's verify, preview, confirm and safety-backup
    path.
    - CLI: `k9w restore --from s3://BUCKET/KEY --identity FILE`.
    - Admin API: `POST /api/admin/backup/bucket/preview` and `/restore`. They require `k9w:admin`,
-     CSRF, and a step-up within 5 minutes, and allow 5 previews a minute per admin.
+     CSRF, and a step-up within 5 minutes, and allow 5 previews and restores a minute per admin.
    - **The identity travels in the request body only.** It is parsed, used, and dropped with the
      request. It is never stored, logged or audited.
-   - The API keeps no state between preview and restore. The restore downloads and opens the
-     object again, and refuses it unless its SHA-256 is the one the preview showed.
+   - The restore is bound to its preview, as the restore of an upload (ADR 0016 f): the preview
+     answers a token for this login, key and SHA-256, used once, for 10 minutes, and the restore
+     needs a step-up made after the preview. The server keeps only that, not the backup: the
+     restore downloads and opens the object again, and refuses it unless its SHA-256 is the one
+     the preview showed.
    - The safety backup goes to `PREFIX/safety/` in the bucket. It is encrypted to the one key
      of the identity file that opened the backup, then to the configured recipients, without
      duplicates, so the same key undoes the restore. A file takes at most 16 keys: with 16
@@ -164,7 +175,8 @@ A scheduled backup needs three things the manual one does not:
 - Whoever can write to the bucket can delete backups, or add a backup encrypted to the
   configured public keys with any content. Restoring such a file installs its keys (ADR 0016:
   a restore trusts the file). Bucket versioning or object lock protects against the deletion,
-  and the preview shows which installation made a backup. See docs/security.md.
+  and the preview shows whether this installation made a backup (its origin MAC, ADR 0016; the
+  installation ID in the metadata is public). See docs/security.md.
 - The chart opens egress to the storage. Its default port comes from the endpoint URL, so a
   rule without a port, which would allow any port, is never rendered. It also opens egress to
   STS for a web identity.

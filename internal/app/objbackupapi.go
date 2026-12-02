@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -125,7 +126,7 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	}
 	ob.sched, err = objbackup.New(objbackup.Options{
 		Bucket: ob.bucket, Prefix: oc.Prefix, Cron: cr, Keep: oc.Keep, Catchup: oc.Catchup,
-		Recipients: recipients, NoConversations: oc.NoConversations, Env: ob.env, State: state,
+		Recipients: recipients, Conversations: oc.IncludeConversations, Env: ob.env, State: state,
 		Audit: al, Log: log, Now: now, Version: d.Version, Replica: cfg.ReplicaName, Paused: paused,
 		Tick: d.ObjectBackupTick,
 		Slot: func(ctx context.Context) (func(), error) {
@@ -242,6 +243,19 @@ type objBackupAPI struct {
 	reserve func(auth.Session) error
 	// maxObject bounds a backup read from the bucket (maxBackupUpload).
 	maxObject int64
+
+	mu sync.Mutex
+	// previews are the checked bucket backups waiting for their restore, by
+	// token: bound to the login that checked them, used once, dropped after
+	// backupPreviewTTL. Only the key and hash are kept: the restore reads
+	// the object again with the identity.
+	previews map[string]*bucketPreview
+}
+
+// bucketPreview is a bucket backup a login has checked.
+type bucketPreview struct {
+	user, login, key, sha string
+	created, expires      time.Time
 }
 
 func (b *objBackupAPI) mount(adm *http.ServeMux) {
@@ -254,6 +268,7 @@ func (b *objBackupAPI) mount(adm *http.ServeMux) {
 	if b.limit == nil {
 		b.limit = newNetLimiter(bucketPreviewsPerMinute, time.Minute)
 	}
+	b.previews = map[string]*bucketPreview{}
 	adm.Handle("GET /api/admin/backup/bucket", b.svc.AdminOnly(false, b.status))
 	adm.Handle("GET /api/admin/backup/bucket/objects", b.svc.AdminOnly(false, b.objects))
 	adm.Handle("POST /api/admin/backup/bucket/run", b.svc.AdminOnly(true, b.run))
@@ -321,6 +336,8 @@ type bucketRestoreBody struct {
 	// SHA256 (restore) is the file's hash the preview showed: the restore
 	// refuses another file.
 	SHA256 string `json:"sha256,omitempty"`
+	// Token (restore) is the preview's: this login, once, 10 minutes.
+	Token string `json:"token,omitempty"`
 	// Confirm (restore) is the namespace, or "restore" in local mode.
 	Confirm string `json:"confirm,omitempty"`
 }
@@ -360,7 +377,54 @@ func (b *objBackupAPI) rate(sess auth.Session) error {
 		return nil
 	}
 	return &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
-		Message: "too many restores checked (" + strconv.Itoa(bucketPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(int((wait+time.Second-1)/time.Second)) + " s"}
+		Message: "too many restores checked or started (" + strconv.Itoa(bucketPreviewsPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(int((wait+time.Second-1)/time.Second)) + " s"}
+}
+
+// keepPreview records a checked backup for its restore and returns the
+// token. A new preview of the same login replaces its previous one.
+func (b *objBackupAPI) keepPreview(sess auth.Session, key, sha string) (string, time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	login := sess.LoginID()
+	for tok, p := range b.previews {
+		if p.login == login || !now.Before(p.expires) {
+			delete(b.previews, tok)
+		}
+	}
+	tok := rand.Text()
+	p := &bucketPreview{user: sess.Username, login: login, key: key, sha: sha, created: now, expires: now.Add(backupPreviewTTL)}
+	b.previews[tok] = p
+	return tok, p.expires
+}
+
+// errBucketPreviewGone: unknown, expired, used or another login's, alike.
+var errBucketPreviewGone = bucketErr(http.StatusNotFound, "preview_gone", "this restore preview is gone (used, expired after 10 minutes, or made in another session): check the backup again")
+
+// lookupPreview finds the preview of tok for sess.
+func (b *objBackupAPI) lookupPreview(tok string, sess auth.Session) (*bucketPreview, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p, ok := b.previews[tok]
+	if ok && !b.now().Before(p.expires) {
+		delete(b.previews, tok)
+		ok = false
+	}
+	if !ok || p.login != sess.LoginID() || p.user != sess.Username {
+		return nil, errBucketPreviewGone
+	}
+	return p, nil
+}
+
+// usePreview spends the preview: false when it was used meanwhile.
+func (b *objBackupAPI) usePreview(tok string, p *bucketPreview) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.previews[tok] != p {
+		return false
+	}
+	delete(b.previews, tok)
+	return true
 }
 
 // open reads the identity of a request, then streams the backup from the
@@ -461,8 +525,11 @@ func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth
 		return bucketErr(http.StatusInternalServerError, "backup_failed", "the current state cannot be read for the comparison: "+strings.TrimPrefix(err.Error(), "backup: "))
 	}
 	b.record(r, sess, audit.BackupBucketPreview, audit.Success, body.Key, "sha256="+bundle.FileSHA256)
+	tok, exp := b.keepPreview(sess, body.Key, bundle.FileSHA256)
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"key": body.Key, "sha256": bundle.FileSHA256, "preview": pv,
+		// For the restore: this login only, once, 10 minutes.
+		"token": tok, "expiresAt": exp,
 		// Where the safety backup goes: the bucket.
 		"safetyPrefix": b.ob.cfg.Prefix + objbackup.SafetyDir,
 	})
@@ -488,11 +555,26 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 	if len(body.SHA256) != 64 {
 		return bucketErr(http.StatusBadRequest, "bad_request", "sha256: the hash of the file the preview showed")
 	}
+	// The preview of this login, for this object and file, and a step-up
+	// made after it: the confirmation is its own decision.
+	p, err := b.lookupPreview(body.Token, sess)
+	if err != nil {
+		return err
+	}
+	if p.key != body.Key || p.sha != strings.ToLower(body.SHA256) {
+		return bucketErr(http.StatusConflict, "preview_mismatch", "the restore names another backup than its preview: check the backup again")
+	}
+	if !sess.StepUpAt().After(p.created) {
+		return auth.ErrStepUpRequired
+	}
 	release, err := b.enter(sess)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if err := b.rate(sess); err != nil {
+		return err
+	}
 	settle := b.settle
 	if settle <= 0 {
 		settle = backup.DefaultSettle
@@ -506,6 +588,11 @@ func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth
 	}
 	if bundle.FileSHA256 != strings.ToLower(body.SHA256) {
 		return bucketErr(http.StatusConflict, "backup_changed", "the object is not the file the preview showed (it changed in the bucket): preview it again")
+	}
+	// Used once, from here on whatever happens (the slot refuses a second
+	// request of the same preview while this one runs).
+	if !b.usePreview(body.Token, p) {
+		return errBucketPreviewGone
 	}
 	// The safety backup is encrypted to the key that opened this backup and
 	// to the scheduled backups' recipients, and goes to the bucket.

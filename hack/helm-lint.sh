@@ -119,11 +119,11 @@ obs=(--set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint
   --set backup.objectStorage.bucket=k9w-backups --set backup.objectStorage.region=eu-west-1 --set "backup.objectStorage.recipients={$r1,$r2}")
 good obs-keys "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3-keys \
   --set backup.objectStorage.credentials.accessKeyIdKey=AWS_ACCESS_KEY_ID --set backup.objectStorage.caConfigMap=s3-ca \
-  --set backup.objectStorage.keep=30 --set 'backup.objectStorage.schedule=30 3 * * 1-5' --set backup.objectStorage.conversations=false
+  --set backup.objectStorage.keep=30 --set 'backup.objectStorage.schedule=30 3 * * 1-5' --set backup.objectStorage.includeConversations=true
 f="$out/obs-keys.yaml"
 grep -A1 'name: K9W_BACKUP_RECIPIENTS' "$f" | grep -qF "value: \"$r1,$r2\"" || { echo "FAIL  obs-keys: recipients"; fail=1; }
 grep -A1 'name: K9W_BACKUP_S3_CREDENTIALS_DIR' "$f" | grep -q 'value: /etc/k9w/backup/s3' || { echo "FAIL  obs-keys: credentials dir"; fail=1; }
-grep -A1 'name: K9W_BACKUP_NO_CONVERSATIONS' "$f" | grep -q 'value: "true"' || { echo "FAIL  obs-keys: conversations"; fail=1; }
+grep -A1 'name: K9W_BACKUP_INCLUDE_CONVERSATIONS' "$f" | grep -q 'value: "true"' || { echo "FAIL  obs-keys: conversations"; fail=1; }
 grep -A1 'name: K9W_BACKUP_KEEP' "$f" | grep -q 'value: "30"' || { echo "FAIL  obs-keys: keep"; fail=1; }
 grep -A1 'name: K9W_BACKUP_S3_CA_FILE' "$f" | grep -q 'value: /etc/k9w/backup/ca/ca.crt' || { echo "FAIL  obs-keys: CA file"; fail=1; }
 grep -A6 'secretName: s3-keys' "$f" | grep -q 'key: AWS_ACCESS_KEY_ID' || { echo "FAIL  obs-keys: the key Secret is not mounted"; fail=1; }
@@ -138,6 +138,9 @@ grep -A1 'name: K9W_BACKUP_S3_ROLE_ARN' "$f" | grep -q 'arn:aws:iam::12345678901
 grep -A2 'serviceAccountToken:' "$f" | grep -q 'audience: sts.amazonaws.com' || { echo "FAIL  obs-irsa: no projected token"; fail=1; }
 grep -A8 '# STS, for the credentials' "$f" | grep -q 'cidr: 10.0.5.0/24' || { echo "FAIL  obs-irsa: no STS egress"; fail=1; }
 ! grep -q 'K9W_BACKUP_S3_CREDENTIALS_DIR' "$f" || { echo "FAIL  obs-irsa: a credentials dir"; fail=1; }
+# The stored AI conversations stay out of scheduled backups unless included; the old value is refused.
+grep -A1 'name: K9W_BACKUP_INCLUDE_CONVERSATIONS' "$f" | grep -q 'value: "false"' || { echo "FAIL  obs-irsa: conversations included by default"; fail=1; }
+bad obs-old-conversations "additional properties" "${url[@]}" "${obs[@]}" --set backup.objectStorage.conversations=true
 grep -A3 '# STS, for the credentials' "$f" | grep -q 'port: 443' || { echo "FAIL  obs-irsa: STS egress not on 443"; fail=1; }
 # A regional or private STS endpoint: the STS egress port comes from it.
 good obs-sts-port "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup \

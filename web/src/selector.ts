@@ -102,3 +102,17 @@ export function joinSelectors(...parts: (string | undefined)[]): SelectorResult 
   const s = parts.filter(Boolean).join(",");
   return s.length > MAX_SELECTOR ? { error: `the selector is longer than ${MAX_SELECTOR} characters` } : { ok: s };
 }
+
+/**
+ * The value of a field selector, escaped as Kubernetes does (apimachinery fields.EscapeValue):
+ * a backslash, a comma and an equals sign get a backslash, so a name taken from the route cannot
+ * add a term or end its own.
+ */
+export function escapeFieldValue(v: string): string {
+  return v.replace(/[\\,=]/g, (c) => "\\" + c);
+}
+
+/** `field=value` with the value escaped. */
+export function fieldEquals(field: string, value: string): string {
+  return `${field}=${escapeFieldValue(value)}`;
+}

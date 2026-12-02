@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinSelectors, MAX_SELECTOR, parseSelector } from "./selector";
+import { escapeFieldValue, fieldEquals, joinSelectors, MAX_SELECTOR, parseSelector } from "./selector";
 
 describe("parseSelector", () => {
   it.each([
@@ -61,5 +61,21 @@ describe("joinSelectors", () => {
   });
   it("refuses a result that is too long", () => {
     expect(joinSelectors("a=" + "x".repeat(MAX_SELECTOR), "b=1")).toHaveProperty("error");
+  });
+});
+
+describe("field selectors", () => {
+  it("leaves a pod name alone", () => {
+    expect(fieldEquals("metadata.name", "web-5d8f.abc")).toBe("metadata.name=web-5d8f.abc");
+  });
+  it.each([
+    // a comma would add a term, an equals sign would end the value, a backslash escapes the next character
+    ["a,metadata.namespace=kube-system", String.raw`a\,metadata.namespace\=kube-system`],
+    ["a=b", String.raw`a\=b`],
+    [String.raw`a\b`, String.raw`a\\b`],
+    [String.raw`x\,y`, String.raw`x\\\,y`],
+  ])("escapes %s so it stays one value", (raw, escaped) => {
+    expect(escapeFieldValue(raw)).toBe(escaped);
+    expect(fieldEquals("metadata.name", raw)).toBe(`metadata.name=${escaped}`);
   });
 });

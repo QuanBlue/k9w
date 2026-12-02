@@ -17,7 +17,7 @@ import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
 import { ALL_NS, formatRoute, withoutListState, type Route } from "../router";
 import { parseTableFilter } from "../filter";
-import { joinSelectors } from "../selector";
+import { fieldEquals, joinSelectors } from "../selector";
 import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
 import { emptyText, whereOf } from "../table/empty";
@@ -724,7 +724,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         (f) => {
           if (f.t === "diff" && !timer) timer = setTimeout(() => ((timer = undefined), load(true)), 1000);
         },
-        { fieldSelector: `metadata.name=${pod()}` },
+        { fieldSelector: fieldEquals("metadata.name", pod()) },
       );
       onCleanup(() => {
         alive = false;

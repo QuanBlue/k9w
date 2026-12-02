@@ -147,6 +147,8 @@ change flags, chart values or the API.
   store accept old unbound (version 1) records again: the running process remembers the
   marker, a store that holds a current record counts as migrated, and the next start writes
   the marker back.
+- The containers view of a pod escapes the pod name in the field selector of its live watch
+  (`\`, `,` and `=`, as Kubernetes does), so a name from the address bar stays one value.
 
 ## [0.1.0] - 2026-12-01
 

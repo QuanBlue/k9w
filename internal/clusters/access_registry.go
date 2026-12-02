@@ -136,6 +136,42 @@ func (r *Registry) retryRead(ctx context.Context) {
 	}
 }
 
+// DropUser removes the rows that name the account username from the access
+// table of every cluster, so that an account created later with the same name
+// does not inherit them. A table that cannot be written is an error; the others
+// are still done.
+func (r *Registry) DropUser(ctx context.Context, username string) error {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	ids := []string{DefaultID}
+	r.mu.RLock()
+	for id := range r.entries {
+		ids = append(ids, id)
+	}
+	r.mu.RUnlock()
+	var errs []error
+	for _, id := range ids {
+		e := r.lookup(id)
+		if e == nil {
+			continue
+		}
+		old := r.accessOf(e)
+		clean := slices.DeleteFunc(slices.Clone(old.entries), func(a AccessEntry) bool {
+			return a.Subject == SubjectUser && a.Name == username
+		})
+		if len(clean) == len(old.entries) {
+			continue
+		}
+		if _, err := r.setAccessLocked(ctx, id, clean, nil); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // settled gives a state whose applied marker is a hash: the baseline becomes the
 // hash of the manifest the cluster has been running with, before the table changes.
 func (r *Registry) settled(e *entry, st *accessState) string {

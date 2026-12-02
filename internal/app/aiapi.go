@@ -16,6 +16,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -423,7 +424,9 @@ type aiUsers struct {
 	admin func() *ai.Admin
 	// ended deletes the stored conversations of an account.
 	ended func(ctx context.Context, name string)
-	log   *slog.Logger
+	// clusters drops the rows of a deleted account from the access tables; nil: none.
+	clusters *clusters.Registry
+	log      *slog.Logger
 }
 
 func (u aiUsers) dropKeys(ctx context.Context, name string) {
@@ -457,6 +460,13 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 	u.dropKeys(ctx, name)
 	if u.ended != nil {
 		u.ended(ctx, name)
+	}
+	// An account created later under the same name must not inherit the rows of
+	// the access tables that named this one.
+	if u.clusters != nil {
+		if err := u.clusters.DropUser(ctx, name); err != nil {
+			u.log.Error("clusters: cannot remove an account from the access tables", "user", name, "err", err)
+		}
 	}
 	return nil
 }

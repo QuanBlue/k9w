@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -226,6 +227,30 @@ func TestReplicaStartNeedsTheSharedStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
+}
+
+// One replica whose clusters store cannot be read at the start does not fall
+// back to the group allowlist for the primary cluster: it may hold a table that
+// removed someone, so only administrators have access until it can be read.
+func TestUnreadClustersStoreGivesAdministratorsOnly(t *testing.T) {
+	cfg, d := replicaConfig(t, "http://127.0.0.1:1", "127.0.0.1:1", 0)
+	cfg.Replicas = 1
+	d.UsersBackend, d.KeysBackend, d.Audit = store.NewMemoryBackend(), store.NewMemoryBackend(), io.Discard
+	d.ClustersBackend = brokenBackend{}
+	a, err := New(context.Background(), cfg, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	if !a.Clusters.Unread() {
+		t.Error("an unread store is not reported")
+	}
+	if _, err := a.Clusters.Resolve(kube.Identity{Username: "al", Groups: []string{"k9w:viewer"}}); !errors.Is(err, clusters.ErrNoAccess) {
+		t.Errorf("a viewer of the allowlist has access: %v", err)
+	}
+	if _, err := a.Clusters.Resolve(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}); err != nil {
+		t.Errorf("an administrator has no access: %v", err)
+	}
 }
 
 func TestAuditFileOfOneReplica(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // accessState is the access table of a cluster and the hash of the manifest the
@@ -15,7 +16,9 @@ type accessState struct {
 }
 
 // accessOf is the access table of e. The primary cluster has the table of the
-// migration (its group allowlist) until one is saved.
+// migration (its group allowlist) only after a read of the store found no saved
+// table, or without a store; a store that could not be read gives
+// administrators only (see unreadLocked).
 func (r *Registry) accessOf(e *entry) *accessState {
 	if st := e.acc.Load(); st != nil {
 		return st
@@ -47,7 +50,8 @@ func (r *Registry) loadPrimaryAccess(ctx context.Context) error {
 		switch {
 		case serr != nil:
 			r.opt.Logger.Warn("clusters: cannot save the access table of the primary cluster", "reason", serr.Error())
-			r.primary.acc.Store(nil)
+			r.primary.acc.Store(nil) // the read found no table: the allowlist applies
+			r.unread.Store(false)
 			return serr
 		case written:
 			r.primarySaved = true
@@ -65,14 +69,71 @@ func (r *Registry) loadPrimaryAccess(ctx context.Context) error {
 		r.opt.Logger.Warn("clusters: the access table of the primary cluster is refused; only administrators have access until they save one", "reason", err.Error())
 		r.primary.acc.Store(&accessState{entries: []AccessEntry{}, applied: AppliedBaseline})
 	case err != nil:
-		r.opt.Logger.Warn("clusters: cannot read the access table of the primary cluster; the table of the group allowlist applies", "reason", err.Error())
-		r.primary.acc.Store(nil)
+		r.unreadLocked(err)
 		return err
 	default:
 		r.primarySaved = true
 		r.primary.acc.Store(&accessState{entries: entries, applied: applied})
 	}
+	r.unread.Store(false)
 	return nil
+}
+
+// unreadLocked is the answer to a store that could not be read: whether a table
+// was saved is not known, so until a read succeeds only administrators have
+// access to the primary cluster (a table that was read before stays). The
+// allowlist is not the answer: it can give back what an administrator removed.
+// With one writer the store is read again in the background (see retryRead).
+// Call it with wmu held.
+func (r *Registry) unreadLocked(err error) {
+	r.opt.Logger.Warn("clusters: cannot read the access table of the primary cluster; only administrators have access until it is read", "reason", err.Error())
+	if r.primary.acc.Load() == nil {
+		r.primary.acc.Store(&accessState{entries: []AccessEntry{}, applied: AppliedBaseline})
+	}
+	r.unread.Store(true)
+	r.retryLocked()
+}
+
+// Unread reports that the store could not be read, so that the access table of
+// the primary cluster is not known (administrators only, until it is).
+func (r *Registry) Unread() bool { return r.unread.Load() }
+
+// retryLocked starts the background read of a store that a single writer could
+// not read, once the monitor runs. Call it with wmu held.
+func (r *Registry) retryLocked() {
+	if r.opt.MaxStale > 0 || r.monCtx == nil || r.retrying {
+		return // with several writers the replica loop reads the store regularly
+	}
+	r.retrying = true
+	go r.retryRead(r.monCtx)
+}
+
+// retryRead reads the store again, with a growing pause, until a read succeeds
+// or ctx ends.
+func (r *Registry) retryRead(ctx context.Context) {
+	wait := min(r.opt.MonitorInterval, 5*time.Second)
+	for {
+		select {
+		case <-ctx.Done():
+			r.wmu.Lock()
+			r.retrying = false
+			r.wmu.Unlock()
+			return
+		case <-time.After(wait):
+		}
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		r.wmu.Lock()
+		err := r.syncLocked(rctx)
+		cancel()
+		if err == nil && !r.unread.Load() {
+			r.retrying = false
+			r.wmu.Unlock()
+			r.opt.Logger.Info("clusters: the store can be read again")
+			return
+		}
+		r.wmu.Unlock()
+		wait = min(wait*2, r.opt.MonitorMaxBackoff)
+	}
 }
 
 // settled gives a state whose applied marker is a hash: the baseline becomes the

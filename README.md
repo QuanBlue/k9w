@@ -71,7 +71,8 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
 - Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters, Statistics and Backup (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
-- In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume.
+- In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume. In local mode the same state is files next to the users file ([local mode](docs/local-mode.md)).
+- [Backup and restore](docs/deploy.md#backup-and-restore) of the whole state as one encrypted file (`k9w backup`, `k9w restore`, or the admin console), across clusters and local mode, with a safety backup before a restore; optional [scheduled backups to S3-compatible storage](docs/deploy.md#scheduled-backups-to-object-storage), encrypted to age public keys that never enter the cluster.
 
 **AI assistant** (off by default)
 
@@ -156,7 +157,7 @@ kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).
 Back up the whole state into one encrypted file with `k9w backup`, and restore it, here or in
-another cluster or local mode, with `k9w restore` ([docs/deploy.md](docs/deploy.md#backup-and-restore)), or from
+another cluster or local mode, with `k9w restore` ([runbook](docs/deploy.md#backup-and-restore)), or from
 the admin console's Backup section (`:backup`).
 Or let k9w upload one every night to S3-compatible storage, encrypted to age keys that never
 enter the cluster ([scheduled backups](docs/deploy.md#scheduled-backups-to-object-storage)); the Backup
@@ -171,7 +172,7 @@ section shows them, runs one now and restores from the bucket.
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
 | Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |
-| Two-factor (TOTP or passkey) | **Required** (not used in dev mode) | `--require-2fa` |
+| Two-factor (TOTP or passkey) | **Required** (not used in dev mode) | Not changeable |
 | Protected namespaces | k9w's own namespace in a cluster, none otherwise | `--protected-namespaces` |
 
 With login on, a write, a shell, a Secret reveal or a new port forward also needs a TOTP code or a passkey from the last 15 minutes, and Kubernetes RBAC still has the last word. Audit lines go to standard output (in local mode also to `audit.jsonl`; in a cluster a volume and a webhook are optional).
@@ -190,8 +191,10 @@ Commands:
 |---|---|
 | `k9w serve` | Run the web server |
 | `k9w user` | Manage accounts: `add`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `delete` |
+| `k9w cluster` | Manage remote clusters from the command line (`k9w cluster -h`) |
 | `k9w settings show\|reset` | Print or remove the settings saved in the admin console (local mode) |
 | `k9w ai check` | Send one small request to each configured model |
+| `k9w backup`, `k9w restore` | Write an encrypted backup of the whole state, or replace the state with one ([deploy.md](docs/deploy.md#backup-and-restore)). `k9w backup keygen` makes an age key, `k9w backup list` lists a bucket |
 | `k9w version` | Print version information |
 
 The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` with `--users-file` is local mode, and neither inside a pod is in-cluster mode. Main `serve` flags (`k9w serve -h` lists all of them):
@@ -202,13 +205,14 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--external-url` | none | URL browsers use, may include a sub path; required outside dev mode; `https` unless loopback |
 | `--context` | current | Kubeconfig context (dev and local mode) |
 | `--groups` | the three built-in groups | Allowlist of groups k9w may impersonate |
-| `--session-idle-timeout` | `30m` | End idle sessions |
+| `--session-idle-timeout` | `12h` | End idle sessions (never above the absolute timeout) |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
 | `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |
 | `--audit-webhook-url` | none | Also post audit events to this `https` URL; `--audit-webhook-token-file`, `--audit-webhook-ca-file` |
+| `--backup-s3-bucket` | none | Turn on scheduled backups to S3-compatible storage; with `--backup-s3-endpoint`, `--backup-recipients` (age public keys), `--backup-s3-credentials-dir` or `--backup-s3-role-arn`, `--backup-schedule` (default `0 2 * * *` UTC), `--backup-keep` (14), `--backup-catchup` (6h). The chart sets them from `backup.objectStorage` |
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
 | `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](docs/security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
@@ -238,6 +242,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 - **First release: v0.1.0** ([changelog](CHANGELOG.md)). `ghcr.io/quanblue/k9w` is published for linux/amd64 and linux/arm64: version tags for releases, `edge` from `master`. Images are signed with cosign ([verify](docs/security.md#verify-the-image)).
 - **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started unless a volume is set (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
 - **One replica by default.** [Several replicas](docs/deploy.md#replicas) are new: tested by unit tests, a two-server test and an integration test on kind, not under load or with node failures. The admin sees one set of totals and any replica continues an assistant conversation; the per-address sign-in limit and the assistant's requests per minute are approximate ([limits](docs/security.md#replicas)).
+- **Central state, stored conversations and backups** are on `master` and `edge`, not in a release yet ([changelog](CHANGELOG.md)). They have unit, end-to-end and integration tests (a fake S3 server, and MinIO), and have not run on a production cluster or against AWS, R2 or GCS ([what is not verified](docs/security.md#not-implemented-or-not-verified-yet)).
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
 - **Port forwarding** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work; use `kubectl port-forward` for them.

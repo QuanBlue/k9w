@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"k8s.io/client-go/rest"
@@ -236,6 +237,30 @@ func TestSecretBackendErrors(t *testing.T) {
 	b, _ = NewSecretBackend(&rest.Config{Host: url}, "k9w", "k9w-users")
 	if _, err := b.Load(ctx); err == nil {
 		t.Fatal("no error from closed server")
+	}
+}
+
+// The ServiceAccount token never follows a redirect to another address.
+func TestSecretBackendRefusesRedirects(t *testing.T) {
+	var reached atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { reached.Store(true) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	b, err := NewSecretBackend(&rest.Config{Host: srv.URL, BearerToken: "sa-token"}, "k9w", "k9w-users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Load(context.Background()); err == nil {
+		t.Fatal("a redirect was taken for an answer")
+	}
+	if reached.Load() {
+		t.Fatal("the redirect was followed")
+	}
+	if http.DefaultClient.CheckRedirect != nil {
+		t.Fatal("the shared default client was changed")
 	}
 }
 

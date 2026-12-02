@@ -150,10 +150,14 @@ func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend,
 	}
 	c := rest.CopyConfig(cfg)
 	c.Impersonate = rest.ImpersonationConfig{}
-	hc, err := rest.HTTPClientFor(c)
+	shared, err := rest.HTTPClientFor(c)
 	if err != nil {
 		return nil, err
 	}
+	// A copy (it may be http.DefaultClient) that follows no redirect: the
+	// ServiceAccount token must not go to another address.
+	hc := *shared
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	host := c.Host
 	if host == "" {
 		return nil, errors.New("store: rest config has no host")
@@ -168,7 +172,7 @@ func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend,
 	u.RawQuery, u.Fragment = "", ""
 	// JoinPath keeps a path prefix in Host (API server behind a proxy).
 	u = u.JoinPath("api", "v1", "namespaces", namespace, "secrets", name)
-	return &SecretBackend{client: hc, url: u.String(), namespace: namespace, name: name}, nil
+	return &SecretBackend{client: &hc, url: u.String(), namespace: namespace, name: name}, nil
 }
 
 // InClusterNamespace returns the namespace the pod runs in.

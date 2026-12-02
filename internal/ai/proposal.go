@@ -158,6 +158,9 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 	if !res.Namespaced {
 		ns = ""
 	}
+	if why := policyTarget(gvr, ns, act.Name); why != "" {
+		return refusal(why)
+	}
 	card.GVR, card.Namespace = gvr.String(), ns
 	live, err := r.GetObject(ctx, gvr, ns, act.Name)
 	if act.Kind == ActionApply {
@@ -166,6 +169,9 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 			cur = live
 		}
 		if why := policyApplyShape(act.YAML, cur); why != "" {
+			return refusal(why)
+		}
+		if why := policyApplyObject(act.YAML, cur); why != "" {
 			return refusal(why)
 		}
 	}

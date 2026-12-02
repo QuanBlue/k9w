@@ -14,6 +14,7 @@ package ai
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -103,6 +104,98 @@ func isSATokenSecret(obj map[string]any) bool {
 		}
 	}
 	return false
+}
+
+const (
+	reasonAWSAuth = "the aws-auth ConfigMap maps cloud identities to Kubernetes users and groups and is never changed by the assistant"
+	reasonLabels  = "namespace labels that set Pod Security Admission or exempt a namespace from admission control change what the cluster accepts and are never changed by the assistant"
+)
+
+// guardedLabelPrefixes and guardedLabelNames are the namespace labels that
+// decide what the cluster admits into the namespace: Pod Security Admission,
+// and the well-known exemptions of the Gatekeeper and OPA webhooks and of the
+// OpenShift security context constraints.
+var (
+	guardedLabelPrefixes = []string{"pod-security.kubernetes.io/"}
+	guardedLabelNames    = map[string]bool{
+		"admission.gatekeeper.sh/ignore":                 true,
+		"openpolicyagent.org/webhook":                    true,
+		"openshift.io/run-level":                         true,
+		"security.openshift.io/scc.podsecuritylabelsync": true,
+	}
+)
+
+// isAWSAuth is the aws-auth ConfigMap of kube-system, which EKS clusters read
+// to map IAM identities to Kubernetes users and groups.
+func isAWSAuth(ns, name string) bool { return ns == "kube-system" && name == "aws-auth" }
+
+// policyTarget refuses a write by the object it names: access is granted by
+// some objects that are neither RBAC nor in a refused group.
+func policyTarget(gvr kube.GVR, ns, name string) string {
+	if gvr.Group == "" && strings.EqualFold(gvr.Resource, "configmaps") && isAWSAuth(ns, name) {
+		return reasonAWSAuth
+	}
+	return ""
+}
+
+// guardedLabels joins the namespace labels of obj that decide admission,
+// sorted, with their values.
+func guardedLabels(obj map[string]any) string {
+	m, _ := obj["metadata"].(map[string]any)
+	l, _ := m["labels"].(map[string]any)
+	var out []string
+	for k, v := range l {
+		lk := strings.ToLower(k)
+		guarded := guardedLabelNames[lk]
+		for _, p := range guardedLabelPrefixes {
+			guarded = guarded || strings.HasPrefix(lk, p)
+		}
+		if guarded {
+			out = append(out, lk+"="+fmt.Sprint(v))
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
+
+// policyObjectChange refuses a change from old to now (either may be nil: the
+// object is new or removed) of an object whose content grants access or sets
+// admission: the aws-auth ConfigMap, and the admission labels of a namespace.
+func policyObjectChange(old, now map[string]any) string {
+	for _, d := range []map[string]any{old, now} {
+		if d == nil {
+			continue
+		}
+		av, _ := d["apiVersion"].(string)
+		kind, _ := d["kind"].(string)
+		m, _ := d["metadata"].(map[string]any)
+		ns, _ := m["namespace"].(string)
+		name, _ := m["name"].(string)
+		switch {
+		case !strings.Contains(av, "/") && strings.EqualFold(kind, "ConfigMap") && isAWSAuth(cmp.Or(ns, "kube-system"), name):
+			if canon(old) != canon(now) {
+				return reasonAWSAuth
+			}
+		case (!strings.Contains(av, "/") && strings.EqualFold(kind, "Namespace")) ||
+			(strings.EqualFold(av, "project.openshift.io/v1") && strings.EqualFold(kind, "Project")):
+			if guardedLabels(old) != guardedLabels(now) {
+				return reasonLabels
+			}
+		}
+	}
+	return ""
+}
+
+// policyApplyObject refuses an apply that changes what policyObjectChange
+// guards, by comparing each proposed object with the live one.
+func policyApplyObject(yamlText string, live kube.Object) string {
+	docs, _ := policyDocs(yamlText)
+	for _, d := range docs {
+		if why := policyObjectChange(map[string]any(live), d); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // policyDocs decodes every document of text (a List is replaced by its
@@ -347,7 +440,9 @@ func canon(d map[string]any) string {
 
 // policyHelmDelta checks a rollback: the target revision's manifest must not
 // bring a forbidden kind that the current revision does not have unchanged, nor
-// a workload with a forbidden shape that the same object does not have now.
+// a workload with a forbidden shape that the same object does not have now, and
+// it must not change or remove the aws-auth ConfigMap or the admission labels of
+// a namespace.
 func policyHelmDelta(current, target string) string {
 	tdocs, ok := policyDocs(target)
 	if !ok {
@@ -358,8 +453,22 @@ func policyHelmDelta(current, target string) string {
 	for _, d := range cdocs {
 		cur[docKey(d)] = d
 	}
+	kept := map[string]bool{}
+	for _, d := range tdocs {
+		kept[docKey(d)] = true
+	}
+	for _, d := range cdocs {
+		if !kept[docKey(d)] {
+			if why := policyObjectChange(d, nil); why != "" {
+				return "rolling back would remove a forbidden object (" + clipRunes(keepNameChars(fmt.Sprint(d["kind"])), 63) + "): " + why
+			}
+		}
+	}
 	for _, d := range tdocs {
 		old := cur[docKey(d)]
+		if why := policyObjectChange(old, d); why != "" {
+			return "rolling back would change a forbidden object (" + clipRunes(keepNameChars(fmt.Sprint(d["kind"])), 63) + "): " + why
+		}
 		if why := policyKindOf(d); why != "" {
 			if old == nil || canon(old) != canon(d) {
 				return "rolling back would change a forbidden object (" + clipRunes(keepNameChars(fmt.Sprint(d["kind"])), 63) + "): " + why

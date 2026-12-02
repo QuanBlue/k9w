@@ -1,6 +1,6 @@
 # 0008 — AI assistant
 
-Status: accepted (decision c and "No persistent history" superseded by [0014](0014-central-conversations.md))
+Status: accepted (decision c and "No persistent history" superseded by [0014](0014-central-conversations.md); the refused objects of "Policy in the server" extended by [0018](0018-assistant-policy-access-objects.md))
 Date: 2026-11-29
 
 ## Context

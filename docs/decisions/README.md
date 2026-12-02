@@ -23,3 +23,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0015](0015-central-state.md) | One central state for all replicas (supersedes parts of 0010, 0012, 0013) | Accepted |
 | [0016](0016-backup-restore.md) | Encrypted backup and restore of the whole state | Accepted |
 | [0017](0017-object-storage-backups.md) | Scheduled backups to object storage, encrypted to age keys | Accepted |
+| [0018](0018-assistant-policy-access-objects.md) | Assistant policy: objects that grant access or set admission (extends 0008) | Accepted |

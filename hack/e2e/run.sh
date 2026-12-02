@@ -4,7 +4,8 @@
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
 #   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai ...]
 #   (default: all eleven). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
-#   provider, on a free port and point a temporary --ai-config at it.
+#   provider, on a free port and point a temporary --ai-config at it. local-backup starts
+#   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups.
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/k9w; default the root).
@@ -144,7 +145,13 @@ stop_server() {
 }
 fake=""
 fakeprom=""
+fakes3=""
 stop_fake() {
+  if [ -n "$fakes3" ]; then
+    kill "$fakes3" 2>/dev/null || true
+    wait "$fakes3" 2>/dev/null || true
+    fakes3=""
+  fi
   if [ -n "$fake" ]; then
     kill "$fake" 2>/dev/null || true
     wait "$fake" 2>/dev/null || true
@@ -191,6 +198,7 @@ keep_logs() { # mode
   cp "$work/$1.log" "$results/$1/server.log"
   case "$1" in
     *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
+    local-backup) cp "$work/fakes3.log" "$results/$1/" 2>/dev/null || true ;;
   esac
 }
 
@@ -234,6 +242,38 @@ metrics:
   prometheus:
     url: $E2E_FAKE_PROM
 AICONF
+}
+
+# The scripted S3-compatible storage (fake-s3.mjs) on a free port, a credentials directory for it, and
+# two age identities (one the backups are encrypted to, one that opens nothing). Sets E2E_FAKE_S3 (its
+# URL), E2E_S3_BUCKET, E2E_S3_SECRET, E2E_BACKUP_IDENTITY and E2E_BACKUP_WRONG_IDENTITY (files), and
+# s3_flags: the serve flags of the scheduled backups. The secrets go on the leak list: the server's
+# output must never hold them.
+s3_flags=()
+start_fake_s3() {
+  local d="$work/s3" pub
+  mkdir -p "$d/creds"
+  rm -f "$d/fake.port"
+  FAKE_S3_PORT=0 FAKE_S3_PORT_FILE="$d/fake.port" FAKE_S3_BUCKET=k9w-e2e-backups FAKE_S3_ACCESS_KEY=e2e-access-key node "$here/fake-s3.mjs" >"$work/fakes3.log" 2>&1 &
+  fakes3=$!
+  for _ in $(seq 100); do
+    [ -s "$d/fake.port" ] && break
+    kill -0 "$fakes3" 2>/dev/null || { echo "error: fake object storage did not start:" >&2; cat "$work/fakes3.log" >&2; return 1; }
+    sleep 0.1
+  done
+  export E2E_FAKE_S3="http://127.0.0.1:$(cat "$d/fake.port")" E2E_S3_BUCKET=k9w-e2e-backups
+  E2E_S3_SECRET="e2e-s3-secret-$(pw)"
+  export E2E_S3_SECRET
+  printf '%s' e2e-access-key >"$d/creds/access-key-id"
+  printf '%s' "$E2E_S3_SECRET" >"$d/creds/secret-access-key"
+  "$bin" backup keygen --out "$d/identity.txt" 2>/dev/null
+  "$bin" backup keygen --out "$d/identity-other.txt" 2>/dev/null
+  export E2E_BACKUP_IDENTITY="$d/identity.txt" E2E_BACKUP_WRONG_IDENTITY="$d/identity-other.txt"
+  pub="$(sed -n 's/^# public key: //p' "$d/identity.txt")"
+  LEAKS+=("$E2E_S3_SECRET" "$(grep '^AGE-SECRET-KEY-1' "$d/identity.txt")" "$(grep '^AGE-SECRET-KEY-1' "$d/identity-other.txt")")
+  # Yearly (1 January 03:00 UTC): no scheduled run during a spec, the runs are the spec's own.
+  s3_flags=(--backup-s3-endpoint "$E2E_FAKE_S3" --backup-s3-allow-http --backup-s3-path-style --backup-s3-bucket "$E2E_S3_BUCKET"
+    --backup-s3-credentials-dir "$d/creds" --backup-recipients "$pub" --backup-schedule "0 3 1 1 *")
 }
 
 rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev/null)/status" 2>/dev/null || echo "n/a"; }
@@ -330,9 +370,11 @@ run_mode() {
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-backup)
-      # A restore replaces the whole state: its own server and data directory.
+      # A restore replaces the whole state: its own server and data directory. The scheduled backups go
+      # to a scripted S3 (fake-s3.mjs), encrypted to a new age key; the spec holds the identity.
+      start_fake_s3 || { result[$mode]=1; return 0; }
       add_users "$work/local-backup/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --cluster-allow-cidrs 127.0.0.0/8
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --cluster-allow-cidrs 127.0.0.0/8 "${s3_flags[@]}"
       ;;
     dev-ai)
       start_fake || { result[$mode]=1; return 0; }

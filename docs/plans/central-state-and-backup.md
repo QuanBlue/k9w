@@ -125,7 +125,7 @@ Ràng buộc: Secret tối đa 1 MiB; không cho k9w quyền tạo Secret tuỳ 
 | P2 | Hội thoại AI lưu tập trung có mã hoá (mục 3), ADR 0014, e2e: restart server giữa hai câu hỏi vẫn tiếp tục được | P1 |
 | P3 | Định dạng backup + `k9w backup/restore` CLI + kiểm tra phiên bản/đủ bộ + test khôi phục chéo (local → local, cluster → cluster) | P1, P2 |
 | P4 | Màn admin Backup (export/import, xem trước, xác nhận), e2e | P3 |
-| P5 | Object storage + lịch + Lease + khoá công khai, test với MinIO trên kind | P3 |
+| P5 | Object storage + lịch + Lease + khoá công khai, test với MinIO trên kind. Backend, chart, CLI, API: xong. Giao diện (panel Object storage trong màn Backup): xong, e2e với S3 giả | P3 |
 | P6 | Tài liệu (security, deploy, local-mode, api, guide EN/VI), chart, audit bảo mật run-3 trên toàn bộ | tất cả |
 
 ## 7. Câu hỏi đã chốt (2026-12-01)

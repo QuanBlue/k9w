@@ -54,8 +54,13 @@ change flags, chart values or the API.
   - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
     and `k9w backup keygen`.
   - Admin API under `/api/admin/backup/bucket`: status, objects, run now, and a preview and
-    restore from the bucket. The identity is sent per request and never stored. The UI comes
-    later.
+    restore from the bucket. The identity is sent per request and never stored.
+  - The admin console's **Backup** section has an **Object storage** panel for it: the status
+    (storage, schedule, next run, keys, last run, the warning), run now (`n`), the backups in
+    the bucket as a list (`j` `k`, `r`), and a restore from the one under the cursor (`Enter`):
+    the age key, a preview that writes nothing, the typed confirmation, then the restore with
+    the same sign-out handling as a restore from a file. The safety backup goes to the bucket.
+    When the feature is off, the panel says how to turn it on.
   - A failed upload is audited (`backup_upload`) and shown as a warning in the header
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.

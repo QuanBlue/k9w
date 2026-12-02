@@ -2,7 +2,8 @@
 // confirm the restore. Part of the section's chunk. Passphrases go out in the request and are
 // kept nowhere.
 
-import { request } from "../../api";
+import { ApiError, request } from "../../api";
+import { withBase } from "../../base";
 
 export const MIN_PASSPHRASE = 16;
 
@@ -250,9 +251,177 @@ export function strength(p: string): Strength {
   return { level: 3, text: `strong (~${b} bits)` };
 }
 
+/** The parts of a restore for people: the 16 conversation shards as one item. */
+export function partsText(parts: string[]): string {
+  const conv = parts.filter((p) => p.startsWith("conv-")).length;
+  const out: string[] = [];
+  for (const p of parts) {
+    if (!p.startsWith("conv-")) out.push(p);
+    else if (!out.some((x) => x.startsWith("conversations"))) out.push(`conversations (${conv} shard${conv === 1 ? "" : "s"})`);
+  }
+  return out.join(", ");
+}
+
 /** A byte count for people. */
 export function sizeText(n: number): string {
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MiB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KiB`;
   return `${n} B`;
 }
+
+/** After a restore the servers answer 503 until the lock is gone and they reloaded: waits until /api/me answers anything else (at most 2 minutes). */
+export async function waitForServer(alive: () => boolean = () => true, wait: (ms: number) => Promise<void> = (ms) => new Promise((ok) => setTimeout(ok, ms))): Promise<void> {
+  const start = Date.now();
+  while (alive()) {
+    try {
+      const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
+      if (res.status !== 503) break;
+    } catch {
+      // reloading
+    }
+    if (Date.now() - start > 120_000) break;
+    await wait(2000);
+  }
+}
+
+// ---- scheduled backups to object storage (docs/api.md, Appendix J) ----
+
+/** A run that is going on (the shared entry's claim). */
+export interface BucketClaim {
+  id: string;
+  trigger: "schedule" | "manual";
+  slot?: string;
+  by?: string;
+  at: string;
+  ttlSeconds: number;
+}
+
+/** A finished run. */
+export interface BucketRun {
+  id: string;
+  trigger: "schedule" | "manual";
+  slot?: string;
+  by?: string;
+  started: string;
+  finished: string;
+  ok: boolean;
+  key?: string;
+  bytes?: number;
+  sha256?: string;
+  error?: string;
+  deleted?: number;
+  pruneError?: string;
+}
+
+/** GET /api/admin/backup/bucket. Only `enabled` is there when the feature is not configured. */
+export interface BucketStatus {
+  enabled: boolean;
+  endpoint?: string;
+  bucket?: string;
+  prefix?: string;
+  credentials?: string;
+  schedule?: string;
+  keep?: number;
+  conversations?: boolean;
+  /** Public keys only. */
+  recipients?: string[];
+  nextRun?: string;
+  running?: BucketClaim;
+  last?: BucketRun;
+  lastOK?: BucketRun;
+  warning?: string;
+}
+
+export interface BucketObject {
+  key: string;
+  size: number;
+  lastModified: string;
+  kind: "scheduled" | "safety" | "other";
+  version?: string;
+}
+
+export interface BucketObjects {
+  bucket: string;
+  prefix: string;
+  objects: BucketObject[];
+}
+
+export interface BucketPreviewAnswer {
+  key: string;
+  sha256: string;
+  safetyPrefix: string;
+  preview: Preview;
+}
+
+/** The answer of a restore from the bucket. */
+export interface BucketRestored {
+  written: string[];
+  skipped: string[];
+  lockReleased: boolean;
+  safety: string;
+  safetySHA256: string;
+  /** Only when some recipients were left out of the safety backup. */
+  safetyNote?: string;
+}
+
+export const getBucketStatus = (o: { background?: boolean } = {}) => request<BucketStatus>("/api/admin/backup/bucket", o);
+export const getBucketObjects = (o: { background?: boolean } = {}) => request<BucketObjects>("/api/admin/backup/bucket/objects", o);
+export const runBucketBackup = () => request<{ id: string; trigger: string; started: string }>("/api/admin/backup/bucket/run", { method: "POST" });
+export const previewBucket = (key: string, identity: string) => request<BucketPreviewAnswer>("/api/admin/backup/bucket/preview", { method: "POST", body: { key, identity } });
+export const restoreBucket = (key: string, identity: string, sha256: string, confirm: string) =>
+  request<BucketRestored>("/api/admin/backup/bucket/restore", { method: "POST", body: { key, identity, sha256, confirm } });
+
+const KEY_RE = /AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}/g;
+
+/**
+ * The age secret keys in what was pasted: the key alone, or a whole identity file (comments and
+ * all). A password field takes one line, so a pasted file arrives with its lines run together:
+ * the keys are found by their shape. Empty when there is none.
+ */
+export function identityKeys(text: string): string[] {
+  return [...new Set(text.match(KEY_RE) ?? [])];
+}
+
+/** The body's identity: the keys, one per line. */
+export const identityText = (keys: string[]) => keys.join("\n");
+
+/** The last part of an object key: the file name. */
+export const keyName = (key: string) => key.slice(key.lastIndexOf("/") + 1);
+
+/** The server's message of a refusal, with the wait it asks for (a 429 with Retry-After). */
+export function refusalText(e: unknown, fallback: string): string {
+  if (!(e instanceof ApiError)) return fallback;
+  const wait = e.retryAfter && !/try again/.test(e.message) ? ` (try again in ${e.retryAfter} s)` : "";
+  return `${e.message}${wait}`;
+}
+
+/** A restore that failed part way: the 500 body carries what was written and the safety backup. */
+export interface BucketFailure {
+  message: string;
+  part?: string;
+  written: string[];
+  lockReleased: boolean;
+  safety?: string;
+  safetySHA256?: string;
+  safetyNote?: string;
+}
+
+/** The failure of a restore that started, from its 500 `restore_failed` answer; undefined for any other error. */
+export function bucketFailure(e: unknown): BucketFailure | undefined {
+  if (!(e instanceof ApiError) || e.status !== 500) return undefined;
+  const d = e.detail as { error?: unknown; message?: string; part?: string; written?: string[]; lockReleased?: boolean; safety?: string; safetySHA256?: string; safetyNote?: string } | undefined;
+  if (!d || d.error !== "restore_failed") return undefined;
+  return { message: d.message ?? e.message, part: d.part, written: d.written ?? [], lockReleased: !!d.lockReleased, safety: d.safety, safetySHA256: d.safetySHA256, safetyNote: d.safetyNote };
+}
+
+export type RunProgress = "waiting" | "running" | "ok" | "failed";
+
+/** Where the manual run `id` is, from the status: its result is `last`, its claim `running`. */
+export function runProgress(st: BucketStatus, id: string): RunProgress {
+  if (st.last?.id === id) return st.last.ok ? "ok" : "failed";
+  if (st.running?.id === id) return "running";
+  return "waiting";
+}
+
+/** The bucket as people name it: s3://bucket/prefix. */
+export const bucketURL = (st: { bucket?: string; prefix?: string }) => `s3://${st.bucket ?? ""}/${st.prefix ?? ""}`;

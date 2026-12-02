@@ -2,6 +2,11 @@
 // restore it (i). A restore replaces everything and signs everyone out; it goes upload -> check
 // and preview (nothing written) -> typed confirmation and a new step-up -> the safety backup comes
 // down to the browser -> the state is written. See docs/decisions/0016-backup-restore.md.
+//
+// Below it, the "Object storage" panel (BucketPanel.tsx): the scheduled backups to S3-compatible
+// storage, run now, and a restore from one of the backups in the bucket. That restore follows the
+// same steps (the age key instead of an upload and a passphrase; the safety backup goes to the
+// bucket instead of the browser). See docs/decisions/0017-object-storage-backups.md.
 
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { ApiError, errorText, holdSessionLoss } from "../../api";
@@ -13,10 +18,13 @@ import { Hints } from "../../components/MenuBox";
 import type { Binding } from "../../keys";
 import { useEnv } from "../env";
 import {
+  bucketURL,
   cancelPreview,
   exportBackup,
   getBackupInfo,
+  keyName,
   MIN_PASSPHRASE,
+  partsText,
   previewBackup,
   readRestore,
   saveBlob,
@@ -24,21 +32,47 @@ import {
   sizeText,
   startRestore,
   strength,
+  waitForServer,
   type BackupInfo,
+  type BucketObject,
+  type BucketPreviewAnswer,
   type Preview,
   type PreviewAnswer,
   type RestoreOutcome,
   type Summary,
 } from "./api";
+import { createBucketModel, restorable } from "./bucket";
+import { BucketPanel, BucketRestoreDialog, focusSoon, IdentityDialog } from "./BucketPanel";
 import "./backup.css";
 
-type Dialog = { d: "export" } | { d: "import" } | { d: "preview"; a: PreviewAnswer } | { d: "confirm"; a: PreviewAnswer } | { d: "restore"; a: PreviewAnswer; word: string };
+export { partsText };
+
+/** A preview of a restore as the dialogs show it: from an upload (a token, an expiry) or from the bucket (the key is kept by the page). */
+type Shown = Pick<PreviewAnswer, "file" | "preview" | "safetyDir"> & { expiresAt?: string };
+
+type Dialog =
+  | { d: "export" }
+  | { d: "import" }
+  | { d: "preview"; a: PreviewAnswer }
+  | { d: "confirm"; a: PreviewAnswer }
+  | { d: "restore"; a: PreviewAnswer; word: string }
+  | { d: "bkey"; obj: BucketObject }
+  | { d: "bpreview"; obj: BucketObject; a: BucketPreviewAnswer; identity: string }
+  | { d: "bconfirm"; obj: BucketObject; a: BucketPreviewAnswer; identity: string }
+  | { d: "brestore"; obj: BucketObject; a: BucketPreviewAnswer; identity: string; word: string };
+
+/** The preview of a restore from the bucket in the shape of the dialogs of an upload. */
+export function bucketShown(obj: BucketObject, a: BucketPreviewAnswer): Shown {
+  return { file: { name: keyName(a.key), size: obj.size, sha256: a.sha256 }, preview: a.preview, safetyDir: a.safetyPrefix };
+}
 
 export default function BackupSection(): JSX.Element {
   const env = useEnv();
   const [info, setInfo] = createSignal<BackupInfo | null>(null);
   const [err, setErr] = createSignal("");
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
+  const bucket = createBucketModel();
+  onCleanup(() => bucket.dispose());
   let root!: HTMLDivElement;
 
   async function load() {
@@ -49,21 +83,55 @@ export default function BackupSection(): JSX.Element {
       setErr(errorText(e));
     }
   }
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    void bucket.load();
+  });
+  // While a dialog is open the status is not read: a restore signs everyone out, and a dialog is
+  // where the admin looks at one thing.
+  createEffect(() => bucket.pause(!!dialog()));
+
+  function restoreFromBucket() {
+    const o = bucket.selected();
+    if (!bucket.status()?.enabled) return;
+    if (!restorable(o)) return void env.flash("no backup under the cursor", "warn");
+    setDialog({ d: "bkey", obj: o });
+  }
+  const runNow = () => {
+    if (!bucket.status()?.enabled) return void env.flash("scheduled backups to object storage are not configured", "warn");
+    if (bucket.busy()) return void env.flash("a backup is running already", "warn");
+    void bucket.runNow();
+  };
 
   function act(b: Binding) {
     if (dialog()) return;
+    const listed = bucket.objects().length > 0;
     switch (b.action) {
       case "backupExport":
         return setDialog({ d: "export" });
       case "backupImport":
         return setDialog({ d: "import" });
+      case "backupRun":
+        return runNow();
+      case "backupRefresh":
+        void load();
+        return void bucket.load();
+      case "select":
+        return restoreFromBucket();
       case "escape":
         return env.back();
       case "down":
-        return void root?.scrollBy({ top: 48 });
+        return listed ? bucket.move(1) : void root?.scrollBy({ top: 48 });
       case "up":
-        return void root?.scrollBy({ top: -48 });
+        return listed ? bucket.move(-1) : void root?.scrollBy({ top: -48 });
+      case "top":
+        return listed ? bucket.moveTo(0) : void root?.scrollTo({ top: 0 });
+      case "bottom":
+        return listed ? bucket.moveTo(bucket.objects().length - 1) : void root?.scrollTo({ top: root.scrollHeight });
+      case "pageDown":
+        return void root?.scrollBy({ top: root.clientHeight - 48 });
+      case "pageUp":
+        return void root?.scrollBy({ top: 48 - root.clientHeight });
     }
   }
   createEffect(() => env.setView({ ctxs: ["global", "nav", "backup"], labels: {}, helpTitle: "Backup", act }));
@@ -71,6 +139,7 @@ export default function BackupSection(): JSX.Element {
   const close = () => {
     setDialog(null);
     void load();
+    void bucket.load(true);
   };
   const i = () => info();
   const where = () => (i()?.mode === "in-cluster" ? `namespace ${i()!.namespace}` : `data directory ${i()?.dir ?? ""}`);
@@ -84,7 +153,7 @@ export default function BackupSection(): JSX.Element {
         <button type="button" class="tool" onClick={() => setDialog({ d: "import" })} title="Import a backup and restore it (i)">
           import / restore (i)
         </button>
-        <span class="bk-keys">e export · i import · Esc back</span>
+        <span class="bk-keys">e export · i import · n run now · Enter restore from the bucket · r refresh · Esc back</span>
       </div>
       <div
         id="backup-root"
@@ -135,6 +204,7 @@ export default function BackupSection(): JSX.Element {
         <Show when={!i() && !err()}>
           <Banner level="info">Loading…</Banner>
         </Show>
+        <BucketPanel m={bucket} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} />
       </div>
       <Switch>
         <Match when={dialog()?.d === "export"}>
@@ -171,14 +241,36 @@ export default function BackupSection(): JSX.Element {
         <Match when={dialog()?.d === "restore" && (dialog() as { a: PreviewAnswer; word: string })}>
           {(d) => <RestoreDialog a={d().a} word={d().word} onClose={close} />}
         </Match>
+        <Match when={dialog()?.d === "bkey" && (dialog() as { obj: BucketObject }).obj}>
+          {(o) => <IdentityDialog obj={o()} bucket={bucket.status()?.bucket ?? ""} onCancel={close} onPreview={(a, identity) => setDialog({ d: "bpreview", obj: o(), a, identity })} />}
+        </Match>
+        <Match when={dialog()?.d === "bpreview" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string })}>
+          {(d) => (
+            <PreviewDialog
+              a={bucketShown(d().obj, d().a)}
+              from={bucketURL({ bucket: bucket.status()?.bucket, prefix: "" }) + d().a.key}
+              onCancel={close}
+              onGo={() => setDialog({ d: "bconfirm", obj: d().obj, a: d().a, identity: d().identity })}
+            />
+          )}
+        </Match>
+        <Match when={dialog()?.d === "bconfirm" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string })}>
+          {(d) => (
+            <ConfirmRestoreDialog
+              a={bucketShown(d().obj, d().a)}
+              toBucket={d().a.safetyPrefix}
+              onCancel={close}
+              onBack={() => setDialog({ d: "bpreview", obj: d().obj, a: d().a, identity: d().identity })}
+              onConfirm={(word) => setDialog({ d: "brestore", obj: d().obj, a: d().a, identity: d().identity, word })}
+            />
+          )}
+        </Match>
+        <Match when={dialog()?.d === "brestore" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string; word: string })}>
+          {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} sha256={d().a.sha256} word={d().word} onClose={close} />}
+        </Match>
       </Switch>
     </Frame>
   );
-}
-
-/** Focuses el after the focus restore of a dialog this one replaces (a microtask of its cleanup). */
-function focusSoon(el: { focus(o?: FocusOptions): void } | undefined) {
-  setTimeout(() => el?.focus({ preventScroll: true }), 0);
 }
 
 /** The strength hint under a passphrase field. */
@@ -373,17 +465,6 @@ function whereOf(s: Summary): string {
   return s.mode || "-";
 }
 
-/** The parts of a restore for people: the 16 conversation shards as one item. */
-export function partsText(parts: string[]): string {
-  const conv = parts.filter((p) => p.startsWith("conv-")).length;
-  const out: string[] = [];
-  for (const p of parts) {
-    if (!p.startsWith("conv-")) out.push(p);
-    else if (!out.some((x) => x.startsWith("conversations"))) out.push(`conversations (${conv} shard${conv === 1 ? "" : "s"})`);
-  }
-  return out.join(", ");
-}
-
 const list = (v: string[] | undefined) => (v && v.length ? v.join(", ") : "-");
 
 /** Where the backup comes from: "same", "other" or "unknown" (no ID recorded). */
@@ -422,7 +503,7 @@ export function sortWarnings(w: string[]): string[] {
   return [...rest.filter(first), ...rest.filter((s) => !first(s))];
 }
 
-export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; onGo: () => void }): JSX.Element {
+export function PreviewDialog(props: { a: Shown; /** The backup comes from the bucket: s3://bucket/key. */ from?: string; onCancel: () => void; onGo: () => void }): JSX.Element {
   let go!: HTMLButtonElement;
   onMount(() => focusSoon(go));
   const pv = () => props.a.preview;
@@ -495,7 +576,14 @@ export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; o
         <p class="bk-note bk-mono">
           {props.a.file.name} · {sizeText(props.a.file.size)} · sha256 {props.a.file.sha256}
         </p>
-        <p class="bk-note">Checked: format, every part, integrity with the backup's own keys. This check waits until {new Date(props.a.expiresAt).toLocaleTimeString()}.</p>
+        <Show
+          when={props.from}
+          fallback={<p class="bk-note">Checked: format, every part, integrity with the backup's own keys. This check waits until {new Date(props.a.expiresAt!).toLocaleTimeString()}.</p>}
+        >
+          <p class="bk-note" data-bucket-source>
+            Downloaded from <span class="bk-mono">{props.from}</span> and decrypted with your key. Checked: format, every part, integrity with the backup's own keys. The restore downloads it again and refuses it if its hash is not the one above.
+          </p>
+        </Show>
       </div>
       <div class="row">
         <button ref={go} type="button" class="btn btn-danger" disabled={!!pv().problems?.length} onClick={() => props.onGo()}>
@@ -509,7 +597,14 @@ export function PreviewDialog(props: { a: PreviewAnswer; onCancel: () => void; o
   );
 }
 
-export function ConfirmRestoreDialog(props: { a: PreviewAnswer; onCancel: () => void; onBack: () => void; onConfirm: (word: string) => void }): JSX.Element {
+export function ConfirmRestoreDialog(props: {
+  a: Shown;
+  /** A restore from the bucket: the key prefix the safety backup is uploaded to (it does not come down to the browser). */
+  toBucket?: string;
+  onCancel: () => void;
+  onBack: () => void;
+  onConfirm: (word: string) => void;
+}): JSX.Element {
   let input!: HTMLInputElement;
   const [typed, setTyped] = createSignal("");
   const word = () => props.a.preview.confirm;
@@ -533,9 +628,19 @@ export function ConfirmRestoreDialog(props: { a: PreviewAnswer; onCancel: () => 
           <p>
             Everything here is replaced by the backup: accounts, keys, clusters, assistant settings and conversations. <b>Everyone is signed out</b>, you too. The servers answer "restore in progress" for about 15 seconds.
           </p>
-          <p>
-            Before anything is written, the current state comes down to this browser as a <b>safety backup</b> (same passphrase){props.a.safetyDir ? ` and is kept in ${props.a.safetyDir}` : ""}. A new two-factor verification is asked first.
-          </p>
+          <Show
+            when={props.toBucket}
+            fallback={
+              <p>
+                Before anything is written, the current state comes down to this browser as a <b>safety backup</b> (same passphrase){props.a.safetyDir ? ` and is kept in ${props.a.safetyDir}` : ""}. A new two-factor verification is asked first.
+              </p>
+            }
+          >
+            <p data-bucket-safety>
+              Before anything is written, the current state is uploaded to the bucket as a <b>safety backup</b> under <code>{props.toBucket}</code>, encrypted to the key that opened this backup and to the configured recipients; it does not come down to this browser. A new two-factor
+              verification may be asked first.
+            </p>
+          </Show>
         </div>
         <label for="bk-word">
           Type <span class="confirm-name">{word()}</span> to confirm
@@ -616,24 +721,11 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
       void sha256Hex(r.safety).then(setSha);
     }
     setPhase({ p: "result", r });
-    if (r.ok) void waitForServer();
+    if (r.ok) void waitUntilBack();
   });
 
   /** After a restore the servers answer 503 until the lock is gone and they reloaded. */
-  async function waitForServer() {
-    const start = Date.now();
-    while (alive) {
-      try {
-        const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
-        if (res.status !== 503) break;
-      } catch {
-        // reloading
-      }
-      if (Date.now() - start > 120_000) break;
-      await new Promise((ok) => setTimeout(ok, 2000));
-    }
-    if (alive) setReady(true);
-  }
+  const waitUntilBack = () => waitForServer(() => alive).then(() => alive && setReady(true));
 
   // The result's main button takes the focus, again when it is enabled (the server is back).
   createEffect(() => {

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, enroll, expectClean, nextTotp, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, enroll, expectClean, nextTotp, serverLog, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -203,4 +203,254 @@ test("f: signed in again, the account made after the export is gone; no passphra
   // Expected refusals: the wrong passphrase (400), the step-ups (401), the servers while the
   // restore holds the lock (503).
   await expectClean(page, w, [/status of (400|401|503)/]);
+});
+
+// ---- Object storage: the scheduled backups (a scripted S3, hack/e2e/fake-s3.mjs) ----
+
+const S3 = env("E2E_FAKE_S3");
+const BUCKET = env("E2E_S3_BUCKET");
+const IDENT = readFileSync(env("E2E_BACKUP_IDENTITY"), "utf8");
+const WRONG = readFileSync(env("E2E_BACKUP_WRONG_IDENTITY"), "utf8");
+const KEY_LINE = IDENT.split("\n").find((l) => l.startsWith("AGE-SECRET-KEY-1"));
+const NEW_USER2 = "e2e-bk-after-bucket";
+
+/** The scripted storage's side door: its objects, and the faults it plays. */
+const s3 = async (method, path, body) => (await fetch(S3 + path, { method, body: body === undefined ? undefined : JSON.stringify(body) })).json();
+const stored = () => s3("GET", "/_objects");
+const dlg = () => page.locator("[data-modal]");
+const rowsOf = () => page.locator("[data-bucket-objects] tbody tr");
+const runBanner = () => page.locator("[data-bucket-run] .banner");
+
+async function signInWithRecovery(code) {
+  await signIn(page, admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.fill("#totp-recovery", code);
+  await page.press("#totp-recovery", "Enter");
+  await expect(title(page)).toBeVisible();
+}
+
+test("g: Object storage: the status says where, when and to which keys; no secret on the page", async () => {
+  await page.goto(`${BASE}/ns/_/admin/backup`);
+  await expect(page.locator("#backup-root")).toBeFocused();
+  const panel = page.locator("[data-bucket]");
+  await expect(panel).toContainText("Object storage");
+  await expect(page.locator("[data-bucket-state]")).toContainText("on");
+  await expect(page.locator("[data-bucket-storage]")).toContainText(S3);
+  await expect(page.locator("[data-bucket-storage]")).toContainText(BUCKET);
+  await expect(page.locator("[data-bucket-storage]")).toContainText("k9w/");
+  await expect(page.locator("[data-bucket-schedule]")).toContainText("0 3 1 1 *");
+  await expect(page.locator("[data-bucket-schedule]")).toContainText("keeps the newest 14");
+  await expect(panel).toContainText("an access key from a mounted Secret");
+  await expect(panel).toContainText("encrypted to 1 age public key");
+  await expect(page.locator("[data-bucket-last]")).toHaveText("none yet");
+  await expect(page.locator("[data-bucket-empty]")).toContainText(`No backup in s3://${BUCKET}/k9w/ yet`);
+  // Buttons are drawn as <Label>; Restore waits for a backup.
+  await expect(panel.getByRole("button", { name: "<Run now>" })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "<Restore…>" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "<Refresh>" })).toBeEnabled();
+  const text = await page.locator("body").innerText();
+  expect(text).not.toContain(env("E2E_S3_SECRET"));
+  expect(text).not.toContain("AGE-SECRET-KEY");
+  await bothThemes("bucket-status");
+});
+
+test("h: run now (n): a step-up, the upload, the new backup in the list, encrypted and audited", async () => {
+  // A session made with a recovery code has no step-up yet: the first write asks for one.
+  await signOut(page);
+  await signInWithRecovery(admin.recovery[0]);
+  await page.goto(`${BASE}/ns/_/admin/backup`);
+  await expect(page.locator("[data-bucket-state]")).toContainText("on");
+  await page.locator("#backup-root").focus();
+  await s3("POST", "/_fault", { putDelayMs: 1500 });
+  await page.keyboard.press("n");
+  expect(await stepUpIfAsked(10_000)).toBe(true);
+  await expect(runBanner()).toContainText(/queued|running/);
+  await bothThemes("bucket-running");
+  await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
+  await s3("POST", "/_reset");
+  await expect(rowsOf()).toHaveCount(1);
+  await expect(rowsOf().first()).toHaveAttribute("aria-selected", "true");
+  await expect(rowsOf().first()).toHaveAttribute("data-kind", "scheduled");
+  await expect(rowsOf().first().locator("td").first()).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
+  await expect(page.locator("[data-bucket-last]")).toContainText("uploaded k9w/k9w-backup-");
+  await expect(page.locator("[data-bucket-last]")).toContainText("run now");
+  await expect(page.locator("[data-bucket-empty]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "<Restore…>" })).toBeEnabled();
+  // On the storage: one object under the prefix, encrypted (not a backup readable as it is), with its version.
+  const objs = await stored();
+  expect(objs).toHaveLength(1);
+  expect(objs[0].key).toMatch(/^k9w\/k9w-backup-\d{8}-\d{6}\.k9wb$/);
+  expect(objs[0].size).toBeGreaterThan(200);
+  expect(objs[0].magic).not.toMatch(/^[{<]/);
+  expect(objs[0].meta["k9w-version"]).toBeTruthy();
+  await expect(rowsOf().first()).toContainText(objs[0].meta["k9w-version"]);
+  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_upload"[^\\n]*trigger=manual[^\\n]*bytes=`));
+  await bothThemes("bucket-list");
+});
+
+test("i: while a backup runs: a second run is refused, and the check of a restore answers busy in the server's words", async () => {
+  const before = (await stored()).length;
+  await s3("POST", "/_fault", { putDelayMs: 9000 });
+  await page.locator("#backup-root").focus();
+  await page.keyboard.press("n");
+  await stepUpIfAsked();
+  await expect(runBanner()).toContainText(/queued|running/);
+  const second = await api(page, "POST", "/api/admin/backup/bucket/run");
+  expect(second.status).toBe(409);
+  expect(second.body.error.code).toBe("backup_running");
+  expect(second.cacheControl).toContain("no-store");
+  // The restore check needs the slot the upload holds.
+  await page.keyboard.press("Enter");
+  await expect(dlg()).toContainText("Restore from the bucket");
+  await expect(page.locator("#bk-identity")).toBeFocused();
+  await expect(page.locator("#bk-identity")).toHaveAttribute("type", "password");
+  await page.fill("#bk-identity", KEY_LINE);
+  await page.locator("#bk-identity").press("Enter");
+  await stepUpIfAsked();
+  await expect(dlg().locator(".auth-err")).toContainText("another backup is being exported, uploaded, checked or restored on this server; try again in a few seconds");
+  // The key stays for the next try.
+  await expect(page.locator("#bk-identity")).toHaveValue(KEY_LINE);
+  await bothThemes("bucket-busy");
+  await page.keyboard.press("Escape");
+  await expect(dlg()).toHaveCount(0);
+  await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
+  await s3("POST", "/_reset");
+  expect((await stored()).length).toBe(before + 1);
+  await expect(rowsOf()).toHaveCount(before + 1);
+});
+
+test("j: a failed upload is shown with the storage's error and the warning; the next good run clears it", async () => {
+  await s3("POST", "/_fault", { putStatus: 403 });
+  await page.locator("#backup-root").focus();
+  await page.keyboard.press("n");
+  await stepUpIfAsked();
+  await expect(runBanner()).toContainText("The backup failed", { timeout: 60_000 });
+  await expect(runBanner()).toContainText("AccessDenied");
+  await expect(page.locator("[data-bucket-last]")).toContainText("failed:");
+  await expect(page.locator("[data-bucket-last]")).toHaveClass(/bk-bad/);
+  await expect(page.locator("[data-bucket-warning]")).toContainText("the last backup to object storage failed");
+  await bothThemes("bucket-failed");
+  await expect.poll(() => serverLog()).toMatch(/"action":"backup_upload"[^\n]*"outcome":"failure"/);
+  await s3("POST", "/_reset");
+  const n = (await stored()).length;
+  await page.keyboard.press("n");
+  await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
+  await expect(page.locator("[data-bucket-warning]")).toHaveCount(0);
+  expect((await stored()).length).toBe(n + 1);
+});
+
+test("k: preview of a backup in the bucket: the cursor, a wrong key, the right key; nothing is written", async () => {
+  execFileSync(env("E2E_BIN"), ["user", "add", NEW_USER2, "--group", "k9w:viewer", "--users-file", USERS], { input: "e2e-bk-added-password-2\n", stdio: ["pipe", "pipe", "pipe"] });
+  await expect.poll(users).toContain(NEW_USER2);
+  // A new session by recovery code again: the check of a restore asks for the step-up.
+  await signOut(page);
+  await signInWithRecovery(admin.recovery[1]);
+  await page.goto(`${BASE}/ns/_/admin/backup`);
+  await expect(rowsOf()).toHaveCount(3);
+  await page.locator("#backup-root").focus();
+  // j k g G move the cursor; Enter opens the restore for the row.
+  await page.keyboard.press("j");
+  await expect(rowsOf().nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("G");
+  await expect(rowsOf().nth(2)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await page.keyboard.press("g");
+  await expect(rowsOf().first()).toHaveAttribute("aria-selected", "true");
+  const name = await rowsOf().first().locator("td").first().innerText();
+  await page.keyboard.press("Enter");
+  await expect(dlg()).toContainText("Restore from the bucket");
+  await expect(dlg()).toContainText(name);
+  // Esc and an outside click close it.
+  await page.keyboard.press("Escape");
+  await expect(dlg()).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(dlg()).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dlg()).toHaveCount(0);
+
+  await page.keyboard.press("Enter");
+  // No key: nothing is sent.
+  await page.locator("#bk-identity").press("Enter");
+  await expect(dlg().locator(".auth-err")).toContainText("no age secret key");
+  // A key the backups are not encrypted to.
+  await page.fill("#bk-identity", WRONG);
+  await page.locator("#bk-identity").press("Enter");
+  expect(await stepUpIfAsked(10_000)).toBe(true);
+  await expect(dlg().locator(".auth-err")).toContainText("not encrypted to this key");
+  await expect(page.locator("#bk-identity")).toHaveValue("");
+  // The right one: the whole identity file pasted (a password field takes it as one line).
+  await page.fill("#bk-identity", IDENT);
+  await bothThemes("bucket-key");
+  await page.locator("#bk-identity").press("Enter");
+  await stepUpIfAsked();
+  const pv = page.locator("[data-backup-preview]");
+  await expect(pv).toBeVisible();
+  await expect(page.locator(".dialog-title")).toContainText("nothing written yet");
+  await expect(pv.locator("[data-origin]")).toHaveAttribute("data-origin", "same");
+  await expect(pv.locator("[data-bucket-source]")).toContainText(`s3://${BUCKET}/k9w/${name}`);
+  const row = pv.locator('tr[data-row="users (admins)"]');
+  await expect(row).toHaveClass(/bk-diff/);
+  const [bk, cur] = await row.locator("td").allInnerTexts();
+  expect(Number(cur.split(" ")[0])).toBe(Number(bk.split(" ")[0]) + 1);
+  await expect(pv.locator(".bk-warn")).toContainText("everyone signs in again");
+  await bothThemes("bucket-preview");
+  // Nothing written.
+  expect(await users()).toContain(NEW_USER2);
+  await expect.poll(() => serverLog()).toMatch(/"action":"backup_bucket_preview"[^\n]*"outcome":"success"[^\n]*sha256=/);
+  await expect.poll(() => serverLog()).toMatch(/"action":"backup_bucket_preview"[^\n]*"outcome":"failure"[^\n]*reason=wrong_identity/);
+});
+
+test("l: restore from the bucket: typed word, the safety backup goes to the bucket, everyone is signed out, the state is the backup's", async () => {
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  const before = (await stored()).filter((o) => o.key.startsWith("k9w/safety/")).length;
+  await page.keyboard.press("Enter"); // <Restore…> of the preview
+  await expect(dlg()).toContainText("Restore: replace everything");
+  await expect(dlg().locator("[data-bucket-safety]")).toContainText("k9w/safety/");
+  await expect(dlg().locator("[data-bucket-safety]")).toContainText("does not come down to this browser");
+  await expect(page.locator("#bk-word")).toBeFocused();
+  await page.keyboard.type("restor");
+  await expect(dlg().getByRole("button", { name: "<Restore>" })).toBeDisabled();
+  await page.keyboard.type("e");
+  await bothThemes("bucket-confirm");
+  await page.keyboard.press("Enter");
+  // The check shortly before made the step-up: within its window the restore goes straight through.
+  await stepUpIfAsked(1500);
+  const res = page.locator("[data-restore-phase]");
+  await expect(res).toHaveAttribute("data-restore-phase", "done", { timeout: 90_000 });
+  await expect(res).toContainText("Everyone is signed out");
+  await expect(page.locator("[data-safety-file]")).toHaveText(/^k9w-safety-\d{8}-\d{6}\.k9wb$/);
+  expect(downloads).toBe(0);
+  const safety = (await stored()).filter((o) => o.key.startsWith("k9w/safety/"));
+  expect(safety).toHaveLength(before + 1);
+  expect(safety.at(-1).key).toContain(await page.locator("[data-safety-file]").innerText());
+  expect(safety.at(-1).magic).not.toMatch(/^[{<]/);
+  await bothThemes("bucket-restored");
+  const signInBtn = page.locator("[data-signin]");
+  await expect(signInBtn).toBeEnabled({ timeout: 60_000 });
+  await expect(signInBtn).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#login-user")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_restore"[^\\n]*"outcome":"success"[^\\n]*source=s3`));
+});
+
+test("m: signed in again, the account added after the backup is gone; no secret anywhere; a clean console", async () => {
+  await signIn(page, admin);
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await expect(title(page)).toBeVisible();
+  await expect.poll(users).not.toContain(NEW_USER2);
+  expect(await users()).toContain(admin.name);
+  // The safety backup is a restorable object of its own: the list shows it.
+  await page.goto(`${BASE}/ns/_/admin/backup`);
+  await expect(page.locator('[data-bucket-objects] tr[data-kind="safety"]')).toHaveCount(1);
+  await expect(page.locator("[data-bucket-state]")).toContainText("on");
+  const log = serverLog();
+  for (const secret of [env("E2E_S3_SECRET"), KEY_LINE, WRONG.split("\n").find((l) => l.startsWith("AGE-SECRET-KEY-1"))]) {
+    expect(log).not.toContain(secret);
+    expect(w.received.join("\n")).not.toContain(secret);
+  }
+  // Expected refusals: the wrong key (400), the step-ups (401), a second run (409), a busy server (429),
+  // the servers while the restore holds the lock (503).
+  await expectClean(page, w, [/status of (400|401|409|429|503)/]);
 });

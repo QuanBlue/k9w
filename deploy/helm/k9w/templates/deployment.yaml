@@ -33,7 +33,8 @@
 {{- $obKeys := and $obs.on (not $obs.webIdentity) -}}
 {{- $obToken := and $obs.on $obs.webIdentity -}}
 {{- $obCA := and $obs.on (not (empty $ob.caConfigMap)) -}}
-{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA -}}
+{{- $obSTSCA := and $obToken (not (empty ($ob.webIdentity).stsCaConfigMap)) -}}
+{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -225,6 +226,10 @@ spec:
             - name: K9W_BACKUP_S3_STS_ENDPOINT
               value: {{ . | quote }}
             {{- end }}
+            {{- if $obSTSCA }}
+            - name: K9W_BACKUP_S3_STS_CA_FILE
+              value: /etc/k9w/backup/sts-ca/ca.crt
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if $vs.enabled }}
@@ -344,6 +349,11 @@ spec:
               mountPath: /etc/k9w/backup/ca
               readOnly: true
             {{- end }}
+            {{- if $obSTSCA }}
+            - name: backup-sts-ca
+              mountPath: /etc/k9w/backup/sts-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
       {{- if $mounts }}
       volumes:
@@ -431,6 +441,14 @@ spec:
         - name: backup-ca
           configMap:
             name: {{ $ob.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if $obSTSCA }}
+        - name: backup-sts-ca
+          configMap:
+            name: {{ $ob.webIdentity.stsCaConfigMap }}
             items:
               - key: ca.crt
                 path: ca.crt

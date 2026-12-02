@@ -3,14 +3,17 @@ package objstore
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -107,9 +110,13 @@ func (e Env) Retrieve(context.Context) (Credentials, error) {
 type WebIdentity struct {
 	RoleARN   string
 	TokenFile string
-	// STSEndpoint is the STS URL (default https://sts.<Region>.amazonaws.com).
+	// STSEndpoint is the STS URL (default https://sts.<Region>.amazonaws.com):
+	// https, because the token and the credentials go through it.
 	STSEndpoint string
 	Region      string
+	// AllowLoopbackHTTP also accepts an http STS endpoint on a loopback
+	// address (tests).
+	AllowLoopbackHTTP bool
 	// SessionName names the session in CloudTrail (default "k9w-backup").
 	SessionName string
 	HTTP        *http.Client
@@ -140,17 +147,24 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 	if cached.AccessKeyID != "" && now().Add(5*time.Minute).Before(cached.Expires) {
 		return cached, nil
 	}
-	tok, err := os.ReadFile(w.TokenFile)
-	if err != nil {
-		return Credentials{}, fmt.Errorf("objstore: web identity: cannot read the token file %s", w.TokenFile)
-	}
+	// Checked before the token is read: it only goes to an https endpoint.
 	ep := w.STSEndpoint
 	if ep == "" {
 		region := w.Region
 		if region == "" {
 			region = "us-east-1"
 		}
+		if !ValidRegion(region) {
+			return Credentials{}, errors.New("objstore: web identity: " + errRegion.Error())
+		}
 		ep = "https://sts." + region + ".amazonaws.com"
+	}
+	if err := CheckSTSEndpoint(ep, w.AllowLoopbackHTTP); err != nil {
+		return Credentials{}, err
+	}
+	tok, err := os.ReadFile(w.TokenFile)
+	if err != nil {
+		return Credentials{}, fmt.Errorf("objstore: web identity: cannot read the token file %s", w.TokenFile)
 	}
 	name := w.SessionName
 	if name == "" {
@@ -251,12 +265,47 @@ func clean(s string, n int) string {
 	return b.String()
 }
 
+var regionRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+var errRegion = errors.New("the region is letters, digits and '-' only (like eu-west-1, or auto)")
+
+// ValidRegion reports whether r can be part of a host name and of a request
+// signature: letters, digits and '-', at most 64 characters. The region is
+// put in the STS host and in the default S3 endpoint, so it is checked.
+func ValidRegion(r string) bool { return len(r) <= 64 && regionRE.MatchString(r) }
+
+// CheckSTSEndpoint refuses an STS endpoint that is not an https URL: the web
+// identity token and the credentials go through it. An http one is accepted
+// only on a loopback address, and only when loopbackHTTP is set (tests). The
+// error never quotes the URL (it may hold a password).
+func CheckSTSEndpoint(ep string, loopbackHTTP bool) error {
+	u, err := url.Parse(ep)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("objstore: web identity: the STS endpoint must be an https URL like https://sts.eu-west-1.amazonaws.com")
+	}
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && loopbackHTTP && isLoopbackHost(u.Hostname()):
+		return nil
+	}
+	return errors.New("objstore: web identity: the STS endpoint must be https (the token and the credentials go through it)")
+}
+
+func isLoopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
 // stsTimeout bounds one exchange with STS.
 const stsTimeout = 30 * time.Second
 
-// STSClient is the HTTP client of a WebIdentity: the transport given (the
-// storage's, with its CA bundle) or a default one, a timeout, and no
-// redirects: a redirect of the POST would replay the token elsewhere.
+// STSClient is the HTTP client of a WebIdentity: the transport given or a
+// default one (the system roots), a timeout, and no redirects: a redirect of
+// the POST would replay the token elsewhere.
 func STSClient(tr http.RoundTripper) *http.Client {
 	if tr == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
@@ -268,4 +317,29 @@ func STSClient(tr http.RoundTripper) *http.Client {
 		Timeout:       stsTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// STSTransport is the transport of the STS exchange: the system roots, plus
+// the certificates of caFile when it is set (an STS endpoint with a private CA).
+// It never uses the storage's CA file: that CA vouches for the storage, not
+// for the endpoint that receives the token.
+func STSTransport(caFile string) (*http.Transport, error) {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile == "" {
+		return t, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("objstore: STS CA file: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("objstore: STS CA file %s holds no PEM certificate", caFile)
+	}
+	t.TLSClientConfig.RootCAs = pool
+	return t, nil
 }

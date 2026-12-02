@@ -385,7 +385,7 @@ func TestWebIdentity(t *testing.T) {
 	tok := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tok, []byte("jwt-1\n"), 0o600)
 	now := time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC)
-	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/k9w-backup", TokenFile: tok, STSEndpoint: sts.URL, Now: func() time.Time { return now }}
+	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/k9w-backup", TokenFile: tok, STSEndpoint: sts.URL, AllowLoopbackHTTP: true, Now: func() time.Time { return now }}
 	c, err := w.Retrieve(context.Background())
 	if err != nil || c.AccessKeyID != "ASIAEXAMPLE" || c.SessionToken != "temp-token" || gotToken != "jwt-1" {
 		t.Fatalf("%v %v %q", err, c, gotToken)
@@ -415,7 +415,7 @@ func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
 	defer redirect.Close()
 	tok := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tok, []byte("jwt"), 0o600)
-	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: redirect.URL}
+	w := &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: redirect.URL, AllowLoopbackHTTP: true}
 	if _, err := w.Retrieve(context.Background()); err == nil || !strings.Contains(err.Error(), "307") || elsewhere {
 		t.Fatalf("redirect: %v, followed %v", err, elsewhere)
 	}
@@ -427,7 +427,7 @@ func TestWebIdentityNoRedirectNoLockDuringExchange(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
 	defer slow.Close()
 	defer close(release)
-	w = &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: slow.URL}
+	w = &WebIdentity{RoleARN: "arn:aws:iam::123456789012:role/r", TokenFile: tok, STSEndpoint: slow.URL, AllowLoopbackHTTP: true}
 	go func() { _, _ = w.Retrieve(context.Background()) }()
 	time.Sleep(50 * time.Millisecond)
 	done := make(chan struct{})

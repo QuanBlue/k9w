@@ -69,6 +69,12 @@ change flags, chart values or the API.
     the objects, run now, and a preview and restore from the bucket (the identity is sent per
     request and never stored). The server reads at most 64 MiB of a backup from the bucket,
     streamed into the decryption, one backup step at a time, shared with the Backup section.
+    A `k9w backup --to` upload carries the same origin tag as a scheduled one, so one with the
+    default name under the scheduler's prefix counts toward `keep`
+    ([ADR 0020](docs/decisions/0020-backup-leftovers.md)). The STS exchange of a web identity
+    trusts the system roots (and `stsCaConfigMap` / `--s3-sts-ca-file`), not the storage's CA, and
+    refuses an http endpoint. A preview tests at most 20 remote clusters of a backup, 4 at a time,
+    within 20 s.
   - The Backup section's **Object storage** panel shows the storage, schedule, next run, keys,
     last run and warning, runs one now (`n`), lists the backups in the bucket (`j` `k`, `r`)
     and restores from one (`Enter`): the age key, a preview that writes nothing, the typed

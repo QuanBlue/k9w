@@ -220,14 +220,15 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `backup.objectStorage.prefix` | `k9w/` | Key prefix in the bucket, ending with `/`. Give each installation its own |
 | `backup.objectStorage.region` | `us-east-1` | The region requests are signed for; `auto` for R2 and GCS, anything for MinIO |
 | `backup.objectStorage.pathStyle` / `allowHTTP` | `false` / `false` | Bucket in the path instead of the host name (MinIO, Ceph); accept an `http://` endpoint (signed, not encrypted: for an in-cluster MinIO) |
-| `backup.objectStorage.caConfigMap` | `""` | A ConfigMap with `ca.crt`, trusted for the storage instead of the system roots |
+| `backup.objectStorage.caConfigMap` | `""` | A ConfigMap with `ca.crt`, trusted for the storage instead of the system roots (not for STS) |
 | `backup.objectStorage.schedule` | `0 2 * * *` | Five-field cron line in UTC, or `@hourly`, `@daily`, `@weekly` |
 | `backup.objectStorage.keep` | `14` | How many scheduled backups stay, 1 to 1000. Older ones are deleted after a good upload |
 | `backup.objectStorage.catchup` | `6h` | A slot missed while k9w was down runs once after the start if it is less late than this (1 minute to 168 hours) |
 | `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16 |
-| `backup.objectStorage.conversations` | `true` | Include the assistant's conversations (`false`: `K9W_BACKUP_NO_CONVERSATIONS`) |
+| `backup.objectStorage.includeConversations` | `false` | Include the stored assistant conversations ([ADR 0019](decisions/0019-backup-conversations-opt-in.md)) |
 | `backup.objectStorage.credentials.existingSecret` / `accessKeyIdKey` / `secretAccessKeyKey` | `""` / `access-key-id` / `secret-access-key` | A Secret with an access key, mounted as files and read for every request. Exclusive with `webIdentity.roleArn`; one of the two is required |
-| `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token, and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
+| `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
+| `backup.objectStorage.webIdentity.stsCaConfigMap` | `""` | A ConfigMap with `ca.crt`, added to the system roots for the STS endpoint only (an STS with a private CA). `caConfigMap` is the storage's CA and does not apply to STS |
 | `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
 | `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
@@ -875,6 +876,22 @@ set, the Secret is used and the log says the role is ignored. The NetworkPolicy 
 STS, on the port of `webIdentity.stsEndpoint` (443 by default; it must be https), and
 `networkPolicy.objectStorage.stsTo` narrows it, for example to a VPC endpoint. Turn on **versioning** or **Object Lock** on the
 bucket: then a stolen key cannot erase your backups.
+
+<a id="object-storage-web-identity-audience"></a>
+**The audience of the token is never an API server's.** The projected token goes to the STS
+endpoint, and whoever runs that endpoint, or sits on the connection to it, holds it for its hour.
+Keep `webIdentity.audience` to the audience your cloud's identity provider trusts
+(`sts.amazonaws.com` on AWS). Never set one that the cluster's API server accepts (its default
+audience, `https://kubernetes.default.svc`, or any in its `--api-audiences`): the token would then
+also work as the `k9w` ServiceAccount against the API server. k9w refuses an `http` STS endpoint
+(the check is in the exchange itself, also for `k9w backup --s3-sts-endpoint`), and never follows a
+redirect with the token.
+
+**Trust of the STS endpoint.** The exchange trusts the system roots, not `caConfigMap`: the CA of
+the storage does not vouch for the endpoint that receives the token. An STS endpoint with a private CA
+(MinIO's, an internal gateway) needs `webIdentity.stsCaConfigMap` (a ConfigMap with `ca.crt`; env
+`K9W_BACKUP_S3_STS_CA_FILE`, flag `--backup-s3-sts-ca-file`, CLI `--s3-sts-ca-file`), which is added to
+the system roots for STS only. `region` is letters, digits and `-` only (`auto` for R2): it is part of the STS and S3 host names.
 
 The other values (`schedule`, `keep`, `catchup`, `prefix`, `conversations`) are in the
 [values table](#values). Give each installation its own `prefix`: two installations that share

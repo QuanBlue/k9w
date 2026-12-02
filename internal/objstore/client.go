@@ -35,6 +35,9 @@ type Config struct {
 	// CAFile holds PEM certificates that sign the storage's certificate,
 	// instead of the system roots.
 	CAFile string
+	// STSCAFile holds PEM certificates added to the system roots for the STS
+	// exchange of a web identity. The storage's CAFile is never used for it.
+	STSCAFile string
 	// AllowHTTP accepts an http endpoint. The requests are signed, not
 	// encrypted (the backups themselves are encrypted to the recipients):
 	// for a storage on the cluster's own network only.
@@ -109,6 +112,9 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
 	}
+	if !ValidRegion(cfg.Region) {
+		return nil, errors.New("objstore: " + errRegion.Error())
+	}
 	if cfg.Creds == nil {
 		return nil, errors.New("objstore: no credentials")
 	}
@@ -135,10 +141,15 @@ func New(cfg Config) (*Client, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
-	// STS goes through the same transport (its CA bundle), with its own
-	// timeout and no redirects.
+	// STS has its own transport: the system roots, and STSCAFile if set, never
+	// the storage's CA (it vouches for the storage, not for the endpoint that
+	// receives the token); its own timeout and no redirects.
 	if w, ok := cfg.Creds.(*WebIdentity); ok && w.HTTP == nil {
-		w.HTTP = STSClient(hc.Transport)
+		tr, err := STSTransport(cfg.STSCAFile)
+		if err != nil {
+			return nil, err
+		}
+		w.HTTP = STSClient(tr)
 	}
 	now := cfg.Now
 	if now == nil {

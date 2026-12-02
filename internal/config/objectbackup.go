@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/objstore"
 )
 
 // ObjectBackup configures the scheduled backups to S3-compatible object
@@ -33,6 +35,10 @@ type ObjectBackup struct {
 	RoleARN              string
 	WebIdentityTokenFile string
 	STSEndpoint          string
+	// STSCAFile holds PEM certificates added to the system roots for the STS
+	// exchange only (an STS endpoint with a private CA). The storage's CAFile
+	// does not apply to STS.
+	STSCAFile string
 	// IgnoredAWSRole: AWS_ROLE_ARN is set but CredentialsDir is used.
 	IgnoredAWSRole bool
 	// awsRoleARN and awsTokenFile are AWS_ROLE_ARN and
@@ -82,10 +88,10 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 		RoleARN:              env("K9W_BACKUP_S3_ROLE_ARN", ""),
 		WebIdentityTokenFile: env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", ""),
 		awsRoleARN:           getenv("AWS_ROLE_ARN"), awsTokenFile: getenv("AWS_WEB_IDENTITY_TOKEN_FILE"),
-		STSEndpoint: env("K9W_BACKUP_S3_STS_ENDPOINT", ""),
-		Schedule:    env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
-		Recipients:  env("K9W_BACKUP_RECIPIENTS", ""),
-		Keep:        DefaultBackupKeep, Catchup: DefaultBackupCatchup,
+		STSEndpoint: env("K9W_BACKUP_S3_STS_ENDPOINT", ""), STSCAFile: env("K9W_BACKUP_S3_STS_CA_FILE", ""),
+		Schedule:   env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
+		Recipients: env("K9W_BACKUP_RECIPIENTS", ""),
+		Keep:       DefaultBackupKeep, Catchup: DefaultBackupCatchup,
 	}
 	var err error
 	for _, b := range []struct {
@@ -119,6 +125,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	fs.StringVar(&o.RoleARN, "backup-s3-role-arn", o.RoleARN, "scheduled backups: the role to assume with a web identity token (IRSA) instead of access keys (env K9W_BACKUP_S3_ROLE_ARN, else AWS_ROLE_ARN)")
 	fs.StringVar(&o.WebIdentityTokenFile, "backup-s3-web-identity-token-file", o.WebIdentityTokenFile, "scheduled backups: the projected ServiceAccount token exchanged with STS (env K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE, else AWS_WEB_IDENTITY_TOKEN_FILE)")
 	fs.StringVar(&o.STSEndpoint, "backup-s3-sts-endpoint", o.STSEndpoint, "scheduled backups: the STS URL (default https://sts.<region>.amazonaws.com) (env K9W_BACKUP_S3_STS_ENDPOINT)")
+	fs.StringVar(&o.STSCAFile, "backup-s3-sts-ca-file", o.STSCAFile, "scheduled backups: PEM certificates added to the system roots for the STS exchange only; --backup-s3-ca-file does not apply to STS (env K9W_BACKUP_S3_STS_CA_FILE)")
 	fs.StringVar(&o.Schedule, "backup-schedule", o.Schedule, "scheduled backups: when, as a five-field cron line in UTC (default daily at 02:00) (env K9W_BACKUP_SCHEDULE)")
 	fs.IntVar(&o.Keep, "backup-keep", o.Keep, "scheduled backups: how many to keep; older ones are removed after a new one is uploaded (env K9W_BACKUP_KEEP)")
 	fs.StringVar(&o.Recipients, "backup-recipients", o.Recipients, "scheduled backups: the age public keys (age1..., comma-separated) the backups are encrypted to; the private keys stay outside the cluster (env K9W_BACKUP_RECIPIENTS)")
@@ -160,6 +167,9 @@ func (o ObjectBackup) validate(mode Mode) error {
 	if u.Scheme == "http" && !o.AllowHTTP {
 		return errors.New("--backup-s3-endpoint: an http endpoint needs --backup-s3-allow-http (the requests are signed, not encrypted)")
 	}
+	if o.Region != "" && !objstore.ValidRegion(o.Region) {
+		return errors.New("--backup-s3-region: letters, digits and '-' only (like eu-west-1, or auto)")
+	}
 	if o.Prefix != "" && !strings.HasSuffix(o.Prefix, "/") {
 		return errors.New("--backup-s3-prefix must end with '/' (or be empty)")
 	}
@@ -172,9 +182,12 @@ func (o ObjectBackup) validate(mode Mode) error {
 		return errors.New("--backup-s3-role-arn needs --backup-s3-web-identity-token-file (or AWS_WEB_IDENTITY_TOKEN_FILE)")
 	}
 	if o.RoleARN != "" && o.STSEndpoint != "" {
-		if u, err := url.Parse(o.STSEndpoint); err != nil || u.Scheme != "https" || u.Host == "" {
+		if objstore.CheckSTSEndpoint(o.STSEndpoint, false) != nil {
 			return errors.New("--backup-s3-sts-endpoint: need an https URL (the web identity token and the credentials go through it)")
 		}
+	}
+	if o.STSCAFile != "" && o.RoleARN == "" {
+		return errors.New("--backup-s3-sts-ca-file needs --backup-s3-role-arn: it is the CA of the STS endpoint of a web identity")
 	}
 	if strings.TrimSpace(o.Recipients) == "" {
 		return errors.New("scheduled backups need --backup-recipients: the age public keys (age1...) the backups are encrypted to")

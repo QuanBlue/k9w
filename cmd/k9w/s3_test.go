@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -254,5 +255,37 @@ func TestBackupRestoreS3(t *testing.T) {
 	se.Reset()
 	if code := backupCommand([]string{"list", "s3://bkt/"}, strings.NewReader(""), &so, &se, getenv, noContainerLog); code != 2 || !strings.Contains(se.String(), "no credentials") {
 		t.Errorf("no credentials: %d %s", code, se.String())
+	}
+}
+
+// The region is put in the default endpoint and the STS host, and the STS
+// endpoint receives the web identity token: both are checked before any
+// request, with the same rules as the server's configuration.
+func TestS3FlagsCheckRegionAndSTSEndpoint(t *testing.T) {
+	env := map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": "not-a-real-secret-0123456789"}
+	getenv := func(k string) string { return env[k] }
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list", "--s3-region", "evil.example/x", "s3://bkt/"}, "region"},
+		{[]string{"list", "--s3-region", "US-EAST-1", "s3://bkt/"}, "region"},
+		{[]string{"list", "--s3-role-arn", "arn:aws:iam::123456789012:role/r", "--s3-web-identity-token-file", "/t", "--s3-sts-endpoint", "http://sts.example", "s3://bkt/"}, "https"},
+		{[]string{"list", "--s3-role-arn", "arn:aws:iam::123456789012:role/r", "--s3-web-identity-token-file", "/t", "--s3-sts-endpoint", "https://u:secret@sts.example", "s3://bkt/"}, "https"},
+	} {
+		var so, se bytes.Buffer
+		code := backupCommand(c.args, strings.NewReader(""), &so, &se, getenv, noContainerLog)
+		if code != 2 || !strings.Contains(se.String(), c.want) || strings.Contains(se.String(), "secret@") {
+			t.Errorf("%v: %d %s", c.args, code, se.String())
+		}
+	}
+	// A good region and the AWS default endpoint built from it are accepted
+	// (the request itself fails: nobody answers).
+	env["K9W_BACKUP_S3_REGION"] = "eu-west-1"
+	var f s3Flags
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	f.add(fs, getenv)
+	if c, err := f.client("bkt", getenv); err != nil || c.Endpoint() != "https://s3.eu-west-1.amazonaws.com" {
+		t.Fatalf("%v", err)
 	}
 }

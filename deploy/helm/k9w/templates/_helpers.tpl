@@ -163,6 +163,7 @@ NetworkPolicy).
 {{- if ne $su.scheme "https" }}{{ fail "backup.objectStorage.webIdentity.stsEndpoint must be an https URL (the web identity token and the credentials go through it)" }}{{ end -}}
 {{- with regexFind ":[0-9]+$" $su.host }}{{ $_ := set $r "stsPort" (trimPrefix ":" . | atoi) }}{{ end -}}
 {{- end -}}
+{{- if and (($ob.webIdentity).stsCaConfigMap) (not $role) }}{{ fail "backup.objectStorage.webIdentity.stsCaConfigMap needs webIdentity.roleArn: it is the CA of the STS endpoint (caConfigMap is the storage's)" }}{{ end -}}
 {{- end -}}
 {{- toJson $r -}}
 {{- end -}}

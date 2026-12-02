@@ -41,7 +41,8 @@ unless --safety-out says otherwise.
 
 The storage settings are the server's: K9W_BACKUP_S3_ENDPOINT (default AWS
 S3 of the region), K9W_BACKUP_S3_REGION, K9W_BACKUP_S3_PATH_STYLE,
-K9W_BACKUP_S3_ALLOW_HTTP, K9W_BACKUP_S3_CA_FILE, or the --s3-* flags. The
+K9W_BACKUP_S3_ALLOW_HTTP, K9W_BACKUP_S3_CA_FILE (not used for STS: that has
+K9W_BACKUP_S3_STS_CA_FILE and the system roots), or the --s3-* flags. The
 credentials: --s3-credentials-dir (K9W_BACKUP_S3_CREDENTIALS_DIR) with
 access-key-id and secret-access-key files, else a web identity
 (K9W_BACKUP_S3_ROLE_ARN or AWS_ROLE_ARN, with AWS_WEB_IDENTITY_TOKEN_FILE),
@@ -51,8 +52,8 @@ k9w pod with scheduled backups on, all of it is already set.
 
 // s3Flags are the storage settings of the CLI.
 type s3Flags struct {
-	endpoint, region, caFile, credsDir, roleARN, tokenFile, sts string
-	pathStyle, allowHTTP                                        bool
+	endpoint, region, caFile, credsDir, roleARN, tokenFile, sts, stsCAFile string
+	pathStyle, allowHTTP                                                   bool
 }
 
 func (s *s3Flags) add(fs *flag.FlagSet, getenv func(string) string) {
@@ -75,11 +76,16 @@ func (s *s3Flags) add(fs *flag.FlagSet, getenv func(string) string) {
 	fs.StringVar(&s.credsDir, "s3-credentials-dir", getenv("K9W_BACKUP_S3_CREDENTIALS_DIR"), "object storage: directory with access-key-id and secret-access-key")
 	fs.StringVar(&s.roleARN, "s3-role-arn", env("K9W_BACKUP_S3_ROLE_ARN", "AWS_ROLE_ARN"), "object storage: the role to assume with a web identity token")
 	fs.StringVar(&s.tokenFile, "s3-web-identity-token-file", env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", "AWS_WEB_IDENTITY_TOKEN_FILE"), "object storage: the web identity token")
-	fs.StringVar(&s.sts, "s3-sts-endpoint", getenv("K9W_BACKUP_S3_STS_ENDPOINT"), "object storage: the STS URL")
+	fs.StringVar(&s.sts, "s3-sts-endpoint", getenv("K9W_BACKUP_S3_STS_ENDPOINT"), "object storage: the STS URL (https)")
+	fs.StringVar(&s.stsCAFile, "s3-sts-ca-file", getenv("K9W_BACKUP_S3_STS_CA_FILE"), "object storage: PEM certificates added to the system roots for the STS exchange only (--s3-ca-file does not apply to it)")
 }
 
 // client is the client of bucket.
 func (s *s3Flags) client(bucket string, getenv func(string) string) (*objstore.Client, error) {
+	// The region is put in the default endpoint and the STS host.
+	if !objstore.ValidRegion(s.region) {
+		return nil, errors.New("--s3-region: letters, digits and '-' only (like eu-west-1, or auto)")
+	}
 	var creds objstore.Provider
 	switch {
 	case s.credsDir != "":
@@ -87,6 +93,11 @@ func (s *s3Flags) client(bucket string, getenv func(string) string) (*objstore.C
 	case s.roleARN != "":
 		if s.tokenFile == "" {
 			return nil, errors.New("--s3-role-arn needs --s3-web-identity-token-file (or AWS_WEB_IDENTITY_TOKEN_FILE)")
+		}
+		if s.sts != "" {
+			if err := objstore.CheckSTSEndpoint(s.sts, false); err != nil {
+				return nil, errors.New("--s3-sts-endpoint: need an https URL (the web identity token and the credentials go through it)")
+			}
 		}
 		creds = &objstore.WebIdentity{RoleARN: s.roleARN, TokenFile: s.tokenFile, STSEndpoint: s.sts, Region: s.region}
 	case getenv("AWS_ACCESS_KEY_ID") != "":
@@ -100,7 +111,7 @@ func (s *s3Flags) client(bucket string, getenv func(string) string) (*objstore.C
 	}
 	return objstore.New(objstore.Config{
 		Endpoint: endpoint, Bucket: bucket, Region: s.region, PathStyle: s.pathStyle,
-		CAFile: s.caFile, AllowHTTP: s.allowHTTP, Creds: creds, UserAgent: "k9w/" + version,
+		CAFile: s.caFile, STSCAFile: s.stsCAFile, AllowHTTP: s.allowHTTP, Creds: creds, UserAgent: "k9w/" + version,
 	})
 }
 

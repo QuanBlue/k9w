@@ -176,6 +176,13 @@ bad obs-strict-open "networkPolicy.objectStorage.to" "${url[@]}" "${obs[@]}" --s
   --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 bad obs-sts-http "stsEndpoint" "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r \
   --set backup.objectStorage.webIdentity.stsEndpoint=http://sts.example
+# A CA for the STS endpoint only: its own mount and variable, never the storage's CA.
+good obs-sts-ca "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup   --set backup.objectStorage.webIdentity.stsEndpoint=https://sts.internal.example --set backup.objectStorage.webIdentity.stsCaConfigMap=sts-ca
+f="$out/obs-sts-ca.yaml"
+grep -A1 'name: K9W_BACKUP_S3_STS_CA_FILE' "$f" | grep -q '/etc/k9w/backup/sts-ca/ca.crt' || { echo "FAIL  obs-sts-ca: no STS CA file"; fail=1; }
+grep -A3 'name: backup-sts-ca' "$f" | grep -q 'name: sts-ca' || { echo "FAIL  obs-sts-ca: no STS CA volume"; fail=1; }
+! grep -q 'K9W_BACKUP_S3_CA_FILE' "$f" || { echo "FAIL  obs-sts-ca: the storage CA is set"; fail=1; }
+bad obs-sts-ca-no-role "stsCaConfigMap" "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3 --set backup.objectStorage.webIdentity.stsCaConfigMap=sts-ca
 bad obs-strict-sts-open "networkPolicy.objectStorage.stsTo" "${url[@]}" "${obs[@]}" --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/r \
   --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
   --set 'networkPolicy.objectStorage.to[0].ipBlock.cidr=52.218.0.0/17'

@@ -1,6 +1,6 @@
 # Plan: Trạng thái tập trung, hội thoại AI bền vững, backup/restore
 
-Ngày: 2026-12-01. Trạng thái: **bản nháp, chờ chốt các câu hỏi ở mục 7**.
+Ngày: 2026-12-01. Trạng thái (2026-12-02): **P1–P5 xong và đã vào master; P6 phần tài liệu xong, audit bảo mật run-3 đang chạy riêng**. Các câu hỏi ở mục 7 đã chốt.
 Thay thế một phần nhánh `feat/w3-ha` (chưa merge) và sửa ADR 0008 (hội thoại chỉ trong RAM).
 
 ## 0. Quyết định đã chốt (2026-12-01)
@@ -121,12 +121,12 @@ Ràng buộc: Secret tối đa 1 MiB; không cho k9w quyền tạo Secret tuỳ 
 
 | Pha | Nội dung | Phụ thuộc |
 |---|---|---|
-| P1 | Rework `feat/w3-ha`: thống kê + hạn mức AI tập trung (mục 2), bỏ stats/audit theo pod, port-forward + challenge passkey dùng chung (mục 4), test 2 tiến trình (TOTP replay, budget chung, logout) | merge port-forward, passkey trước |
-| P2 | Hội thoại AI lưu tập trung có mã hoá (mục 3), ADR 0014, e2e: restart server giữa hai câu hỏi vẫn tiếp tục được | P1 |
-| P3 | Định dạng backup + `k9w backup/restore` CLI + kiểm tra phiên bản/đủ bộ + test khôi phục chéo (local → local, cluster → cluster) | P1, P2 |
-| P4 | Màn admin Backup (export/import, xem trước, xác nhận), e2e | P3 |
+| P1 | Rework `feat/w3-ha`: thống kê + hạn mức AI tập trung (mục 2), bỏ stats/audit theo pod, port-forward + challenge passkey dùng chung (mục 4), test 2 tiến trình (TOTP replay, budget chung, logout). **Xong** | merge port-forward, passkey trước |
+| P2 | Hội thoại AI lưu tập trung có mã hoá (mục 3), ADR 0014, e2e: restart server giữa hai câu hỏi vẫn tiếp tục được. **Xong** | P1 |
+| P3 | Định dạng backup + `k9w backup/restore` CLI + kiểm tra phiên bản/đủ bộ + test khôi phục chéo (local → local, cluster → cluster). **Xong** | P1, P2 |
+| P4 | Màn admin Backup (export/import, xem trước, xác nhận), e2e. **Xong** | P3 |
 | P5 | Object storage + lịch + Lease + khoá công khai, test với MinIO trên kind. Backend, chart, CLI, API: xong. Giao diện (panel Object storage trong màn Backup): xong, e2e với S3 giả | P3 |
-| P6 | Tài liệu (security, deploy, local-mode, api, guide EN/VI), chart, audit bảo mật run-3 trên toàn bộ | tất cả |
+| P6 | Tài liệu (security, deploy, local-mode, api, architecture, README, CHANGELOG, guide EN/VI) và chú thích chart: **xong** (nhánh `docs/p6`, chờ review). Audit bảo mật run-3 trên toàn bộ: đang chạy riêng, chưa xong | tất cả |
 
 ## 7. Câu hỏi đã chốt (2026-12-01)
 

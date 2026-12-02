@@ -402,7 +402,7 @@ Charts of what the assistant, the logins and the audited actions did, for the la
 
 ### Backup (`:backup`, section 8)
 
-Export the whole state of k9w into one encrypted file, and import such a file to restore it; the same as `k9w backup` and `k9w restore` ([deploy.md](deploy.md#backup), [api.md](api.md#b8b-backup)). Both need a two-factor verification.
+Export the whole state of k9w into one encrypted file, and import such a file to restore it; the same as `k9w backup` and `k9w restore` ([deploy.md](deploy.md#backup-and-restore), [api.md](api.md#b8b-backup)). Both need a two-factor verification.
 
 - **Export** (`e`): type a passphrase of at least 16 characters twice (a hint rates it; it is never stored), keep or untick the assistant conversations, `Enter`. The browser downloads `k9w-backup-<YYYYMMDD-HHMMSS>.k9wb`; the dialog shows its SHA-256.
 - **Import** (`i`): pick the file (at most 64 MiB; larger: the CLI) and type its passphrase. The server checks it and shows a **preview**; nothing is written yet. The preview says first whether the backup was made **by this installation**; for another installation, or a backup that does not say (an older k9w), a red warning: a restore installs every key in the file. Then backup and installation side by side, what each part does, warnings (a different external URL makes passkeys useless), the reference values that differ and whether the backup's remote clusters answer. The check waits 10 minutes, for you only.

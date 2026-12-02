@@ -255,8 +255,9 @@ networkPolicy:
   #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
   # Empty: any source may reach the HTTP port (all other ports stay closed).
   ingressFrom: []
-  # true: refuse to render when ingressFrom, apiServer.cidrs or (with the assistant on)
-  # ai.to is empty, i.e. when the policy would let any address through on those ports.
+  # true: refuse to render when ingressFrom or apiServer.cidrs is empty, or when the `to` (or
+  # kubelet.cidrs) of an egress rule that is in use is empty (ai, prometheus, audit, kubelet,
+  # objectStorage and its stsTo), i.e. when the policy would let any address through.
   strict: false
   apiServer:
     # The API server cannot be selected by name. After DNAT most CNIs see the
@@ -420,12 +421,13 @@ backup:
     schedule: "0 2 * * *"
     # How many scheduled backups stay (1..1000).
     keep: 14
-    # A slot missed while k9w was down runs once after the start if it is less than this late.
+    # A slot missed while k9w was down runs once after the start if it is less than this late
+    # (1m to 168h). Older missed slots are skipped.
     catchup: 6h
-    # The age public keys (age1...) the backups are encrypted to. At least one. Several: any
-    # of their private keys opens a backup (keep a second one offline).
+    # The age public keys (age1...) the backups are encrypted to. At least one, at most 16.
+    # Several: any of their private keys opens a backup (keep a second one offline).
     recipients: []
-    # Include the assistant's conversations.
+    # Include the assistant's conversations (false leaves them out of the scheduled backups).
     conversations: true
     # The credentials, one of:
     credentials:

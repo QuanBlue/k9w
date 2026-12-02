@@ -513,6 +513,13 @@ preview**. The passphrase is never logged, stored or answered.
 }
 ```
 
+**Export.** `400 weak_passphrase` (fewer than 16 characters, or more than 1 KiB), `429 backup_busy`
+(this process runs another backup step; `Retry-After`), `429 rate_limited`, `409 backup_busy` (the
+state kept changing while it was read, three rounds: try again), `500 backup_failed`, `503
+backup_unavailable` (also for `GET /api/admin/backup`: the state cannot be opened). The headers
+are sent with the first byte of the file; a failure after that ends the answer as broken (the
+connection is aborted, the file has no last chunk and never opens), not as complete.
+
 **Preview.** The server reads the passphrase field (at most 4 KiB), then streams the file
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
@@ -532,8 +539,9 @@ fields in another order, or more than two); each is audited as `backup_preview` 
 **Restore.** `404 preview_gone` when the token is unknown, used, expired or another login's
 (a step-up keeps the login: it is the same browser sign-in); `401 stepup_required` until a
 step-up made after the preview; `400 confirm_mismatch`; `429 backup_busy` (this process is
-checking or restoring another backup) or `409 restore_locked` (another restore holds the lock,
-also on another replica). The token is
+checking or restoring another backup), `409 restore_locked` (another restore holds the lock,
+also on another replica) or `500 restore_failed` (the restore did not start, nothing was
+written; before the first line of the stream, so the answer is JSON). The token is
 used once, whatever happens next. Then the answer is a stream of JSON lines:
 
 ```jsonc
@@ -777,7 +785,10 @@ See `docs/decisions/0004-base-path.md`, `docs/decisions/0005-write-actions.md` a
 All write requests need the session cookie, `X-CSRF-Token`, the feature flag, and outside
 dev mode a two-factor step-up within 15 minutes (`401 stepup_required`). A disabled feature is
 `403 feature_disabled`. Kubernetes RBAC still decides; its errors pass through. Every
-attempt, allowed or refused, writes one audit line.
+attempt, allowed or refused, writes one audit line. The gates run in this order and the first
+refusal answers: Origin and CSRF, the session and cluster, protected namespaces
+(`403 namespace_protected`), the feature flag, the step-up, the assistant proposal check, then
+Kubernetes ([security.md](security.md#write-actions)).
 
 Once a write is sent to the API server, k9w waits for the answer (up to 30 s) even if the
 client disconnects or the server is shutting down, and audits what the API server said. If
@@ -1819,8 +1830,8 @@ Body (at most 16 KiB): `{"key": "k9w/k9w-backup-20261202-020001.k9wb", "identity
 - The server streams the object (at most 64 MiB) into its decryption, and runs the checks of a
   restore (ADR 0016).
 - One backup step runs at a time per server: an export, check or restore of the Backup
-  section (H), a preview or restore from the bucket, or a scheduled upload. A preview also
-  drops this admin's own checked upload (H) and is refused while another admin's waits for its
+  section (B.8b), a preview or restore from the bucket, or a scheduled upload. A preview also
+  drops this admin's own checked upload (B.8b) and is refused while another admin's waits for its
   confirmation.
 
 ```jsonc
@@ -1841,8 +1852,9 @@ Errors:
 | 413 | `backup_too_large` | larger than 64 MiB; the message names the CLI command that restores it |
 | 429 | `backup_busy` | another backup step runs on this server, or another admin's checked upload waits; `Retry-After` |
 | 429 | `rate_limited` | 5 previews a minute per admin; `Retry-After` |
+| 500 | `backup_failed` | the current state could not be read for the comparison |
 | 502 | `storage_error` | the storage refused |
-| 503 | `backup_unavailable` | the installation's state cannot be read |
+| 503 | `backup_unavailable` | the installation's state cannot be opened |
 
 Audited as `backup_bucket_preview` (name: the object's file name; detail `sha256=…` or `reason=<code>`).
 

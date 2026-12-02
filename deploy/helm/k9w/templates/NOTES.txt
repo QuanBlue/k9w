@@ -110,8 +110,24 @@ networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .
 {{- end }}
 {{- end }}
 
-k9w keeps its state (accounts, sign-ins, statistics, settings) in the Secrets k9w-* of this
-namespace. They are kept when the release is uninstalled.
+k9w keeps its state (accounts, keys, sign-ins, statistics, assistant settings and conversations,
+remote clusters) in the Secrets k9w-* of this namespace. They are kept when the release is
+uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup);
+docs/deploy.md "Backup and restore".
+{{- $obs := include "k9w.objectStorage" . | fromJson }}
+{{- $ob := ((.Values.backup).objectStorage) | default dict }}
+{{- if $obs.on }}
+
+Scheduled backups to object storage are ON: {{ $ob.schedule | default "0 2 * * *" }} UTC, to
+{{ $ob.bucket }} (prefix {{ $ob.prefix | default "k9w/" }}) at {{ $ob.endpoint }}, the newest {{ $ob.keep | default 14 }} kept,
+encrypted to {{ len $ob.recipients }} age public key(s). k9w cannot read them. Keep the matching private keys
+(AGE-SECRET-KEY-1...) outside the cluster, at least two, in two places: without one, the
+backups are lost. Check the first run in the admin console (Backup, Object storage).
+{{- if and .Values.networkPolicy.enabled (not ((.Values.networkPolicy).objectStorage).to) }}
+WARNING: networkPolicy.objectStorage.to is empty, so egress to the storage is open to any address
+on its port (networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- end }}
 {{- if .Values.persistence.enabled }}
 
 Persistence is ON: the audit log (audit.jsonl) is kept in
@@ -148,9 +164,11 @@ networkPolicy.audit.ports (networkPolicy.strict=true makes this an error).
 {{- end }}
 {{- if gt (int .Values.replicaCount) 1 }}
 
-{{ .Values.replicaCount }} replicas share sign-ins, statistics, assistant budgets, port forwards and passkey
-requests through those Secrets (docs/deploy.md "Replicas"). Assistant conversations and shells
-stay in one pod: turn on cookie affinity
-in your ingress controller or Gateway (the Service already sets sessionAffinity ClientIP).
+{{ .Values.replicaCount }} replicas share sign-ins, statistics, assistant budgets and conversations, port forwards and
+passkey requests through those Secrets (docs/deploy.md "Replicas"). Shells, open tables and a running
+assistant turn are one WebSocket to one pod: turn on cookie affinity in your ingress controller or
+Gateway (the Service already sets sessionAffinity ClientIP). Without it everything still works; a
+reconnecting socket may reach another pod. A restore from the admin console needs the same pod for its
+preview and its confirmation.
 Change the number with replicaCount only, never with kubectl scale or an autoscaler.
 {{- end }}

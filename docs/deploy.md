@@ -127,7 +127,7 @@ second process in the pod. See [Memory](#memory).
 Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**,
 **Clusters**, **Statistics** and **Backup** sections work: manage accounts, set up the
 assistant, add remote clusters (stored in the Secret `k9w-clusters`, with the credentials
-encrypted), read the usage charts, and export or restore the whole state ([Backup](#backup)).
+encrypted), read the usage charts, and export or restore the whole state ([Backup and restore](#backup-and-restore)).
 
 - **Audit log.** Without a volume there is no audit file in a pod, so the section shows the
   latest 5000 events the pod kept **in memory**, since the pod started (the section says so).
@@ -211,10 +211,24 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. Empty `to`: any address on `ports` |
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
-| `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or an enabled egress rule's `to` (`ai`, `audit`) is empty, instead of only warning in the install notes |
+| `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `prometheus`, `audit`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
 | `persistence.*` | off | A volume for the data dir, one replica only; see [Persistence](#persistence) |
 | `audit.persistence.enabled` / `size` / `storageClass` / `accessModes` / `existingClaim` | `false` / `1Gi` / `""` / `[ReadWriteOnce]` / `""` | A volume for the audit log; see [Audit log](#audit-log) |
 | `audit.webhook.url` / `tokenSecret.name` / `tokenSecret.key` / `caConfigMap` | `""` / `""` / `token` / `""` | Post audit events to an HTTP endpoint; see [Audit log](#audit-log) |
+| `backup.objectStorage.enabled` | `false` | Scheduled backups to S3-compatible storage (`--backup-s3-bucket` turns it on). Off: the other `backup.*` and `networkPolicy.objectStorage.*` values are not used. See [Scheduled backups](#scheduled-backups-to-object-storage) |
+| `backup.objectStorage.endpoint` / `bucket` | `""` / `""` | Both required when enabled. `endpoint` is `https://…`, or `http://…` with `allowHTTP` (`K9W_BACKUP_S3_ENDPOINT`, `K9W_BACKUP_S3_BUCKET`) |
+| `backup.objectStorage.prefix` | `k9w/` | Key prefix in the bucket, ending with `/`. Give each installation its own |
+| `backup.objectStorage.region` | `us-east-1` | The region requests are signed for; `auto` for R2 and GCS, anything for MinIO |
+| `backup.objectStorage.pathStyle` / `allowHTTP` | `false` / `false` | Bucket in the path instead of the host name (MinIO, Ceph); accept an `http://` endpoint (signed, not encrypted: for an in-cluster MinIO) |
+| `backup.objectStorage.caConfigMap` | `""` | A ConfigMap with `ca.crt`, trusted for the storage instead of the system roots |
+| `backup.objectStorage.schedule` | `0 2 * * *` | Five-field cron line in UTC, or `@hourly`, `@daily`, `@weekly` |
+| `backup.objectStorage.keep` | `14` | How many scheduled backups stay, 1 to 1000. Older ones are deleted after a good upload |
+| `backup.objectStorage.catchup` | `6h` | A slot missed while k9w was down runs once after the start if it is less late than this (1 minute to 168 hours) |
+| `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16 |
+| `backup.objectStorage.conversations` | `true` | Include the assistant's conversations (`false`: `K9W_BACKUP_NO_CONVERSATIONS`) |
+| `backup.objectStorage.credentials.existingSecret` / `accessKeyIdKey` / `secretAccessKeyKey` | `""` / `access-key-id` / `secret-access-key` | A Secret with an access key, mounted as files and read for every request. Exclusive with `webIdentity.roleArn`; one of the two is required |
+| `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token, and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
+| `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
 | `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
 | `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema |
@@ -517,11 +531,16 @@ The chart renders one NetworkPolicy for the k9w pod:
   ```
 - **Audit webhook** (`audit.webhook.url`): blocked until you set `networkPolicy.audit.enabled=true`
   (with `to` and `ports`) or add your own rule in `extraEgress`.
+- **Object storage** (`backup.objectStorage.enabled`): the chart opens egress to the storage on
+  the port of its endpoint (or `networkPolicy.objectStorage.ports`), and, with a web identity,
+  to STS on 443. Narrow it with `networkPolicy.objectStorage.to` and `stsTo`; see
+  [Scheduled backups](#scheduled-backups-to-object-storage).
 - **Kubelets** (`volumeStats.enabled`): egress to TCP `volumeStats.port` (10250). `networkPolicy.kubelet.cidrs`
   limits it to the node address ranges (`networkPolicy.strict=true` requires it); see [Volume statistics](#volume-statistics).
 - Otherwise k9w needs nothing but the API server and DNS: logs, exec and metrics go through the API server, and replicas
   do not talk to each other. The exceptions are the AI assistant, which calls the model provider (see
-  [AI assistant](#ai-assistant) for `networkPolicy.ai`), the audit webhook and the kubelets for volume statistics.
+  [AI assistant](#ai-assistant) for `networkPolicy.ai`), the audit webhook, the object storage of the scheduled
+  backups and the kubelets for volume statistics.
 - NetworkPolicy has effect only if the CNI enforces it. kind's default CNI (kindnet,
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
@@ -537,13 +556,13 @@ several, and needs no database and no volume.
 | Secret | What is in it | In a backup |
 |---|---|---|
 | `k9w-users` | Accounts, password hashes, TOTP secrets and passkeys (encrypted) | yes |
-| `k9w-keys` | The application keys, and the list of signed-out sessions | yes |
+| `k9w-keys` | The application keys (TOTP, session, CSRF, integrity, assistant, conversations), the installation ID, the list of signed-out sessions, and the lock a restore holds while it writes | yes (the lock is left out) |
 | `k9w-ai` | Assistant settings and API keys (encrypted) | yes |
 | `k9w-clusters` | Remote clusters (credentials encrypted) and access tables | yes |
 | `k9w-stats` | Statistics of the admin console, 90 days, compressed, at most 900 KiB | yes |
 | `k9w-ai-usage` | Tokens per user and day (2 days), cooldowns | yes |
 | `k9w-logins` | Failed sign-ins and lockouts, names as keyed hashes | no |
-| `k9w-activity` | Sessions in use and when they were last used | no |
+| `k9w-activity` | Sessions in use and when they were last used, and the state of the scheduled backups (the claimed slot, the last runs) | no |
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | yes, unless `--no-conversations` |
@@ -592,7 +611,7 @@ kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
 kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 ```
 
-## Backup
+## Backup and restore
 
 `k9w backup` writes the whole state into one encrypted file; `k9w restore` checks such a file,
 shows what would change, and replaces everything with it
@@ -601,6 +620,52 @@ shows what would change, and replaces everything with it
 a manifest, and reference Helm values derived from the running configuration, without
 secrets. It is encrypted with a passphrase of at least 16 characters (argon2id,
 XChaCha20-Poly1305 in 1 MiB chunks). Keep the passphrase apart from the file: nothing else opens it.
+
+### Runbook
+
+1. **Every night, automatically.** Turn on
+   [scheduled backups to object storage](#scheduled-backups-to-object-storage): make two age
+   keys, keep both identities outside the cluster, put the public keys in
+   `backup.objectStorage.recipients`. Check the first run in the Backup section (`:backup`, panel
+   Object storage) or with `k9w backup list`.
+2. **Before an upgrade or a risky change.** Export by hand: the console's **Export** (`e`), or
+   `kubectl -n k9w exec -i deploy/k9w -- k9w backup --out - --passphrase-file - < pass.txt > k9w.k9wb`.
+   Then `k9w restore --dry-run` on it: a backup you cannot open is not one.
+3. **Restore into the same installation** (data lost, a bad change). Look first with `--dry-run`
+   or **Import** (`i`); read the preview; restore. In the console the safety backup downloads
+   before anything is written; with the CLI, name it with `--safety-out`. Then follow
+   [what happens to sessions](#what-happens-to-sessions) and check the pods.
+4. **Restore into another environment** (cluster to cluster, another namespace, local mode to a
+   cluster and back). Install the chart there first (it creates the empty Secrets; k9w must be at
+   least the version that made the backup), then restore. The preview shows what differs.
+   Things that do not travel: Helm values (only shown), settings saved in a local-mode console,
+   and passkeys when the external URL differs (those users use TOTP or a recovery code and
+   register a passkey again). The backup's remote clusters are tested from where you run it:
+   check `networkPolicy.egressToClusters` for the new place.
+5. **Restore from the bucket.** `k9w backup list s3://BUCKET/PREFIX/`, then
+   `k9w restore --from s3://BUCKET/KEY --identity FILE` (`--dry-run` first), or the console's
+   Object storage panel, where you paste the identity for that one request. The identity is the
+   only thing that opens the backup: with every identity lost, the backups are lost.
+6. **After a restore**, delete the safety backup once the result is checked. It is as sensitive
+   as any backup.
+
+#### What happens to sessions
+
+A restore **signs everyone out**, the admin who ran it included, also when the keys did not
+change. For about 15 seconds every pod answers `503 restore_in_progress` (the liveness probe
+excepted), cuts shells, log and watch streams, port forwards and running assistant turns, and
+drops conversation changes it had not saved. The restored accounts, groups, clusters and
+conversations are the backup's: an account created after the backup is gone, one deleted
+after it is back. Sign-in counts, session activity, port forwards and passkey requests are not
+in a backup: a restore leaves them as they are (the sessions and forwards they name have ended).
+Statistics and token counters are the backup's. Each pod reloads
+by itself; one that cannot start with the restored state exits so that Kubernetes starts it
+again.
+
+A backup made before you deleted an account, or revoked an API key or a cluster credential,
+brings them back: rotate such credentials at their source after a restore.
+
+### Manual backup and restore
 
 **Back up** from inside the pod (its ServiceAccount already reads the Secrets), the passphrase
 on the first line of standard input:
@@ -645,8 +710,9 @@ What a restore does:
 3. **Asks for the namespace** to be typed (`restore` in local mode), or `--yes-i-typed`.
 4. **Writes**: takes a lock. Every k9w pod answers `503` (the liveness probe excepted), closes
    its live streams and port forwards, drops unsaved conversation changes and refuses to write
-   anything of the state it had. After about 15 seconds the restore saves a **safety backup** of
-   the current state with the same passphrase, writes every Secret, the keys last, and lets go.
+   anything of the state it had. After 6 seconds (every pod has seen the lock) the restore saves a
+   **safety backup** of the current state with the same passphrase, writes every Secret, the keys
+   last, and lets go. The whole restore takes about 15 seconds.
    Every pod reloads by itself; one that cannot start with the restored state retries for about
    15 seconds, then exits so Kubernetes restarts it (it never goes back to the old settings).
    **Everyone is signed out**. Parts the backup does not have (conversations of a
@@ -665,10 +731,8 @@ result, then delete it.
 the backup's. Restore only files you made, kept where only admins can write. The preview shows
 the installation the backup comes from and warns when it is another one.
 
-**Another cluster, namespace or local mode.** A backup restores anywhere: cluster to cluster,
-local mode to a cluster and back (`--users-file` selects local mode). Install the chart there
-first (it creates the empty Secrets), then restore; the pods pick the state up without a
-restart. Settings saved in a local-mode admin console are not used in a cluster.
+A backup restores anywhere ([runbook, step 4](#runbook)): `--users-file` selects local mode,
+`--namespace` a cluster. The pods pick the restored state up without a restart.
 
 **In the admin console.** The **Backup** section (`:backup`, `k9w:admin` and a two-factor
 verification) does the same from the browser, through the pod's own ServiceAccount. **Export**
@@ -797,11 +861,10 @@ STS, on the port of `webIdentity.stsEndpoint` (443 by default; it must be https)
 `networkPolicy.objectStorage.stsTo` narrows it, for example to a VPC endpoint. Turn on **versioning** or **Object Lock** on the
 bucket: then a stolen key cannot erase your backups.
 
-Other values: `schedule` (cron, UTC), `keep`, `catchup`, `prefix` (default `k9w/`),
-`conversations: false` to leave the assistant's conversations out. Give each installation its own
-`prefix`: two installations that share one still delete only their own old backups (each
-upload names its installation in the object metadata), but `keep` applies to each and the
-console lists both. With the Kustomize base or
+The other values (`schedule`, `keep`, `catchup`, `prefix`, `conversations`) are in the
+[values table](#values). Give each installation its own `prefix`: two installations that share
+one still delete only their own old backups (each upload names its installation in the object
+metadata), but `keep` applies to each and the console lists both. With the Kustomize base or
 plain manifests, set the same as `K9W_BACKUP_*` variables (`k9w serve -h` lists them) and mount
 the Secret as a directory at `K9W_BACKUP_S3_CREDENTIALS_DIR`.
 
@@ -814,7 +877,7 @@ the Secret as a directory at `K9W_BACKUP_S3_CREDENTIALS_DIR`.
 - What is in the bucket: `k9w backup list s3://k9w-backups/k9w/`.
 
 **Restore from the bucket** with an identity: the same checks, preview and confirmation as
-[above](#backup).
+[above](#backup-and-restore).
 
 ```sh
 export K9W_BACKUP_S3_ENDPOINT=https://s3.eu-west-1.amazonaws.com K9W_BACKUP_S3_REGION=eu-west-1
@@ -849,7 +912,8 @@ most the size of the `k9w-*` Secrets). The default 192Mi limit has room for it.
 `k9w-keys` holds the TOTP encryption key, the session sealing key and the CSRF key in
 plain form; `k9w-users` holds password hashes, encrypted TOTP secrets and passkeys. Someone with
 both can forge sessions. `k9w-ai` holds the assistant's API keys, and `k9w-clusters` the
-credentials of remote clusters, each encrypted with a key that is also in `k9w-keys`:
+credentials of remote clusters, and `k9w-conv-0` … `k9w-conv-15` the assistant's conversations
+(YAML and logs the users read), each encrypted with a key that is also in `k9w-keys`:
 someone who can read both Secrets can decrypt them. The other Secrets hold user names, usage
 counts and the targets of port forwards. Enable
 [encryption at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
@@ -1072,6 +1136,10 @@ is not charged to the server's container.
 - `hack/replicas-it.sh`: the state replicas share, on a test cluster given by `E2E_KUBECONFIG`:
   two of each service (sign-in and passkeys, statistics, the assistant's token budget, port
   forward records) on real Secrets with the chart's Role, in a namespace of its own.
+- `hack/objbackup-it.sh`: the scheduled backups against a MinIO container of its own: a run
+  every minute with `keep` 2, retention, a missing bucket, `k9w backup --to`, and a restore
+  from the bucket into local mode and into a kind namespace. Needs docker; kind and helm unless
+  `NO_KIND=1`.
 - `hack/kind-install-e2e.sh`: kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the

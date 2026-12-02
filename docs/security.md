@@ -13,7 +13,7 @@ k9w can read Secrets and open shells in a cluster. The design rules are: safe de
 | In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall and reinstall keeping accounts. Not run on a production cluster |
 | AI assistant (`--feature-ai`, `--ai-config` or the admin console) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
 
-Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model), a kind-tagged impersonation test, and for [several replicas](#replicas) two of each shared service (sign-in and passkeys, statistics, the assistant's token budget, port forward records) on the Secrets of a real API server with the chart's Role (`hack/replicas-it.sh`), and one manual run of two pods installed by the chart, before and after a rollout restart. Nothing here has had an independent security review.
+Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model, the Backup section against a fake S3 server), a kind-tagged impersonation test, and for [several replicas](#replicas) two of each shared service (sign-in and passkeys, statistics, the assistant's token budget, port forward records) on the Secrets of a real API server with the chart's Role (`hack/replicas-it.sh`), and one manual run of two pods installed by the chart, before and after a rollout restart. [Scheduled backups](#scheduled-backups-to-object-storage) have run against a MinIO container, into local mode and into a kind namespace (`hack/objbackup-it.sh`). Nothing here has had an independent security review.
 
 ## Threat model
 
@@ -21,7 +21,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 
 - Access to the cluster as each user, including Secret contents and shells in containers.
 - Account credentials: password hashes, TOTP secrets, passkeys (public keys and counters), recovery codes.
-- The three application keys: encryption of TOTP secrets and passkeys, session sealing, CSRF.
+- The application keys in `k9w-keys` (encryption of TOTP secrets and passkeys, session sealing, CSRF, integrity MACs, assistant API keys, stored conversations). Whoever has them with the data they protect has everything.
 - Session cookies.
 - The kubeconfig or ServiceAccount credential that k9w uses to impersonate, and the credentials of the remote clusters added in the admin console.
 - The audit log.
@@ -37,7 +37,10 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
 | Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
 | Operator with `kubectl exec` into the k9w pod | Run `k9w user ...` and read the pod's Secrets, if RBAC allows |
-| Someone who can read the k9w namespace's Secrets | Read the user records and the keys, and with the keys decrypt TOTP secrets, stored API keys and remote cluster credentials |
+| Someone who can read the k9w namespace's Secrets | Read the user records and the keys, and with the keys decrypt TOTP secrets, stored API keys, remote cluster credentials and stored assistant conversations |
+| Someone who can write the k9w namespace's Secrets | Delete state, put back an older copy of a record, clear lockouts and token counters; not make a session or a valid signed record without the keys. See [Replicas](#replicas) |
+| Whoever holds a backup file (`.k9wb`) | With the passphrase or an age identity, everything the keys protect. Without it, the size and the key derivation parameters. See [Backups](#backups) |
+| Whoever can read or write the backup bucket | Read: object names, sizes and times. Write: delete backups or plant one encrypted to the public keys. See [Scheduled backups](#scheduled-backups-to-object-storage) |
 | Someone who gets code execution inside k9w | Use the impersonation permission |
 | A user inside a container they opened a shell in | Do what that container allows |
 | A page served by a pod through a port forward | Run script in the user's browser, in a sandbox without an origin; see [Port forwarding](#port-forwarding) |
@@ -48,10 +51,11 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 
 1. Browser to k9w: plain HTTP from k9w's point of view. TLS is expected to end in front of it, at an ingress or proxy. The `Origin` and `Host` headers and the cookie are the checks.
 2. k9w to each API server (the primary one and remote clusters): authenticated with the kubeconfig, the ServiceAccount or the stored cluster credential, then each user request impersonates a user. That API server's RBAC decides. See [Remote clusters](#remote-clusters).
-3. k9w to its stores: files next to the users file (local mode) or Secrets in its namespace (in-cluster) for accounts, keys, assistant settings and remote clusters.
+3. k9w to its stores: files next to the users file (local mode) or Secrets in its namespace (in-cluster) for accounts, keys, assistant settings, remote clusters and the state that replicas share (sign-in counts, statistics, token counters, port forwards, passkey challenges, conversations). Every write is a compare-and-swap on the object's version, so concurrent writers retry instead of overwriting each other. See [Replicas](#replicas).
 4. k9w to containers: shells go through the API server's exec endpoint, as the impersonated user.
 5. k9w to the model provider (only with `--feature-ai`): HTTPS to the `baseURL` of each provider in the assistant configuration, with an API key. Cluster data crosses this boundary. Apart from the browser, it is the only place where k9w sends cluster data to another party.
 6. Browser to a pod's application (only with `--feature-port-forward`): k9w proxies HTTP between them, and treats everything the pod answers as untrusted. See [Port forwarding](#port-forwarding).
+7. k9w to object storage (only with `backup.objectStorage` / `--backup-s3-bucket`): signed requests (SigV4) over https to the endpoint set by the operator, with an access key from a mounted Secret or temporary credentials from STS. What crosses is a `.k9wb` backup encrypted to age public keys, never the identities. See [Scheduled backups](#scheduled-backups-to-object-storage).
 
 ### Threats and mitigations
 
@@ -81,6 +85,12 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Memory exhaustion by logins | One password hash at a time, a short queue, then `429` | Peak memory during a login rises by the 64 MiB hash |
 | Audit tampering or loss | Every line goes to standard output. Local mode also appends it to `audit.jsonl` next to the users file, which the admin console shows (rotated above 10 MiB, one older file kept). In a cluster the console shows the audit file of a volume (one replica), or else the latest 5000 events from the pod's memory. A webhook can send every event elsewhere. All are written by the same sanitising logger. See [Audit sinks](#audit-sinks) | A failing sink never stops k9w, and a file is not tamper-proof; send the log to a store the k9w operator cannot edit |
 | Theft of user data from the store | Passwords hashed, TOTP secrets and passkeys encrypted, recovery codes hashed | Whoever reads both the users and the keys can decrypt TOTP secrets |
+| Replicas, or a replica and the CLI, overwrite each other's state | Every write to a state Secret or file is a compare-and-swap on its version (`resourceVersion`, file counter); a conflict reads again and retries, and counts are added as batches that apply once. With several replicas, a Secret that cannot be read makes the replica refuse rather than guess | Counts a pod had not written when it was killed (up to 30 seconds of statistics, 10 seconds of token counts). The unsigned documents can be reset by whoever writes them; see [Replicas](#replicas) |
+| Reading stored assistant conversations | Stored sealed with `conv-key` (AES-256-GCM, gzip first, bound to id, owner and cluster), in 16 Secrets or files of mode 0600; at most 256 KiB each, 10 per account, deleted after 7 days without use or when the account is deleted, disabled, reset or signed out everywhere | Whoever reads both `k9w-conv-*` and `k9w-keys` reads every conversation; see [AI assistant](#ai-assistant) |
+| A backup file is stolen | Encrypted with a key from an argon2id passphrase (16 characters at least) or to age public keys; tampering, cutting and reordering are detected before anything is written | A weak passphrase. The file holds every key: see [Backups](#backups) |
+| A crafted backup is restored to take over k9w | The restore checks the file's integrity and shows which installation made it; the CLI needs write access to the Secrets, the console `k9w:admin`, a step-up after the preview and the typed namespace | A restore trusts the file completely: restore only files you made or trust |
+| A restore runs while servers keep writing | A lock in `k9w-keys` makes every replica answer `503`, cut its streams and refuse writes to the replaced stores until it has reloaded; a safety backup is taken first | A restore signs everyone out and takes about 15 seconds; a crash leaves a lock that expires after 10 minutes |
+| Backups in a bucket are read, deleted or replaced | Encrypted to public keys (the server cannot read them); the credentials may be limited to the prefix; k9w never overwrites an object and deletes only its own old ones after a good upload | Whoever writes the bucket can delete backups (use versioning or Object Lock) or plant one; see [Scheduled backups](#scheduled-backups-to-object-storage) |
 | Script from another application on a shared host (sub path) | None in k9w: the browser treats all paths of one origin as one site. Use a dedicated host | Full: such script uses the k9w API with the user's session; see below |
 | Path confusion under a sub path (`..`, `//`, encoded `/` or `.`, prefix without a segment boundary) | Non-canonical paths under the base path and anything outside it are `404` before routing; the base path itself is validated at start | None known |
 
@@ -229,10 +239,14 @@ Changes in the admin console (accounts, groups, settings, clusters, the assistan
 
 Endpoints (docs/api.md D.2): `PUT /api/object/...` (server-side apply, field manager `k9w`), `DELETE /api/object/...`, `POST /api/scale/...`, `POST /api/restart/...`, and `GET /api/object/...?reveal=true` for Secrets. Every one passes the same gates, in this order, and stops at the first refusal:
 
-1. Method and CSRF token (`403 csrf_failed`), and the Origin check.
-2. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
-3. Step-up outside dev mode (`401 stepup_required`).
-4. Kubernetes RBAC, through impersonation. A 403 from the API server is passed through as it is.
+1. Method, the Origin check and the CSRF token (`403 invalid_origin`, `403 csrf_failed`), then the session and the cluster the request names.
+2. [Protected namespaces](#1-protected-namespaces-enforced-in-k9w) and RBAC objects, for anyone but `k9w:admin` (`403 namespace_protected`). This comes before the feature flag so that a protected namespace answers the same whatever else would refuse the request.
+3. Feature flag: `--read-only=false` for writes, `--feature-secret-reveal` for reveal (`403 feature_disabled`).
+4. Step-up outside dev mode (`401 stepup_required`).
+5. For a request that carries an assistant proposal: the proposal check (`409 proposal_mismatch`, `proposal_stale`, ...), before anything is written.
+6. Kubernetes RBAC, through impersonation. A 403 from the API server is passed through as it is.
+
+The same order holds for the actions below, Helm rollback and uninstall, and a new port forward (`gate` in `internal/server/write.go`). The admin console's writes have their own gate: `k9w:admin`, Origin and CSRF, then a step-up within 5 minutes.
 
 Each attempt writes one audit line, refusals included. Request checks:
 
@@ -276,7 +290,7 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 
 Off by default (`--feature-port-forward`). A browser cannot listen on a port of the user's computer, so k9w is an HTTP reverse proxy to one port of one pod: `shift-f` (`POST /api/portforward`) makes a link `<base>/_pf/<token>/` ([ADR 0010](decisions/0010-port-forward.md), docs/api.md). Whatever the pod answers there is untrusted content served by k9w.
 
-**Who may make one.** The gates of a write, in order: CSRF token and Origin check, the feature flag, a step-up outside dev mode, [protected namespaces](#1-protected-namespaces-enforced-in-k9w), then Kubernetes as the user: for a Service, `get` on it and `list` on EndpointSlices (only a ready pod of the Service's own namespace is chosen); a `SelfSubjectAccessReview` for `create` on `pods/portforward`; and `get` on the pod. Every connection to the pod is then opened as the user, so the API server authorizes it again. `--read-only` does not cover port forwarding: what the application lets a request change, it changes. In a Helm install the chart gives `pods/portforward` to editors (in `rbac.namespaces`) and admins, not to viewers.
+**Who may make one.** The gates of a write, in order ([Write actions](#write-actions)): Origin and CSRF checks, [protected namespaces](#1-protected-namespaces-enforced-in-k9w), the feature flag, a step-up outside dev mode, then Kubernetes as the user: for a Service, `get` on it and `list` on EndpointSlices (only a ready pod of the Service's own namespace is chosen); a `SelfSubjectAccessReview` for `create` on `pods/portforward`; and `get` on the pod. Every connection to the pod is then opened as the user, so the API server authorizes it again. `--read-only` does not cover port forwarding: what the application lets a request change, it changes. In a Helm install the chart gives `pods/portforward` to editors (in `rbac.namespaces`) and admins, not to viewers.
 
 **The link is the credential.** The token is 256 random bits, of which k9w keeps only the SHA-256 (in memory, and in a cluster in the record of the forward). It is bound to the login session, the user, the cluster, the namespace, the pod (by UID) and the port, none of which can change. Requests under `/_pf/` pass no session, CSRF or Origin check and no cookie is read: a sandboxed page cannot send k9w's cookie, so the token alone authorizes them. **Anyone who has the link can use that pod port, from any machine that reaches k9w, while the forward lives.** The link is given once, in the answer that creates the forward.
 
@@ -708,7 +722,7 @@ A valid signature says that this repository's image workflow built the image at 
 
 ## Backups
 
-`k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup)).
+`k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup-and-restore)).
 
 **Threat model.** A backup file holds **every key** k9w has (session sealing, CSRF, TOTP, integrity, AI and conversation keys) with the data they protect: password hashes, TOTP secrets, passkeys, recovery code hashes, API keys, remote cluster credentials, stored conversations, statistics. Whoever has the file **and** the passphrase can forge sessions of any account (also of a later installation restored from it), read every TOTP secret and API key and reach every remote cluster with k9w's credentials. Without the passphrase the file shows only its size and the argon2 parameters.
 
@@ -835,12 +849,15 @@ Not implemented:
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
 - Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).
 - In-cluster mode, admin console: without a volume the Audit log keeps only the latest 5000 events in the pod's memory since it started (no history across restarts, and each replica shows its own; the full log is stdout); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
-- Assistant: persistent history, exec for the assistant, and monitoring on its own.
+- Assistant: exec for the assistant, and monitoring on its own. (Conversations are stored since [ADR 0014](decisions/0014-central-conversations.md); an administrator cannot read them.)
+- Backups: signing of the backup file by its maker (a restore trusts the file, see [Backups](#backups)); a Lease or other lock outside the keys Secret; restoring a damaged safety backup from the admin console (CLI only).
 
 Not verified:
 
 - In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
 - Several replicas under load or during node failures, and the central Secrets near their size limits on a real API server (the limits are covered by unit tests only).
+- A restore with several replicas on a real cluster under load (the lock, the pause and the reload are covered by unit tests and by restores into a kind namespace), and an admin-console import of a state near the 64 MiB limit with the chart's 192 MiB memory limit (the memory bounds are estimated from the code, not measured).
+- Scheduled backups against AWS S3, Cloudflare R2 and GCS (MinIO and a fake server only), and the STS web identity (IRSA) on a real EKS cluster: the AWS signing is tested against the published vectors and the exchange against a fake STS.
 - Behavior behind proxies other than Envoy Gateway, and `X-Forwarded-For` handling with several proxy hops.
 - Write actions are tested in Chromium only.
 - Passkeys are tested with a software authenticator (Go) and Chromium's virtual authenticator over `http://localhost`. Not tried: a real security key, phone or platform authenticator, other browsers, and an install behind HTTPS.

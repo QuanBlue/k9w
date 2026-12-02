@@ -19,57 +19,61 @@ change flags, chart values or the API.
 - Passkeys (WebAuthn) as a second factor equal to TOTP, for sign-in and step-up (`:passkeys`).
 - Label (`/-l app=web`) and fuzzy (`/-f`) filters; logs of all pods of a workload or Service
   (`l`); bookmarks of views (`Shift-b`, `:bm`).
-- Several replicas in a cluster (Helm `replicaCount`, up to 10), without a database: sign-outs,
-  lockouts, settings, statistics, the assistant's daily token limits, port forwards and passkey
-  requests hold on every replica.
+- Several replicas in a cluster (Helm `replicaCount`, up to 10), without a database. What must
+  hold on every replica is kept in Secrets of the release namespace, with one replica too (see
+  Changed): sign-outs, lockouts, settings, statistics, the assistant's token limits and
+  conversations, port forwards and passkey challenges. A restart, a rollout or a new pod loses
+  nothing but a running assistant turn and at most about 30 seconds of counts, and the admin
+  console shows one set of totals.
 - Audit sinks: a webhook (`--audit-webhook-url`) and, with one replica, a file on a volume
-  (`--audit-file`, Helm `audit.persistence`).
-- `k9w backup` and `k9w restore` ([ADR 0016](docs/decisions/0016-backup-restore.md)): the whole
-  state (keys, accounts, assistant settings and API keys, remote clusters, statistics, usage
-  counts, conversations unless `--no-conversations`, local `settings.json`) in one file
-  encrypted with a passphrase of at least 16 characters (argon2id, XChaCha20-Poly1305 in 1 MiB
-  chunks), with a manifest and reference Helm values. A restore checks the file (format,
-  SHA-256 of every part, complete set, integrity with its own keys, k9w version), shows what
-  changes (`--dry-run` stops there), asks for the namespace, saves a safety backup, then
-  replaces everything and signs everyone out; running pods answer `503 restore_in_progress`
-  meanwhile, cut live streams and port forwards, refuse writes of the replaced state, and
-  reload by themselves (or exit to be restarted if they cannot). A damaged safety backup
-  restores with `--force`. The preview names the installation a backup comes from. Works in local mode, in the pod and from a kubeconfig,
-  and across environments (local and cluster, another namespace or cluster). Audit actions
-  `backup_export` and `backup_restore`.
-- Scheduled backups to S3-compatible object storage
-  ([ADR 0017](docs/decisions/0017-object-storage-backups.md), Helm `backup.objectStorage`,
-  `--backup-s3-*`; off by default). Supported: AWS S3, MinIO, Ceph, R2, and GCS with HMAC keys.
-  - The backups are encrypted to age public keys (`age1…`), so the server cannot read its own
-    backups. `.k9wb` files take X25519 recipients besides the passphrase.
-  - It is an in-process cron (default daily 02:00 UTC). Exactly one replica runs each slot. A
-    slot missed while k9w was down runs after a restart if it is less than 6 h late.
-  - The newest 14 backups of the installation are kept (`keep`); older ones are deleted only
-    after a successful upload, and never those of another installation sharing the bucket.
-  - Credentials come from a Secret, or from IRSA (STS web identity). A Secret wins over a role
-    the EKS webhook injects.
-  - The server reads at most 64 MiB of a backup from the bucket, streamed into the decryption;
-    one backup step at a time per server, shared with the admin console's Backup section.
-  - The chart opens NetworkPolicy egress to the storage.
+  (`--audit-file`, Helm `audit.persistence`). With several replicas the chart refuses the data
+  and audit volumes, and the Audit page shows the recent events of one replica and where the
+  full log goes.
+- Backup and restore of the whole state, in one passphrase-encrypted file
+  ([ADR 0016](docs/decisions/0016-backup-restore.md)):
+  - `k9w backup` and `k9w restore`: the keys, accounts, assistant settings and API keys, remote
+    clusters, statistics, usage counts, conversations (unless `--no-conversations`) and, in
+    local mode, `settings.json`, with a manifest and reference Helm values. Argon2id with a
+    passphrase of at least 16 characters, XChaCha20-Poly1305 in 1 MiB chunks. A restore checks
+    the file (format, SHA-256 of every part, complete set, integrity with its own keys, k9w
+    version), shows what changes (`--dry-run` stops there), asks for the namespace, saves a
+    safety backup, then replaces everything and signs everyone out. Running pods answer
+    `503 restore_in_progress` meanwhile, cut live streams and port forwards, refuse writes of
+    the replaced state, and reload by themselves (or exit to be restarted if they cannot). A
+    damaged safety backup restores with `--force`. The preview names the installation a backup
+    comes from. It works in local mode, in the pod and from a kubeconfig, and across
+    environments (local and cluster, another namespace or cluster). Audit actions
+    `backup_export` and `backup_restore`.
+  - Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
+    (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
+    when the backup comes from another installation, and restores after the typed namespace and
+    a new step-up; the safety backup downloads before anything is written, then everyone is
+    signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
+    sign-in and expires after 10 minutes. Audit action `backup_preview`.
+  - Scheduled backups to S3-compatible object storage
+    ([ADR 0017](docs/decisions/0017-object-storage-backups.md), Helm `backup.objectStorage`,
+    `--backup-s3-*`; off by default; AWS S3, MinIO, Ceph, R2, and GCS with HMAC keys). The
+    backups are encrypted to age public keys (`age1…`), so the server cannot read its own
+    backups; `.k9wb` files take X25519 recipients besides the passphrase. An in-process cron
+    (default daily 02:00 UTC) with exactly one replica per slot; a slot missed while k9w was
+    down runs after a restart if it is less than 6 h late. The newest 14 backups of the
+    installation are kept (`keep`); older ones are deleted only after a successful upload, and
+    never those of another installation sharing the bucket. Credentials come from a Secret, or
+    from IRSA (STS web identity); a Secret wins over a role the EKS webhook injects. The
+    chart opens NetworkPolicy egress to the storage.
   - `k9w backup --to s3://…`, `k9w restore --from s3://… --identity FILE`, `k9w backup list`
-    and `k9w backup keygen`.
-  - Admin API under `/api/admin/backup/bucket`: status, objects, run now, and a preview and
-    restore from the bucket. The identity is sent per request and never stored.
-  - The admin console's **Backup** section has an **Object storage** panel for it: the status
-    (storage, schedule, next run, keys, last run, the warning), run now (`n`), the backups in
-    the bucket as a list (`j` `k`, `r`), and a restore from the one under the cursor (`Enter`):
-    the age key, a preview that writes nothing, the typed confirmation, then the restore with
-    the same sign-out handling as a restore from a file. The safety backup goes to the bucket.
-    When the feature is off, the panel says how to turn it on.
+    and `k9w backup keygen`. The admin API under `/api/admin/backup/bucket` gives the status,
+    the objects, run now, and a preview and restore from the bucket (the identity is sent per
+    request and never stored). The server reads at most 64 MiB of a backup from the bucket,
+    streamed into the decryption, one backup step at a time, shared with the Backup section.
+  - The Backup section's **Object storage** panel shows the storage, schedule, next run, keys,
+    last run and warning, runs one now (`n`), lists the backups in the bucket (`j` `k`, `r`)
+    and restores from one (`Enter`): the age key, a preview that writes nothing, the typed
+    confirmation, then the same sign-out handling as a restore from a file. The safety backup
+    goes to the bucket. When the feature is off, the panel says how to turn it on.
   - A failed upload is audited (`backup_upload`) and shown as a warning in the header
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.
-- Admin console **Backup** section (`8`, `:backup`): export (`e`) downloads a backup; import
-  (`i`) uploads one (at most 64 MiB, held in memory only), shows the preview with a warning
-  when the backup comes from another installation, and restores after the typed namespace and
-  a new step-up; the safety backup downloads before anything is written, then everyone is
-  signed out. Needs `k9w:admin`, CSRF and a step-up; the check is single-use, bound to the
-  sign-in and expires after 10 minutes. Audit action `backup_preview`.
 
 ### Changed
 
@@ -78,23 +82,23 @@ change flags, chart values or the API.
   restarts and upgrades, and the admin console shows one set of totals. A port forward now goes
   on working after a restart.
 - The chart creates six more Secrets (`k9w-logins`, `k9w-activity`, `k9w-stats`,
-  `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`) and its Role grants `get` and `update`
-  on them. A `stats.json` on a data volume is added to `k9w-stats` once. With the Kustomize
-  base or your own manifests, create them before the new version starts.
+  `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`) and sixteen for conversations
+  (`k9w-conv-0` … `k9w-conv-15`), and its Role grants `get` and `update` on them. A `stats.json`
+  on a data volume is added to `k9w-stats` once. With the Kustomize base or your own manifests,
+  create them before the new version starts (docs/deploy.md, "Upgrade and uninstall").
 - Local mode keeps the assistant's usage counters in `ai-usage.json`, so a daily token limit
   holds over a restart.
-- Assistant conversations are stored encrypted ([ADR 0014](docs/decisions/0014-central-conversations.md)):
-  in 16 Secrets `k9w-conv-0` … `k9w-conv-15` (chart and Kustomize create them; hand-written
-  manifests must add them and the Role names, see docs/deploy.md), sealed with a new `conv-key`
-  in `k9w-keys`; in local mode in a `conversations/` directory. Any replica continues a
+- Assistant conversations are stored encrypted ([ADR 0014](docs/decisions/0014-central-conversations.md)),
+  where they were memory only: in the 16 Secrets above, sealed with a new `conv-key` in
+  `k9w-keys`; in local mode in a `conversations/` directory. Any replica continues a
   conversation and confirms its proposal, and a restart keeps it. Kept 7 days without use, 10
   per account, 256 KiB each compressed. Two tabs that change one conversation: the older one
   gets `conflict` and reloads. A plain logout keeps them; sign-out everywhere, deleting or
   disabling an account, a second-factor reset and revoke-sessions delete them. Admins see the
   count and size per account and can delete them (`ai_conversations_delete`), never the
   content.
-- With several replicas the chart refuses data and audit volumes, and the Audit page shows the
-  recent events of one replica and where the full log goes.
+- The write gates answer in this order: protected namespace, feature flag, step-up, Kubernetes
+  (the documents said otherwise; the behaviour did not change).
 
 ### Fixed
 

@@ -117,7 +117,7 @@ function Facts(props: { s: BucketStatus; now: number }): JSX.Element {
       </dd>
       <dt>Contents</dt>
       <dd>
-        {s().conversations ? "with" : "without"} the assistant's conversations · encrypted to {s().recipients?.length ?? 0} age public key{s().recipients?.length === 1 ? "" : "s"}:{" "}
+        {s().conversations ? "with" : "without"} the stored AI conversations · encrypted to {s().recipients?.length ?? 0} age public key{s().recipients?.length === 1 ? "" : "s"}:{" "}
         <For each={s().recipients ?? []}>
           {(k, i) => (
             <>

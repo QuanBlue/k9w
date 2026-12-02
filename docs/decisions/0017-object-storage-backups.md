@@ -1,6 +1,6 @@
 # 0017. Scheduled backups to object storage, encrypted to age keys
 
-Status: Accepted (2026-12-02). Builds on [0016](0016-backup-restore.md) (the `.k9wb` format,
+Status: Accepted (2026-12-02; the conversations of scheduled backups: see [0019](0019-backup-conversations-opt-in.md), `includeConversations`, default false). Builds on [0016](0016-backup-restore.md) (the `.k9wb` format,
 restore and its safety backup) and [0015](0015-central-state.md) (the state in Secrets).
 
 ## Context

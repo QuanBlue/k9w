@@ -26,7 +26,9 @@ change flags, chart values or the API.
   (`--audit-file`, Helm `audit.persistence`).
 - `k9w backup` and `k9w restore` ([ADR 0016](docs/decisions/0016-backup-restore.md)): the whole
   state (keys, accounts, assistant settings and API keys, remote clusters, statistics, usage
-  counts, conversations unless `--no-conversations`, local `settings.json`) in one file
+  counts, local `settings.json`, and the stored AI conversations only when the admin includes them:
+  `--include-conversations`, the export dialog's checkbox, Helm
+  `backup.objectStorage.includeConversations`, [ADR 0019](docs/decisions/0019-backup-conversations-opt-in.md)) in one file
   encrypted with a passphrase of at least 16 characters (argon2id, XChaCha20-Poly1305 in 1 MiB
   chunks), with a manifest and reference Helm values. A restore checks the file (format,
   SHA-256 of every part, complete set, integrity with its own keys, k9w version), shows what

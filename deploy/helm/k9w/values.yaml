@@ -389,8 +389,9 @@ audit:
     # instead of the system roots. Read at pod start.
     caConfigMap: ""
 
-# Backups of the whole state (keys, accounts, cluster credentials, assistant settings,
-# conversations): `k9w backup` and the admin console (docs/deploy.md "Backup and restore").
+# Backups of the whole state (keys, accounts, cluster credentials, assistant settings; the
+# stored AI conversations only when included): `k9w backup` and the admin console
+# (docs/deploy.md "Backup and restore").
 backup:
   # Scheduled backups to S3-compatible object storage (AWS S3, MinIO, Ceph, Cloudflare R2,
   # GCS with HMAC keys), encrypted to age public keys (ADR 0017). Off by default. Exactly one
@@ -425,8 +426,11 @@ backup:
     # The age public keys (age1...) the backups are encrypted to. At least one. Several: any
     # of their private keys opens a backup (keep a second one offline).
     recipients: []
-    # Include the assistant's conversations.
-    conversations: true
+    # Include the stored AI conversations in the scheduled backups. Off by default: whoever
+    # holds a backup and one of the private keys then reads every user's conversations. A
+    # backup without them still replaces everything when restored: the conversations stored
+    # at that time are deleted.
+    includeConversations: false
     # The credentials, one of:
     credentials:
       # An existing Secret (release namespace) with an access key (AWS IAM user, MinIO user,

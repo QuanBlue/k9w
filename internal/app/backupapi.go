@@ -222,8 +222,9 @@ func (b *backupAPI) info(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 
 type exportBody struct {
 	Passphrase string `json:"passphrase"`
-	// Conversations includes the assistant conversations (default true).
-	Conversations *bool `json:"conversations"`
+	// Conversations includes the stored assistant conversations. Absent or
+	// false leaves them out: the admin opts in.
+	Conversations bool `json:"conversations"`
 }
 
 // headerWriter sets the download's headers at the first byte, so that an
@@ -307,9 +308,8 @@ func (b *backupAPI) export(w http.ResponseWriter, r *http.Request, sess auth.Ses
 		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 		noStore(h)
 	}}
-	conv := body.Conversations == nil || *body.Conversations
 	_, err = backup.Export(r.Context(), env, hw, backup.ExportOptions{
-		NoConversations: !conv, Version: b.version, Now: b.now, Audit: b.auditor(r), By: sess.Username,
+		Conversations: body.Conversations, Version: b.version, Now: b.now, Audit: b.auditor(r), By: sess.Username,
 	}, pass)
 	if err == nil {
 		return nil

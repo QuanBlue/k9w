@@ -478,7 +478,7 @@ describe("the panel", () => {
     expect(text).toContain("an access key from a mounted Secret");
     expect(text).toContain("0 2 * * *");
     expect(text).toContain("keeps the newest 14");
-    expect(text).toContain("with the assistant's conversations");
+    expect(text).toContain("with the stored AI conversations");
     expect(text).toContain("failed: put: HTTP 403 AccessDenied");
     expect(textOf(byAttr(root, "data-bucket-warning")!)).toContain("failed");
     // Public keys only, shortened.

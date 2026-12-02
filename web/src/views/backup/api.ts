@@ -55,6 +55,8 @@ export interface Preview {
   sameInstallation: boolean;
   /** The backup names this installation but does not prove it (an older k9w did not sign its backups): treated as another one. */
   originUnproven?: boolean;
+  /** The backup was made without the stored AI conversations: a restore deletes the current ones. */
+  noConversations?: boolean;
   /** A safety backup, written by an earlier restore. */
   safety?: boolean;
   /** What the checks found in a damaged safety backup (only the CLI opens one). */

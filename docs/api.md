@@ -472,7 +472,7 @@ preview**. The passphrase is never logged, stored or answered.
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/admin/backup` | | `BackupInfo` (below); read only, no CSRF |
-| POST | `/api/admin/backup/export` | `{"passphrase": "...", "conversations": true}` (JSON, at most 16 KiB; `conversations` defaults to true) | `200`, `application/octet-stream`, `Content-Disposition: attachment; filename="k9w-backup-<YYYYMMDD-HHMMSS>.k9wb"`, streamed |
+| POST | `/api/admin/backup/export` | `{"passphrase": "...", "conversations": false}` (JSON, at most 16 KiB; `conversations: true` includes the stored AI conversations, absent or `false` leaves them out, [ADR 0019](decisions/0019-backup-conversations-opt-in.md)) | `200`, `application/octet-stream`, `Content-Disposition: attachment; filename="k9w-backup-<YYYYMMDD-HHMMSS>.k9wb"`, streamed |
 | POST | `/api/admin/backup/preview` | `multipart/form-data`: field `passphrase` **first**, then field `file` | `PreviewAnswer`; nothing is written |
 | DELETE | `/api/admin/backup/preview/{token}` | | `204`; drops a checked backup (CSRF, no step-up) |
 | POST | `/api/admin/backup/restore` | `{"token": "...", "confirm": "<namespace or restore>"}` | `200`, `application/x-ndjson`: the restore's stream (below) |
@@ -508,6 +508,9 @@ preview**. The passphrase is never logged, stored or answered.
     "sameInstallation": false,         // made by this installation: the same ID and an origin MAC that verifies with its keys
     "originUnproven": false,           // names this installation but proves nothing (an older k9w's backup): treated as another one
     "safety": false,                   // a safety backup, written by an earlier restore
+    "noConversations": true,           // made without the stored AI conversations: the restore deletes the current ones;
+                                       // the warnings then say "Stored AI conversations: not in this backup; the current
+                                       // ones will be deleted." and backup.conversations is 0. Absent when they are included.
     "confirm": "restore"
   },
   "safetyDir": "/home/me/.k9w"         // "" in a cluster: the safety backup is only downloaded
@@ -1774,7 +1777,7 @@ answer `409 backup_bucket_off`.
   "endpoint": "https://s3.eu-west-1.amazonaws.com",
   "bucket": "k9w-backups", "prefix": "k9w/",
   "credentials": "files",                           // files | web identity
-  "schedule": "0 2 * * *", "keep": 14, "conversations": true,
+  "schedule": "0 2 * * *", "keep": 14, "conversations": false,   // includeConversations (ADR 0019)
   "recipients": ["age1..."],                        // public keys only
   "nextRun": "2026-12-03T02:00:00Z",
   "running": {"id": "...", "trigger": "schedule", "slot": "2026-12-02T02:00:00Z",
@@ -1894,7 +1897,7 @@ written is audited with `reason=<code>`.
 
 | Action | When | Detail |
 |---|---|---|
-| `backup_upload` | every upload: `trigger=schedule` (also catch-up and retries), `manual` (J.3) or `cli` | success: `trigger=… bytes=… sha256=<16 hex>… deleted=<n>` (and ` prune=failed`); failure: `trigger=… error=<storage error code>` |
+| `backup_upload` | every upload: `trigger=schedule` (also catch-up and retries), `manual` (J.3) or `cli` | success: `trigger=… bytes=… sha256=<16 hex>… deleted=<n> conversations=included\|excluded` (and ` prune=failed`); failure: `trigger=… error=<storage error code>` |
 | `backup_bucket_preview` | J.4 | see J.4 |
 | `backup_restore` | J.5 and `k9w restore --from s3://…` | `source=s3 sha256=…` |
 

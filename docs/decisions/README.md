@@ -23,3 +23,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0015](0015-central-state.md) | One central state for all replicas (supersedes parts of 0010, 0012, 0013) | Accepted |
 | [0016](0016-backup-restore.md) | Encrypted backup and restore of the whole state | Accepted |
 | [0017](0017-object-storage-backups.md) | Scheduled backups to object storage, encrypted to age keys | Accepted |
+| [0019](0019-backup-conversations-opt-in.md) | Stored AI conversations in a backup only when the admin includes them (supersedes part of 0016, 0017) | Accepted |

@@ -109,6 +109,18 @@ networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .
 (networkPolicy.strict=true makes this an error).
 {{- end }}
 {{- end }}
+{{- if ((.Values.backup).objectStorage).enabled }}
+
+Scheduled backups go to {{ .Values.backup.objectStorage.bucket }}/{{ .Values.backup.objectStorage.prefix }} ({{ .Values.backup.objectStorage.schedule }} UTC), encrypted to the age keys
+in backup.objectStorage.recipients.
+{{- if .Values.backup.objectStorage.includeConversations }}
+They include the stored AI conversations (includeConversations): whoever holds a backup
+and one of the private keys reads every user's conversations.
+{{- else }}
+They leave the stored AI conversations out (set includeConversations=true to keep them);
+restoring one deletes the conversations stored at that time.
+{{- end }}
+{{- end }}
 
 k9w keeps its state (accounts, sign-ins, statistics, settings) in the Secrets k9w-* of this
 namespace. They are kept when the release is uninstalled.

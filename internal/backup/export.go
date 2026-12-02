@@ -70,8 +70,10 @@ func snapshot(ctx context.Context, env *Env, include func(string) bool) (map[str
 
 // ExportOptions are the choices of an export.
 type ExportOptions struct {
-	// NoConversations leaves the conversations out.
-	NoConversations bool
+	// Conversations includes the stored assistant conversations. They are
+	// left out unless an admin asks for them: the file then gives whoever
+	// holds it and its passphrase every user's conversations.
+	Conversations bool
 	// Version is the k9w release writing the file.
 	Version string
 	Now     func() time.Time
@@ -110,11 +112,20 @@ func Export(ctx context.Context, env *Env, w io.Writer, opts ExportOptions, reci
 			ev.Outcome = audit.Failure
 		} else {
 			c := res.Manifest.Counts
-			ev.Detail = fmt.Sprintf("sha256=%s users=%d clusters=%d conversations=%d", res.SHA256, c.Users, c.Clusters, c.Conversations)
+			ev.Detail = fmt.Sprintf("sha256=%s users=%d clusters=%d conversations=%s", res.SHA256, c.Users, c.Clusters, ConversationsWord(res.Manifest.Conversations))
 		}
 		opts.Audit.Record(ev)
 	}
 	return res, err
+}
+
+// ConversationsWord is how the audit log names the choice: "included" or
+// "excluded".
+func ConversationsWord(included bool) string {
+	if included {
+		return "included"
+	}
+	return "excluded"
 }
 
 // Collect reads env into a bundle without writing it.
@@ -124,7 +135,7 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 		now = opts.Now
 	}
 	snaps, err := snapshot(ctx, env, func(name string) bool {
-		return !(opts.NoConversations && isConv(name))
+		return opts.Conversations || !isConv(name)
 	})
 	if err != nil {
 		return nil, err
@@ -151,7 +162,7 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 	}
 	b.Manifest = Manifest{
 		K9WVersion: opts.Version, Created: now().UTC(), Mode: env.Mode, Namespace: env.Namespace,
-		ExternalURL: env.ExternalURL, Conversations: !opts.NoConversations,
+		ExternalURL: env.ExternalURL, Conversations: opts.Conversations,
 		Installation: store.InstallationID(b.Parts[PartKeys]),
 	}
 	// The same checks as a restore: a backup that would be refused is not

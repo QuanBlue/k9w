@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +91,69 @@ func (c *client) upload(path string, fields ...[2]string) resp {
 func (c *client) exportBackup(conv bool) resp {
 	b, _ := json.Marshal(map[string]any{"passphrase": backupPass, "conversations": conv})
 	return c.post(exportPath, string(b))
+}
+
+// The admin chooses whether the stored conversations go into an export: left
+// out unless asked for, enforced by the server, recorded in the manifest and
+// in the audit line; the preview of a backup without them says the current
+// ones are deleted.
+func TestBackupExportConversationsChoice(t *testing.T) {
+	e, _ := newBackupEnv(t, 0)
+	e.addUser("root", "k9w:admin")
+	root := e.client()
+	root.enroll("root")
+	root.stepUp()
+
+	manifest := func(r resp) backup.Manifest {
+		t.Helper()
+		if r.status != 200 {
+			t.Fatalf("export %d %.200s", r.status, r.body)
+		}
+		b, err := backup.Open(bytes.NewReader(r.body), mustPass(t, backupPass))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Manifest
+	}
+	lastExport := func() string {
+		t.Helper()
+		var last string
+		for _, l := range strings.Split(e.audit.String(), "\n") {
+			if strings.Contains(l, `"action":"backup_export"`) {
+				last = l
+			}
+		}
+		return last
+	}
+
+	// No choice in the request: left out.
+	file := root.post(exportPath, `{"passphrase":"`+backupPass+`"}`)
+	if manifest(file).Conversations {
+		t.Fatal("conversations included without being asked for")
+	}
+	if l := lastExport(); !strings.Contains(l, "conversations=excluded") {
+		t.Fatalf("audit %s", l)
+	}
+	if manifest(root.exportBackup(false)).Conversations || !strings.Contains(lastExport(), "conversations=excluded") {
+		t.Fatalf("false: %s", lastExport())
+	}
+	if !manifest(root.exportBackup(true)).Conversations || !strings.Contains(lastExport(), "conversations=included") {
+		t.Fatalf("true: %s", lastExport())
+	}
+
+	r := root.upload(previewPath, [2]string{"passphrase", backupPass}, [2]string{"file", string(file.body)})
+	var pv struct {
+		Preview struct {
+			NoConversations bool     `json:"noConversations"`
+			Warnings        []string `json:"warnings"`
+		}
+	}
+	if err := json.Unmarshal(r.body, &pv); err != nil || r.status != 200 {
+		t.Fatalf("preview %d %s", r.status, r.body)
+	}
+	if !pv.Preview.NoConversations || !slices.Contains(pv.Preview.Warnings, "Stored AI conversations: not in this backup; the current ones will be deleted.") {
+		t.Fatalf("preview %s", r.body)
+	}
 }
 
 func countUsers(t *testing.T, b store.Backend) []string {

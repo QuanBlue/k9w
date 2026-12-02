@@ -126,7 +126,7 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	}
 	ob.sched, err = objbackup.New(objbackup.Options{
 		Bucket: ob.bucket, Prefix: oc.Prefix, Cron: cr, Keep: oc.Keep, Catchup: oc.Catchup,
-		Recipients: recipients, NoConversations: oc.NoConversations, Env: ob.env, State: state,
+		Recipients: recipients, Conversations: oc.IncludeConversations, Env: ob.env, State: state,
 		Audit: al, Log: log, Now: now, Version: d.Version, Replica: cfg.ReplicaName, Paused: paused,
 		Tick: d.ObjectBackupTick,
 		Slot: func(ctx context.Context) (func(), error) {

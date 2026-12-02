@@ -33,16 +33,17 @@ import (
 )
 
 const backupUsage = `Usage:
-  k9w backup  [--out FILE|-] [--passphrase-file FILE|-] [--no-conversations] [where]
+  k9w backup  [--out FILE|-] [--passphrase-file FILE|-] [--include-conversations] [where]
   k9w restore --in FILE|- [--passphrase-file FILE|-] [--dry-run] [--yes-i-typed WORD]
               [--safety-out FILE|-] [--no-cluster-check] [--force] [where]
   k9w restore --unlock [where]
 
 A backup holds every key, account, cluster credential, assistant setting and
-API key, the statistics, the assistant's usage counts and (unless
---no-conversations) the stored conversations, encrypted with a passphrase of
-at least 16 characters (argon2id, XChaCha20-Poly1305). Keep the passphrase
-apart from the file: there is no other way to open it.
+API key, the statistics and the assistant's usage counts, encrypted with a
+passphrase of at least 16 characters (argon2id, XChaCha20-Poly1305). Keep the
+passphrase apart from the file: there is no other way to open it. The stored
+AI conversations are left out unless --include-conversations: with them, the
+file and its passphrase give every user's conversations.
 
 A restore REPLACES EVERYTHING with the backup, after checking it (format,
 integrity, k9w version) and showing what changes. Everyone is signed out.
@@ -270,7 +271,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	var rflag recipientFlag
 	fs.Var(&rflag, "recipient", "encrypt to this age public key (age1...) instead of a passphrase; repeatable")
 	passFile := fs.String("passphrase-file", "", "read the passphrase from the first line of this file (- for standard input)")
-	noConv := fs.Bool("no-conversations", false, "leave the assistant conversations out")
+	withConv := fs.Bool("include-conversations", false, "include the stored AI conversations: whoever holds the file and its passphrase reads every user's conversations")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -337,7 +338,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 
 	if target != nil {
 		var buf bytes.Buffer
-		res, err := backup.Export(ctx, w.env, &buf, backup.ExportOptions{NoConversations: *noConv, Version: version, Audit: al}, recips...)
+		res, err := backup.Export(ctx, w.env, &buf, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al}, recips...)
 		if err == nil {
 			err = uploadBackup(ctx, target, res, buf.Bytes(), al)
 		}
@@ -346,8 +347,8 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 			return 1
 		}
 		c := res.Manifest.Counts
-		fmt.Fprintf(stderr, "k9w backup: uploaded %s (%d bytes, sha256 %s)\n  %d users (%d admins), %d clusters, %d conversations, %d API keys; from %s\n",
-			target.url(), res.Bytes, res.SHA256, c.Users, c.Admins, c.Clusters, c.Conversations, c.AIKeys, w.env.Label())
+		fmt.Fprintf(stderr, "k9w backup: uploaded %s (%d bytes, sha256 %s)\n  %d users (%d admins), %d clusters, %s, %d API keys; from %s\n",
+			target.url(), res.Bytes, res.SHA256, c.Users, c.Admins, c.Clusters, convText(res.Manifest), c.AIKeys, w.env.Label())
 		return 0
 	}
 
@@ -364,7 +365,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		}
 		dst = f
 	}
-	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{NoConversations: *noConv, Version: version, Audit: al}, recips...)
+	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al}, recips...)
 	if f != nil {
 		if cerr := f.Close(); err == nil {
 			err = cerr
@@ -382,12 +383,22 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	if name == "-" {
 		where = "standard output"
 	}
-	fmt.Fprintf(stderr, "k9w backup: wrote %s (%d bytes, sha256 %s)\n  %d users (%d admins), %d clusters, %d conversations, %d API keys; from %s\n",
-		where, res.Bytes, res.SHA256, c.Users, c.Admins, c.Clusters, c.Conversations, c.AIKeys, w.env.Label())
-	if !*noConv {
+	fmt.Fprintf(stderr, "k9w backup: wrote %s (%d bytes, sha256 %s)\n  %d users (%d admins), %d clusters, %s, %d API keys; from %s\n",
+		where, res.Bytes, res.SHA256, c.Users, c.Admins, c.Clusters, convText(res.Manifest), c.AIKeys, w.env.Label())
+	if res.Manifest.Conversations {
+		fmt.Fprintln(stderr, "  The file holds every key of the installation and every user's AI conversations: keep it and the passphrase apart.")
+	} else {
 		fmt.Fprintln(stderr, "  The file holds every key of the installation: keep it and the passphrase apart.")
 	}
 	return 0
+}
+
+// convText is the conversations of a new backup for the summary line.
+func convText(m backup.Manifest) string {
+	if !m.Conversations {
+		return "no conversations (not included)"
+	}
+	return fmt.Sprintf("%d conversations", m.Counts.Conversations)
 }
 
 // restoreCommand runs `k9w restore`.
@@ -713,7 +724,11 @@ func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 	fmt.Fprintf(tw, "external URL\t%s\t%s\n", dash(bk.ExternalURL), dash(cu.ExternalURL))
 	fmt.Fprintf(tw, "users (admins)\t%d (%d)\t%d (%d)\n", bk.Users, bk.Admins, cu.Users, cu.Admins)
 	fmt.Fprintf(tw, "remote clusters\t%d\t%d\n", bk.Clusters, cu.Clusters)
-	fmt.Fprintf(tw, "conversations\t%d\t%d\n", bk.Conversations, cu.Conversations)
+	if pv.NoConversations {
+		fmt.Fprintf(tw, "AI conversations\tnot in this backup\t%d (deleted)\n", cu.Conversations)
+	} else {
+		fmt.Fprintf(tw, "AI conversations\t%d\t%d\n", bk.Conversations, cu.Conversations)
+	}
 	fmt.Fprintf(tw, "AI providers\t%s\t%s\n", list(bk.AIProviders), list(cu.AIProviders))
 	fmt.Fprintf(tw, "AI API keys\t%d\t%d\n", bk.AIKeys, cu.AIKeys)
 	fmt.Fprintf(tw, "settings.json\t%s\t%s\n", yes(bk.Settings), yes(cu.Settings))

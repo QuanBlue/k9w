@@ -1,6 +1,6 @@
 # 0016 — Encrypted backup and restore of the whole state
 
-Status: accepted
+Status: accepted (conversations "included unless left out" and `--no-conversations` superseded by [0019](0019-backup-conversations-opt-in.md): they are left out unless the admin includes them)
 Date: 2026-12-02
 Builds on: [0015](0015-central-state.md) (the state Secrets), [0014](0014-central-conversations.md) (conversations).
 Plan: [central-state-and-backup.md](../plans/central-state-and-backup.md) sections 5.1–5.4 (phase P3).

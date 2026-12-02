@@ -167,7 +167,7 @@ func uploadBackup(ctx context.Context, t *s3Target, res *backup.ExportResult, bu
 	}
 	err := t.client.Put(ctx, t.key, buf, objstore.PutOptions{Meta: meta, IfNoneMatch: true})
 	ev := audit.Event{Action: audit.BackupUpload, Resource: "backup", Name: objbackup.AuditName(t.key), Outcome: audit.Success,
-		Detail: fmt.Sprintf("trigger=cli bytes=%d sha256=%.16s", res.Bytes, res.SHA256)}
+		Detail: fmt.Sprintf("trigger=cli bytes=%d sha256=%.16s conversations=%s", res.Bytes, res.SHA256, backup.ConversationsWord(res.Manifest.Conversations))}
 	if err != nil {
 		ev.Outcome = audit.Failure
 		ev.Detail = "trigger=cli error=" + s3ErrorCode(err)

@@ -126,8 +126,8 @@ describe("export dialog", () => {
     expect(again.value).toBe("");
     expect(h.exports).toHaveLength(0);
 
-    // Conversations off, then a good passphrase.
-    byId(root, "bk-conv").props.onChange({ currentTarget: { checked: false } });
+    // The conversations are left out unless included: a good passphrase.
+    expect(byId(root, "bk-conv").props.checked).toBe(false);
     pass.value = again.value = "correct horse battery staple";
     await submit(root);
     await flush();
@@ -137,6 +137,28 @@ describe("export dialog", () => {
     expect(textOf(root)).toContain("sha256 " + "ab".repeat(32));
     // The fields are emptied.
     expect(pass.value).toBe("");
+  });
+
+  it("includes the stored AI conversations only when the admin checks the box, and says what that gives away", async () => {
+    const root = mount(ExportDialog, { onClose: vi.fn() });
+    const box = byId(root, "bk-conv");
+    // A real checkbox in the form, reached with Tab like the passphrase fields, unchecked.
+    expect(box.tag).toBe("input");
+    expect(box.props.type).toBe("checkbox");
+    expect(box.props.checked).toBe(false);
+    expect(box.props.tabIndex).toBeUndefined();
+    const label = findAll(root, "label").find((n) => n.props.class === "bk-check")!;
+    expect(textOf(label)).toContain("Include stored AI conversations");
+    // The one-line explanation is tied to the box.
+    expect(box.props["aria-describedby"]).toBe("bk-conv-why");
+    expect(textOf(byId(root, "bk-conv-why"))).toBe("Gives whoever holds the file and its passphrase every user's conversations.");
+    box.props.onChange({ currentTarget: { checked: true } });
+    const pass = byId(root, "bk-pass") as Node & { value: string };
+    const again = byId(root, "bk-pass2") as Node & { value: string };
+    pass.value = again.value = "correct horse battery staple";
+    await submit(root);
+    await flush();
+    expect(h.exports).toEqual([{ pass: "correct horse battery staple", conv: true }]);
   });
 
   it("shows a strength hint", () => {
@@ -289,6 +311,26 @@ describe("preview and confirmation", () => {
     expect(textOf(o)).toContain("a safety backup");
     const unknown = mount(PreviewDialog, { a: { ...a, preview: { ...a.preview, backup: { ...a.preview.backup, installation: "" } } }, onGo() {}, onCancel() {} });
     expect(textOf(unknown)).toContain("UNKNOWN INSTALLATION");
+  });
+
+  it("says a backup without the stored AI conversations deletes the current ones, and shows the count of one with them", () => {
+    const a = answer();
+    const row = (root: Node) => textOf(findAll(root, "tr").find((n) => n.props["data-row"] === "AI conversations")!);
+    const warning = "Stored AI conversations: not in this backup; the current ones will be deleted.";
+    const without = mount(PreviewDialog, {
+      a: { ...a, preview: { ...a.preview, noConversations: true, current: { ...a.preview.current, conversations: 3 }, warnings: [...a.preview.warnings, warning] } },
+      onGo() {},
+      onCancel() {},
+    });
+    expect(row(without)).toBe("AI conversationsnot in this backup3 (deleted)");
+    expect(textOf(without)).toContain(warning);
+    const withConv = mount(PreviewDialog, {
+      a: { ...a, preview: { ...a.preview, backup: { ...a.preview.backup, conversations: 2 }, current: { ...a.preview.current, conversations: 3 } } },
+      onGo() {},
+      onCancel() {},
+    });
+    expect(row(withConv)).toBe("AI conversations23");
+    expect(textOf(withConv)).not.toContain("not in this backup");
   });
 
   it("never offers the restore of a damaged safety backup: that is the CLI's --force", () => {

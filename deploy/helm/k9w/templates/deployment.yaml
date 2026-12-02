@@ -207,8 +207,8 @@ spec:
               value: {{ $ob.catchup | default "6h" | quote }}
             - name: K9W_BACKUP_RECIPIENTS
               value: {{ join "," $ob.recipients | quote }}
-            - name: K9W_BACKUP_NO_CONVERSATIONS
-              value: {{ eq (toString $ob.conversations) "false" | quote }}
+            - name: K9W_BACKUP_INCLUDE_CONVERSATIONS
+              value: {{ $ob.includeConversations | default false | quote }}
             {{- if $obCA }}
             - name: K9W_BACKUP_S3_CA_FILE
               value: /etc/k9w/backup/ca/ca.crt

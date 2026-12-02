@@ -128,7 +128,7 @@ func TestBackupRestoreS3(t *testing.T) {
 		t.Fatalf("backup: %d %s", code, se.String())
 	}
 	keys := fake.keys()
-	if len(keys) != 1 || !strings.HasPrefix(keys[0], "k9w/k9w-backup-") || !strings.Contains(se.String(), `"action":"backup_upload"`) || !strings.Contains(se.String(), "trigger=cli") {
+	if len(keys) != 1 || !strings.HasPrefix(keys[0], "k9w/k9w-backup-") || !strings.Contains(se.String(), `"action":"backup_upload"`) || !strings.Contains(se.String(), "trigger=cli") || !strings.Contains(se.String(), "conversations=excluded") {
 		t.Fatalf("backup: %v %s", keys, se.String())
 	}
 	if strings.Contains(se.String(), env["AWS_SECRET_ACCESS_KEY"]) {

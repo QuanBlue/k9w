@@ -76,4 +76,17 @@ func TestObjectBackupConfig(t *testing.T) {
 	if c, err := load(map[string]string{"K9W_BACKUP_S3_ENDPOINT": "http://minio:9000", "K9W_BACKUP_S3_ALLOW_HTTP": "true", "K9W_BACKUP_S3_PATH_STYLE": "true"}, "--backup-keep", "3"); err != nil || c.ObjectBackup.Keep != 3 || !c.ObjectBackup.PathStyle {
 		t.Fatalf("flags: %v", err)
 	}
+	// The conversations are left out of scheduled backups unless included.
+	if o.IncludeConversations {
+		t.Fatal("conversations included by default")
+	}
+	if c, err := load(map[string]string{"K9W_BACKUP_INCLUDE_CONVERSATIONS": "true"}); err != nil || !c.ObjectBackup.IncludeConversations {
+		t.Fatalf("env: %v", err)
+	}
+	if c, err := load(nil, "--backup-include-conversations"); err != nil || !c.ObjectBackup.IncludeConversations {
+		t.Fatalf("flag: %v", err)
+	}
+	if _, err := load(map[string]string{"K9W_BACKUP_INCLUDE_CONVERSATIONS": "maybe"}); err == nil || !strings.Contains(err.Error(), "K9W_BACKUP_INCLUDE_CONVERSATIONS") {
+		t.Fatalf("bad env: %v", err)
+	}
 }

@@ -191,7 +191,7 @@ export default function BackupSection(): JSX.Element {
             <dt>External URL</dt>
             <dd>{i()!.externalURL || "-"}</dd>
             <dt>A backup holds</dt>
-            <dd>every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and (unless left out) the assistant's conversations, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).</dd>
+            <dd>every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).</dd>
             <dt>A restore</dt>
             <dd>
               <b>replaces everything</b> with the backup and signs everyone out. You check the file first (nothing is written), then type <code>{i()!.confirm}</code> and verify again. Before anything is written, the current state comes down to your browser as a safety backup
@@ -293,7 +293,8 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
   let pass!: HTMLInputElement;
   let again!: HTMLInputElement;
   const [typed, setTyped] = createSignal("");
-  const [conv, setConv] = createSignal(true);
+  // The stored conversations are left out unless the admin includes them.
+  const [conv, setConv] = createSignal(false);
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal<{ name: string; size: number; sha: string } | null>(null);
@@ -346,8 +347,11 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
             <label for="bk-pass2">Passphrase again</label>
             <input ref={again} id="bk-pass2" type="password" autocomplete="new-password" onInput={() => setErr("")} />
             <label class="bk-check">
-              <input id="bk-conv" type="checkbox" checked={conv()} onChange={(e) => setConv(e.currentTarget.checked)} /> include the assistant's conversations
+              <input id="bk-conv" type="checkbox" checked={conv()} aria-describedby="bk-conv-why" onChange={(e) => setConv(e.currentTarget.checked)} /> Include stored AI conversations
             </label>
+            <p id="bk-conv-why" class="acct-hint">
+              Gives whoever holds the file and its passphrase every user's conversations.
+            </p>
             <p class="acct-hint">
               At least {MIN_PASSPHRASE} characters; a phrase of a few words is best. It is stored nowhere and there is no other way to open the file: keep it apart from the file. The file holds every key of k9w. A new two-factor verification may be asked.
             </p>
@@ -539,7 +543,9 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
     ["external URL", b().externalURL || "-", c().externalURL || "-"],
     ["users (admins)", `${b().users} (${b().admins})`, `${c().users} (${c().admins})`],
     ["remote clusters", String(b().clusters), String(c().clusters)],
-    ["conversations", String(b().conversations), String(c().conversations)],
+    pv().noConversations
+      ? ["AI conversations", "not in this backup", `${c().conversations} (deleted)`]
+      : ["AI conversations", String(b().conversations), String(c().conversations)],
     ["AI providers", list(b().aiProviders), list(c().aiProviders)],
     ["AI API keys", String(b().aiKeys), String(c().aiKeys)],
     ["settings.json", b().settings ? "yes" : "-", c().settings ? "yes" : "-"],

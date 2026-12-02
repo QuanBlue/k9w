@@ -230,7 +230,7 @@ func restoredUsers(t *testing.T, env *Env) (*store.UserStore, *store.Keys, *[]st
 func TestRoundTripLocalToLocal(t *testing.T) {
 	src := localEnv(t)
 	sd := seed(t, src, "a")
-	file, res := export(t, src, ExportOptions{})
+	file, res := export(t, src, ExportOptions{Conversations: true})
 	if !bytes.HasPrefix(file, magic[:]) {
 		t.Fatal("no magic")
 	}
@@ -324,7 +324,7 @@ func TestDeletionMarkersAreRestoredWithTheirShard(t *testing.T) {
 	d["deleted"] = srcMarks
 	put(t, src.Backends[shard], d)
 
-	file, res := export(t, src, ExportOptions{})
+	file, res := export(t, src, ExportOptions{Conversations: true})
 	if res.Manifest.Counts.Conversations != 1 {
 		t.Fatalf("the markers were counted as a conversation: %+v", res.Manifest.Counts)
 	}
@@ -356,7 +356,7 @@ func TestDeletionMarkersAreRestoredWithTheirShard(t *testing.T) {
 	d["deleted"] = []byte("not json")
 	put(t, src.Backends[shard], d)
 	var buf bytes.Buffer
-	if _, err := Export(ctx, src, &buf, ExportOptions{Version: "0.2.0", Now: func() time.Time { return t0 }}, testPass(t, pass1)); err == nil || !strings.Contains(err.Error(), "deletion markers") {
+	if _, err := Export(ctx, src, &buf, ExportOptions{Conversations: true, Version: "0.2.0", Now: func() time.Time { return t0 }}, testPass(t, pass1)); err == nil || !strings.Contains(err.Error(), "deletion markers") {
 		t.Fatalf("export of unreadable markers: %v", err)
 	}
 }
@@ -1046,35 +1046,92 @@ func TestConsistentSnapshotReadsAgain(t *testing.T) {
 	}
 }
 
-func TestNoConversations(t *testing.T) {
+// The stored conversations are in a backup only when the admin includes
+// them. A backup without them still replaces everything: the preview says the
+// current ones are deleted, and the restore deletes them.
+func TestConversationsAreOptIn(t *testing.T) {
 	ctx := context.Background()
-	src := clusterEnv("a")
-	seed(t, src, "a")
-	file, res := export(t, src, ExportOptions{NoConversations: true})
-	if res.Manifest.Conversations || res.Manifest.Counts.Conversations != 0 {
-		t.Fatalf("manifest %+v", res.Manifest)
-	}
-	b := open(t, file)
-	for name := range b.Parts {
-		if isConv(name) {
-			t.Fatalf("part %s in a backup without conversations", name)
+	t.Run("left out by default", func(t *testing.T) {
+		src := clusterEnv("a")
+		seed(t, src, "a")
+		file, res := export(t, src, ExportOptions{})
+		if res.Manifest.Conversations || res.Manifest.Counts.Conversations != 0 {
+			t.Fatalf("manifest %+v", res.Manifest)
 		}
-	}
-	dst := clusterEnv("b")
-	seed(t, dst, "b")
-	pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(pv.Warnings, func(w string) bool { return strings.Contains(w, "without assistant conversations") }) {
-		t.Fatalf("warnings %v", pv.Warnings)
-	}
-	if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
-		t.Fatal(err)
-	}
-	if n := countConv(t, dst); n != 0 {
-		t.Fatalf("%d conversations left: a restore replaces everything", n)
-	}
+		b := open(t, file)
+		if b.Manifest.Conversations {
+			t.Fatal("the manifest does not record the choice")
+		}
+		for name := range b.Parts {
+			if isConv(name) {
+				t.Fatalf("part %s in a backup without conversations", name)
+			}
+		}
+		dst := clusterEnv("b")
+		seed(t, dst, "b")
+		if n := countConv(t, dst); n != 1 {
+			t.Fatalf("%d conversations before the restore", n)
+		}
+		pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pv.NoConversations || !slices.Contains(pv.Warnings, "Stored AI conversations: not in this backup; the current ones will be deleted.") {
+			t.Fatalf("noConversations %v, warnings %v", pv.NoConversations, pv.Warnings)
+		}
+		if pv.Current.Conversations != 1 {
+			t.Fatalf("current conversations %d", pv.Current.Conversations)
+		}
+		for _, p := range pv.Parts {
+			if isConv(p.Name) && p.Action != "clear" {
+				t.Fatalf("part %+v", p)
+			}
+		}
+		if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countConv(t, dst); n != 0 {
+			t.Fatalf("%d conversations left: a restore replaces everything", n)
+		}
+	})
+	t.Run("included", func(t *testing.T) {
+		src := clusterEnv("a")
+		sd := seed(t, src, "a")
+		file, res := export(t, src, ExportOptions{Conversations: true})
+		if !res.Manifest.Conversations || res.Manifest.Counts.Conversations != 1 {
+			t.Fatalf("manifest %+v", res.Manifest)
+		}
+		b := open(t, file)
+		dst := clusterEnv("b")
+		seed(t, dst, "b")
+		pv, err := MakePreview(ctx, b, dst, PreviewOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pv.NoConversations || slices.Contains(pv.Warnings, NoConversationsWarning) || pv.Backup.Conversations != 1 {
+			t.Fatalf("noConversations %v, backup %d, warnings %v", pv.NoConversations, pv.Backup.Conversations, pv.Warnings)
+		}
+		if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countConv(t, dst); n != 1 {
+			t.Fatalf("%d conversations after the restore", n)
+		}
+		shard := load(t, dst.Backends[convPrefix+strconv.Itoa(shardOf(sd.conv))])
+		if _, ok := shard[sd.conv]; !ok {
+			t.Fatal("the backup's conversation was not restored")
+		}
+	})
+	t.Run("a manifest without them holds none", func(t *testing.T) {
+		src := clusterEnv("a")
+		seed(t, src, "a")
+		file, _ := export(t, src, ExportOptions{Conversations: true})
+		b := open(t, file)
+		b.Manifest.Conversations = false
+		if _, err := check(b); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "made without the conversations") {
+			t.Fatalf("err %v", err)
+		}
+	})
 }
 
 func TestCrossEnvironment(t *testing.T) {
@@ -1119,7 +1176,7 @@ func TestCrossEnvironment(t *testing.T) {
 	t.Run("cluster to local", func(t *testing.T) {
 		src := clusterEnv("k9w")
 		seed(t, src, "a")
-		file, _ := export(t, src, ExportOptions{})
+		file, _ := export(t, src, ExportOptions{Conversations: true})
 		dst := localEnv(t)
 		seed(t, dst, "b")
 		b := open(t, file)
@@ -1196,6 +1253,14 @@ func TestExportAudit(t *testing.T) {
 	}
 	if strings.Contains(al.ev[0].Detail, pass1) {
 		t.Fatal("passphrase in the audit line")
+	}
+	// The audit line records the admin's choice about the conversations.
+	if !strings.HasSuffix(al.ev[0].Detail, " conversations=excluded") {
+		t.Fatalf("detail %q", al.ev[0].Detail)
+	}
+	_, _ = export(t, env, ExportOptions{Audit: al, By: "alice", Conversations: true})
+	if len(al.ev) != 2 || !strings.HasSuffix(al.ev[1].Detail, " conversations=included") {
+		t.Fatalf("audit %+v", al.ev)
 	}
 }
 

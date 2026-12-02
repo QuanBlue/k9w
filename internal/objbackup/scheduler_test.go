@@ -326,6 +326,33 @@ func TestOneReplicaRunsASlot(t *testing.T) {
 	}
 }
 
+// Scheduled backups leave the stored conversations out unless the
+// configuration includes them; the status and the manifest say which.
+func TestScheduledConversationsChoice(t *testing.T) {
+	ctx := context.Background()
+	for _, include := range []bool{false, true} {
+		f := newFixture(t)
+		s := f.scheduler(t, "pod-a", func(o *Options) { o.Conversations = include })
+		s.Tick(ctx)
+		keys := f.bucket.keys(DefaultPrefix)
+		if len(keys) != 1 {
+			t.Fatalf("include %v: %v", include, keys)
+		}
+		bnd, err := OpenObject(ctx, f.bucket, keys[0], 0, func(r io.Reader) (*backup.Bundle, error) { return backup.Open(r, f.id) })
+		if err != nil || bnd.Manifest.Conversations != include {
+			t.Fatalf("include %v: manifest %+v, %v", include, bnd, err)
+		}
+		st, err := s.Status(ctx, "", "")
+		if err != nil || st.Conversations != include {
+			t.Fatalf("include %v: status %+v, %v", include, st, err)
+		}
+		ev := f.audit.events()
+		if len(ev) != 1 || !strings.HasSuffix(ev[0].Detail, " conversations="+backup.ConversationsWord(include)) {
+			t.Fatalf("include %v: audit %+v", include, ev)
+		}
+	}
+}
+
 // A replica that saw another's claim keeps off it for the claim's TTL, by its
 // own clock, even when the claimer's clock is far off; after the TTL (the
 // claimer died), it takes the slot over.

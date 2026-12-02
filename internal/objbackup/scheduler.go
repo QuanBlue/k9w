@@ -71,8 +71,8 @@ type Options struct {
 	// Catchup is how late a missed slot may still run (after a restart).
 	Catchup    time.Duration
 	Recipients []backup.Recipient
-	// NoConversations leaves the assistant's conversations out.
-	NoConversations bool
+	// Conversations includes the stored assistant conversations (off by default).
+	Conversations bool
 	// Env opens the installation (its raw stores).
 	Env func() (*backup.Env, error)
 	// State is the store of the shared entry.
@@ -310,7 +310,7 @@ func (s *Scheduler) run(ctx context.Context, c *Claim, by string) Result {
 	r.Finished = s.o.Now().UTC()
 	s.finish(context.WithoutCancel(ctx), c, r)
 	ev := audit.Event{Action: audit.BackupUpload, User: by, Resource: "backup", Name: AuditName(r.Key), Outcome: audit.Success,
-		Detail: fmt.Sprintf("trigger=%s bytes=%d sha256=%s deleted=%d", r.Trigger, r.Bytes, short(r.SHA256, 16), r.Deleted)}
+		Detail: fmt.Sprintf("trigger=%s bytes=%d sha256=%s deleted=%d conversations=%s", r.Trigger, r.Bytes, short(r.SHA256, 16), r.Deleted, backup.ConversationsWord(s.o.Conversations))}
 	if r.PruneError != "" {
 		ev.Detail += " prune=failed"
 	}
@@ -355,7 +355,7 @@ func (s *Scheduler) upload(ctx context.Context, r *Result) (func(key, sha string
 		return nil, fmt.Errorf("opening the installation: %w", err)
 	}
 	var buf bytes.Buffer
-	res, err := backup.Export(ctx, env, &buf, backup.ExportOptions{NoConversations: s.o.NoConversations, Version: s.o.Version, Now: s.o.Now, RefuseLocked: true}, backup.MultiRecipient(s.o.Recipients))
+	res, err := backup.Export(ctx, env, &buf, backup.ExportOptions{Conversations: s.o.Conversations, Version: s.o.Version, Now: s.o.Now, RefuseLocked: true}, backup.MultiRecipient(s.o.Recipients))
 	if err != nil {
 		return nil, fmt.Errorf("making the backup: %w", err)
 	}
@@ -524,7 +524,7 @@ func (s *Scheduler) Status(ctx context.Context, endpoint, credentials string) (S
 	s.remember(st)
 	now := s.o.Now()
 	out := Status{Endpoint: endpoint, Bucket: bucketName(s.o.Bucket), Prefix: s.o.Prefix, Credentials: credentials,
-		Schedule: s.o.Cron.String(), Keep: s.o.Keep, NextRun: s.o.Cron.Next(now), Conversations: !s.o.NoConversations,
+		Schedule: s.o.Cron.String(), Keep: s.o.Keep, NextRun: s.o.Cron.Next(now), Conversations: s.o.Conversations,
 		Last: st.Last, LastOK: st.LastOK, Warning: s.warning(st, now)}
 	for _, r := range s.o.Recipients {
 		if x, ok := r.(*backup.X25519Recipient); ok {

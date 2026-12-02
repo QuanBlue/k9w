@@ -61,6 +61,10 @@ type Preview struct {
 	// it (no origin MAC: an older k9w; or one this installation's keys do not
 	// verify). It is treated like a backup of another installation.
 	OriginUnproven bool `json:"originUnproven,omitempty"`
+	// NoConversations: the backup was made without the stored assistant
+	// conversations (the admin did not include them). A restore still
+	// replaces everything: the conversations stored here are deleted.
+	NoConversations bool `json:"noConversations,omitempty"`
 	// Safety: the file is a safety backup; Problems are what its checks
 	// found (OpenSafety).
 	Safety   bool     `json:"safety,omitempty"`
@@ -68,6 +72,10 @@ type Preview struct {
 	// Confirm is what the operator types to go ahead.
 	Confirm string `json:"confirm"`
 }
+
+// NoConversationsWarning is the preview's line for a backup made without the
+// stored assistant conversations.
+const NoConversationsWarning = "Stored AI conversations: not in this backup; the current ones will be deleted."
 
 // PreviewOptions are the choices of a preview.
 type PreviewOptions struct {
@@ -112,6 +120,7 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	pv.SameInstallation = named && provenOrigin(&m, cur[PartKeys])
 	pv.OriginUnproven = named && !pv.SameInstallation
 	pv.Safety, pv.Problems = m.Safety, b.Problems
+	pv.NoConversations = !m.Conversations
 	if env.Mode == ModeLocal {
 		pv.Current.Dir = env.Dir
 	}
@@ -157,7 +166,7 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 		*w = append(*w, "The backup has no settings.json: the local settings saved in the admin console are removed, so the flags and environment apply.")
 	}
 	if !m.Conversations {
-		*w = append(*w, "The backup was made without assistant conversations: every conversation stored here is deleted.")
+		*w = append(*w, NoConversationsWarning)
 	}
 	if b.Manifest.Counts.Admins == 0 {
 		*w = append(*w, "The backup has no enabled account in "+auth.AdminGroup+": nobody can use the admin console afterwards (create one with 'k9w user add').")

@@ -2,9 +2,14 @@
 // account, import the backup: the preview shows the difference and writes nothing; confirm with
 // the typed word and a new step-up: the safety backup downloads, everyone is signed out, and after
 // signing in again the account is gone. Its own mode (a restore replaces the whole state).
-import { existsSync, readFileSync, statSync } from "node:fs";
+// The stored AI conversations (made with the scripted model provider) are left out of an export
+// unless the admin includes them: a restore of a backup without them deletes the current ones,
+// one with them keeps them.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { ask, convId, gotoList, idle } from "./ai-lib.mjs";
 import { api, BASE, command, enroll, expectClean, nextTotp, serverLog, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -44,6 +49,36 @@ async function stepUpIfAsked(timeout = 4000) {
 
 const users = async () => (await api(page, "GET", "/api/admin/users")).body.users.map((u) => u.username);
 
+const NO_CONV = "Stored AI conversations: not in this backup; the current ones will be deleted.";
+const CONV_WHY = "Gives whoever holds the file and its passphrase every user's conversations.";
+/** The IDs of the admin's stored conversations. */
+const conversations = async () => ((await api(page, "GET", "/api/ai/conversations")).body.conversations ?? []).map((c) => c.id);
+let conv1;
+
+/** Asks the assistant one question in a new conversation; returns its ID once it is stored. */
+async function newConversation(label) {
+  await gotoList(page, "pods");
+  await page.keyboard.press("a");
+  await expect(page.locator(".ai-input")).toBeFocused();
+  await ask(page, `[scenario:plain:${label}] a question`);
+  await idle(page);
+  await expect(page.locator(".ai-md").last()).toContainText(`Plain answer: ${label}.`);
+  const id = await convId(page);
+  expect(id).toMatch(/^[0-9a-f]{32}$/);
+  await expect.poll(conversations).toContain(id);
+  // A backup takes what is stored: wait for the (debounced) save to reach a shard file.
+  const dir = join(dirname(USERS), "conversations");
+  const onDisk = () => existsSync(dir) && readdirSync(dir).some((f) => /^conv-\d+\.json$/.test(f) && readFileSync(join(dir, f), "utf8").includes(id));
+  await expect.poll(onDisk, { timeout: 15_000 }).toBe(true);
+  return id;
+}
+
+/** The Backup section, focused. */
+async function gotoBackup() {
+  await page.goto(`${BASE}/ns/_/admin/backup`);
+  await expect(page.locator("#backup-root")).toBeFocused();
+}
+
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage({ acceptDownloads: true });
   w = watch(page);
@@ -74,6 +109,11 @@ test("a: the Backup section opens with 8 and :backup, and says what a backup and
   await bothThemes("section");
 });
 
+test("a2: a stored AI conversation, which the export below leaves out", async () => {
+  conv1 = await newConversation("before the export");
+  await gotoBackup();
+});
+
 test("b: export: passphrase twice, Esc and an outside click close, then the download", async () => {
   await page.locator("#backup-root").focus();
   await page.keyboard.press("e");
@@ -102,7 +142,13 @@ test("b: export: passphrase twice, Esc and an outside click close, then the down
   await page.keyboard.press("Enter");
   await expect(dlg.locator(".auth-err")).toContainText("differ");
   await page.fill("#bk-pass2", PASS);
-  await expect(page.locator("#bk-conv")).toBeChecked();
+  // The stored AI conversations: left out unless checked, said what they give away, and the
+  // next field after the passphrases (Tab). Left out here.
+  await expect(page.locator("#bk-conv")).not.toBeChecked();
+  await expect(dlg.locator("#bk-conv-why")).toHaveText(CONV_WHY);
+  await page.locator("#bk-pass2").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#bk-conv")).toBeFocused();
   await bothThemes("export");
   const download = page.waitForEvent("download");
   await page.locator("#bk-pass2").press("Enter");
@@ -117,7 +163,7 @@ test("b: export: passphrase twice, Esc and an outside click close, then the down
   await expect(dlg).toContainText("sha256");
   await page.keyboard.press("Enter");
   await expect(dlg).toHaveCount(0);
-  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_export"[^\\n]*sha256=`));
+  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_export"[^\\n]*sha256=[^\\n]*conversations=excluded`));
 });
 
 test("c: a change after the export: a new account", async () => {
@@ -152,6 +198,9 @@ test("d: import: a wrong passphrase is refused; the right one shows the preview 
   const [bk, cur] = await row.locator("td").allInnerTexts();
   expect(Number(cur.split(" ")[0])).toBe(Number(bk.split(" ")[0]) + 1);
   await expect(pv.locator(".bk-warn")).toContainText("everyone signs in again");
+  // Exported without the conversations: the one stored here goes.
+  await expect(pv.locator(".bk-warn")).toContainText(NO_CONV);
+  await expect(pv.locator('tr[data-row="AI conversations"] td')).toHaveText(["not in this backup", "1 (deleted)"]);
   await bothThemes("preview");
   // Nothing written: the account is still here.
   expect(await users()).toContain(NEW_USER);
@@ -199,6 +248,10 @@ test("f: signed in again, the account made after the export is gone; no passphra
   await expect(title(page)).toBeVisible();
   await expect.poll(users).not.toContain(NEW_USER);
   expect(await users()).toContain(admin.name);
+  // The backup had no conversations: the restore deleted the one stored here. (Asked outside the
+  // page, with its cookies: the expected 404 stays out of the console the specs keep clean.)
+  expect((await page.request.get(`${BASE}/api/ai/conversations/${conv1}`)).status()).toBe(404);
+  expect(await conversations()).toEqual([]);
   const log = serverLog();
   expect(log).not.toContain(PASS);
   expect(log).not.toContain("not the right passphrase");
@@ -483,5 +536,64 @@ test("m: signed in again, the account added after the backup is gone; no secret 
   }
   // Expected refusals: the wrong key (400), the step-ups (401), a second run (409), a busy server (429),
   // the servers while the restore holds the lock (503).
+  await expectClean(page, w, [/status of (400|401|409|429|503)/]);
+});
+
+test("n: an export with the stored AI conversations (checked by keyboard): they survive its restore", async () => {
+  test.setTimeout(180_000);
+  const conv2 = await newConversation("kept by the backup");
+  await gotoBackup();
+  await page.keyboard.press("e");
+  await expect(dlg()).toContainText("Export backup");
+  await expect(page.locator("#bk-pass")).toBeFocused();
+  await page.keyboard.type(PASS);
+  await page.keyboard.press("Tab");
+  await page.keyboard.type(PASS);
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#bk-conv")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.locator("#bk-conv")).toBeChecked();
+  const download = page.waitForEvent("download");
+  await page.locator("#bk-pass2").press("Enter");
+  await stepUpIfAsked();
+  const dl = await download;
+  const file = test.info().outputPath("with-conversations-" + dl.suggestedFilename());
+  await dl.saveAs(file);
+  await expect(dlg()).toContainText("sha256");
+  await page.keyboard.press("Enter");
+  await expect(dlg()).toHaveCount(0);
+  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_export"[^\\n]*conversations=included`));
+
+  // Its preview counts the conversation on both sides and deletes nothing.
+  await gotoBackup();
+  await page.keyboard.press("i");
+  await expect(page.locator("#bk-file")).toBeFocused();
+  await page.setInputFiles("#bk-file", file);
+  await page.fill("#bk-ipass", PASS);
+  await page.locator("#bk-ipass").press("Enter");
+  await stepUpIfAsked();
+  const pv = page.locator("[data-backup-preview]");
+  await expect(pv).toBeVisible();
+  await expect(pv.locator('tr[data-row="AI conversations"] td')).toHaveText(["1", "1"]);
+  await expect(pv).not.toContainText("not in this backup");
+
+  await page.keyboard.press("Enter"); // <Restore…>
+  await expect(dlg()).toContainText("Restore: replace everything");
+  await expect(page.locator("#bk-word")).toBeFocused();
+  await page.keyboard.type("restore");
+  const safety = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  expect(await stepUpIfAsked(10_000)).toBe(true);
+  await safety;
+  await expect(page.locator("[data-restore-phase]")).toHaveAttribute("data-restore-phase", "done", { timeout: 60_000 });
+  const signInBtn = page.locator("[data-signin]");
+  await expect(signInBtn).toBeEnabled({ timeout: 60_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#login-user")).toBeVisible({ timeout: 30_000 });
+  await signIn(page, admin);
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await expect(title(page)).toBeVisible();
+  expect((await api(page, "GET", `/api/ai/conversations/${conv2}`)).status).toBe(200);
+  expect(await conversations()).toEqual([conv2]);
   await expectClean(page, w, [/status of (400|401|409|429|503)/]);
 });

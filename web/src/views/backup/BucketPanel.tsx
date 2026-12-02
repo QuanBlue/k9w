@@ -55,7 +55,7 @@ const credentialsText = (c?: string) => (c === "files" ? "an access key from a m
 
 /** One line for a finished run. */
 export function runText(r: BucketRun): string {
-  const who = r.trigger === "manual" ? `run now${r.by ? ` by ${r.by}` : ""}` : `scheduled${r.by ? ` (${r.by})` : ""}`;
+  const who = r.trigger === "manual" ? `run now${r.by ? ` on ${r.by}` : ""}` : `scheduled${r.by ? ` on ${r.by}` : ""}`;
   if (r.ok) return `${when(r.finished)}, ${who}: uploaded ${r.key ?? ""}${r.bytes ? ` (${sizeText(r.bytes)})` : ""}${r.deleted ? `, ${r.deleted} old removed` : ""}`;
   return `${when(r.finished)}, ${who}: failed: ${r.error ?? "unknown error"}`;
 }
@@ -76,6 +76,8 @@ function RunNote(props: { run: RunView }): JSX.Element {
             return <Banner level="info">Backup queued: it waits for this server's backup slot, then uploads. The status below follows it.</Banner>;
           case "running":
             return <Banner level="info">Backup running…</Banner>;
+          case "finished":
+            return <Banner level="info">The backup finished; see the list for its result.</Banner>;
           case "lost":
             return <Banner level="warn">No result yet: the backup may still be waiting or uploading. The status below keeps updating.</Banner>;
           case "done":
@@ -98,7 +100,7 @@ function Facts(props: { s: BucketStatus; now: number }): JSX.Element {
             <>
               {" "}
               · <b>running</b> ({c().trigger === "manual" ? "run now" : "scheduled"}
-              {c().by ? `, ${c().by}` : ""}, since {when(c().at)})
+              {c().by ? `, on ${c().by}` : ""}, since {when(c().at)})
             </>
           )}
         </Show>
@@ -257,7 +259,7 @@ const transient = (e: unknown) => e instanceof ApiError && e.status === 429;
 
 /** Asks the age key of the backup, and has the server check the object with it (the preview). */
 export function IdentityDialog(props: { obj: BucketObject; bucket: string; onCancel: () => void; onPreview: (a: BucketPreviewAnswer, identity: string) => void }): JSX.Element {
-  let input!: HTMLInputElement;
+  let input!: HTMLTextAreaElement;
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   let alive = true;
@@ -300,7 +302,21 @@ export function IdentityDialog(props: { obj: BucketObject; bucket: string; onCan
           {props.obj.version ? ` · k9w ${props.obj.version}` : ""}
         </p>
         <label for="bk-identity">Age secret key of the backup</label>
-        <input ref={input} id="bk-identity" type="password" autocomplete="off" spellcheck={false} autocapitalize="off" />
+        {/* A masked textarea, not a password input: a browser offers to save a password field in a form, and this key opens every backup. */}
+        <textarea
+          ref={input}
+          id="bk-identity"
+          class="bk-secret"
+          rows={3}
+          autocomplete="off"
+          spellcheck={false}
+          autocapitalize="off"
+          data-1p-ignore
+          data-lpignore="true"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) void submit(e);
+          }}
+        />
         <p class="acct-hint">
           The key that goes with one of the public keys the backups are encrypted to: the <code>AGE-SECRET-KEY-1…</code> line, or paste the whole identity file. The server downloads the backup from the bucket, decrypts it with the key and shows what a restore would change; nothing is written yet. The key is used for this check and for the restore, never stored or logged; this page forgets it when
           the dialogs close.

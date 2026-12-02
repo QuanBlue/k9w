@@ -17,10 +17,12 @@ export const RUN_GIVE_UP_MS = 12 * 60_000;
 export type RunView =
   | { p: "starting" }
   | { p: "refused"; message: string }
-  | { p: "waiting" | "running"; id: string; since: number }
+  | { p: "waiting" | "running"; id: string; since: number; started: string }
   | { p: "done"; run: BucketRun }
+  /** Another run finished after this one was accepted and this one is not running: it ended, its own result was overwritten. */
+  | { p: "finished"; id: string }
   /** The result never showed in the status: the run may still be going, the status keeps updating. */
-  | { p: "lost"; id: string };
+  | { p: "lost"; id: string; started: string };
 
 /** A restore needs an object that is a backup file. */
 export const restorable = (o: BucketObject | undefined): o is BucketObject => !!o && o.key.endsWith(".k9wb");
@@ -60,6 +62,7 @@ export function createBucketModel(now: () => number = Date.now): BucketModel {
   let alive = true;
   let paused = false;
   let latest = 0;
+  let latestList = 0;
   /** The run whose result the list was last read for. */
   let listedFor = "";
 
@@ -76,9 +79,11 @@ export function createBucketModel(now: () => number = Date.now): BucketModel {
   }
 
   async function readObjects(background: boolean) {
+    const mine = ++latestList;
     try {
       const l = await getBucketObjects({ background });
-      if (!alive) return;
+      // A slow read must not replace the answer of a newer one (a refresh asked for meanwhile).
+      if (!alive || mine !== latestList) return;
       const keep = selected()?.key;
       batch(() => {
         setObjects(l.objects);
@@ -87,7 +92,7 @@ export function createBucketModel(now: () => number = Date.now): BucketModel {
         setCur(i >= 0 ? i : Math.min(cursor(), Math.max(0, l.objects.length - 1)));
       });
     } catch (e) {
-      if (alive) setListError(errorText(e));
+      if (alive && mine === latestList) setListError(errorText(e));
     }
   }
 
@@ -95,17 +100,20 @@ export function createBucketModel(now: () => number = Date.now): BucketModel {
   function follow(st: BucketStatus) {
     const r = run();
     if (!r || (r.p !== "waiting" && r.p !== "running" && r.p !== "lost")) return;
-    const id = r.id;
+    const { id, started } = r;
     switch (runProgress(st, id)) {
       case "ok":
       case "failed":
         setRun({ p: "done", run: st.last! });
         break;
       case "running":
-        if (r.p !== "running") setRun({ p: "running", id, since: r.p === "waiting" ? r.since : now() });
+        if (r.p !== "running") setRun({ p: "running", id, since: r.p === "waiting" ? r.since : now(), started });
         break;
       default:
-        if (r.p === "waiting" && now() - r.since > RUN_GIVE_UP_MS) setRun({ p: "lost", id });
+        // No claim of this run and no result of it, but a later run has finished: this one is over
+        // (another run's result replaced its own between two reads).
+        if (!st.running && st.last && Date.parse(st.last.finished) > Date.parse(started)) setRun({ p: "finished", id });
+        else if (r.p === "waiting" && now() - r.since > RUN_GIVE_UP_MS) setRun({ p: "lost", id, started });
     }
   }
 
@@ -149,7 +157,7 @@ export function createBucketModel(now: () => number = Date.now): BucketModel {
     try {
       const r = await withStepUp(runBucketBackup);
       if (!alive) return;
-      setRun({ p: "waiting", id: r.id, since: now() });
+      setRun({ p: "waiting", id: r.id, since: now(), started: r.started });
     } catch (e) {
       if (!alive) return;
       setRun({ p: "refused", message: refusalText(e, errorText(e)) });

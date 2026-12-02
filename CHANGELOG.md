@@ -149,6 +149,9 @@ change flags, chart values or the API.
   the marker back.
 - The containers view of a pod escapes the pod name in the field selector of its live watch
   (`\`, `,` and `=`, as Kubernetes does), so a name from the address bar stays one value.
+- The permission to open a shell without asking again, given by a key press or a pick, now
+  lasts 60 s: one that no shell view used no longer skips the question for a later visit to the
+  same route.
 
 ## [0.1.0] - 2026-12-01
 

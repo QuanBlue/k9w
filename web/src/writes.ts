@@ -107,17 +107,20 @@ export function takeReveal(path: string): boolean {
 }
 
 // A shell likewise starts at once only after a key press or a pick for that
-// route; the shell view asks first otherwise.
-let armedShell: string | null = null;
+// route; the shell view asks first otherwise. The arm lasts SHELL_ARM_MS: one
+// that no shell view consumed (a navigation that never mounted it) must not skip
+// the question for a later visit to the same route.
+export const SHELL_ARM_MS = 60_000;
+let armedShell: { path: string; at: number } | null = null;
 
 export function armShell(path: string) {
-  armedShell = path;
+  armedShell = { path, at: Date.now() };
 }
 
 export function takeShell(path: string): boolean {
-  const ok = armedShell === path;
+  const a = armedShell;
   armedShell = null;
-  return ok;
+  return a !== null && a.path === path && Date.now() - a.at <= SHELL_ARM_MS;
 }
 
 // ---- decode ----

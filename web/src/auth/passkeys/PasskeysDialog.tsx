@@ -121,7 +121,8 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
 
   return (
     <>
-      <Modal title="My passkeys" class="dialog-passkeys" onCancel={props.onClose} foot={<Hints items={[["j/k", "select"], ["a", "add"], ["r", "rename"], ["d", "delete"], ["esc", "close"]]} />}>
+      {/* One row for the actions: the buttons name their keys (underlined), so no footer repeats them. */}
+      <Modal title="My passkeys" class="dialog-passkeys" onCancel={props.onClose} noFoot>
         <div ref={body} class="passkeys auth-form acct-form" tabindex="-1" onKeyDown={onKey}>
           <p class="acct-hint">
             A passkey replaces the authenticator code: your fingerprint, face, screen lock or a security key.
@@ -181,17 +182,20 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
               {err()}
             </div>
           </Show>
-          <div class="row">
-            <button type="button" class="btn passkeys-add" disabled={busy() || cannotAdd() !== ""} onClick={() => act("add")}>
-              &lt;Add&gt;
+          <div class="row passkeys-actions">
+            <span class="passkeys-keys">
+              <Hints items={[["j/k", "select"], ["esc", "close"]]} />
+            </span>
+            <button type="button" class="btn passkeys-add" title="a" disabled={busy() || cannotAdd() !== ""} onClick={() => act("add")}>
+              &lt;<u>A</u>dd&gt;
             </button>
-            <button type="button" class="btn" disabled={busy() || !selected()} onClick={() => act("rename")}>
-              &lt;Rename&gt;
+            <button type="button" class="btn" title="r" disabled={busy() || !selected()} onClick={() => act("rename")}>
+              &lt;<u>R</u>ename&gt;
             </button>
-            <button type="button" class="btn btn-danger" disabled={busy() || !selected()} onClick={() => act("delete")}>
-              &lt;Delete&gt;
+            <button type="button" class="btn btn-danger" title="d" disabled={busy() || !selected()} onClick={() => act("delete")}>
+              &lt;<u>D</u>elete&gt;
             </button>
-            <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>
+            <button type="button" class="btn btn-dim" title="esc" onClick={() => props.onClose()}>
               &lt;Close&gt;
             </button>
           </div>

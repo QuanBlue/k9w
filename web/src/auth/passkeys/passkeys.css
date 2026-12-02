@@ -46,6 +46,20 @@
 .passkeys .row {
   flex-wrap: wrap;
 }
+/* The only row of actions: the list's key hint on the left, the buttons (their key underlined) on the right. */
+.passkeys-actions {
+  align-items: center;
+}
+.passkeys-keys {
+  display: inline-flex;
+  gap: 1ch;
+  margin-right: auto;
+  color: var(--dim);
+}
+.passkeys-actions .btn u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
 .passkeys .auth-notice:empty {
   margin: 0;
 }

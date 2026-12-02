@@ -539,6 +539,28 @@ func shortID(id string) string {
 // conversation is read from the store first, and the used state is stored
 // before the write is allowed, so a proposal is used once across replicas.
 func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) (finish func(outcome, detail string), err error) {
+	// Another replica may write the conversation between the read and the
+	// compare-and-swap that marks the proposal used (a save of its own copy):
+	// read it again and decide on what is stored then. A proposal used
+	// meanwhile is refused by the next attempt; one still unused is not
+	// refused for a write that did not touch it.
+	for attempt := 1; ; attempt++ {
+		finish, err = s.beginProposal(id, proposal, ex)
+		if !errors.Is(err, errConvConflict) {
+			return finish, err
+		}
+		if attempt == proposalAttempts {
+			s.log.Warn("ai: a proposal could not be marked used: its conversation keeps changing")
+			return nil, errUnknownProposal
+		}
+	}
+}
+
+// proposalAttempts bounds the reads of BeginProposal when the conversation
+// changes under it.
+const proposalAttempts = 3
+
+func (s *Service) beginProposal(id kube.Identity, proposal string, ex Executed) (finish func(outcome, detail string), err error) {
 	if s.cs != nil && validConvID(proposal) {
 		ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 		conv, ok, err := s.cs.findProposal(ctx, proposal, id.Username)
@@ -595,7 +617,10 @@ func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) 
 		s.mu.Lock()
 		p.used = false
 		s.mu.Unlock()
-		if errors.Is(err, errConvConflict) || errors.Is(err, errConvBusy) {
+		switch {
+		case errors.Is(err, errConvConflict):
+			return nil, errConvConflict // BeginProposal reads it again
+		case errors.Is(err, errConvBusy):
 			return nil, errUnknownProposal
 		}
 		return nil, ErrProposalNotStored

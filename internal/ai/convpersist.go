@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -211,7 +212,9 @@ func (s *Service) retryAfter(c *conv, err error) {
 // turn is errConvBusy instead of a quiet skip: the caller needs the state
 // stored now.
 func (s *Service) save(ctx context.Context, c *conv, must bool) error {
-	c.saveMu.Lock()
+	if !lockCtx(ctx, &c.saveMu) {
+		return ctx.Err()
+	}
 	defer c.saveMu.Unlock()
 	s.mu.Lock()
 	if s.convs[c.id] != c {
@@ -309,16 +312,38 @@ func (s *Service) saveNow(c *conv, must bool) error {
 	return err
 }
 
-// flushAll saves every conversation with unsaved changes (shutdown).
-func (s *Service) flushAll(cs []*conv) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*convStoreTimeout)
+// lockCtx locks mu, or gives up when ctx ends: a save waits for the one
+// writing before it, which may be stuck on a store that does not answer.
+func lockCtx(ctx context.Context, mu *sync.Mutex) bool {
+	for !mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// flushAll saves every conversation with unsaved changes (shutdown) within
+// d; what is not written by then is lost, and logged.
+func (s *Service) flushAll(cs []*conv, d time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	for _, c := range cs {
+	for i, c := range cs {
+		if ctx.Err() != nil {
+			s.log.Warn("ai: conversations not saved at shutdown: no time left", "count", len(cs)-i)
+			return
+		}
 		if err := s.save(ctx, c, false); err != nil && !errors.Is(err, errConvConflict) {
 			s.log.Warn("ai: a conversation could not be saved at shutdown", "err", err)
 		}
 	}
 }
+
+// closeFlushTimeout bounds the saves of Close: it runs after the requests
+// drained, within the pod's grace period (see App.CloseWithin).
+const closeFlushTimeout = 5 * time.Second
 
 // refresh makes the cached copy of conversation conv of id the stored one,
 // unless this replica has unsaved changes or a running turn on it. A
@@ -410,5 +435,5 @@ func (s *Service) FlushConversations() {
 		}
 	}
 	s.mu.Unlock()
-	s.flushAll(cs)
+	s.flushAll(cs, 2*convStoreTimeout)
 }

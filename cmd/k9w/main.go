@@ -176,6 +176,12 @@ func flagValue(args []string, name string) (string, bool) {
 	return val, found
 }
 
+// closeTimeout bounds closing an app after its requests drained (at most
+// supervisor.exitTimeout): together 25 s, well under the 45 s of
+// terminationGracePeriodSeconds in the chart, so that a stuck step is logged
+// (App.CloseWithin) instead of the pod being killed without a word.
+const closeTimeout = 15 * time.Second
+
 // buildApp assembles one generation: the app and its http.Server. The log
 // level may change with the settings, so the logger is made here.
 func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, stderr io.Writer) (*built, error) {
@@ -204,7 +210,7 @@ func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, 
 			go a.Flush()
 			return a.Server.Shutdown(c, hs)
 		},
-		close: a.Close,
+		close: func() { a.CloseWithin(closeTimeout) },
 		audit: a.Audit,
 		announce: func(addr net.Addr) {
 			announce(log, stderr, cfg, a, addr.String())

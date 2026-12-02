@@ -66,6 +66,9 @@ function create(ws: WsClient): Store {
   const [conflicts, setConflicts] = createSignal<Record<string, string>>({});
   let handle: StreamHandle | undefined;
   let alive = true;
+  // Set once the person acts in the panel (asks, starts or opens a conversation, sets a goal or a
+  // scope): the conversation a reload takes back arrives later and must not replace theirs.
+  let acted = false;
 
   // The reducer times a turn only when given a clock: the store is where the clock is.
   const dispatch = (a: Act) => setState((s) => reduce(s, "at" in a || !TIMED.has(a.type) ? a : ({ ...a, at: Date.now() } as Act)));
@@ -146,10 +149,10 @@ function create(ws: WsClient): Store {
       if (!state().model || !i.models.some((m) => m.ref === state().model)) dispatch({ type: "model", model: pickModel(i.models) });
       // A reload keeps the conversation on the server: take it back.
       const id = store("session")?.getItem(CONV_KEY);
-      if (id && !state().conv) {
+      if (id && !state().conv && !acted) {
         try {
           const snap = await getConversation(id);
-          if (alive && !state().conv) dispatch({ type: "restore", snap: { ...snap, running: false, model: i.models.some((m) => m.ref === snap.model) ? snap.model : state().model } });
+          if (alive && !state().conv && !acted) dispatch({ type: "restore", snap: { ...snap, running: false, model: i.models.some((m) => m.ref === snap.model) ? snap.model : state().model } });
         } catch {
           remember("");
         }
@@ -198,6 +201,7 @@ function create(ws: WsClient): Store {
     },
     ask(text, context, mentions) {
       if (state().running || !text.trim()) return;
+      acted = true;
       dispatch({ type: "asked", text });
       const { ns, goal } = state();
       turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
@@ -247,6 +251,7 @@ function create(ws: WsClient): Store {
       dispatch({ type: "stopped" });
     },
     newConversation() {
+      acted = true;
       handle?.close();
       handle = undefined;
       remember("");
@@ -255,6 +260,7 @@ function create(ws: WsClient): Store {
       dispatch({ type: "reset" });
     },
     async open(id) {
+      acted = true;
       handle?.close();
       handle = undefined;
       const snap = await getConversation(id);
@@ -266,6 +272,7 @@ function create(ws: WsClient): Store {
       remember(snap.id);
     },
     scope(s) {
+      acted = true;
       dispatch({ type: "scope", ...s });
     },
     dispose() {

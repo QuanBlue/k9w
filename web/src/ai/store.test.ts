@@ -218,3 +218,69 @@ describe("revision of the conversation (ADR 0014)", () => {
     expect(f.opened[2]!.open).toMatchObject({ ai: { conv: "c1", rev: "3.cc" } });
   });
 });
+
+describe("the conversation a reload takes back", () => {
+  afterEach(() => {
+    disposeAiStore();
+    vi.unstubAllGlobals();
+  });
+
+  /** A Storage over a map, as the tests run without a browser. */
+  function memStorage(): Storage {
+    const m = new Map<string, string>();
+    return {
+      get length() {
+        return m.size;
+      },
+      clear: () => m.clear(),
+      getItem: (k) => m.get(k) ?? null,
+      key: (i) => [...m.keys()][i] ?? null,
+      removeItem: (k) => void m.delete(k),
+      setItem: (k, v) => void m.set(k, String(v)),
+    };
+  }
+
+  // The store reads the conversation of the tab after the panel opens; the person may act first.
+  function slowLoad() {
+    const session = memStorage();
+    session.setItem("k9w.ai.conv", "old");
+    vi.stubGlobal("sessionStorage", session);
+    vi.stubGlobal("localStorage", memStorage());
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const snap = { id: "old", rev: "1.aa", model: "p/m", items: [{ kind: "user", text: "the old question" }], waiting: "", running: false, usage: { in: 1, out: 1 } };
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) return new Response(JSON.stringify({ models: [{ ref: "p/m", label: "m" }] }), { status: 200 });
+      await held;
+      return new Response(JSON.stringify(snap), { status: 200 });
+    });
+    return release;
+  }
+
+  it("is taken back when the person has not acted yet", async () => {
+    slowLoad()();
+    const st = aiStore(fakeWs().ws);
+    await st.load();
+    expect(st.state().conv).toBe("old");
+  });
+
+  it("does not replace a goal set, a new conversation or a question asked before it arrived", async () => {
+    const acts: ((st: ReturnType<typeof aiStore>) => void)[] = [
+      (st) => st.scope({ goal: "keep it up" }),
+      (st) => st.newConversation(),
+      (st) => st.ask("a new question"),
+    ];
+    for (const act of acts) {
+      const release = slowLoad();
+      const st = aiStore(fakeWs().ws);
+      const loading = st.load();
+      await vi.waitFor(() => expect(st.info()).toBeTruthy());
+      act(st);
+      release();
+      await loading;
+      expect(st.state().conv).not.toBe("old");
+      expect(st.state().items.some((i) => "text" in i && i.text === "the old question")).toBe(false);
+      disposeAiStore();
+    }
+  });
+});

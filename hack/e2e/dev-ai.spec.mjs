@@ -282,6 +282,8 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
     await U.input.fill(text);
     await page.keyboard.press("Enter");
   };
+  // Start from a new conversation: the panel may have taken back the one of the test before.
+  await slash("/new");
   // "/" opens the list of commands above the input.
   await U.input.fill("/");
   const pop = page.locator(".ai-slash");

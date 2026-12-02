@@ -854,7 +854,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.keys = keys
 	a.keysBackend = kb
 	return auth.New(auth.Options{
-		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log), clusters: a.Clusters, log: log},
+		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log, now), clusters: a.Clusters, log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
@@ -866,7 +866,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		Logger:         log,
 		Now:            now,
 		PasswordParams: d.PasswordParams,
-		AccountEnded:   a.deleteConversations(log),
+		AccountEnded:   a.deleteConversations(log, now),
 	})
 }
 

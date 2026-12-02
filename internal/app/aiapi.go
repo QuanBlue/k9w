@@ -604,10 +604,12 @@ func (a *App) storeConversations(cfg *config.Config, d Deps, central []store.Bac
 // runs to the end even if the request that caused it is cancelled. A deletion
 // that fails is tried again in the background, with a growing wait, until it
 // succeeds or the 7 days of the retention have passed (convretry.go).
-func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string) {
-	try := func(ctx context.Context, name string) error {
+func (a *App) deleteConversations(log *slog.Logger, now func() time.Time) func(context.Context, string) {
+	// at is when the account ended: a retry deletes only what was there then,
+	// never what the person, or a new account of that name, started since.
+	try := func(ctx context.Context, name string, at time.Time) error {
 		if a.ai != nil {
-			err := a.ai.DeleteUser(ctx, name)
+			err := a.ai.DeleteUserBefore(ctx, name, at)
 			if err == nil {
 				return nil
 			}
@@ -618,7 +620,7 @@ func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string
 		}
 		shards, err := a.convShards()
 		if err == nil && shards != nil {
-			_, err = ai.DeleteStoredOwner(ctx, shards, name)
+			_, err = ai.DeleteStoredOwnerBefore(ctx, shards, name, at)
 		}
 		if a.ai == nil && errors.Is(err, store.ErrNotFound) {
 			// The assistant is off and the Secrets were never created.
@@ -629,9 +631,12 @@ func (a *App) deleteConversations(log *slog.Logger) func(context.Context, string
 	return func(ctx context.Context, name string) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := try(ctx, name); err != nil {
+		at := now()
+		// The first try deletes all of them (a zero time); its retries what
+		// was there at that time.
+		if err := try(ctx, name, time.Time{}); err != nil {
 			log.Error("assistant: cannot delete the conversations of an account; trying again later", "user", name, "err", err)
-			a.convRetry.start(name, log, func(ctx context.Context) error { return try(ctx, name) })
+			a.convRetry.start(name, at, log, func(ctx context.Context, at time.Time) error { return try(ctx, name, at) })
 		}
 	}
 }

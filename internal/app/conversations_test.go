@@ -241,7 +241,7 @@ func TestAccountChangeDeletesConversationsCancelledOrAssistantOff(t *testing.T) 
 	// The admin's request was cancelled (it disconnected): the delete runs anyway.
 	ask()
 	r.clock.Advance(time.Second)
-	r.apps[1].deleteConversations(log)(cancelled, "root")
+	r.apps[1].deleteConversations(log, r.clock.Now)(cancelled, "root")
 	if n := stored(); n != 0 {
 		t.Fatalf("after a cancelled request: %d stored", n)
 	}
@@ -259,7 +259,7 @@ func TestAccountChangeDeletesConversationsCancelledOrAssistantOff(t *testing.T) 
 		}
 		return out, err
 	}}
-	off.deleteConversations(log)(cancelled, "root")
+	off.deleteConversations(log, r.clock.Now)(cancelled, "root")
 	if n := stored(); n != 0 {
 		t.Fatalf("with the assistant off: %d stored", n)
 	}
@@ -339,7 +339,7 @@ func TestFailedAccountDeletionIsRetried(t *testing.T) {
 		return out, err
 	}}
 	t.Cleanup(off.convRetry.stop)
-	off.deleteConversations(slog.New(slog.DiscardHandler))(context.Background(), "root")
+	off.deleteConversations(slog.New(slog.DiscardHandler), r.clock.Now)(context.Background(), "root")
 	if stored() == 0 {
 		t.Fatal("deleted while the store was down")
 	}
@@ -349,6 +349,66 @@ func TestFailedAccountDeletionIsRetried(t *testing.T) {
 			t.Fatal("the deletion was not tried again")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A retry deletes what was there when the account ended, never what was
+// started after (by the person signed in again, or a new account of the name).
+func TestADeletionRetryKeepsLaterConversations(t *testing.T) {
+	prev := convRetryBase
+	convRetryBase = 5 * time.Millisecond
+	t.Cleanup(func() { convRetryBase = prev })
+	r := aiReplicas(t)
+	c := adminClient(t, r.env)
+	r.pick.Store(0)
+	r.clock.Advance(time.Second)
+	if _, _, end := askIn(t, c, "", "", "the old question"); end != ai.EndAnswer {
+		t.Fatalf("ask: %q", end)
+	}
+	r.apps[0].Flush()
+	var down atomic.Bool
+	down.Store(true)
+	off := &App{convShards: func() ([]store.Backend, error) {
+		shards, err := r.apps[1].convShards()
+		out := make([]store.Backend, len(shards))
+		for i, b := range shards {
+			out[i] = flakyBackend{b, &down}
+		}
+		return out, err
+	}}
+	t.Cleanup(off.convRetry.stop)
+	off.deleteConversations(slog.New(slog.DiscardHandler), r.clock.Now)(context.Background(), "root")
+
+	// Later, a new conversation of the same name is stored.
+	r.clock.Advance(time.Minute)
+	if _, _, end := askIn(t, c, "", "", "the new question"); end != ai.EndAnswer {
+		t.Fatalf("ask: %q", end)
+	}
+	r.apps[0].Flush()
+	usage := func() int {
+		rows, err := r.apps[0].ai.ConversationUsage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, row := range rows {
+			n += row.Count
+		}
+		return n
+	}
+	if n := usage(); n != 2 {
+		t.Fatalf("stored before the retry: %d", n)
+	}
+	down.Store(false)
+	for end := time.Now().Add(10 * time.Second); usage() != 1; {
+		if time.Now().After(end) {
+			t.Fatalf("after the retry: %d stored, want the new one", usage())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	off.convRetry.stop()
+	if n := usage(); n != 1 {
+		t.Fatalf("the retry deleted the later conversation: %d left", n)
 	}
 }
 

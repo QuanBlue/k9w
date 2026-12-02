@@ -673,7 +673,7 @@ func (cs *ConvStore) remove(ctx context.Context, id string, match func(convEntry
 // deleteWhere deletes the entries match accepts in every shard and returns how
 // many. With tomb set it also writes a deletion marker for that owner in every
 // shard. It goes on after a shard that fails and returns the first error.
-func (cs *ConvStore) deleteWhere(ctx context.Context, tomb string, match func(id string, e convEntry) bool) (int, error) {
+func (cs *ConvStore) deleteWhere(ctx context.Context, tomb string, tombAt time.Time, match func(id string, e convEntry) bool) (int, error) {
 	n := 0
 	var first error
 	for i := range cs.shards {
@@ -683,7 +683,10 @@ func (cs *ConvStore) deleteWhere(ctx context.Context, tomb string, match func(id
 			maps.DeleteFunc(m, match)
 			k = before - len(m) // this attempt only: a retry starts again
 			if tomb != "" {
-				t[ownerHash(tomb)] = cs.now().UnixMilli()
+				// Never earlier than a marker already there (a retry carries the
+				// time of the deletion it repeats).
+				h := ownerHash(tomb)
+				t[h] = max(t[h], tombAt.UnixMilli())
 				return true, nil
 			}
 			return k > 0, nil
@@ -703,9 +706,22 @@ func (cs *ConvStore) deleteWhere(ctx context.Context, tomb string, match func(id
 // deletion marker in every shard, so that a conversation started before now
 // whose first write is still to come (on any replica) is not stored after.
 func (cs *ConvStore) DeleteOwner(ctx context.Context, owner string) (int, error) {
+	return cs.DeleteOwnerBefore(ctx, owner, time.Time{})
+}
+
+// DeleteOwnerBefore is DeleteOwner as of at: it deletes the conversations of
+// owner last used at or before at, and its marker says at. A retry of a
+// deletion that failed passes the time of the first try, so that what the
+// person (or a new account of that name) started since is kept. A zero at is
+// now, and deletes all of them.
+func (cs *ConvStore) DeleteOwnerBefore(ctx context.Context, owner string, at time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*convStoreTimeout)
 	defer cancel()
-	return cs.deleteWhere(ctx, owner, func(_ string, e convEntry) bool { return e.meta.Owner == owner })
+	if at.IsZero() {
+		return cs.deleteWhere(ctx, owner, cs.now(), func(_ string, e convEntry) bool { return e.meta.Owner == owner })
+	}
+	cut := at.Unix()
+	return cs.deleteWhere(ctx, owner, at, func(_ string, e convEntry) bool { return e.meta.Owner == owner && e.meta.Last <= cut })
 }
 
 // storedSummary is one stored conversation of a list.
@@ -840,7 +856,7 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 	if testHookSweep != nil {
 		testHookSweep()
 	}
-	return cs.deleteWhere(ctx, "", func(id string, e convEntry) bool {
+	return cs.deleteWhere(ctx, "", time.Time{}, func(id string, e convEntry) bool {
 		if keep != nil && keep(id) {
 			return false
 		}
@@ -896,9 +912,14 @@ func (cs *ConvStore) trimOwner(ctx context.Context, owner, keep string) error {
 // DeleteStoredOwner deletes the stored conversations of owner from shards
 // without the key (the `k9w user` command: disable, reset-2fa, delete).
 func DeleteStoredOwner(ctx context.Context, shards []store.Backend, owner string) (int, error) {
+	return DeleteStoredOwnerBefore(ctx, shards, owner, time.Time{})
+}
+
+// DeleteStoredOwnerBefore is DeleteStoredOwner as of at (see DeleteOwnerBefore).
+func DeleteStoredOwnerBefore(ctx context.Context, shards []store.Backend, owner string, at time.Time) (int, error) {
 	if len(shards) != store.ConvShards {
 		return 0, errors.New("ai: wrong number of conversation shards")
 	}
 	cs := &ConvStore{shards: shards, log: slog.New(slog.NewTextHandler(io.Discard, nil)), now: time.Now}
-	return cs.DeleteOwner(ctx, owner)
+	return cs.DeleteOwnerBefore(ctx, owner, at)
 }

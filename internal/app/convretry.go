@@ -30,35 +30,49 @@ type convRetry struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	stopped bool
-	active  map[string]bool
-	wg      sync.WaitGroup
+	// active holds the time of the latest deletion of each name being retried.
+	active map[string]time.Time
+	wg     sync.WaitGroup
 }
 
 // start tries try again, with a growing wait, until it succeeds, convRetryFor
-// has passed or stop is called. An account that already has a retry running
-// gets none more: that one deletes whatever is stored when it succeeds.
-func (r *convRetry) start(name string, log *slog.Logger, try func(context.Context) error) {
+// has passed or stop is called. try gets the time of the deletion it repeats.
+// A name that already has a retry running gets none more: that one takes the
+// later time, which covers both deletions.
+func (r *convRetry) start(name string, at time.Time, log *slog.Logger, try func(context.Context, time.Time) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || r.active[name] {
+	if r.stopped {
+		return
+	}
+	if prev, ok := r.active[name]; ok {
+		if at.After(prev) {
+			r.active[name] = at
+		}
 		return
 	}
 	if r.ctx == nil {
 		r.ctx, r.cancel = context.WithCancel(context.Background())
-		r.active = map[string]bool{}
+		r.active = map[string]time.Time{}
 	}
-	r.active[name] = true
+	r.active[name] = at
 	r.wg.Add(1)
 	go r.run(r.ctx, name, log, try)
 }
 
-func (r *convRetry) run(ctx context.Context, name string, log *slog.Logger, try func(context.Context) error) {
+func (r *convRetry) run(ctx context.Context, name string, log *slog.Logger, try func(context.Context, time.Time) error) {
 	defer r.wg.Done()
-	defer func() {
+	// done ends the retry of name unless a later deletion came in after the
+	// try that succeeded (with at): that one is tried next.
+	done := func(ok bool, at time.Time) bool {
 		r.mu.Lock()
+		defer r.mu.Unlock()
+		if ok && r.active[name].After(at) {
+			return false
+		}
 		delete(r.active, name)
-		r.mu.Unlock()
-	}()
+		return true
+	}
 	deadline := time.Now().Add(convRetryFor)
 	delay := convRetryBase
 	for {
@@ -66,20 +80,30 @@ func (r *convRetry) run(ctx context.Context, name string, log *slog.Logger, try 
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			done(false, time.Time{})
 			return
 		case <-t.C:
 		}
+		r.mu.Lock()
+		at := r.active[name]
+		r.mu.Unlock()
 		tctx, cancel := context.WithTimeout(ctx, convRetryTry)
-		err := try(tctx)
+		err := try(tctx, at)
 		cancel()
 		switch {
 		case err == nil:
 			log.Info("assistant: the conversations of an account were deleted on a retry", "user", name)
-			return
+			if done(true, at) {
+				return
+			}
+			delay = convRetryBase
+			continue
 		case ctx.Err() != nil:
+			done(false, time.Time{})
 			return
 		case time.Now().After(deadline):
 			log.Error("assistant: giving up deleting the conversations of an account; the retention removes them", "user", name, "err", err)
+			done(false, time.Time{})
 			return
 		}
 		delay = min(delay*2, convRetryMax)

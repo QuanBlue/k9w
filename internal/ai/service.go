@@ -480,11 +480,20 @@ func (s *Service) DropUser(username string) { s.dropUser(username, false) }
 // dropUser drops the conversations of username held here and returns them;
 // with all false, the ones with unsaved changes stay until they are saved.
 func (s *Service) dropUser(username string, all bool) []*conv {
+	return s.dropUserWhere(username, all, time.Time{})
+}
+
+// dropUserBefore drops every copy of username started at or before at.
+func (s *Service) dropUserBefore(username string, at time.Time) []*conv {
+	return s.dropUserWhere(username, true, at)
+}
+
+func (s *Service) dropUserWhere(username string, all bool, at time.Time) []*conv {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*conv
 	for _, c := range s.convs {
-		if c.user != username {
+		if c.user != username || (!at.IsZero() && c.born.After(at)) {
 			continue
 		}
 		if !all && c.dirty && !c.running {

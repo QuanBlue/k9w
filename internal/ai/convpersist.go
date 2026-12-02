@@ -445,7 +445,14 @@ func (s *Service) dropDeleted(ctx context.Context, key, only string) {
 // out everywhere. Other replicas drop their copies when they next see the
 // deletion marker (dropDeleted).
 func (s *Service) DeleteUser(ctx context.Context, username string) error {
-	dropped := s.dropUser(username, true)
+	return s.DeleteUserBefore(ctx, username, time.Time{})
+}
+
+// DeleteUserBefore is DeleteUser as of at: the conversations started after at
+// (by the person since, or by a new account of that name) are kept. A retry of
+// a deletion that failed passes the time of the first try; a zero at is now.
+func (s *Service) DeleteUserBefore(ctx context.Context, username string, at time.Time) error {
+	dropped := s.dropUserBefore(username, at)
 	if s.cs == nil {
 		return nil
 	}
@@ -454,7 +461,7 @@ func (s *Service) DeleteUser(ctx context.Context, username string) error {
 	for _, c := range dropped {
 		c.waitSave()
 	}
-	n, err := s.cs.DeleteOwner(ctx, username)
+	n, err := s.cs.DeleteOwnerBefore(ctx, username, at)
 	if n > 0 {
 		s.log.Info("ai: deleted the stored conversations of an account", "count", n)
 	}

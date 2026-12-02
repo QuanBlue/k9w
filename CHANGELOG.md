@@ -108,11 +108,28 @@ change flags, chart values or the API.
   content.
 - The write gates answer in this order: protected namespace, feature flag, step-up, Kubernetes
   (the documents said otherwise; the behaviour did not change).
+- Every backup route answers "try again later" with 429 and `Retry-After`: an export that found
+  the state changing (`backup_busy`) and a run now during a run (`backup_running`) answered 409.
+- `k9w-activity` and the revoked-sessions list in `k9w-keys` hold a one-way hash of a session
+  ID, never the ID. Old keys are still read and are not written again; while old and new pods
+  run side by side, an old pod does not see a logout recorded by a new one.
 
 ### Fixed
 
 - A table or Pulses tile refused by the subscription rate limit (many view or namespace
   switches in a few seconds) is asked for again by itself instead of staying in error.
+- `k9w user delete` removes the account's rows from the access tables of the clusters, as the
+  console does.
+- A login whose lockout write cannot be confirmed is no longer counted as a failed attempt.
+- Accounts that fill their share of the revocation list no longer take the others' reserve.
+- A passkey that does not fit in the account records is refused with a clear message
+  (`passkey_storage_full`) instead of a failed save.
+- A stored remote cluster that turns out to be the cluster k9w runs in (from a restored backup,
+  say) is refused once the monitor checks it, and the admin view says why: Add and Update
+  already refused it.
+- The backup reader refuses unknown manifest fields, keeps the characters of a mistyped age key
+  out of the error, and reuses one buffer for its chunks; a bucket listing skips keys the client
+  cannot use, and a run claim lasts at most twice the claim time.
 
 ## [0.1.0] - 2026-12-01
 

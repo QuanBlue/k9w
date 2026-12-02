@@ -41,6 +41,11 @@ func TestMaskManifestEveryShape(t *testing.T) {
 		"secret list, items w/o kind": "kind: SecretList\napiVersion: v1\nitems:\n- metadata:\n    name: a\n    annotations: {" + maskLast + ": '" + maskPW + "'}\n  data: {p: " + maskPWB + "}\n  stringData: {q: " + maskPW + "}\n",
 		"list with kinded items":      "kind: List\napiVersion: v1\nitems:\n- kind: Secret\n  apiVersion: v1\n  metadata: {name: a}\n  data: {p: " + maskPWB + "}\n  stringData: {q: " + maskPW + "}\n",
 		"unparsable secret":           "kind: Secret\ndata: {p: " + maskPWB + "\n  stringData: [" + maskPW + "\n",
+		// The text "Secret" is not in these documents: the kind is decoded.
+		"kind with a \\x escape":      manifestSecret(`"Secr\x65t"`),
+		"kind with a unicode escape":  manifestSecret("\"Secr\\" + "u0065t\""),
+		"JSON document, escaped kind": "{\"kind\":\"Secr\\" + "u0065t\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"s\"},\"data\":{\"p\":\"" + maskPWB + "\"},\"stringData\":{\"q\":\"" + maskPW + "\"}}\n",
+		"escaped kind in a list":      "kind: List\napiVersion: v1\nitems:\n- kind: \"Secr\\x65t\"\n  apiVersion: v1\n  metadata: {name: a}\n  data: {p: " + maskPWB + "}\n  stringData: {q: " + maskPW + "}\n",
 	} {
 		out, masked := MaskManifest(manifest)
 		if !masked || len(leaks(out)) > 0 {

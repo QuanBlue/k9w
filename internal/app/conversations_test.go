@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -271,6 +274,47 @@ func TestAccountChangeDeletesConversationsCancelledOrAssistantOff(t *testing.T) 
 	}
 	if gotErr != nil {
 		t.Fatalf("the deletion got a dead context: %v", gotErr)
+	}
+}
+
+// Deleting an account removes the rows that name it from the access tables, so
+// that an account created later under the same name does not inherit them.
+func TestDeletedAccountLeavesTheAccessTables(t *testing.T) {
+	r := newReplicaSet(t)
+	reg := r.apps[0].Clusters
+	ctx := context.Background()
+	r.addUser("victim", "k9w:editor")
+	r.addUser("keeper", "k9w:editor")
+	table := []clusters.AccessEntry{
+		{Subject: "user", Name: "victim", Role: "viewer", Namespaces: []string{}},
+		{Subject: "user", Name: "keeper", Role: "viewer", Namespaces: []string{}},
+	}
+	if _, err := reg.SetAccess(ctx, clusters.DefaultID, table); err != nil {
+		t.Fatal(err)
+	}
+	same := func(name string) kube.Identity { return kube.Identity{Username: name, Groups: []string{"team-x"}} }
+	if _, err := reg.Resolve(same("victim")); err != nil {
+		t.Fatalf("the baseline: %v", err)
+	}
+	u := aiUsers{Users: r.apps[0].users, admin: func() *ai.Admin { return nil }, clusters: reg,
+		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := u.Delete(ctx, "victim"); err != nil {
+		t.Fatal(err)
+	}
+	// A new account with the same name has no access through the old row.
+	if _, err := reg.Resolve(same("victim")); !errors.Is(err, clusters.ErrNoAccess) {
+		t.Fatalf("an account of the same name inherited the row: %v", err)
+	}
+	if _, err := reg.Resolve(same("keeper")); err != nil {
+		t.Fatalf("another account lost its row: %v", err)
+	}
+	// The other replica reads the same table.
+	other := r.apps[1].Clusters
+	if err := other.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Resolve(same("victim")); !errors.Is(err, clusters.ErrNoAccess) {
+		t.Fatalf("the other replica kept the row: %v", err)
 	}
 }
 

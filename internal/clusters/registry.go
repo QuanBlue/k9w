@@ -181,6 +181,12 @@ type Registry struct {
 	version      atomic.Pointer[string]
 	synced       atomic.Pointer[time.Time]
 	primarySaved bool
+
+	// unread: the last read of the store failed, so the table of the primary
+	// cluster is not known. retrying: a single writer reads the store again in
+	// the background (guarded by wmu).
+	unread   atomic.Bool
+	retrying bool
 }
 
 // StaticGroups is a fixed GroupSource.
@@ -269,6 +275,10 @@ func (r *Registry) Load(ctx context.Context) error {
 	}
 	list, err := r.store.Load(ctx)
 	if err != nil {
+		// Whether a table of the primary cluster was saved is not known.
+		r.wmu.Lock()
+		r.unreadLocked(err)
+		r.wmu.Unlock()
 		return err
 	}
 	r.wmu.Lock()
@@ -287,7 +297,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.mu.Lock()
 	r.entries = next
 	r.mu.Unlock()
-	_ = r.loadPrimaryAccess(ctx) // logged there; the default table applies
+	_ = r.loadPrimaryAccess(ctx) // logged there; an unread table gives administrators only
 	return nil
 }
 

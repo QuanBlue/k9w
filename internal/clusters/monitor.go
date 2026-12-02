@@ -135,6 +135,9 @@ func (r *Registry) StartMonitor(ctx context.Context) {
 		r.monitoring.Store(false)
 	}()
 	r.startEntry(r.primary)
+	if r.unread.Load() {
+		r.retryLocked() // the store could not be read at the start
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, e := range r.entries {

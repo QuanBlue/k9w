@@ -1099,7 +1099,7 @@ It applies to `PUT /api/object/...` (apply), `DELETE /api/object/...`,
 On anything else (Secret reveal, Helm values, Helm uninstall), with a malformed value, with
 more than one value, or when the assistant is off, the answer is `400 bad_request`.
 
-The request passes the gates of D.2 first (CSRF, feature flag, step-up, path). Then the
+The request passes the gates of D.2 first (Origin and CSRF, authentication, path, protected namespaces, feature flag, step-up). Then the
 handler validates the request as always and, just before it writes, the server compares
 what it is about to do (kind, resource, resolved namespace and name, `replicas`, the exact
 YAML body of an apply, the revision of a rollback) with the proposal. A proposal is used
@@ -1578,8 +1578,11 @@ swapped in to collect the token, does not open. Local mode: `clusters.json` next
 (mode `0600`, atomic writes, lock, compare-and-swap, as `users.json` and `ai.json`). In cluster: the
 Secret `k9w-clusters`, created empty by the chart with `helm.sh/resource-policy: keep` and
 `get`/`update` by name, never created by the server. A store that is missing or unreadable does not
-stop the start: the page is read-only (`writable:false`, `storeProblem`), and writes answer `501
-clusters_unavailable`. An entry that does not parse or decrypt (the keys were replaced, the file was
+stop the start: a missing one makes the page read-only (`writable:false`, `storeProblem`), and writes
+answer `501 clusters_unavailable`. One that exists but cannot be read (with one replica) leaves only
+administrators with access to the primary cluster, because the saved access table is not known and
+the group allowlist could give back what was removed; k9w reads the store again with a growing pause,
+and `storeProblem` is shown until it can. An entry that does not parse or decrypt (the keys were replaced, the file was
 edited) is skipped with one warning naming the entry, never its content.
 
 ### G.4 Monitoring

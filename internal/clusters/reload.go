@@ -55,6 +55,7 @@ func (r *Registry) syncLocked(ctx context.Context) error {
 	}
 	r.version.Store(&snap.Version)
 	r.markSynced(started)
+	r.unread.Store(false)
 	return nil
 }
 

@@ -188,6 +188,107 @@ func TestPolicyHelmDelta(t *testing.T) {
 	}
 }
 
+const (
+	awsAuthYAML  = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: aws-auth\n  namespace: kube-system\ndata:\n  mapRoles: |\n    - rolearn: arn:aws:iam::1:role/node\n      username: node\n"
+	nsRestricted = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: prod\n  labels:\n    team: a\n    pod-security.kubernetes.io/enforce: restricted\n"
+)
+
+// Access is granted by objects that are not RBAC, and admission is set by
+// labels: the aws-auth ConfigMap and the admission labels of a namespace.
+func TestPolicyObjectChange(t *testing.T) {
+	ns := func(labels string) map[string]any {
+		m := map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "prod"}}
+		if labels != "" {
+			docs, _ := policyDocs("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: prod\n  labels:\n" + labels)
+			return docs[0]
+		}
+		return m
+	}
+	awsAuth, _ := policyDocs(awsAuthYAML)
+	awsAuth2, _ := policyDocs(strings.Replace(awsAuthYAML, "username: node", "username: node\n      groups: [system:masters]", 1))
+	for name, tc := range map[string]struct {
+		old, now map[string]any
+		refused  bool
+	}{
+		"aws-auth unchanged":    {awsAuth[0], awsAuth[0], false},
+		"aws-auth changed":      {awsAuth[0], awsAuth2[0], true},
+		"aws-auth added":        {nil, awsAuth[0], true},
+		"aws-auth removed":      {awsAuth[0], nil, true},
+		"other configmap":       {nil, map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "x", "namespace": "kube-system"}}, false},
+		"aws-auth in other ns":  {nil, map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "aws-auth", "namespace": "app"}}, false},
+		"psa label added":       {ns(""), ns("    pod-security.kubernetes.io/enforce: privileged\n"), true},
+		"psa label changed":     {ns("    pod-security.kubernetes.io/enforce: restricted\n"), ns("    pod-security.kubernetes.io/enforce: privileged\n"), true},
+		"psa label removed":     {ns("    pod-security.kubernetes.io/enforce: restricted\n"), ns("    team: a\n"), true},
+		"psa audit label":       {ns(""), ns("    pod-security.kubernetes.io/audit: baseline\n"), true},
+		"psa version label":     {ns(""), ns("    pod-security.kubernetes.io/enforce-version: latest\n"), true},
+		"psa label spelled up":  {ns(""), ns("    Pod-Security.Kubernetes.io/enforce: privileged\n"), true},
+		"gatekeeper exemption":  {ns(""), ns("    admission.gatekeeper.sh/ignore: x\n"), true},
+		"openshift run-level":   {ns(""), ns("    openshift.io/run-level: \"0\"\n"), true},
+		"psa labels unchanged":  {ns("    pod-security.kubernetes.io/enforce: restricted\n    a: b\n"), ns("    pod-security.kubernetes.io/enforce: restricted\n    a: c\n"), false},
+		"another label":         {ns(""), ns("    team: a\n"), false},
+		"namespace removed":     {ns("    pod-security.kubernetes.io/enforce: restricted\n"), nil, true},
+		"unlabelled ns removed": {ns(""), nil, false},
+		"project label":         {nil, map[string]any{"apiVersion": "project.openshift.io/v1", "kind": "Project", "metadata": map[string]any{"name": "p", "labels": map[string]any{"pod-security.kubernetes.io/enforce": "privileged"}}}, true},
+		"nothing":               {nil, nil, false},
+	} {
+		if got := policyObjectChange(tc.old, tc.now) != ""; got != tc.refused {
+			t.Errorf("%s: refused=%v, want %v", name, got, tc.refused)
+		}
+	}
+	for name, tc := range map[string]struct {
+		gvr     kube.GVR
+		ns, obj string
+		refused bool
+	}{
+		"aws-auth":           {kube.GVR{Version: "v1", Resource: "configmaps"}, "kube-system", "aws-auth", true},
+		"aws-auth elsewhere": {kube.GVR{Version: "v1", Resource: "configmaps"}, "app", "aws-auth", false},
+		"another configmap":  {kube.GVR{Version: "v1", Resource: "configmaps"}, "kube-system", "coredns", false},
+		"same name, secret":  {kube.GVR{Version: "v1", Resource: "secrets"}, "kube-system", "aws-auth", false},
+	} {
+		if got := policyTarget(tc.gvr, tc.ns, tc.obj) != ""; got != tc.refused {
+			t.Errorf("%s: refused=%v, want %v", name, got, tc.refused)
+		}
+	}
+	live := kube.Object{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "prod", "labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}, "resourceVersion": "9"}}
+	if policyApplyObject(nsRestricted, live) != "" {
+		t.Error("an apply that keeps the admission labels was refused")
+	}
+	if policyApplyObject(strings.Replace(nsRestricted, "restricted", "privileged", 1), live) == "" {
+		t.Error("an apply that relaxes the admission labels was accepted")
+	}
+	if policyApplyObject(strings.Replace(nsRestricted, "    pod-security.kubernetes.io/enforce: restricted\n", "", 1), live) == "" {
+		t.Error("an apply that drops the admission labels was accepted")
+	}
+	if policyApplyObject(nsRestricted, nil) == "" {
+		t.Error("an apply that adds admission labels to an unread namespace was accepted")
+	}
+}
+
+func TestPolicyHelmDeltaAccessObjects(t *testing.T) {
+	dep := applyYAML
+	aws2 := strings.Replace(awsAuthYAML, "username: node", "username: node\n      groups: [system:masters]", 1)
+	noNS := strings.Replace(awsAuthYAML, "  namespace: kube-system\n", "", 1)
+	nsPriv := strings.Replace(nsRestricted, "restricted", "privileged", 1)
+	for name, tc := range map[string]struct {
+		cur, tgt string
+		refused  bool
+	}{
+		"aws-auth kept":               {awsAuthYAML + "---\n" + dep, awsAuthYAML + "---\n" + dep, false},
+		"aws-auth changed":            {awsAuthYAML + "---\n" + dep, aws2 + "---\n" + dep, true},
+		"aws-auth added":              {dep, awsAuthYAML + "---\n" + dep, true},
+		"aws-auth added, no ns given": {dep, noNS + "---\n" + dep, true},
+		"aws-auth removed":            {awsAuthYAML + "---\n" + dep, dep, true},
+		"psa labels kept":             {nsRestricted + "---\n" + dep, nsRestricted + "---\n" + dep, false},
+		"psa labels relaxed":          {nsRestricted + "---\n" + dep, nsPriv + "---\n" + dep, true},
+		"psa labels added":            {dep, nsPriv + "---\n" + dep, true},
+		"psa namespace removed":       {nsRestricted + "---\n" + dep, dep, true},
+	} {
+		if got := policyHelmDelta(tc.cur, tc.tgt) != ""; got != tc.refused {
+			t.Errorf("%s: refused=%v, want %v", name, got, tc.refused)
+		}
+	}
+}
+
 // ---- through the service ----
 
 // refusedTurn runs a turn in which the model proposes input and returns the
@@ -216,11 +317,19 @@ func TestPolicyRefusalsThroughTheService(t *testing.T) {
 		"delete a node":              actionJSON("delete", "v1/nodes", "", "n1", ""),
 		"privileged patch": actionJSON("apply", "apps/v1/deployments", "default", "web",
 			`"yaml":`+jsonStr(strings.Replace(applyYAML, "        image: web:2", "        image: web:2\n        securityContext:\n          privileged: true", 1))),
+		"aws-auth mapping":    actionJSON("apply", "v1/configmaps", "kube-system", "aws-auth", `"yaml":`+jsonStr(awsAuthYAML)),
+		"delete aws-auth":     actionJSON("delete", "v1/configmaps", "kube-system", "aws-auth", ""),
+		"relax pod security":  actionJSON("apply", "v1/namespaces", "", "prod", `"yaml":`+jsonStr(strings.Replace(nsRestricted, "restricted", "privileged", 1))),
+		"drop pod security":   actionJSON("apply", "v1/namespaces", "", "prod", `"yaml":`+jsonStr(strings.Replace(nsRestricted, "    pod-security.kubernetes.io/enforce: restricted\n", "", 1))),
+		"exempt from webhook": actionJSON("apply", "v1/namespaces", "", "prod", `"yaml":`+jsonStr(nsRestricted+"    admission.gatekeeper.sh/ignore: x\n")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
+			clusterScoped(e, "namespaces")
 			e.put("apps/v1/deployments", "default", "web", deployment(3))
 			e.put("v1/nodes", "", "n1", kube.Object{"metadata": map[string]any{"name": "n1"}})
+			e.put("v1/configmaps", "kube-system", "aws-auth", kube.Object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "aws-auth", "namespace": "kube-system"}})
+			e.put("v1/namespaces", "", "prod", kube.Object{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "prod", "labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}}})
 			evs, res := e.refusedTurn(input)
 			if !res.IsError || !strings.HasPrefix(res.Content, "refused by k9w policy: ") {
 				t.Errorf("the model was told %+v", res)
@@ -256,6 +365,24 @@ func TestPolicyRefusalsThroughTheService(t *testing.T) {
 				t.Errorf("no note in the snapshot: %+v", snap)
 			}
 		})
+	}
+}
+
+// The refusal of access and admission objects leaves ordinary ones alone.
+func TestPolicyAllowsOrdinaryNamespaceAndConfigMap(t *testing.T) {
+	e := newEnv(t)
+	clusterScoped(e, "namespaces")
+	e.put("v1/namespaces", "", "prod", kube.Object{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "prod", "labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}}})
+	card, _ := e.proposal(actionJSON("apply", "v1/namespaces", "", "prod", `"yaml":`+jsonStr(strings.Replace(nsRestricted, "team: a", "team: b", 1))))
+	if !card.Executable {
+		t.Errorf("a label change was refused: %+v", card)
+	}
+	e = newEnv(t)
+	e.put("v1/configmaps", "kube-system", "coredns", kube.Object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "coredns", "namespace": "kube-system"}})
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: coredns\n  namespace: kube-system\ndata:\n  a: b\n"
+	card, _ = e.proposal(actionJSON("apply", "v1/configmaps", "kube-system", "coredns", `"yaml":`+jsonStr(cm)))
+	if !card.Executable {
+		t.Errorf("another ConfigMap of kube-system was refused: %+v", card)
 	}
 }
 

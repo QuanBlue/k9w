@@ -163,7 +163,8 @@ func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Ac
 
 func (c *clustersAPI) list(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
 	out := map[string]any{"clusters": c.reg.Admin(), "writable": c.reg.Writable()}
-	if c.problem != "" {
+	// A problem of the start stays while the store cannot be saved to or read.
+	if c.problem != "" && (!c.reg.Writable() || c.reg.Unread()) {
 		out["storeProblem"] = c.problem
 	}
 	writeSettingsJSON(w, http.StatusOK, out)
@@ -353,13 +354,17 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 			problem = "Secret " + store.ClustersSecretName + " does not exist; the Helm chart creates it"
 		case err != nil && cfg.Shared():
 			return "", fmt.Errorf("reading the clusters store: %w", err)
-		case err != nil:
-			problem = "the clusters store cannot be read: " + err.Error()
 		default:
+			// A store that exists but cannot be read now is still the store: the
+			// registry gives administrators only access to the primary cluster
+			// (the saved table is not known, and the allowlist could give back
+			// what was removed) and reads it again until it can.
 			var serr error
 			if st, serr = clusters.NewStore(b, a.keys.TOTP, log); serr != nil {
 				problem = serr.Error()
 				st = nil
+			} else if err != nil {
+				problem = "the clusters store cannot be read: " + err.Error()
 			} else if _, merr := st.Migrate(ctx); merr != nil {
 				// Not fatal: the records stay readable; the migration runs again at the next start.
 				log.Warn("clusters store: cannot bind the stored records to their credentials", "err", merr.Error())

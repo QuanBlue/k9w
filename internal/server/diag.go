@@ -10,6 +10,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/diag"
@@ -38,7 +39,9 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 		return
 	}
 	hide := s.protect.HiddenNamespace(id)
-	key := id.Key() + "\x00" + ns
+	// The identity key leaves out the account's own groups, which decide the
+	// filter: a report is never shared across it.
+	key := id.Key() + "\x00" + strconv.FormatBool(hide != nil) + "\x00" + ns
 	rep, err := s.diag.Get(r.Context(), key, func(ctx context.Context) *diag.Report {
 		return diag.Compute(ctx, c, diag.Options{Namespace: ns, Hide: hide})
 	})

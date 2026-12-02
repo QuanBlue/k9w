@@ -6,8 +6,10 @@ package ai
 // tool itself is metrics.go.
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -262,12 +264,15 @@ func (d *PrometheusDoc) config() (*PrometheusConfig, error) {
 }
 
 // promFP is the fingerprint of the server a stored secret was entered for:
-// URL and authentication type. A secret is only ever sent where it was entered.
+// URL, authentication type and user name, and how the connection is trusted
+// (the extra CA and the certificate check). A secret is only ever sent where it
+// was entered, and to whoever the entry trusted.
 func promFP(p *PrometheusConfig) string {
 	if p == nil {
 		return ""
 	}
-	return bindFP("prometheus", strings.ToLower(p.URL), false) + "/" + p.Auth.Type
+	h := sha256.Sum256([]byte(p.Auth.Username + "\x00" + strings.TrimSpace(p.CAPEM) + "\x00" + fmt.Sprint(p.InsecureSkipTLSVerify)))
+	return bindFP("prometheus", strings.ToLower(p.URL), false) + "/" + p.Auth.Type + "/" + hex.EncodeToString(h[:8])
 }
 
 // promDocFP is promFP of a document.

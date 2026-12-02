@@ -7,17 +7,26 @@ set -euo pipefail
 
 pid=$(cat "$E2E_SERVER_PIDFILE")
 # The first server is a child of run.sh, which waits for Playwright meanwhile: once it exits it
-# is a zombie until run.sh reaps it, so look at its state instead of kill -0.
-alive() { [ -r "/proc/$1/stat" ] && [ "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)" != Z ]; }
+# is a zombie until run.sh reaps it, so look at its state instead of kill -0. Read the state once:
+# run.sh can reap it between two reads, and a stat that is gone (no state) means it has stopped.
+alive() {
+  local s
+  s=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || return 1
+  [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]
+}
 t0=$(date +%s%N)
 kill "$pid" 2>/dev/null || true
 # The server bounds its shutdown at 25 s (10 s drain, 15 s close; cmd/k9w closeTimeout), under
 # the chart's terminationGracePeriodSeconds of 45 s; it normally takes well under a second.
+gone=0
 for _ in $(seq 800); do
-  alive "$pid" || break
+  if ! alive "$pid"; then
+    gone=1
+    break
+  fi
   sleep 0.05
 done
-if alive "$pid"; then
+if [ "$gone" = 0 ]; then
   echo "restart.sh: server $pid did not stop in 40 s; its goroutines are in the server log" >&2
   # SIGQUIT makes the Go runtime write every goroutine's stack to the log, and exit.
   echo "--- restart.sh: server did not stop in 40 s; goroutine dump follows ---" >>"$E2E_SERVER_LOG"

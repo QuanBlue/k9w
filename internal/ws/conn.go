@@ -750,6 +750,14 @@ func (c *conn) sub(m ClientMsg) {
 
 // stats starts a header figures stream. It counts as a subscription.
 func (c *conn) stats(m ClientMsg) {
+	if !c.sessionFresh() {
+		return
+	}
+	if !c.allowSub(time.Now()) {
+		c.release(m.ID)
+		c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "rate_limited", "too many subscription requests; wait a few seconds"))
+		return
+	}
 	s := &Sub{ID: m.ID}
 	if !c.register(s) {
 		return

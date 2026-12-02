@@ -300,7 +300,7 @@ Off by default (`--feature-port-forward`). A browser cannot listen on a port of 
 
 - Its owner stops it (`:pf`, `ctrl-d`).
 - 15 minutes pass without a request or a byte. It lives 12 hours at most, and never past the absolute timeout of the session.
-- The session ends: logout, logout-all, a step-up (which replaces the session), the idle timeout, or a disabled, deleted or regrouped account. Traffic through a forward does not count as activity of the session. This is checked before every request and every 10 seconds.
+- The session ends: logout, logout-all, a step-up (which replaces the session), the idle timeout, or a disabled, deleted or regrouped account. Traffic through a forward does not count as activity of the session. This is checked before every request and every 10 seconds. While the session store cannot answer, requests are refused with `503` and the forward stays; after 20 seconds of that (twice the interval) it ends as `session-ended`, so streams already open do not outlive a revoked session for as long as the store is down.
 - The account's access to the cluster changes, a protected namespace is no longer open to it, or the cluster is removed or given other credentials.
 - The API server no longer allows it, or the pod is gone, replaced or finished. k9w asks at most every 30 seconds, so this takes up to about 40 seconds (a refused new connection ends it at once).
 - Outside a cluster, the server stops: forwards are in memory. In a cluster a restart or a rollout does not end them.

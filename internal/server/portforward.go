@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -336,15 +337,34 @@ func verifyForward(c *kube.Client, t portforward.Target, uid string) func(contex
 	}
 }
 
+// forwardCheckDown is how long the session check of a forward may fail with a
+// 5xx (the session store does not answer) before the forward ends: twice the
+// sweep that makes the check (a variable for the tests).
+var forwardCheckDown = 2 * portforward.DefaultSweep
+
 // checkForward is the check made before every proxied request: the login is
 // still good, the cluster still gives the account the same identity, and the
 // namespace is not protected from it.
 func (s *Server) checkForward(account kube.Identity, key string, factory *kube.Factory, ns string, alive func(context.Context) error) func(context.Context) error {
+	var mu sync.Mutex
+	var downSince time.Time // since when the session check has failed without an answer
 	return func(ctx context.Context) error {
 		if alive != nil {
-			if err := alive(ctx); err != nil {
+			err := alive(ctx)
+			mu.Lock()
+			if err == nil {
+				downSince = time.Time{}
+			} else if downSince.IsZero() {
+				downSince = time.Now()
+			}
+			gone := !downSince.IsZero() && time.Since(downSince) >= forwardCheckDown
+			mu.Unlock()
+			if err != nil {
 				var ce CodedError
-				if errors.As(err, &ce) && ce.HTTPStatus() >= 500 {
+				// A store that does not answer refuses the request at hand, but only
+				// for a while: an admitted WebSocket or stream must not outlive a
+				// revoked session for as long as the store stays unreachable.
+				if errors.As(err, &ce) && ce.HTTPStatus() >= 500 && !gone {
 					return err
 				}
 				return &portforward.Ended{Reason: portforward.ReasonSession}

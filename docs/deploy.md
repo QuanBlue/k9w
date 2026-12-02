@@ -239,6 +239,18 @@ rejects unknown keys, an empty or non-https `externalURL`, unknown feature flags
 `system:*` or comma-separated groups, malformed durations and CIDRs, and weakened
 container settings.
 
+**Pod Security admission on the namespaces editors can change.** The chart's
+`<release>-edit` role is the built-in `edit` without Secrets. It keeps `create` on pods,
+`pods/exec` and `serviceaccounts`, so an editor of a namespace in `rbac.namespaces` (every
+namespace with `rbac.editorClusterWide`, `kube-system` included) can start a pod, and
+without Pod Security admission that pod may be privileged, mount `hostPath` or use the
+namespace's ServiceAccounts, which reaches past the [protect layer](security.md#protecting-k9w-from-its-own-users).
+Enforce the `restricted` (or at least `baseline`) Pod Security Standard on those
+namespaces, for example `kubectl label ns <namespace> pod-security.kubernetes.io/enforce=restricted`,
+and do not use `rbac.editorClusterWide` on a cluster where system namespaces
+cannot take that label. An access-table `admin` row on all namespaces is cluster-admin and
+is not limited by this.
+
 Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.
 

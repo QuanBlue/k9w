@@ -165,10 +165,14 @@ rbac:
   # Namespaces where the editor group gets the (Secret-less) edit role through a
   # RoleBinding. Empty: editors can read everywhere but change nothing. Must not
   # list the release namespace: it holds k9w's own Secrets.
+  # The edit role keeps create on pods, pods/exec and serviceaccounts. Enforce Pod
+  # Security admission ("restricted", or at least "baseline") on these namespaces,
+  # or an editor can run privileged or hostPath pods, which reaches past protect.
   namespaces: []
   # Bind the edit role cluster-wide instead of in rbac.namespaces. Still no
   # Secrets, and k9w itself refuses non-admins in the release namespace (see
-  # protectedNamespaces), but every other namespace becomes editable.
+  # protectedNamespaces), but every other namespace becomes editable, kube-system
+  # included, with the pod rights above. Needs Pod Security admission everywhere.
   editorClusterWide: false
   # Namespaces for which k9w may impersonate the groups k9w:ns:<namespace>:<viewer|editor|admin>
   # (the access table of Admin > Clusters, with a role in some namespaces only). The role bindings

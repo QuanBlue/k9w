@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Backups
+
+- The default STS endpoint of a web identity is `sts.<region>.amazonaws.com.cn` in the AWS China
+  regions (it was the global domain, which does not exist there).
+
 ### Helm chart
 
 - New values `execMaxLifetime`, `maxShellsPerUser`, `streamRecheckInterval` (the flags of the

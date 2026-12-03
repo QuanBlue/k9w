@@ -142,3 +142,16 @@ func TestSTSDoesNotTrustTheStorageCA(t *testing.T) {
 		t.Error("a file without a certificate was accepted")
 	}
 }
+
+func TestDefaultSTSEndpoint(t *testing.T) {
+	for region, want := range map[string]string{
+		"us-east-1":      "https://sts.us-east-1.amazonaws.com",
+		"us-gov-west-1":  "https://sts.us-gov-west-1.amazonaws.com",
+		"cn-north-1":     "https://sts.cn-north-1.amazonaws.com.cn",
+		"cn-northwest-1": "https://sts.cn-northwest-1.amazonaws.com.cn",
+	} {
+		if got := defaultSTSEndpoint(region); got != want {
+			t.Errorf("%s: %s, want %s", region, got, want)
+		}
+	}
+}

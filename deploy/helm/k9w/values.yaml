@@ -509,7 +509,7 @@ backup:
       # Use the audience of the identity provider you registered with the cloud
       # (sts.amazonaws.com on AWS).
       audience: sts.amazonaws.com
-      # Default https://sts.<region>.amazonaws.com. Must be https.
+      # Default https://sts.<region>.amazonaws.com (.amazonaws.com.cn for cn-* regions). Must be https.
       stsEndpoint: ""
       # An existing ConfigMap with the key ca.crt: certificates ADDED to the system roots for the STS
       # endpoint only (an STS with a private CA, such as MinIO's). caConfigMap above is the storage's

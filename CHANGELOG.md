@@ -21,6 +21,7 @@ change flags, chart values or the API.
   `--max-shells-per-user` (8) open. **Upgrade note:** long-running shells are now cut at 4 h;
   raise the flag (up to 24 h) if you need longer. The Helm chart has no values for these three
   flags yet, so a chart install runs with the defaults.
+- Resizing the window no longer restarts a shell's idle timeout; only input does.
 - A large paste is split into small frames; a stdin frame over 32 KiB is refused instead of
   closing the socket.
 - Audit: shell records carry a session id, the end reason, the duration and the exit code

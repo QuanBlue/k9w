@@ -144,7 +144,7 @@ test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the 
 // k9s-ux-1/2: the first edit of a kubectl-applied object does not conflict, and a removed
 // line is removed from the cluster.
 test("deleting a line of a kubectl-applied object removes the field; :w twice saves twice", async () => {
-  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-lines, namespace: ${NS}}\ndata: {gone: x, stays: y}\n`);
+  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-lines, namespace: ${NS}}\ndata: {gone: "x", stays: "y"}\n`);
   await openEditor("configmaps", "k9w-lines");
   const y = await objYaml(`_/v1/configmaps/${NS}/k9w-lines`);
   await setYaml(page, y.replace("  gone: x\n", ""));

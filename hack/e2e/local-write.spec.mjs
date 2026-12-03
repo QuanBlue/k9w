@@ -60,8 +60,10 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await enroll(page, viewer);
   await expect(title(page)).toContainText(`(${NS})`);
   await command(page, "theme k9s");
-  await expect(page.locator(".info")).toContainText(/\[RW\]/);
+  // A viewer: read-only in the header, and no write hints (the keys still work, and are refused).
+  await expect(page.locator(".info")).toContainText(/\[RO\]/);
   await goList("configmaps");
+  await expect(page.locator(".menu .ml").filter({ hasText: /^(Edit|Delete)$/ })).toHaveCount(0);
 
   // Edit: the editor opens (get is allowed), the apply is refused.
   await selectRow(page, "lw-edit");

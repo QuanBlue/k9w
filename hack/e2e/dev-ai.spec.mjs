@@ -900,9 +900,10 @@ test("a card for kube-system shows a server caution and asks for the name", asyn
   await fake.reset();
   await openPanel();
   await ask(page, "restart dns [scenario:sysrestart]");
-  await expectCard("Restart");
+  await expect(card()).toBeVisible();
+  await expect(card().locator(".ai-card-kind")).toHaveText("Restart");
   await expect(card().locator(".ai-warn")).toContainText("system namespace kube-system");
-  await expect(card().locator(".ai-name")).toBeVisible();
+  await expect(card().locator(".ai-name")).toBeFocused();
   await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeDisabled();
   await xshot(page, "ai-card-system-ns");
   await card().getByRole("button", { name: /<n> Reject/ }).click();

@@ -3523,6 +3523,12 @@ button.link:hover {
 .us-reach b {
   color: var(--info-label);
 }
+/* Sign-in waits and an untrusted proxy, in the bar of the Users view. */
+.us-warn {
+  color: var(--pending);
+  border-left: 2px solid var(--pending);
+  padding: 2px 0 2px 1ch;
+}
 .hdr-role {
   color: var(--pending);
 }

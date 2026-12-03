@@ -18,10 +18,13 @@ import {
   listGroups,
   listUsers,
   patchUser,
+  signInStatus,
   userOp,
+  waitText,
   type AdminCluster,
   type AdminGroup,
   type AdminUser,
+  type SignInStatus,
 } from "../api";
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
@@ -47,14 +50,36 @@ export const USERS_RES = "users";
 
 export const USERS_COLS: Col[] = ["NAME", "GROUPS", "2FA", "RECOVERY CODES", "STATUS"].map((name) => ({ name, priority: 0 }));
 
-/** Table rows; the row name is the username, the cell marks the caller's own account (*). */
-export function userRows(us: readonly AdminUser[]): Row[] {
+/** Table rows; the row name is the username, the cell marks the caller's own account (*). waiting names the accounts with a sign-in wait. */
+export function userRows(us: readonly AdminUser[], waiting?: ReadonlySet<string>): Row[] {
   return us.map((u) => ({
     uid: u.username,
     ns: "",
     name: u.username,
-    cells: [u.self ? `${u.username}(*)` : u.username, u.groups.join(","), hasSecondFactor(u) ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
+    cells: [
+      u.self ? `${u.username}(*)` : u.username,
+      u.groups.join(","),
+      hasSecondFactor(u) ? "enrolled" : "not set up",
+      u.recoveryCodes,
+      userStatus(u) + (waiting?.has(u.username) ? ", sign-in wait" : ""),
+    ],
   }));
+}
+
+/** The line of the bar about sign-in waits: who waits and why, the untrusted proxy; "" when all is well. */
+export function signInLine(s: SignInStatus | null, now = Date.now()): string {
+  if (!s) return "";
+  const left = (t?: string) => (t ? waitText(Math.max(1, Math.ceil((Date.parse(t) - now) / 1000))) : "");
+  const parts = s.delayed.map((d) => {
+    const why: string[] = [];
+    if (d.addresses > 0) why.push(d.addresses === 1 ? "1 address" : `${d.addresses} addresses`);
+    if (d.devices > 0) why.push(d.devices === 1 ? "1 known device" : `${d.devices} known devices`);
+    if (d.overCap) why.push(`over ${s.cap} failures per ${s.capPer === "1h0m0s" ? "hour" : s.capPer}: new devices wait ${left(d.capUntil)}`);
+    else if (d.until) why.push(`${left(d.until)} left`);
+    return `${d.username} (${why.join(", ")})`;
+  });
+  if (s.unknownNames > 0) parts.push(s.unknownNames === 1 ? "1 name that is not an account" : `${s.unknownNames} names that are not accounts`);
+  return parts.length ? `Sign-in waits: ${parts.join("; ")}. u clears the waits of the account under the cursor.` : "";
 }
 
 type Dlg =
@@ -105,6 +130,9 @@ export function UsersView(): JSX.Element {
   /** Collapsed groups, kept while the view lives; every group starts expanded. */
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  /** The sign-in waits; null when they could not be read. */
+  const [signin, setSignin] = createSignal<SignInStatus | null>(null);
+  const waiting = createMemo(() => new Set((signin()?.delayed ?? []).map((d) => d.username)));
   let alive = true;
   let inflight = false;
   let reread = false;
@@ -150,7 +178,7 @@ export function UsersView(): JSX.Element {
       m.apply({ id: "", t: "rows", rows: treeRows(treeData()) });
     } else {
       m.apply({ id: "", t: "cols", cols: USERS_COLS });
-      m.apply({ id: "", t: "rows", rows: userRows(users()) });
+      m.apply({ id: "", t: "rows", rows: userRows(users(), waiting()) });
     }
     if (uid === undefined && user === undefined) return;
     const t = byUid();
@@ -175,6 +203,15 @@ export function UsersView(): JSX.Element {
       : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
     // Only for the reach line: a failure leaves it empty, it is not an error of this view.
     listAdminClusters({ background }).then((r) => alive && setClusters(r.clusters), () => {});
+    // The sign-in waits, for the bar and the STATUS column; a failure leaves them out.
+    signInStatus({ background }).then(
+      (r) => {
+        if (!alive) return;
+        setSignin(r);
+        if (!first) rebuild();
+      },
+      () => alive && setSignin(null),
+    );
     Promise.all([listUsers({ background }), readGroups])
       .then(([r, g]) => {
         if (!alive) return;
@@ -410,6 +447,19 @@ export function UsersView(): JSX.Element {
           ),
           run: () => change("end sessions", () => userOp(u!.username, "revoke-sessions"), `${u!.username} signed out everywhere`),
         });
+      case "userUnlock":
+        if (!(u = target("clear sign-in waits"))) return;
+        return confirm({
+          title: "Clear sign-in waits",
+          label: "Clear",
+          message: (
+            <p>
+              Let <b>{u.username}</b> sign in again at once, from every address and device? Do this when you know the failed sign-ins were theirs. If
+              someone else is guessing the password, the waits start again.
+            </p>
+          ),
+          run: () => change("clear sign-in waits", () => userOp(u!.username, "unlock"), `${u!.username}: sign-in waits cleared`),
+        });
       case "userDelete":
         if (!(u = target("delete"))) return;
         return confirm({
@@ -449,6 +499,7 @@ export function UsersView(): JSX.Element {
         { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
         { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
         { key: "x", label: "signout", title: "End sessions (x)", onClick: go("userRevoke") },
+        { key: "u", label: "unlock", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
         { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
         { key: "-", label: "remove", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
         { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
@@ -498,6 +549,21 @@ export function UsersView(): JSX.Element {
         bar={
           <>
             <p class="set-keyhint">? keys</p>
+            <Show when={signin()?.untrustedProxy}>
+              {(p) => (
+                <div class="us-warn" role="alert">
+                  <b>Untrusted proxy:</b> {p().peer} sends X-Forwarded-For or Forwarded but is not in trusted-proxies, so every client behind it shares one
+                  address. Add it to trusted-proxies (:settings); until then its limit per address is relaxed.
+                </div>
+              )}
+            </Show>
+            <Show when={signInLine(signin())}>
+              {(t) => (
+                <div class="us-warn" role="status" aria-label="Sign-in waits">
+                  {t()}
+                </div>
+              )}
+            </Show>
             <Show when={reachLine()}>
               {(t) => (
                 <div class="us-reach" role="status" aria-label="Clusters reached">

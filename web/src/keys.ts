@@ -142,7 +142,11 @@ export type Action =
   | "aiaDiscard"
   | "aiaLoad"
   | "aiaAddAll"
-  | "aiaReset";
+  | "aiaReset"
+  | "markRow"
+  | "markRange"
+  | "markAll"
+  | "markClear";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -152,6 +156,7 @@ export type Action =
  * - res: describe / YAML and bookmark (resource lists)
  * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
+ * - marks: marking rows for a bulk action (resource lists, not Helm releases): space, ctrl-space, ctrl-a, ctrl-\
  * - pod: logs / previous logs / shell (pods and containers)
  * - wlogs: logs of all the pods (workload and service lists)
  * - mlogs: the extra keys of that aggregated log view
@@ -189,6 +194,7 @@ export type KeyCtx =
   | "res"
   | "bookmarks"
   | "nsKeys"
+  | "marks"
   | "pod"
   | "wlogs"
   | "mlogs"
@@ -269,6 +275,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["S"], action: "sortStatus", help: "Sort Status", ctx: "table", group: "resource" },
   { keys: ["R"], action: "sortReady", help: "Sort Ready", ctx: "table", group: "resource" },
   { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
+  // marked rows (k9s: space, ctrl-space, ctrl-\); ctrl-a marks all the rows shown. The write keys then act on the marks.
+  { keys: [" "], action: "markRow", help: "Mark / unmark", ctx: "marks", group: "general", hint: true },
+  { keys: ["C- "], action: "markRange", help: "Mark from the last mark to here", ctx: "marks", group: "general" },
+  { keys: ["C-a"], action: "markAll", help: "Mark all rows shown", ctx: "marks", group: "general" },
+  { keys: ["C-\\"], action: "markClear", help: "Clear the marks", ctx: "marks", group: "general" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
   { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
@@ -517,6 +528,8 @@ export function displayKey(k: string): string {
     Delete: "del",
     PageUp: "pgup",
   };
+  if (k === " ") return "space";
+  if (k === "C- ") return "ctrl-space";
   if (k.startsWith("C-S-")) return "ctrl-shift-" + k.slice(4);
   if (k.startsWith("C-")) return "ctrl-" + k.slice(2);
   if (special[k]) return special[k];

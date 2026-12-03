@@ -269,7 +269,7 @@ The same order holds for the actions below, Helm rollback and uninstall, and a n
 Each attempt writes one audit line, refusals included. Request checks:
 
 - Apply: at most 1 MiB of YAML, one document, a mapping. `apiVersion`, `kind`, `metadata.name` and `metadata.namespace` must match the URL (`400 mismatch`). The editor's save is an update carrying `metadata.resourceVersion` (required), so a concurrent change is `409 edit_conflict` and nothing is overwritten; `?force=true` is refused. A confirmed assistant proposal is a server-side apply (`resourceVersion` dropped, after the proposal freshness check): a field conflict is `409 apply_conflict` unless the user confirms `?force=true`. YAML of a Secret that still contains `********` is refused (`400 masked_values`) so a masked copy cannot overwrite the real data. The response is masked like any other read.
-- Delete uses background propagation. Kill is `?force=true`, which requires a grace period of 0.
+- Delete uses background propagation unless the request asks for `Foreground` or `Orphan` (audited as `propagation=...`; an assistant proposal cannot ask). A bulk action on marked rows is one ordinary write per object, each through the gates above and each with its own audit line; there is no bulk endpoint. Kill is `?force=true`, which requires a grace period of 0.
 - Scale goes through the `scale` subresource only, so only resources that advertise one can be scaled (`400 not_scalable`). Replicas are 0 to 2^31-1.
 - Restart is a patch of `kubectl.kubernetes.io/restartedAt` on deployments, statefulsets and daemonsets only (`400 not_restartable`).
 

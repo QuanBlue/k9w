@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Bulk actions
+
+- Resource lists mark rows with `Space` (`Ctrl-Space` a range, `Ctrl-a` all shown, `Ctrl-\`
+  clears; also `Ctrl-click` and `Shift-click`). `Ctrl-d`, `Ctrl-k`, `s`, `r` and, on nodes,
+  `c` `u` then act on every marked row. The confirm dialog names the count and the namespaces
+  and asks for the typed count; each object is one ordinary write with the usual checks and its
+  own audit line, and the dialog shows how each went.
+- Delete offers the propagation choice: Background (default), Foreground or Orphan. The API
+  takes `propagationPolicy` on `DELETE /api/object/...`.
+- `/api/me` names the protected namespaces to administrators.
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

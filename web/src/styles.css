@@ -1123,6 +1123,14 @@ body.splitting .admin-main {
   background: var(--rc);
   color: var(--cursor-fg);
 }
+/* A row marked for a bulk action (space): tinted, with a bar at its left edge. */
+.tr.mk:not(.sel) {
+  background: color-mix(in srgb, var(--title-hl) 24%, transparent);
+  box-shadow: inset 3px 0 0 var(--title-hl);
+}
+.tr.sel.mk {
+  box-shadow: inset 6px 0 0 var(--cursor-fg);
+}
 /* Empty list: the headers stay; a quiet note sits in the free area, a third of the way down. */
 .empty {
   position: absolute;
@@ -2414,6 +2422,31 @@ button.link:hover {
 }
 .confirm-warn {
   color: var(--pending);
+}
+/* The delete dialog's propagation choice. */
+.propagation-row {
+  display: flex;
+  align-items: center;
+  gap: 1.5ch;
+}
+.propagation-row label {
+  margin-top: 0;
+}
+.propagation select {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--text);
+  font: inherit;
+  padding: 3px 8px;
+  height: 28px;
+}
+.propagation select:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.propagation-note {
+  margin: 4px 0;
 }
 .conflict {
   color: var(--text);

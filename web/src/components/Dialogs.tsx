@@ -78,6 +78,8 @@ export interface ConfirmProps {
   danger?: boolean;
   /** When set, the user must type this to enable the confirm button. */
   typeName?: string;
+  /** More fields of the form, above the buttons. */
+  extra?: JSX.Element;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -113,6 +115,7 @@ export function ConfirmDialog(props: ConfirmProps): JSX.Element {
             onInput={(e) => setTyped(e.currentTarget.value)}
           />
         </Show>
+        {props.extra}
         <div class="row">
           <button ref={ok} type="submit" class="btn" classList={{ "btn-danger": !!props.danger }} disabled={!match()}>
             &lt;{props.confirmLabel}&gt;

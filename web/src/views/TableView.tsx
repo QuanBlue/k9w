@@ -141,7 +141,8 @@ export function TableFrame(props: {
   rowActions?: (key: string) => JSX.Element;
 }): JSX.Element {
   const m = props.m;
-  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
+  const env = useEnv();
+  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
   // Rows that stopped updating say so, with their age.
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {

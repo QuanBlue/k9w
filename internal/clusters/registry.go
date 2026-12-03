@@ -288,7 +288,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		defer r.wmu.Unlock()
 		return r.syncLocked(ctx)
 	}
-	list, err := r.store.Load(ctx)
+	snap, err := r.store.b.Load(ctx)
 	if err != nil {
 		// Whether a table of the primary cluster was saved is not known.
 		r.wmu.Lock()
@@ -296,8 +296,12 @@ func (r *Registry) Load(ctx context.Context) error {
 		r.wmu.Unlock()
 		return err
 	}
+	list := r.store.parse(snap)
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	// The version read: a change made later (Reload, freshLocked) applies the
+	// store again when another process (the CLI) moved it.
+	r.version.Store(&snap.Version)
 	next := map[string]*entry{}
 	for _, c := range list {
 		f, err := r.build(c)

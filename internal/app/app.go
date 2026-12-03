@@ -594,10 +594,17 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	})
 	// After the callbacks above: a change another replica made closes what is
 	// open here.
-	if cfg.Shared() && !cfg.Dev {
+	switch {
+	case cfg.Shared() && !cfg.Dev:
 		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)
 		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
 			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
+	case !cfg.Dev && a.Clusters.Writable():
+		// One server, but the CLI (k9w user delete, k9w cluster) writes the
+		// clusters store while it runs: what it changed applies here within
+		// seconds (authz-5 of assessment 1). A read whose version did not move
+		// costs one read of the store.
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil)
 	}
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))

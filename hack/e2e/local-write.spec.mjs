@@ -366,8 +366,8 @@ test("admin: a bulk delete asks for one step-up over its dialog, then writes eve
   await page.keyboard.press("Enter");
   const su = page.getByRole("dialog").filter({ hasText: "Verify it's you" });
   await expect(su).toBeVisible();
+  // The last digit submits the code.
   await page.fill("#stepup-code", await nextTotp(admin.secret));
-  await page.press("#stepup-code", "Enter");
   await expect(dialog()).toContainText("3 of 3 deleted");
   await expect(su).toHaveCount(0);
   await page.keyboard.press("Escape");

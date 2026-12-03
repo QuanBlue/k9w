@@ -86,6 +86,8 @@ func newReplicas(t *testing.T, mod func(*Options)) *replicas {
 		o.Users, o.Keys, o.Now = r.a.users, r.a.keys, r.a.clock.Now
 	})
 	r.b.users, r.b.keys, r.b.clock, r.b.backend = r.a.users, r.a.keys, r.a.clock, r.a.backend
+	// The age of each replica's copy of the sign-in limits follows the test clock.
+	r.a.svc.guard.wall, r.b.svc.guard.wall = r.a.clock.Now, r.a.clock.Now
 	t.Cleanup(r.a.svc.Close)
 	t.Cleanup(r.b.svc.Close)
 	return r
@@ -352,13 +354,18 @@ func TestSharedLockout(t *testing.T) {
 	r := newReplicas(t, nil)
 	r.a.addUser("alice", []string{"k9w:viewer"}, true)
 	br := r.a.browser()
-	for i := range 5 {
+	for i := range 3 {
 		h := []*harness{r.a, r.b}[i%2]
 		expect(t, br.on(h).login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	}
-	// The lockout holds on both replicas, also for the right password.
+	// The third failure starts a wait of a minute on both replicas, also for
+	// the right password.
 	for _, h := range []*harness{r.a, r.b} {
-		expect(t, br.on(h).login("alice", testPassword), http.StatusTooManyRequests, "rate_limited")
+		rr := br.on(h).login("alice", testPassword)
+		expect(t, rr, http.StatusTooManyRequests, "locked")
+		if rr.Header().Get("Retry-After") == "" {
+			t.Fatal("no Retry-After")
+		}
 	}
 	locks := 0
 	for _, h := range []*harness{r.a, r.b} {
@@ -377,29 +384,30 @@ func TestSharedLockout(t *testing.T) {
 	}
 	r.a.clock.Advance(2 * time.Minute)
 	if rr := br.on(r.b).login("alice", testPassword); rr.Code != http.StatusOK {
-		t.Fatalf("after the lockout: %d %s", rr.Code, rr.Body)
+		t.Fatalf("after the wait: %d %s", rr.Code, rr.Body)
 	}
 }
 
-// A full sign-in forgets the failures on every replica.
+// A full sign-in ends the waits of its address on every replica.
 func TestSharedSuccessResets(t *testing.T) {
 	r := newReplicas(t, nil)
 	secret := r.a.addUser("alice", []string{"k9w:viewer"}, true)
 	br := r.a.browser()
-	for range 4 {
+	for range 2 {
 		expect(t, br.on(r.a).login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	}
 	br.on(r.b).fullLogin("alice", secret)
-	for range 4 {
+	// Without the reset the next failure would be the third and start a wait.
+	for range 2 {
 		expect(t, r.a.browser().login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	}
-	snap, _ := r.logins.Load(context.Background())
-	if strings.Contains(string(snap.Data[loginsDataKey]), `"a":`) {
-		t.Errorf("open attempts left behind: %s", snap.Data[loginsDataKey])
+	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
 	}
 }
 
-// Parallel guesses spread over the replicas cannot pass the lockout threshold.
+// Parallel guesses spread over the replicas get at most the free failures
+// and one more per replica before the waits start.
 func TestSharedParallelAttempts(t *testing.T) {
 	r := newReplicas(t, func(o *Options) { o.MaxConcurrentHashes = 8 })
 	r.a.addUser("alice", []string{"k9w:viewer"}, true)
@@ -415,15 +423,16 @@ func TestSharedParallelAttempts(t *testing.T) {
 				mu.Lock()
 				tried++
 				mu.Unlock()
-			case "rate_limited":
+			case "locked", "busy":
 			default:
 				t.Errorf("%d %s", rr.Code, rr.Body)
 			}
 		})
 	}
 	wg.Wait()
-	if tried == 0 || tried > 5 {
-		t.Fatalf("%d passwords were checked; the lockout starts after 5", tried)
+	limit := 2 * (RateLimits{}.withDefaults().freeFailures() + 1)
+	if tried == 0 || tried > limit {
+		t.Fatalf("%d passwords were checked; at most %d may be", tried, limit)
 	}
 }
 
@@ -434,8 +443,14 @@ func TestSharedLoginConflictsAndOutage(t *testing.T) {
 	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
 		t.Fatalf("conflicts must be retried: %d %s", rr.Code, rr.Body)
 	}
-	// Without the shared state no password is checked.
+	// A short outage of the store does not stop sign-ins: the replica's copy
+	// of the limits is used.
 	r.logins.set(func(f *flaky) { f.down = true })
+	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
+		t.Fatalf("during a short outage: %d %s", rr.Code, rr.Body)
+	}
+	// Once the copy is too old no password is checked.
+	r.a.clock.Advance(loginViewStale + time.Second)
 	br := r.a.browser()
 	expect(t, br.login("alice", testPassword), http.StatusServiceUnavailable, "auth_unavailable")
 	if br.cookie != "" {
@@ -443,26 +458,21 @@ func TestSharedLoginConflictsAndOutage(t *testing.T) {
 	}
 }
 
-// A failure that cannot be written still counts, once its reservation expires.
-func TestSharedUnrecordedAttemptsCount(t *testing.T) {
+// Failures that cannot be written apply on their replica at once and are
+// written once the store is back.
+func TestSharedUnwrittenFailuresAreKept(t *testing.T) {
 	r := newReplicas(t, nil)
 	r.a.addUser("alice", []string{"k9w:viewer"}, true)
-	// Every second write fails: the reservation is written, the outcome not.
-	r.logins.set(func(f *flaky) { f.failSave = func(n int) bool { return n%2 == 0 } })
-	for range 5 {
+	r.logins.set(func(f *flaky) { f.failSave = func(int) bool { return true } })
+	for range 3 {
 		expect(t, r.a.browser().login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	}
+	expect(t, r.a.browser().login("alice", testPassword), http.StatusTooManyRequests, "locked")
 	r.logins.set(func(f *flaky) { f.failSave = nil })
-	// Five open attempts: no sixth one.
-	expect(t, r.b.browser().login("alice", testPassword), http.StatusTooManyRequests, "rate_limited")
-	r.a.clock.Advance(loginReservation + time.Second)
-	// Now five failures: locked.
-	rr := r.b.browser().login("alice", testPassword)
-	if rr.Code == http.StatusOK {
-		// The lockout (1 minute from the reservations' expiry) may only just
-		// have started; it must not be over already.
-		t.Fatalf("unrecorded failures were forgotten: %s", rr.Body)
+	if err := r.a.svc.guard.flushNow(context.Background()); err != nil {
+		t.Fatal(err)
 	}
+	expect(t, r.b.browser().login("alice", testPassword), http.StatusTooManyRequests, "locked")
 }
 
 func TestSharedDamagedLogins(t *testing.T) {
@@ -472,6 +482,8 @@ func TestSharedDamagedLogins(t *testing.T) {
 	if err := r.logins.Save(context.Background(), snap, map[string][]byte{loginsDataKey: []byte("{broken")}); err != nil {
 		t.Fatal(err)
 	}
+	// The next write replaces the damaged document.
+	expect(t, r.a.browser().login("alice", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	if rr := r.a.browser().login("alice", testPassword); rr.Code != http.StatusOK {
 		t.Fatalf("%d %s", rr.Code, rr.Body)
 	}
@@ -485,35 +497,37 @@ func TestSharedDamagedLogins(t *testing.T) {
 }
 
 func TestSharedNamesBounded(t *testing.T) {
-	s, err := decodeLogins(nil, RateLimits{MaxEntries: 3}.withDefaults())
+	smallLoginBounds(t, 3)
+	cfg := RateLimits{}.withDefaults()
+	s, err := decodeLogins(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(5000, 0)
-	s.admit("account", "1", now)
-	s.fail("account", "1", true, now)
+	s.fail(failure{nk: "account", pk: "account/1", exists: true, at: now})
 	for i := range 50 {
 		k := "name" + itoa(i)
-		if _, ok := s.admit(k, "x", now); !ok {
-			t.Fatalf("%s refused", k)
-		}
-		s.fail(k, "x", false, now)
+		s.fail(failure{nk: k, pk: k + "/x", at: now})
 	}
-	raw, err := s.encode(now)
+	s.prune(now)
+	raw, err := s.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err := decodeLogins(raw, RateLimits{MaxEntries: 3}.withDefaults())
+	back, err := decodeLogins(raw, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(back.l.m) > 3 || len(back.l.known) != 1 || back.l.known["account"].failures != 1 {
-		t.Fatalf("names %d, accounts %d", len(back.l.m), len(back.l.known))
+	if len(back.names) > 4 || back.names["account"] == nil || back.names["account"].Since != 1 {
+		t.Fatalf("names %d: %s", len(back.names), raw)
+	}
+	if len(back.pairs) > 3 || back.pairs["account/1"] == nil {
+		t.Fatalf("pairs %d: %s", len(back.pairs), raw)
 	}
 	// Nothing to remember: nothing stored.
-	later := now.Add(48 * time.Hour)
-	if raw, err = back.encode(later); err != nil || string(raw) != "{}" {
-		t.Fatalf("%s %v", raw, err)
+	back.prune(now.Add(48 * time.Hour))
+	if len(back.names)+len(back.pairs)+len(back.devices) != 0 {
+		t.Fatalf("kept after two days: %+v", back)
 	}
 }
 

@@ -193,6 +193,8 @@ func totpCode(t *testing.T, secret string, at time.Time) string {
 type browser struct {
 	h      *harness
 	cookie string
+	// device is the known-device cookie, kept like a browser would.
+	device string
 	csrf   string
 	origin string
 	ip     string
@@ -216,6 +218,9 @@ func (b *browser) do(method, path, body string, hdr ...string) *httptest.Respons
 		name, _ := b.h.svc.Cookie()
 		req.AddCookie(&http.Cookie{Name: name, Value: b.cookie})
 	}
+	if b.device != "" {
+		req.AddCookie(&http.Cookie{Name: b.h.svc.deviceCookieName(), Value: b.device})
+	}
 	if b.csrf != "" {
 		req.Header.Set(CSRFHeader, b.csrf)
 	}
@@ -229,6 +234,9 @@ func (b *browser) do(method, path, body string, hdr ...string) *httptest.Respons
 	rr := httptest.NewRecorder()
 	b.h.h.ServeHTTP(rr, req)
 	for _, c := range rr.Result().Cookies() {
+		if c.Name == b.h.svc.deviceCookieName() {
+			b.device = c.Value
+		}
 		if name, _ := b.h.svc.Cookie(); c.Name == name {
 			if c.MaxAge < 0 {
 				b.cookie = ""

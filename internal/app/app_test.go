@@ -624,7 +624,8 @@ func TestRateLimit(t *testing.T) {
 		}
 		expect(t, last, 401, "invalid_credentials")
 	}
-	expect(t, last, 429, "rate_limited")
+	// The third failure from one address starts a wait for that address.
+	expect(t, last, 429, "locked")
 	if last.header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}

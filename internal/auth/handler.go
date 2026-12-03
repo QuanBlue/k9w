@@ -109,36 +109,8 @@ func (s *Service) checkOrigin(r *http.Request, required bool) error {
 	return nil
 }
 
-func (s *Service) allowIP(ip netip.Addr, now time.Time) error {
-	if d, ok := s.ipLim.allow(ip, now); !ok {
-		return rateLimited(d)
-	}
-	return nil
-}
-
-// allowUser admits one attempt on a name. The caller must call release on the
-// returned attempt on every exit, after recording a failure or a success,
-// saying whether the account exists.
-func (s *Service) allowUser(name string, now time.Time) (loginTry, error) {
-	return s.userLim.admit(name, now)
-}
-
 func (s *Service) record(user string, ip netip.Addr, a audit.Action, o audit.Outcome) {
 	s.audit.Record(audit.Event{Time: s.now(), User: user, SourceIP: ip, Action: a, Outcome: o})
-}
-
-// failed records a failed attempt for the lockout and the audit log. The
-// attempted name is logged only for existing accounts: a user who types the
-// password into the username field must not have it written to the log.
-func (s *Service) failed(try loginTry, name string, exists bool, ip netip.Addr, a audit.Action, now time.Time) {
-	user := ""
-	if exists {
-		user = name
-	}
-	s.record(user, ip, a, audit.Failure)
-	if d := try.fail(exists, now); d > 0 {
-		s.record(user, ip, audit.Lockout, audit.Denied)
-	}
 }
 
 func newPayload(u store.User, st stage, now time.Time) (payload, error) {
@@ -154,11 +126,14 @@ func newPayload(u store.User, st stage, now time.Time) (payload, error) {
 }
 
 // checkPassword verifies a login. Unknown, disabled and malformed accounts
-// still cost one full argon2 verification, and all failures look alike.
-func (s *Service) checkPassword(ctx context.Context, name, pw string) (u store.User, exists, ok bool, err error) {
-	release, err := s.hashes.acquire(ctx)
+// still cost one full argon2 verification, and all failures look alike. try
+// gives the place in the hash queue; a full queue is audited as action a and
+// answered with busy.
+func (s *Service) checkPassword(ctx context.Context, name, pw string, try loginTry, ip netip.Addr, a audit.Action) (u store.User, exists, ok bool, err error) {
+	release, err := s.hashes.acquire(ctx, try.class())
 	if err != nil {
-		return store.User{}, false, false, rateLimited(time.Second)
+		s.refused("", ip, a, "reason=busy")
+		return store.User{}, false, false, busy()
 	}
 	defer release()
 	u, err = s.users.Get(ctx, name)
@@ -216,23 +191,18 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	name := strings.ToLower(req.Username)
-	try, err := s.allowUser(name, now)
+	try, err := s.attempt(r, name, ip, audit.Login, now)
 	if err != nil {
 		return err
 	}
-	exists := false
-	defer func() { try.release(exists) }()
-	u, exists, ok, err := s.checkPassword(r.Context(), name, req.Password)
+	defer try.release()
+	u, exists, ok, err := s.checkPassword(r.Context(), name, req.Password, try, ip, audit.Login)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		s.failed(try, name, exists, ip, audit.Login, now)
-		return ErrInvalidCredentials
+		return s.failed(try, name, exists, ip, audit.Login, now)
 	}
 	if err := s.groups.Validate(u.Groups); err != nil {
 		s.log.Warn("auth: user has groups outside the allowlist", "user", u.Username, "err", err)
@@ -250,15 +220,34 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if err := s.setCookie(w, p, now); err != nil {
 		return err
 	}
+	var recent recentFailures
 	if st == stageFull {
-		// Only a complete login resets the lockout. Resetting on the
-		// password alone would let someone who knows it guess TOTP codes
-		// without ever being locked out.
-		try.succeed()
+		// Only a complete login resets the waits. Resetting on the password
+		// alone would let someone who knows it guess TOTP codes without ever
+		// waiting.
+		// A password alone (2FA optional, no factor) makes no known device:
+		// only a sign-in with a second factor does (D2).
+		recent = try.succeed(now)
 	}
 	s.record(u.Username, ip, audit.Login, audit.Success)
-	s.writeNext(w, u, st, next)
+	s.writeNext(w, u, st, next, recent)
 	return nil
+}
+
+// signedIn ends a sign-in that reached the full stage: the waits of its pair or
+// device end, the browser becomes a known device, and the answer says how many
+// sign-ins failed on the account since the previous success.
+func (s *Service) signedIn(w http.ResponseWriter, r *http.Request, try loginTry, u store.User, now time.Time, out map[string]any) {
+	recent := try.succeed(now)
+	s.rememberDevice(w, r, u, now)
+	addRecent(out, recent)
+}
+
+// addRecent adds the failures since the previous success to an answer.
+func addRecent(out map[string]any, recent recentFailures) {
+	if recent.Count > 0 {
+		out["recentFailures"] = map[string]any{"count": recent.Count, "last": recent.Last.UTC().Format(time.RFC3339)}
+	}
 }
 
 // afterPassword is the stage that follows an accepted password: the second
@@ -278,11 +267,12 @@ func (s *Service) afterPassword(u store.User) (stage, string) {
 
 // writeNext answers a password step with what comes next and, for a second
 // factor or an enrollment, which methods the page can offer.
-func (s *Service) writeNext(w http.ResponseWriter, u store.User, st stage, next string) {
+func (s *Service) writeNext(w http.ResponseWriter, u store.User, st stage, next string, recent recentFailures) {
 	out := map[string]any{"next": next}
 	if st == stageTOTP || st == stageEnroll {
 		out["methods"] = s.methodsOf(u)
 	}
+	addRecent(out, recent)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -301,7 +291,16 @@ func (s *Service) pending(r *http.Request, st stage, now time.Time) (payload, er
 	if err := s.checkTimes(p, now); err != nil || p.Stage != st {
 		return payload{}, ErrUnauthenticated
 	}
-	return p, nil
+	return p, s.pendingAlive(r.Context(), p)
+}
+
+// pendingAlive refuses a pending-stage cookie whose login was ended by a
+// logout, here or on another replica.
+func (s *Service) pendingAlive(ctx context.Context, p payload) error {
+	if _, revoked := s.table.get(p.SID); revoked {
+		return ErrUnauthenticated
+	}
+	return s.sharedRevocation(ctx, p.SID)
 }
 
 // verifyTOTP accepts a code for the account of p inside the
@@ -367,8 +366,7 @@ func (s *Service) useRecoveryCode(ctx context.Context, p payload, code string) (
 func (s *Service) codeError(w http.ResponseWriter, try loginTry, err error, user string, ip netip.Addr, a audit.Action, now time.Time) error {
 	switch {
 	case errors.Is(err, errWrongCode):
-		s.failed(try, user, true, ip, a, now)
-		return ErrInvalidCredentials
+		return s.failed(try, user, true, ip, a, now)
 	case errors.Is(err, errStale):
 		s.clearCookie(w)
 		s.record(user, ip, a, audit.Denied)
@@ -401,24 +399,23 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 		return errBadRequest
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	p, err := s.pending(r, stageTOTP, now)
 	if err != nil {
 		return err
 	}
-	try, err := s.allowUser(p.User, now)
+	action := audit.TOTPVerify
+	if req.RecoveryCode != nil {
+		action = audit.RecoveryCode
+	}
+	try, err := s.attempt(r, p.User, ip, action, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	var u store.User
-	action := audit.TOTPVerify
 	if req.Code != nil {
 		u, err = s.verifyTOTP(r.Context(), p, *req.Code, now)
 	} else {
-		action = audit.RecoveryCode
 		u, err = s.useRecoveryCode(r.Context(), p, *req.RecoveryCode)
 	}
 	if err != nil {
@@ -440,9 +437,10 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 	if err := s.setCookie(w, np, now); err != nil {
 		return err
 	}
-	try.succeed()
+	out := map[string]any{"next": "done"}
+	s.signedIn(w, r, try, u, now, out)
 	s.record(u.Username, ip, action, audit.Success)
-	writeJSON(w, http.StatusOK, map[string]string{"next": "done"})
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -469,9 +467,6 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	p, err := s.readCookie(r)
 	if err != nil {
 		return err
@@ -481,6 +476,9 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch p.Stage {
 	case stageEnroll:
+		if err := s.pendingAlive(r.Context(), p); err != nil {
+			return err
+		}
 		u, err := s.account(r.Context(), w, p)
 		if err != nil {
 			return err
@@ -503,15 +501,27 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		return ErrUnauthenticated
 	}
 	fromSession := p.Stage == stageFull
+	// A login waiting for enrollment is a sign-in from this browser; a full
+	// session has its own budget and never makes the name wait.
+	enrollTry := func() (loginTry, error) {
+		if fromSession {
+			// The address limit bounds the cheap steps (a start) as for passkeys.
+			if err := s.allowIP(ip, now, s.forwardedUntrusted(r)); err != nil {
+				return nil, err
+			}
+			return s.sessionAttempt(w, p, ip), nil
+		}
+		return s.attempt(r, p.User, ip, audit.TOTPEnroll, now)
+	}
 
 	if req.Code == nil {
-		// Starting costs a key and a signed cookie: the per-user limiter bounds
-		// it too, not only the address.
-		try, err := s.allowUser(p.User, now)
+		// Starting costs a key and a signed cookie: the limits of a sign-in
+		// bound it too.
+		try, err := enrollTry()
 		if err != nil {
 			return err
 		}
-		try.release(true)
+		try.release()
 		secret, url, err := newTOTPKey(s.issuer, p.User)
 		if err != nil {
 			return err
@@ -527,25 +537,23 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	if p.Pending == "" || (fromSession && req.Password == nil) {
 		return errBadRequest
 	}
-	try, err := s.allowUser(p.User, now)
+	try, err := enrollTry()
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	if fromSession {
-		_, _, ok, err := s.checkPassword(r.Context(), p.User, *req.Password)
+		_, _, ok, err := s.checkPassword(r.Context(), p.User, *req.Password, try, ip, audit.TOTPEnroll)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			s.failed(try, p.User, true, ip, audit.TOTPEnroll, now)
-			return ErrInvalidCredentials
+			return s.failed(try, p.User, true, ip, audit.TOTPEnroll, now)
 		}
 	}
 	step, ok := matchTOTP(p.Pending, *req.Code, now, -1)
 	if !ok {
-		s.failed(try, p.User, true, ip, audit.TOTPEnroll, now)
-		return ErrInvalidCredentials
+		return s.failed(try, p.User, true, ip, audit.TOTPEnroll, now)
 	}
 	enc, err := sealTOTPSecret(s.keys.TOTP, p.User, p.Pending)
 	if err != nil {
@@ -589,9 +597,10 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	if err := s.setCookie(w, np, now); err != nil {
 		return err
 	}
-	try.succeed()
+	out := map[string]any{"recoveryCodes": codes}
+	s.signedIn(w, r, try, u, now, out)
 	s.record(u.Username, ip, audit.TOTPEnroll, audit.Success)
-	writeJSON(w, http.StatusOK, map[string][]string{"recoveryCodes": codes})
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -615,14 +624,9 @@ func (s *Service) handleStepUp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
-	try, err := s.allowUser(sess.Username, now)
-	if err != nil {
-		return err
-	}
-	defer try.release(true)
+	// A step-up has its own budget per session: failing it ends the session,
+	// never makes the account wait.
+	try := s.sessionAttempt(w, sess.p, ip)
 	u, err := s.cachedUser(r.Context(), sess.Username, now)
 	if err != nil {
 		return ErrUnavailable
@@ -653,7 +657,7 @@ func (s *Service) completeStepUp(w http.ResponseWriter, r *http.Request, try log
 	if err := s.setCookie(w, p, now); err != nil {
 		return err
 	}
-	try.succeed()
+	try.succeed(now)
 	s.recordDetail(sess.Username, ip, audit.StepUp, audit.Success, detail)
 	until := now.Add(StepUpWindow).UTC().Format(time.RFC3339)
 	writeJSON(w, http.StatusOK, map[string]string{"stepUpValidUntil": until})
@@ -743,8 +747,21 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) error {
 			s.invalidate(p.User)
 		}
 		s.record(p.User, ip, audit.Logout, audit.Success)
-	} else if err := s.checkOrigin(r, true); err != nil {
-		return err
+	} else {
+		if err := s.checkOrigin(r, true); err != nil {
+			return err
+		}
+		if err == nil && p.Stage != stageFull && s.checkTimes(p, now) == nil {
+			// A login waiting for its second factor, enrollment or a new
+			// password ends too: its cookie must not be usable after logout.
+			// The epoch is not bumped for it: it would end the account's
+			// other sessions.
+			exp := s.expiry(p)
+			if s.table.revoke(p.SID, now, exp) {
+				_ = s.persistRevoked(r.Context(), p.User, p.SID, exp, false, now)
+			}
+			s.record(p.User, ip, audit.Logout, audit.Success)
+		}
 	}
 	s.clearCookie(w)
 	writeJSON(w, http.StatusOK, struct{}{})

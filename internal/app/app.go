@@ -30,6 +30,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
@@ -510,7 +511,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return fail(err)
 		}
 		a.objBackup = ob
-		opts.AdminWarnings = ob.warnings
+		opts.AdminWarnings = func() []diag.Finding {
+			out := ob.warnings()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, w := range svc.SignInWarnings(ctx) {
+				out = append(out, diag.Finding{Severity: diag.SevWarn, Kind: w.Kind, Message: w.Message})
+			}
+			return out
+		}
 		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
@@ -859,6 +868,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
 		Revocations:    store.NewRevocations(kb),
+		Logins:         localLogins(cfg, d),
 		Shared:         shared,
 		AllowedGroups:  cfg.Groups,
 		TrustedProxies: cfg.TrustedProxies,
@@ -873,4 +883,15 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// localLogins is where local mode keeps the sign-in limits: logins.json next
+// to the users file, so that they survive a restart and `k9w user unlock`
+// reaches them. Tests with their own user store, and a cluster (its Secret is
+// in auth.Shared), keep them elsewhere.
+func localLogins(cfg *config.Config, d Deps) store.Backend {
+	if cfg.Mode != config.ModeLocal || d.UsersBackend != nil {
+		return nil
+	}
+	return store.NewFileBackend(store.DefaultLoginsFile(cfg.UsersFile))
 }

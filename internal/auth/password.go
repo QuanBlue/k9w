@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -10,8 +9,6 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -157,44 +154,5 @@ func verifyPassword(encoded, pw string) (bool, PasswordParams, error) {
 func collect(memory uint32) {
 	if memory >= 8<<10 {
 		debug.FreeOSMemory()
-	}
-}
-
-// hashLimiter bounds concurrent argon2 runs. Each run allocates the full
-// memory parameter (64 MiB by default) and the pod limit is 128 MiB, so by
-// default one runs at a time and a few more may wait briefly. Beyond that the
-// caller answers 429 rather than queueing without bound.
-type hashLimiter struct {
-	slots   chan struct{}
-	waiting atomic.Int32
-	maxWait int32
-	timeout time.Duration
-}
-
-var errHashBusy = errors.New("auth: password hashing at capacity")
-
-func newHashLimiter(concurrent, queue int, timeout time.Duration) *hashLimiter {
-	return &hashLimiter{slots: make(chan struct{}, concurrent), maxWait: int32(queue), timeout: timeout}
-}
-
-func (h *hashLimiter) acquire(ctx context.Context) (func(), error) {
-	release := func() { <-h.slots }
-	select {
-	case h.slots <- struct{}{}:
-		return release, nil
-	default:
-	}
-	if h.waiting.Add(1) > h.maxWait {
-		h.waiting.Add(-1)
-		return nil, errHashBusy
-	}
-	defer h.waiting.Add(-1)
-	ctx, cancel := context.WithTimeout(ctx, h.timeout)
-	defer cancel()
-	select {
-	case h.slots <- struct{}{}:
-		return release, nil
-	case <-ctx.Done():
-		return nil, errHashBusy
 	}
 }

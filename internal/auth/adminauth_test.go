@@ -68,10 +68,11 @@ func TestDamagedRevocationListIsAudited(t *testing.T) {
 	}
 }
 
-// #17: starting an enrolment is limited per account, not only per address.
-func TestEnrollStartHasThePerUserLimit(t *testing.T) {
+// #17: starting an enrolment from a session is limited per address (the
+// account limits of the sign-in never apply to a signed-in session).
+func TestEnrollStartIsLimited(t *testing.T) {
 	h := newHarness(t, func(o *Options) {
-		o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 3, UserEvery: time.Minute}
+		o.RateLimits = RateLimits{IPBurst: 4, IPEvery: time.Minute}
 	})
 	h.addUser("bob", []string{"k9w:viewer"}, false)
 	b := h.browser()
@@ -95,11 +96,6 @@ func TestEnrollStartHasThePerUserLimit(t *testing.T) {
 	if last != 429 || ok == 0 || ok > 3 {
 		t.Fatalf("%d starts allowed, last status %d", ok, last)
 	}
-	// Another address does not help: the limit is the account's.
-	other := h.browser()
-	other.ip = "198.51.100.7:1234"
-	other.cookie = cookie
-	expect(t, other.post("/api/auth/totp/enroll", `{}`), 429, "rate_limited")
 	// It refills with time.
 	h.clock.Advance(2 * time.Minute)
 	b.cookie = cookie

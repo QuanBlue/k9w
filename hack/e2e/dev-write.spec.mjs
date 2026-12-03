@@ -741,6 +741,50 @@ test("undo restores the previous revision of a StatefulSet and a DaemonSet", asy
   }
 });
 
+test("hidden characters are marked; revealed values hide when idle; unknown addresses say so", async ({ browser }) => {
+  // A right-to-left override and a zero-width space, as a log line or an annotation could hold them.
+  const rlo = String.fromCharCode(0x202e);
+  const zwsp = String.fromCharCode(0x200b);
+  kubectlApply(`
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: k9w-bidi, namespace: ${NS}}
+data: {file: "evil${rlo}txt.exe", name: "ad${zwsp}min"}
+`);
+  const p = await browser.newPage({ viewport: { width: 1400, height: 820 } });
+  const pw = watch(p);
+  await trackCsp(p);
+  await p.clock.install();
+  await p.goto(`${BASE}/ns/${NS}/configmaps/k9w-bidi/yaml`);
+  await expect(p.locator(".text-view")).toContainText("evil‹U+202E›txt.exe");
+  await expect(p.locator(".text-view")).toContainText("ad‹U+200B›min");
+  expect(await p.locator(".text-view").innerText()).not.toContain(rlo);
+  await expect(p.locator("main h1")).toContainText("YAML");
+
+  // A decoded Secret is dropped after a minute without input.
+  await p.goto(`${BASE}/ns/${NS}/secrets/k9w-reveal/decode`);
+  await expect(p.locator(".banner.warn")).toContainText("Press <enter> to reveal them");
+  await p.keyboard.press("Enter");
+  await expect(p.locator(".text-view")).toContainText(`token: ${NEW_VALUE}`);
+  await p.clock.fastForward(61_000);
+  await expect(p.locator(".banner.warn")).toContainText("hidden after 60 seconds");
+  expect(await p.content()).not.toContain(NEW_VALUE);
+  await p.keyboard.press("Enter");
+  await expect(p.locator(".text-view")).toContainText(`token: ${NEW_VALUE}`);
+
+  // A namespace that does not exist says so and does not join the quick keys.
+  await p.goto(`${BASE}/ns/k9w-no-such-ns/pods`);
+  await expect(p.locator(".empty")).toContainText('Namespace "k9w-no-such-ns" not found');
+  expect(await p.evaluate(() => localStorage.getItem("k9w.recentNamespaces") ?? "")).not.toContain("k9w-no-such-ns");
+  await expectClean(p, pw);
+
+  // An address k9w has no page for: a 404 with the app, which says where it went.
+  const resp = await p.goto(`${BASE}/zzz/qqq`);
+  expect(resp.status()).toBe(404);
+  await expect(p.locator(".flash").first()).toContainText('k9w has no page "/zzz/qqq"');
+  await p.close();
+});
+
 test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (409 conflict, 400 masked values) by itself.
   await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|409)/]);

@@ -7,6 +7,27 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Security and UX (web)
+
+- Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,
+  describe, YAML, decode, logs, drain and diagnostic texts and the editor. A copy reads as what
+  is shown; a saved log (`Ctrl-s`) keeps the raw lines.
+- Decoded Secrets and Helm values are hidden after 60 seconds without input, or when the tab is
+  hidden.
+- Signing out, or signing in as another account, drops the recent namespaces, the last
+  conversation id and the usage history from the browser. Bookmarks are now kept per account;
+  the old browser-wide list goes to the first account that signs in after the upgrade.
+- A namespace that does not exist says so and is not added to the quick keys. An address k9w
+  has no page for answers `404` (it was `200`) and the app says where it went.
+- Static files are compressed (brotli, gzip); `Permissions-Policy` is sent; the web manifest
+  has its own content type; `/healthz` and unknown API paths are `no-store`.
+- The first page load asks `GET /api/session`, so the sign-in screen logs no `401`.
+- Cluster display names may not hold invisible or text-direction characters, or repeat
+  another cluster's name. Stored names stay until they are changed. The cluster picker shows
+  whole ids, and the header follows a rename.
+- Pages have a heading for screen readers, a "Skip to the view" link, and a layout that fits a
+  phone.
+
 ### Fixed (chart)
 
 - **`helm upgrade --force` and `helm rollback --force` no longer wipe k9w's state.** The chart

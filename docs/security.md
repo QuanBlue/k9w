@@ -741,7 +741,8 @@ cosign verify ghcr.io/quanblue/k9w:0.1.0 \
   --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# edge: built from the default branch.
+# edge: built from the default branch. The identity ends in the branch's name:
+# refs/heads/master here, refs/heads/main in a fork that uses main.
 cosign verify ghcr.io/quanblue/k9w:edge \
   --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/heads/master \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -759,7 +760,33 @@ cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 
-A valid signature says that this repository's image workflow built the image at that ref. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. Images pushed before signing was added have no signature. The Helm chart attached to a release is not signed.
+The build provenance (SLSA v1, written by BuildKit: the source commit, the build arguments and the base image digests) is attested the same way, per platform. With `$digest` as above:
+
+```sh
+cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type slsaprovenance1 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com |
+  jq -r '.payload | @base64d | fromjson | .predicate.buildDefinition'
+```
+
+Releases up to 0.1.0 have no attested provenance.
+
+A valid signature says that this repository's image workflow built the image at that ref, after the tests of [ci.yml](../.github/workflows/ci.yml) and [e2e.yml](../.github/workflows/e2e.yml) passed on that commit. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. The workflows that gate the publish are part of that source. Images pushed before signing was added have no signature.
+
+## Verify the chart
+
+Releases after 0.1.0 attach `k9w-<version>.tgz.sigstore.json` next to the chart: a keyless cosign signature made by [release.yml](../.github/workflows/release.yml) on the version tag. Download both files and verify before installing:
+
+```sh
+version=<version>   # without the v
+gh release download "v$version" --repo QuanBlue/k9w --pattern 'k9w-*.tgz*'
+cosign verify-blob "k9w-$version.tgz" --bundle "k9w-$version.tgz.sigstore.json" \
+  --certificate-identity "https://github.com/QuanBlue/k9w/.github/workflows/release.yml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+  helm install k9w "k9w-$version.tgz" -n k9w --create-namespace -f values.yaml
+```
+
+The identity names `release.yml`, not `image.yml`. The signature covers the packaged chart only: pin the image it runs with `image.digest` after [verifying it](#verify-the-image).
 
 ## Backups
 
@@ -888,7 +915,6 @@ Not implemented:
 
 - Passwordless sign-in with a passkey, attestation or authenticator-model rules, and an admin view of one account's passkeys.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
-- Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).
 - In-cluster mode, admin console: without a volume the Audit log keeps only the latest 5000 events in the pod's memory since it started (no history across restarts, and each replica shows its own; the full log is stdout); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
 - Assistant: exec for the assistant, and monitoring on its own. (Conversations are stored since [ADR 0014](decisions/0014-central-conversations.md); an administrator cannot read them.)
 - Backups: signing of the backup file by its maker (a restore trusts the file, see [Backups](#backups)); a Lease or other lock outside the keys Secret; restoring a damaged safety backup from the admin console (CLI only).

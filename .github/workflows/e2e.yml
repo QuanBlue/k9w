@@ -1,11 +1,11 @@
 name: e2e
 
 # Browser e2e: the real binary in Chromium against a kind cluster, one job per server mode
-# (hack/e2e/README.md). About a quarter of an hour of runner time per mode at most, so it runs
-# on the default branch, nightly and on demand, not on pull requests.
+# (hack/e2e/README.md). About a quarter of an hour of runner time per mode at most, so it does
+# not run on pull requests. It runs nightly, on demand, and is called by image.yml for every
+# push to the default branch and every version tag, before anything is published.
 on:
-  push:
-    branches: [main, master]
+  workflow_call:
   schedule:
     - cron: "23 2 * * *" # nightly, 02:23 UTC
   workflow_dispatch:
@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
+# One group per ref and commit: a newer push must not cancel the run an older publish waits for.
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   e2e:
@@ -47,9 +48,10 @@ jobs:
       - name: kind cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          version: v0.30.0
+          version: v0.30.0 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
+          # renovate: datasource=docker depName=kindest/node
           node_image: kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
-          kubectl_version: v1.34.0
+          kubectl_version: v1.34.0 # renovate: datasource=github-releases depName=kubernetes/kubernetes
           cluster_name: k9w-e2e # context kind-k9w-e2e: run.sh refuses anything but kind-*
           wait: 120s
       - name: metrics-server (CPU and memory columns)

@@ -1624,7 +1624,7 @@ text. A stored cluster whose address is refused later is shown as `unreachable` 
 **Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
 requests, which make k9w dial an address an admin chose, share one budget of 5 per minute per
 administrator (a sliding window). The sixth gets `429 {"error":{"code":"rate_limited","message":"..."}}`
-with a `Retry-After` header in seconds. Deleting and listing are not counted.
+with a `Retry-After` header in seconds. Deleting and listing are not counted, and neither is a request refused by validation before anything was looked up or connected to (a bad field other than `server`, an unknown id).
 
 **RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
 the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the

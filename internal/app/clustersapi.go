@@ -75,6 +75,19 @@ func (c *clustersAPI) throttle(sess auth.Session) error {
 	}
 }
 
+// refund gives the slot back when the call was refused by validation before
+// anything was looked up or connected to. A refusal about the server field is
+// counted: it can follow a name lookup or a connection.
+func (c *clustersAPI) refund(sess auth.Session, err error) {
+	if c.limit == nil {
+		return
+	}
+	var inv *clusters.InvalidError
+	if errors.As(err, &inv) && inv.Field != "server" || errors.Is(err, clusters.ErrUnknown) || errors.Is(err, clusters.ErrNoStore) {
+		c.limit.refund(sess.Username)
+	}
+}
+
 // rbac answers the manifest as YAML.
 func (c *clustersAPI) rbac(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	y, err := c.reg.RBACManifest(r.PathValue("id"))
@@ -187,9 +200,13 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	b, err := c.decode(r)
 	if err != nil {
+		if c.limit != nil {
+			c.limit.refund(sess.Username)
+		}
 		return err
 	}
 	a, err := c.reg.Add(actor(r, sess), b.spec(""), b.Force)
+	c.refund(sess, err)
 	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
 	if err != nil {
 		return c.fail(w, err)
@@ -214,6 +231,9 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
 	a, err := c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
+	if !b.accessOnly() {
+		c.refund(sess, err)
+	}
 	switch {
 	case b.accessOnly():
 		c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
@@ -283,6 +303,7 @@ func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess au
 // credentials are not logged.
 func (c *clustersAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session, id string, b clusterBody) error {
 	res, err := c.reg.Test(actor(r, sess), id, b.spec(id))
+	c.refund(sess, err)
 	if err == nil && !res.OK {
 		c.record(r, sess, audit.ClusterTest, auditID(id), errors.New("test failed"), "")
 	} else {

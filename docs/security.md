@@ -578,7 +578,7 @@ Threat: k9w impersonates people with their k9w groups, so whatever those groups 
 
 ### 1. Protected namespaces, enforced in k9w
 
-`--protected-namespaces` (env `K9W_PROTECTED_NAMESPACES`, comma list; flag only, not an admin setting). Default in-cluster: k9w's own namespace (`POD_NAMESPACE`, else the ServiceAccount namespace file; the chart sets `POD_NAMESPACE` and sets this variable only when `protectedNamespaces` is not empty (it then adds the release namespace)). Default in local and dev mode: none. `-` turns the in-cluster default off.
+`--protected-namespaces` (env `K9W_PROTECTED_NAMESPACES`, comma list; flag only, not an admin setting). Default in-cluster: k9w's own namespace (`POD_NAMESPACE`, else the ServiceAccount namespace file; the chart sets `POD_NAMESPACE` and sets this variable only when `protectedNamespaces` is not empty (it then adds the release namespace)). In a cluster the list is **added** to k9w's own namespace, which is always protected (earlier versions replaced it with the list). Default in local and dev mode: none. `-` alone turns protection off. The effective list is logged at start (`protected namespaces`).
 
 For anyone not in `k9w:admin` or `k9w:app-admin` (the dev identity counts as admin), a request that targets a protected namespace is refused with `403 namespace_protected` and the message `namespace <ns> is protected: k9w administrators (k9w:admin, k9w:app-admin) only`, before it reaches Kubernetes:
 

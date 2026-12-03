@@ -702,14 +702,17 @@ func TestExecStepUp(t *testing.T) {
 	lines := e.audit.String()
 	for _, want := range []string{
 		`"user":"bob","sourceIP":"127.0.0.1","action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"denied"`,
-		`"action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"success"`,
-		`"action":"exec_end","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"failure"`,
+		// The API server refused the exec: one record, no shell that "started".
+		`"action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"denied","detail":"container=c cmd=sh session=`,
 		`"action":"stepup","resource":"","namespace":"","name":"","outcome":"success"`,
 		`"action":"stepup","resource":"","namespace":"","name":"","outcome":"failure"`,
 	} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("audit lacks %s\n%s", want, lines)
 		}
+	}
+	if strings.Contains(lines, `"action":"exec_end"`) {
+		t.Fatalf("a refused exec has an end record: %s", lines)
 	}
 	if strings.Contains(lines, secret) || strings.Contains(lines, testPassword) || strings.Contains(lines, c.cookie) {
 		t.Fatal("audit log contains secret material")

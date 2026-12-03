@@ -3,9 +3,12 @@ package ws
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,13 +39,31 @@ type ioStream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// What a logs or exec stream reads, for the access re-check.
+	ns, pod, container string
+	why                atomic.Pointer[string] // why it was ended (lifecycle.go)
+
 	// exec only
+	// proc is the connection to the API server. It outlives ctx while the
+	// shell is hung up; kill cuts it.
+	proc      context.Context
+	kill      context.CancelFunc
+	hang      chan []byte // the input of the hang-up
+	up        atomic.Bool // the API server accepted the exec
+	onUp      func()
 	stdin     chan []byte
 	stdinSize atomic.Int64  // bytes queued or being read
 	stdinFree chan struct{} // signalled when the shell has read some input
 	sizes     chan kube.TerminalSize
 	lastInput atomic.Int64 // unix nanoseconds
-	idle      atomic.Bool
+}
+
+// connected records, at the first use of the terminal, that the exec is open:
+// client-go reads the input and the sizes only once the API server accepted it.
+func (st *ioStream) connected() {
+	if st.up.CompareAndSwap(false, true) && st.onUp != nil {
+		st.onUp()
+	}
 }
 
 func (c *conn) newStream(id string, exec bool) *ioStream {
@@ -52,6 +73,8 @@ func (c *conn) newStream(id string, exec bool) *ioStream {
 		st.stdin = make(chan []byte, stdinQueue)
 		st.stdinFree = make(chan struct{}, 1)
 		st.sizes = make(chan kube.TerminalSize, 1)
+		st.proc, st.kill = context.WithCancel(context.WithoutCancel(c.ctx))
+		st.hang = make(chan []byte)
 		st.lastInput.Store(time.Now().UnixNano())
 	}
 	return st
@@ -190,6 +213,7 @@ func (c *conn) logs(m ClientMsg) {
 	}
 	c.release(m.ID)
 	st := c.newStream(m.ID, false)
+	st.ns, st.pod, st.container = m.NS, m.Pod, m.Container
 	if !c.start(st) {
 		st.cancel()
 		c.enqueue(errFrame(m.ID, http.StatusTooManyRequests, "too many subscriptions on this connection"))
@@ -203,12 +227,38 @@ func (c *conn) logs(m ClientMsg) {
 	go func() {
 		defer c.wg.Done()
 		defer c.endStream(st)
-		c.runLogs(st, src, m.NS, m.Pod, opts)
+		c.runLogs(st, src, opts)
 	}()
 }
 
-func (c *conn) runLogs(st *ioStream, src Streamer, ns, pod string, opts kube.LogOptions) {
-	rc, err := src.Logs(st.ctx, ns, pod, opts)
+// auditLogs records that the user reads the log of a container (never what
+// is in it).
+func (c *conn) auditLogs(st *ioStream, opts kube.LogOptions, err error) {
+	ev := AuditEvent{Action: "logs", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/log", Namespace: st.ns,
+		Name: st.pod, Container: st.container, Cluster: c.id.Cluster, Outcome: "started", Previous: opts.Previous, Follow: opts.Follow}
+	if err != nil {
+		ev.Outcome = "error"
+		if forbidden(err) {
+			ev.Outcome = "denied: rbac"
+		}
+	}
+	key := strings.Join([]string{ev.User, ev.Cluster, ev.Namespace, ev.Name, ev.Container, strconv.FormatBool(opts.Previous), ev.Outcome}, "/")
+	if c.h != nil && !c.h.auditedLog(key, time.Now()) {
+		return
+	}
+	c.audit(ev)
+}
+
+func forbidden(err error) bool {
+	se, ok := kube.AsStatus(err)
+	return kube.IsIdentityError(err) || ok && se.Code == http.StatusForbidden
+}
+
+func (c *conn) runLogs(st *ioStream, src Streamer, opts kube.LogOptions) {
+	rc, err := src.Logs(st.ctx, st.ns, st.pod, opts)
+	if err == nil || st.ctx.Err() == nil {
+		c.auditLogs(st, opts, err)
+	}
 	if err != nil {
 		if st.ctx.Err() == nil {
 			c.sendStream(st, outFrame{b: streamErrFrame(st.id, err)})
@@ -408,8 +458,24 @@ func (c *conn) exec(m ClientMsg) {
 	}
 	c.release(m.ID)
 	st := c.newStream(m.ID, true)
+	st.ns, st.pod, st.container = m.NS, m.Pod, m.Container
+	done := func() {}
+	if c.h != nil {
+		free, ok := c.h.takeShell(c.id.Username)
+		if !ok {
+			st.cancel()
+			st.kill()
+			ev.Outcome = "denied: too_many_shells"
+			c.audit(ev)
+			c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "you have too many shells open; close one first"))
+			return
+		}
+		done = free
+	}
 	if !c.start(st) {
 		st.cancel()
+		st.kill()
+		done()
 		c.enqueue(errFrame(m.ID, http.StatusTooManyRequests, "too many shell sessions on this connection"))
 		return
 	}
@@ -417,42 +483,77 @@ func (c *conn) exec(m ClientMsg) {
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
+		defer done()
 		defer c.endStream(st)
 		c.runExec(st, src, m, ev)
 	}()
 }
 
 func (c *conn) runExec(st *ioStream, src Streamer, m ClientMsg, ev AuditEvent) {
-	ev.Outcome = "started"
-	c.audit(ev)
-	go st.watchIdle(c.execIdle())
+	start := time.Now()
+	ev.SessionID = newExecID()
+	// exec.start is recorded when the API server has accepted the exec, so a
+	// refused one is not a shell that ran.
+	var once sync.Once
+	started := func() {
+		once.Do(func() {
+			s := ev
+			s.Outcome = "started"
+			c.audit(s)
+		})
+	}
+	st.onUp = started
+	go c.watchShell(st)
+	returned := make(chan struct{})
+	go st.hangUp(c.hangupWait(), returned)
 
-	code, err := src.Exec(st.ctx, m.NS, m.Pod, kube.ExecOptions{
+	code, err := src.Exec(st.proc, m.NS, m.Pod, kube.ExecOptions{
 		Container: m.Container, Command: m.Command,
 		Stdin:  &stdinReader{st: st},
 		Stdout: &termWriter{c: c, st: st},
 		Resize: st.nextSize,
 	})
+	close(returned)
+	st.kill()
 
-	ev.Action = "exec.end"
+	reason := st.reason()
 	switch {
-	case st.idle.Load():
-		ev.Outcome = "idle_timeout"
-		c.sendStreamFinal(st, errReasonFrame(st.id, http.StatusRequestTimeout, "idle_timeout", "shell closed after inactivity"))
+	case reason != "":
 	case c.ctx.Err() != nil:
-		ev.Outcome = "disconnected"
+		reason = endDisconnected
 	case st.ctx.Err() != nil:
-		ev.Outcome = "closed"
+		reason = endClosed
 	case err == nil:
-		ev.Outcome = "exited"
-		ev.ExitCode = &code
+		reason = endExited
 		c.sendStreamFinal(st, exitFrame(st.id, code))
 	default:
-		ev.Outcome = "error"
+		reason = endError
 		c.log.Debug("exec failed", "err", err)
 		c.sendStreamFinal(st, execErrFrame(st.id, err))
 	}
+	ev.Reason, ev.Duration = reason, time.Since(start)
+	if err == nil {
+		ev.ExitCode = &code
+	}
+	if !st.up.Load() && err != nil {
+		// Never accepted: one record, and no shell ran.
+		ev.Outcome = "error"
+		if forbidden(err) {
+			ev.Outcome = "denied: rbac"
+		}
+		once.Do(func() { c.audit(ev) })
+		return
+	}
+	started()
+	ev.Action, ev.Outcome = "exec.end", reason
 	c.audit(ev)
+}
+
+// newExecID names a shell session, to pair its start with its end.
+func newExecID() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	return hex.EncodeToString(b[:])
 }
 
 // sendStreamFinal sends the last frame of a stream whose context may
@@ -516,25 +617,8 @@ func (c *conn) audit(ev AuditEvent) {
 	a.Audit(c.ctx, ev)
 }
 
-func (st *ioStream) watchIdle(d time.Duration) {
-	tick := min(max(d/10, 10*time.Millisecond), 30*time.Second)
-	t := time.NewTicker(tick)
-	defer t.Stop()
-	for {
-		select {
-		case <-st.ctx.Done():
-			return
-		case <-t.C:
-			if time.Since(time.Unix(0, st.lastInput.Load())) > d {
-				st.idle.Store(true)
-				st.cancel()
-				return
-			}
-		}
-	}
-}
-
 func (st *ioStream) nextSize() (kube.TerminalSize, bool) {
+	st.connected()
 	select {
 	case s := <-st.sizes:
 		return s, true
@@ -563,7 +647,6 @@ func (c *conn) resize(m ClientMsg) {
 		c.enqueue(errFrame(m.ID, http.StatusBadRequest, "invalid terminal size"))
 		return
 	}
-	st.lastInput.Store(time.Now().UnixNano())
 	select { // latest size wins
 	case <-st.sizes:
 	default:
@@ -585,6 +668,11 @@ func (c *conn) stdin(data []byte) {
 	if st == nil || len(payload) == 0 {
 		return
 	}
+	if len(payload) > maxStdinFrame {
+		// Dropped, with an error of no stream: the shell goes on.
+		c.enqueue(errFrame("", http.StatusRequestEntityTooLarge, "terminal input frame too large; send at most 32 KiB at a time"))
+		return
+	}
 	st.lastInput.Store(time.Now().UnixNano())
 	if st.offerStdin(payload) {
 		return
@@ -602,6 +690,7 @@ func (c *conn) stdin(data []byte) {
 		case <-st.ctx.Done():
 			return
 		case <-t.C:
+			st.mark(endStalled)
 			c.sendStreamFinal(st, errFrame(id, http.StatusServiceUnavailable, "terminal input is not being read"))
 			c.endStream(st)
 			return
@@ -642,21 +731,53 @@ type stdinReader struct {
 	held int
 }
 
+// Read gives the shell its input. Once the stream is over, what the user typed
+// and the shell has not read is dropped, and only the hang-up follows.
 func (r *stdinReader) Read(p []byte) (int, error) {
-	if len(r.buf) == 0 {
+	r.st.connected()
+	for {
+		over := r.st.ctx.Err() != nil
+		if over && r.held > 0 {
+			r.buf, r.held = nil, 0
+		}
+		if len(r.buf) > 0 {
+			break
+		}
+		if over {
+			select {
+			case r.buf = <-r.st.hang:
+				r.held = 0
+			case <-r.done():
+				return 0, io.EOF
+			}
+			continue
+		}
 		select {
 		case b := <-r.st.stdin:
 			r.buf, r.held = b, len(b)
 		case <-r.st.ctx.Done():
+			if r.st.hang == nil {
+				return 0, io.EOF
+			}
+		case <-r.done():
 			return 0, io.EOF
 		}
 	}
 	n := copy(p, r.buf)
 	r.buf = r.buf[n:]
-	if len(r.buf) == 0 {
+	if len(r.buf) == 0 && r.held > 0 {
 		r.st.stdinConsumed(r.held)
+		r.held = 0
 	}
 	return n, nil
+}
+
+// done is closed when the exec connection is gone.
+func (r *stdinReader) done() <-chan struct{} {
+	if r.st.proc == nil {
+		return nil
+	}
+	return r.st.proc.Done()
 }
 
 // termWriter sends terminal output as binary frames, with backpressure.
@@ -665,12 +786,16 @@ type termWriter struct {
 	st *ioStream
 }
 
+// Write sends terminal output. Output of a stream that is over is dropped, not
+// refused: an error would cut the connection before the hang-up has ended the
+// shell.
 func (w *termWriter) Write(p []byte) (int, error) {
+	w.st.connected()
 	n := 0
 	for len(p) > 0 {
 		k := min(len(p), maxTermChunk)
 		if !w.c.sendStream(w.st, outFrame{bin: true, b: encodeBinary(w.st.id, p[:k])}) {
-			return n, io.ErrClosedPipe
+			return n + len(p), nil
 		}
 		n += k
 		p = p[k:]

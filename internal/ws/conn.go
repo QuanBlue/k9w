@@ -83,6 +83,11 @@ type Handler struct {
 	// (default 60 s); an error closes the socket. Nil disables it.
 	Recheck         func(*http.Request) error
 	RecheckInterval time.Duration
+	// RecheckOpen, when set, is the check of what is already open: it is used
+	// at every periodic re-check instead of Recheck, and may accept a session
+	// that Recheck, the gate of anything new, refuses (a session a step-up
+	// replaced). Nil uses Recheck for both.
+	RecheckOpen func(*http.Request) error
 	// RecheckFresh is how long a passed re-check also covers new
 	// subscriptions and log streams (default 5 s).
 	RecheckFresh time.Duration
@@ -90,6 +95,11 @@ type Handler struct {
 	MaxExec int
 	// ExecIdleTimeout ends an exec session without input (default 15 min).
 	ExecIdleTimeout time.Duration
+	// ExecMaxLifetime ends an exec session however busy (default 4 h).
+	ExecMaxLifetime time.Duration
+	// MaxExecPerUser limits the shells of one user over all sockets and
+	// clusters of this process (default 8).
+	MaxExecPerUser int
 	// Auditor records exec start and end (default: slog to Logger).
 	Auditor Auditor
 	// ClientIP returns the client address for audit records (default RemoteAddr).
@@ -112,6 +122,11 @@ type Handler struct {
 	lastID  uint64
 	closing bool
 	done    sync.WaitGroup // one per live connection
+
+	shells  map[string]int       // open shells by user
+	logSeen map[string]time.Time // log reads recorded lately
+	// hangupWait is how long a shell gets to end after a hang-up (tests).
+	hangupWait time.Duration
 }
 
 type liveConn struct {
@@ -370,7 +385,7 @@ func (c *conn) clusterGone() {
 		c.hub.Unsubscribe(s)
 	}
 	for _, st := range streams {
-		st.cancel()
+		st.stop(endCluster)
 	}
 }
 
@@ -530,7 +545,7 @@ func (c *conn) rechecker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if !c.sessionValid() {
+			if !c.stillValid() {
 				return
 			}
 		}
@@ -550,7 +565,27 @@ func (c *conn) sessionValid() bool {
 		c.okAt.Store(time.Now().UnixNano())
 		return true
 	}
+	return c.sessionEnded()
+}
+
+// stillValid is the check of what is already open (RecheckOpen). It does not
+// let anything new start.
+func (c *conn) stillValid() bool {
+	if c.h == nil || c.h.RecheckOpen == nil {
+		return c.sessionValid()
+	}
+	if err := c.h.RecheckOpen(c.req); err == nil {
+		return true
+	}
+	return c.sessionEnded()
+}
+
+// sessionEnded ends what is open and closes the socket. It returns false.
+func (c *conn) sessionEnded() bool {
 	c.log.Info("closing websocket: session no longer valid", "user", c.id.Username)
+	// The streams first: closing waits for the client's reply, and no input
+	// may reach a shell meanwhile.
+	c.endAll(endSession)
 	// Close first so the client sees why; it waits for the client's reply.
 	_ = c.ws.Close(websocket.StatusPolicyViolation, "session ended")
 	c.cancel()
@@ -586,7 +621,7 @@ func (h *Handler) RecheckCluster(cluster string) {
 	}
 	h.mu.Unlock()
 	for _, c := range cs {
-		go c.sessionValid() // closing waits for the client's reply
+		go c.stillValid() // closing waits for the client's reply
 	}
 }
 

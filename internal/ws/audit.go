@@ -3,15 +3,16 @@ package ws
 import (
 	"context"
 	"log/slog"
+	"time"
 )
 
 // AuditEvent is one audit record of a WebSocket action. It never holds
 // terminal data.
 type AuditEvent struct {
-	Action    string // "exec.start", "exec.end"
+	Action    string // "exec.start", "exec.end", "logs"
 	User      string
 	SourceIP  string
-	Resource  string // "pods/exec"
+	Resource  string // "pods/exec", "pods/log"
 	Namespace string
 	Name      string // pod
 	Container string
@@ -20,10 +21,18 @@ type AuditEvent struct {
 	Command string
 	// Cluster is the id of a remote cluster; empty for the primary one.
 	Cluster string
-	// Outcome: "started", "exited", "closed", "disconnected", "idle_timeout",
-	// "error", "denied: <reason>".
+	// Outcome: "started", "error", "denied: <reason>", and for exec.end why
+	// the shell ended (the Reason).
 	Outcome  string
-	ExitCode *int // set when Outcome is "exited"
+	ExitCode *int // set when the process ended by itself
+
+	// SessionID pairs the records of one shell; Reason is why it ended and
+	// Duration how long it was open. None of them on a refused request.
+	SessionID string
+	Reason    string
+	Duration  time.Duration
+	// Previous and Follow describe a log read.
+	Previous, Follow bool
 }
 
 // Auditor records audit events. The audit package replaces the default.
@@ -46,6 +55,12 @@ func (a SlogAuditor) Audit(ctx context.Context, e AuditEvent) {
 	}
 	if e.ExitCode != nil {
 		attrs = append(attrs, slog.Int("exitCode", *e.ExitCode))
+	}
+	if e.SessionID != "" {
+		attrs = append(attrs, slog.String("session", e.SessionID))
+	}
+	if e.Reason != "" {
+		attrs = append(attrs, slog.String("end", e.Reason), slog.Duration("duration", e.Duration))
 	}
 	a.Logger.LogAttrs(ctx, slog.LevelInfo, "audit", attrs...)
 }

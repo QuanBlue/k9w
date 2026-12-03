@@ -154,7 +154,7 @@ type HubOptions struct {
 	// MaxRows and MaxRowsPerIdentity bound the rows the watches cache: all of
 	// them, and those of one identity (DefaultMaxRows, DefaultMaxRowsPerIdentity).
 	// The watch count alone does not bound memory: a watch of a large table
-	// costs about 0.4 KiB per row, and the selectors make 64 copies of it.
+	// costs about 0.5 KiB per row, and the selectors make 64 copies of it.
 	MaxRows            int
 	MaxRowsPerIdentity int
 	// HealthyAfter is how long a watch must run for the next failure to start
@@ -215,13 +215,18 @@ func (o *HubOptions) defaults() {
 	}
 }
 
-// Default row budgets. Measured: a cached table costs about 430 bytes per row
-// (2000 rows: 853 KiB), so 100 000 rows are about 41 MiB for one identity and
-// 250 000 about 103 MiB for the process, inside the 192Mi of the chart. A
-// table of a few thousand rows, even in a dozen views, is far below them.
+// Default row budgets. Measured (2026-12, Go heap after a collection): a cached
+// row costs about 430 bytes for a ConfigMap and 540 for a pod row of nine
+// columns, so 100 000 rows are 40 to 55 MiB for one identity and 200 000 are 80
+// to 105 MiB for the process. The process needs more than that: about 750 bytes
+// of RSS per row without a memory limit, and its own base of some 35 MiB. Under
+// the 192Mi of the chart the 90% soft limit holds it, with little to spare at
+// the full budget; listing large pod tables takes far more while it runs
+// (docs/benchmark.md). A table of a few thousand rows, even in a dozen views,
+// is far below these budgets.
 const (
 	DefaultMaxRowsPerIdentity = 100_000
-	DefaultMaxRows            = 250_000
+	DefaultMaxRows            = 200_000
 )
 
 // ErrTooManyWatches is returned by Subscribe when a watch budget is full: the

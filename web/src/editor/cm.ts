@@ -6,6 +6,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
+import { INVISIBLE } from "../text/visible";
 import { tags as t } from "@lezer/highlight";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
 import { modeLabel } from "./vimmode";
@@ -99,7 +100,8 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
         EditorView.lineWrapping,
         lineNumbers(),
         highlightActiveLineGutter(),
-        highlightSpecialChars(),
+        // Also the zero-width and bidi characters CodeMirror does not mark by itself (text/visible.ts).
+        highlightSpecialChars({ addSpecialChars: INVISIBLE }),
         drawSelection(),
         history(),
         indentOnInput(),

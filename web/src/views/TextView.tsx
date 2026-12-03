@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { EdgeCues } from "../components/EdgeCues";
+import { hideWhenIdle, REVEAL_SECONDS } from "../text/autohide";
 import { Banner, Frame } from "../components/Frame";
 import { helmHidden, isHelmRes, valuesKey, valuesTitle } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
@@ -15,6 +16,7 @@ import { formatRoute, type Route } from "../router";
 import { cuesFor, sameCues } from "../text/edges";
 import { findMatches, nextMatch, segments, tokenizeYaml } from "../text/highlight";
 import { posOf, sliceLines } from "../text/select";
+import { visible } from "../text/visible";
 import { lineAt, prefixRows, readWrap, writeWrap } from "../text/wrap";
 import { ROW_H } from "../table/model";
 import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, isViewer, takeReveal, writeErrorText } from "../writes";
@@ -62,6 +64,18 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   // A view of values opened without the key for this object (deep link, reload, Enter) asks first.
   const [ask, setAsk] = createSignal(sensitive && !off && !takeReveal(hvalues ? valuesKey(props.route.ns, props.route.name!) : objPath()));
   const [run, setRun] = createSignal(0);
+  /** The values were dropped by the idle timer: the ask banner says so. */
+  const [hidden, setHidden] = createSignal(false);
+  createEffect(() => {
+    if (!sensitive || ask() || lines().length === 0) return;
+    onCleanup(
+      hideWhenIdle(() => {
+        setHidden(true);
+        setAsk(true);
+        setLines([]);
+      }),
+    );
+  });
   const gone = useGone(env, props.res, ns(), props.route.name!, !helm && !off);
 
   createEffect(
@@ -107,7 +121,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         req
           .then((r) => {
             if (!alive) return;
-            setLines((r.text ?? "").replace(/\n$/, "").split("\n"));
+            setLines(visible(r.text ?? "").replace(/\n$/, "").split("\n"));
             setMasked(!sensitive && (r.masked || secret));
             setShownRev(r.rev);
           })
@@ -290,6 +304,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         return;
       case "reveal":
         if (ask()) {
+          setHidden(false);
           setAsk(false);
           setRun((n) => n + 1);
         }
@@ -355,6 +370,9 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       {/* Hidden on an error: there is nothing to wrap or search. Each entry is a button that presses its key. */}
       <Show when={!err()}>
         <div class="text-indicator" role="status" aria-live="off">
+          <Show when={sensitive && !ask()}>
+            <span>Hidden after {REVEAL_SECONDS}s idle</span>
+          </Show>
           <Show when={hvalues && !ask()}>
             <Key k="v">
               <kbd>&lt;v&gt;</kbd> All values:<b classList={{ on: all() }}>{all() ? "On" : "Off"}</b>
@@ -393,7 +411,9 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       </Show>
       <Show when={ask()}>
         <Banner level="warn">
-          {hvalues
+          {hidden()
+            ? `The values were hidden after ${REVEAL_SECONDS} seconds without input, or when the tab was hidden. Press <enter> to show them again, or <esc> to go back.`
+            : hvalues
             ? "The values of release " + scope() + " are shown in clear: they are treated like Secrets. Press <enter> to reveal them, or <esc> to go back."
             : "Decoding shows the values of Secret " + scope() + " in clear. Press <enter> to reveal them, or <esc> to go back."}
         </Banner>

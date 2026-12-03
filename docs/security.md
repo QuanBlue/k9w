@@ -118,8 +118,10 @@ confirms both halves: separate sessions, and a page of one instance reading the 
 
 The same applies to what k9w keeps in the browser's local storage. Bookmarks (`:bm`) are
 names and k9w addresses: no object data, Secret values or tokens, but they do show names of
-namespaces, resources and filters to anyone with the same browser profile, any k9w account
-used in it, and any script of the same origin. Opening a bookmark is opening a link: the
+namespaces, resources and filters to anyone with the same browser profile and any script of
+the same origin. Each account sees its own list only. Signing out drops the recently used
+namespaces, the id of the last assistant conversation and the header's usage history, and so
+does signing in as another account. Opening a bookmark is opening a link: the
 server and Kubernetes check it as the signed-in user.
 
 Use a dedicated host (`https://k9w.example.com`) when shells, Secret reveal or write actions
@@ -641,7 +643,7 @@ Not covered:
 
 ### Reveal
 
-With `--feature-secret-reveal`, `GET /api/object/_/v1/secrets/<ns>/<name>?reveal=true` returns the Secret with its real `data` (base64, as stored), without `managedFields` and without the last-applied annotation. It passes the write gates above (CSRF token, flag, step-up, RBAC `get`), answers with `Cache-Control: no-store`, and is audited as `secret_reveal` with the Secret's name only. The page asks for an explicit key press for each Secret (`x` to decode, `e` to edit, `Enter` when arriving by a link), keeps the values only while the view is open, and never stores them. Values are not written to any log; the e2e suite greps the server output for the test values.
+With `--feature-secret-reveal`, `GET /api/object/_/v1/secrets/<ns>/<name>?reveal=true` returns the Secret with its real `data` (base64, as stored), without `managedFields` and without the last-applied annotation. It passes the write gates above (CSRF token, flag, step-up, RBAC `get`), answers with `Cache-Control: no-store`, and is audited as `secret_reveal` with the Secret's name only. The page asks for an explicit key press for each Secret (`x` to decode, `e` to edit, `Enter` when arriving by a link), keeps the values only while the view is open, drops them after 60 seconds without input or when the tab is hidden (the editor of a Secret does not), and never stores them. Values are not written to any log; the e2e suite greps the server output for the test values.
 
 ## Feature flags
 
@@ -724,8 +726,10 @@ A failed write to one sink does not stop k9w or the other sinks; it is logged at
 
 ## HTTP hardening
 
-- Response headers on every response (answers under `/_pf/` replace most of them; see [Port forwarding](#port-forwarding)): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
+- Response headers on every response (answers under `/_pf/` replace most of them; see [Port forwarding](#port-forwarding)): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Permissions-Policy` turns off camera, microphone, geolocation, payment and USB. `Strict-Transport-Security` is added when the external URL is `https`; it has `includeSubDomains`, so every host below k9w's host name must then serve `https` too.
 - API and auth responses are `Cache-Control: no-store`.
+- Static files are sent with brotli or gzip compression; API responses are not compressed.
+- Text from the cluster is shown with bidi and zero-width characters marked (tables, describe, YAML, logs, editor). A shell shows its output as a terminal does.
 - Only resources discovery lists are read or written; the API server path verbs `watch` and `proxy` are refused as resource names, and a read must return the requested object, so Secret masking cannot be bypassed through another API path.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints. Bodies that go through a port forward are streamed without this limit.
@@ -743,7 +747,8 @@ cosign verify ghcr.io/quanblue/k9w:0.1.0 \
   --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# edge: built from the default branch.
+# edge: built from the default branch. The identity ends in the branch's name:
+# refs/heads/master here, refs/heads/main in a fork that uses main.
 cosign verify ghcr.io/quanblue/k9w:edge \
   --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/heads/master \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -761,7 +766,33 @@ cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 
-A valid signature says that this repository's image workflow built the image at that ref. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. Images pushed before signing was added have no signature. The Helm chart attached to a release is not signed.
+The build provenance (SLSA v1, written by BuildKit: the source commit, the build arguments and the base image digests) is attested the same way, per platform. With `$digest` as above:
+
+```sh
+cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type slsaprovenance1 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com |
+  jq -r '.payload | @base64d | fromjson | .predicate.buildDefinition'
+```
+
+Releases up to 0.1.0 have no attested provenance.
+
+A valid signature says that this repository's image workflow built the image at that ref, after the tests of [ci.yml](../.github/workflows/ci.yml) and [e2e.yml](../.github/workflows/e2e.yml) passed on that commit. It says nothing about the quality of the source, and anyone who can push to the default branch or push a version tag can produce a signed image. The workflows that gate the publish are part of that source. Images pushed before signing was added have no signature.
+
+## Verify the chart
+
+Releases after 0.1.0 attach `k9w-<version>.tgz.sigstore.json` next to the chart: a keyless cosign signature made by [release.yml](../.github/workflows/release.yml) on the version tag. Download both files and verify before installing:
+
+```sh
+version=<version>   # without the v
+gh release download "v$version" --repo QuanBlue/k9w --pattern 'k9w-*.tgz*'
+cosign verify-blob "k9w-$version.tgz" --bundle "k9w-$version.tgz.sigstore.json" \
+  --certificate-identity "https://github.com/QuanBlue/k9w/.github/workflows/release.yml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+  helm install k9w "k9w-$version.tgz" -n k9w --create-namespace -f values.yaml
+```
+
+The identity names `release.yml`, not `image.yml`. The signature covers the packaged chart only: pin the image it runs with `image.digest` after [verifying it](#verify-the-image).
 
 ## Backups
 
@@ -890,7 +921,6 @@ Not implemented:
 
 - Passwordless sign-in with a passkey, attestation or authenticator-model rules, and an admin view of one account's passkeys.
 - OIDC. The authentication code sits behind an interface so it can be added, but nothing implements it.
-- Signing of the Helm chart package (the images are signed, see [Verify the image](#verify-the-image)).
 - In-cluster mode, admin console: without a volume the Audit log keeps only the latest 5000 events in the pod's memory since it started (no history across restarts, and each replica shows its own; the full log is stdout); Security and Server are read-only, shown from the chart values; creating or deleting groups exists in local mode only.
 - Assistant: exec for the assistant, and monitoring on its own. (Conversations are stored since [ADR 0014](decisions/0014-central-conversations.md); an administrator cannot read them.)
 - Backups: signing of the backup file by its maker (a restore trusts the file, see [Backups](#backups)); a Lease or other lock outside the keys Secret; restoring a damaged safety backup from the admin console (CLI only).

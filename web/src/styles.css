@@ -3225,7 +3225,7 @@ button.link:hover {
 }
 .cp-row {
   display: grid;
-  grid-template-columns: 2ch minmax(8ch, 14ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1.3fr);
+  grid-template-columns: 2ch minmax(8ch, 24ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1fr);
   column-gap: 2ch;
   white-space: nowrap;
 }
@@ -3245,6 +3245,9 @@ button.link:hover {
   overflow-y: auto;
 }
 .cp-id {
+  /* The whole id, wrapped: two long ids with a common start must not look alike. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-weight: bold;
 }
 .cp-server {
@@ -3554,4 +3557,36 @@ button.link:hover {
 .rbac-yaml.rbac-short {
   min-height: calc(var(--row-h) * 3);
   max-height: calc(100vh - var(--row-h) * 25);
+}
+
+/* "Skip to the view": off screen until it has the keyboard. */
+.skip-link {
+  position: absolute;
+  left: 4px;
+  top: -100px;
+  z-index: 100;
+}
+.skip-link:focus {
+  top: 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--dim);
+  padding: 2px 1ch;
+  font: inherit;
+}
+
+/* A phone: the key hints and charts have no room, and the bottom bar wraps instead of being cut. */
+@media (max-width: 700px) {
+  .header {
+    gap: 2ch;
+    height: auto;
+  }
+  .header > .menu,
+  .header > .pulse-col,
+  .logo-col > .logo {
+    display: none;
+  }
+  .footer-row {
+    flex-wrap: wrap;
+  }
 }

@@ -78,6 +78,30 @@ func (s *Server) meAPI() http.Handler {
 	}))
 }
 
+// sessionAPI answers 200 whether there is a session or not, so that the first load of the sign-in
+// page does not log a 401 in the browser. It tells what /api/me would: the code of the refusal.
+// Anything that is not a missing or unfinished sign-in stays an error.
+func (s *Server) sessionAPI() http.Handler {
+	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, err := s.auth.Identify(r)
+		if err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
+			return
+		}
+		code := "unauthenticated"
+		var ce CodedError
+		if errors.As(err, &ce) && ce.HTTPStatus() >= 400 && ce.ErrorCode() != "" {
+			if ce.HTTPStatus() != http.StatusUnauthorized {
+				writeAuthError(w, err)
+				return
+			}
+			code = ce.ErrorCode()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false, "code": code})
+	}))
+}
+
 // handleMeDenied is /api/me for an account that has no access to the cluster.
 func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	groups := id.Groups
@@ -353,6 +377,7 @@ func (s *Server) client(w http.ResponseWriter, r *http.Request, id kube.Identity
 
 // handleHealthz says the process is up. It reveals nothing else.
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -385,6 +410,7 @@ func (s *Server) ready(ctx context.Context) bool {
 }
 
 func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 }
 

@@ -21,6 +21,7 @@ unset GOMEMLIMIT
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
+# renovate: datasource=go depName=sigs.k8s.io/kwok
 KWOK_VERSION=v0.8.0
 name=k9w-bench
 port="${BENCH_PORT:-9106}"

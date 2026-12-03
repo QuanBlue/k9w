@@ -3,6 +3,8 @@
 import { parseTableFilter } from "../filter";
 
 export interface EmptyInput {
+  /** The namespace of the list, when the cluster has no namespace of that name. */
+  missingNs?: string;
   /** Rows before the filter. */
   total: number;
   /** The active filter text ("" when none). */
@@ -20,6 +22,7 @@ export interface EmptyText {
 }
 
 export function emptyText(e: EmptyInput): EmptyText {
+  if (e.missingNs && e.total === 0) return { text: `Namespace "${e.missingNs}" not found`, hint: "<0> lists all namespaces, :ns the ones that exist" };
   if (e.filter && e.total > 0) {
     return { text: `No match for /${e.filter} (${e.total} ${e.total === 1 ? "row" : "rows"} hidden)`, hint: "<esc> clears the filter" };
   }

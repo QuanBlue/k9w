@@ -7,6 +7,7 @@ import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
 import { statusLabel } from "../clusters";
 import { Logo } from "./Logo";
+import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
 import { DiagLineView } from "./Diag";
 import { logoState, type DiagReport } from "../diag";
@@ -114,6 +115,8 @@ export function Header(props: HeaderProps): JSX.Element {
     const viewer = me()?.access?.role === "viewer";
     return ` [${f.readOnly || viewer ? "RO" : "RW"}${f.exec && !viewer ? "+shell" : ""}]`;
   };
+  // The listed name follows a rename; /api/me has the one of when the page loaded.
+  const clusterName = () => visible(props.cluster?.displayName || me()?.cluster || "n/a");
   // A clock for the countdown, ticking only while there is a session end to count to.
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -127,14 +130,14 @@ export function Header(props: HeaderProps): JSX.Element {
         {/* The name of the selected cluster: for the primary one, its kubeconfig context ("in-cluster" inside a pod). */}
         <dt>Context:</dt>
         <dd>
-          {me()?.cluster || "n/a"}
+          {clusterName()}
           {access()}
         </dd>
         <dt>Cluster:</dt>
         <dd>
-          <Show when={props.onCluster} fallback={me()?.cluster || "n/a"}>
+          <Show when={props.onCluster} fallback={clusterName()}>
             <button type="button" class="link" tabindex="-1" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
-              {me()?.cluster || "n/a"}
+              {clusterName()}
             </button>
           </Show>
           <Show when={props.cluster}>

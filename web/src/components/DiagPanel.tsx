@@ -8,6 +8,7 @@ import type { Route } from "../router";
 import { useNow } from "./Diag";
 import { Modal } from "./Dialogs";
 import { Hint } from "./MenuBox";
+import { visible } from "../text/visible";
 
 export interface DiagPanelProps {
   report: DiagReport | null;
@@ -200,7 +201,7 @@ export function DiagPanel(props: DiagPanelProps): JSX.Element {
                           <div class="dg-td dg-icon">{f.icon}</div>
                           <div class="dg-td">{f.checkLabel}</div>
                           <div class="dg-td" data-col="reason">
-                            {f.reason}
+                            {visible(f.reason)}
                           </div>
                           <div class="dg-td" data-col="namespace">
                             {f.namespace}
@@ -220,8 +221,8 @@ export function DiagPanel(props: DiagPanelProps): JSX.Element {
                             </Show>
                           </div>
                           <div class="dg-td">{f.count}</div>
-                          <div class="dg-td" data-col="message" title={f.message}>
-                            {f.message}
+                          <div class="dg-td" data-col="message" title={visible(f.message)}>
+                            {visible(f.message)}
                           </div>
                         </div>
                       )}
@@ -232,8 +233,8 @@ export function DiagPanel(props: DiagPanelProps): JSX.Element {
                   <Show when={picked()}>
                     {(f) => (
                       <>
-                        <b>{f().reason}</b>
-                        {f().name ? ` ${f().namespace ? f().namespace + "/" : ""}${f().name}` : ""}: {f().message}
+                        <b>{visible(f().reason)}</b>
+                        {f().name ? ` ${f().namespace ? f().namespace + "/" : ""}${f().name}` : ""}: {visible(f().message)}
                       </>
                     )}
                   </Show>

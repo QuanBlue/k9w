@@ -34,6 +34,16 @@ export function useNamespace(ns: string) {
   }
 }
 
+/** Sign-out, or another account on this browser. */
+export function forgetRecent() {
+  setRecent([]);
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // storage disabled: nothing was kept
+  }
+}
+
 // The namespaces a user whose roles are all namespace-scoped is limited to; null: no limit. The
 // server refuses the others anyway (the cluster's RBAC does), this only keeps them out of the lists.
 const [limit, setLimit] = createSignal<string[] | null>(null);

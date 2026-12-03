@@ -3,16 +3,68 @@
   "extends": [
     "config:recommended"
   ],
+  "minimumReleaseAge": "3 days",
+  "osvVulnerabilityAlerts": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tool versions in the Makefile and hack/ scripts: the version is on the line after the renovate comment.",
+      "managerFilePatterns": [
+        "/^Makefile$/",
+        "/^hack/.+\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[^\\n]*?(?:@|=\"\\$\\{\\w+:-|=)(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Tool versions in workflow inputs, marked at the end of the line.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:version|kubectl_version): (?<currentValue>v\\d+\\.\\d+\\.\\d+) # renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The kind node image: tag and digest.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+node_image: [^:\\s]+:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
+    }
+  ],
   "packageRules": [
     {
       "description": "Majors that need a deliberate migration: Node stays on the 22 LTS, CI on Helm 3 until the chart is e2e-tested with Helm 4, solid-js 2 is a rewrite that vite-plugin-solid does not support yet.",
-      "matchDepNames": ["node", "helm", "solid-js"],
-      "matchUpdateTypes": ["major"],
+      "matchDepNames": [
+        "node",
+        "helm",
+        "solid-js"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "enabled": false
     },
     {
+      "description": "The cluster the e2e runs on: kind, its node image and kubectl move together.",
+      "matchDepNames": [
+        "kindest/node",
+        "kubernetes-sigs/kind",
+        "kubernetes/kubernetes"
+      ],
+      "groupName": "e2e cluster"
+    },
+    {
       "description": "The example overlay pins a placeholder digest of our own image; nothing to update.",
-      "matchDepNames": ["ghcr.io/quanblue/k9w"],
+      "matchDepNames": [
+        "ghcr.io/quanblue/k9w"
+      ],
       "enabled": false
     }
   ]

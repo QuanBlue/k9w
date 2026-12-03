@@ -9,6 +9,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 chart="$root/deploy/helm/k9w"
 kube_version="${KUBE_VERSION:-1.34.0}"
+# renovate: datasource=go depName=github.com/yannh/kubeconform
 KUBECONFORM="go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0"
 # Gateway API CRD schemas (HTTPRoute) come from the community CRD catalog.
 crd_schemas='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'

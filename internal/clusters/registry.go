@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -677,6 +678,11 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if r.lookup(spec.ID) != nil {
 		return AdminInfo{}, ErrExists
 	}
+	if strings.TrimSpace(spec.DisplayName) != "" {
+		if err := r.nameFree(name, spec.ID); err != nil {
+			return AdminInfo{}, err
+		}
+	}
 	if err := r.vet(ctx, creds, force); err != nil {
 		return AdminInfo{}, err
 	}
@@ -695,6 +701,22 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	r.mu.Unlock()
 	r.startEntry(e)
 	return r.adminInfo(e), nil
+}
+
+// nameFree refuses a display name another cluster shows: the header shows the name only.
+func (r *Registry) nameFree(name, id string) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for other, e := range r.entries {
+		if other != id && strings.EqualFold(e.display(), name) {
+			return invalid("displayName", "cluster %q has this name already", other)
+		}
+	}
+	// The command line has no connection to the primary cluster, so no name of it.
+	if r.primary != nil && r.primary.factory != nil && id != DefaultID && strings.EqualFold(r.primary.display(), name) {
+		return invalid("displayName", "the primary cluster has this name already")
+	}
+	return nil
 }
 
 // Update changes a stored cluster. Credential fields the spec leaves out keep
@@ -718,9 +740,13 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	st := old.stored
 	oldAcc := r.accessOf(old)
 	st.Access, st.RBACApplied = oldAcc.entries, oldAcc.applied
-	if spec.DisplayName != "" {
+	// A name stored before these rules is kept as long as it is not changed.
+	if spec.DisplayName != "" && strings.TrimSpace(spec.DisplayName) != st.DisplayName {
 		name, err := cleanDisplayName(spec.DisplayName, id)
 		if err != nil {
+			return AdminInfo{}, err
+		}
+		if err := r.nameFree(name, id); err != nil {
 			return AdminInfo{}, err
 		}
 		st.DisplayName = name

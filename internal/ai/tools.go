@@ -1000,6 +1000,10 @@ func (t *Toolbox) getYAML(ctx context.Context, a args) outcome {
 		return kerr(err, "get", g.Resource, scopeOf(ns, res.Namespaced))
 	}
 	kube.Sanitize(g, obj) // always: masks Secret values
+	// The last-applied annotation repeats the object as one JSON string, out
+	// of reach of the structural redaction: a credential in an env value would
+	// reach the provider through it. It is dropped for every kind.
+	dropLastApplied(obj)
 	if t.redact {
 		RedactObject(obj)
 	}

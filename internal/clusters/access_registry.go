@@ -204,6 +204,25 @@ func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry
 	return r.setAccessLocked(ctx, id, clean, nil)
 }
 
+// StoreAccess is SetAccess for the CLI (`k9w cluster access --set`), where the
+// primary cluster has no factory to describe it with.
+func (r *Registry) StoreAccess(ctx context.Context, id string, table []AccessEntry) error {
+	if r.store == nil {
+		return ErrNoStore
+	}
+	clean, err := CleanAccess(table, r.groupSource().Allowed())
+	if err != nil {
+		return err
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	_, err = r.storeAccessLocked(ctx, id, clean, nil)
+	return err
+}
+
 // setAccessLocked stores clean. applied, when not nil, is the new applied marker;
 // nil keeps the hash of the manifest that was applied.
 func (r *Registry) setAccessLocked(ctx context.Context, id string, clean []AccessEntry, applied *string) (AdminInfo, error) {

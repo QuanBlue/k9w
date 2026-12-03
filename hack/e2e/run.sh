@@ -324,6 +324,10 @@ add_users() { # users file
   printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
   printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
   printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --users-file "$1" >/dev/null
+  # Since assess-1 D3 a new install gives viewers and editors no namespace until an administrator
+  # assigns some: give the groups all namespaces of the primary cluster, as the specs expect.
+  printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]},{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]' |
+    "$bin" cluster access default --set - --users-file "$1" >/dev/null 2>&1 || { echo "   cannot set the access table of the primary cluster" >&2; return 1; }
 }
 
 run_mode() {

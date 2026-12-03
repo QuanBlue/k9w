@@ -1123,13 +1123,15 @@ body.splitting .admin-main {
   background: var(--rc);
   color: var(--cursor-fg);
 }
-/* A row marked for a bulk action (space): tinted, with a bar at its left edge. */
+/* A row marked for a bulk action (space): tinted, with a thin bar at its left edge (no wider
+   than the cell padding, so no text is covered); under the cursor, a frame. */
 .tr.mk:not(.sel) {
   background: color-mix(in srgb, var(--title-hl) 24%, transparent);
-  box-shadow: inset 3px 0 0 var(--title-hl);
+  box-shadow: inset 2px 0 0 var(--title-hl);
 }
 .tr.sel.mk {
-  box-shadow: inset 6px 0 0 var(--cursor-fg);
+  outline: 2px solid var(--title-hl);
+  outline-offset: -2px;
 }
 /* Empty list: the headers stay; a quiet note sits in the free area, a third of the way down. */
 .empty {

@@ -228,7 +228,7 @@ deploy/                  Helm chart, generated Kustomize base, overlays
 Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE
 ```
 
-`hack/e2e` drives the real binary in Chromium. It needs a kind cluster; CI runs it on the default branch, nightly and on demand (`.github/workflows/e2e.yml`). See `hack/e2e/README.md`.
+`hack/e2e` drives the real binary in Chromium. It needs a kind cluster; CI runs it nightly, on demand and before anything is published from the default branch or a version tag (`.github/workflows/e2e.yml`). See `hack/e2e/README.md`.
 
 The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize base is generated from it by `make kustomize` and never edited by hand; CI fails when the two disagree.
 

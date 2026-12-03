@@ -1,10 +1,14 @@
 name: image
 
-# Builds the multi-arch container image and pushes it to GHCR.
+# Builds the multi-arch container image and pushes it to GHCR; on a version tag also creates
+# the GitHub release.
 #   push to main/master -> ghcr.io/<owner>/k9w:edge, :sha-<short>
-#   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>
+#   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>, then the
+#                          release (release.yml)
 #   pull_request        -> build amd64 only, size check, no push
 #   workflow_dispatch   -> publishes only from main/master or a v* tag
+# Nothing is published unless ci.yml (tests, govulncheck, chart checks) and e2e.yml pass on the
+# same commit: both run here and the publish job needs them.
 # Every push is signed by digest with cosign (keyless: the workflow's GitHub OIDC identity), and
 # each platform's SBOM is attested to it; verification: docs/security.md#verify-the-image.
 # Only the publish job holds packages: write and id-token: write; pull requests never run it.
@@ -22,14 +26,17 @@ on:
       - internal/**
       - web/**
       - hack/check-image-size.sh
+      - hack/release-notes.sh
       - .github/workflows/image.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only a newer push to a pull request cancels a run. A push to a branch or tag gets a group of
+# its own, so no commit loses its CI verdict; the publish job guards the moving edge tag.
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -37,6 +44,15 @@ env:
   IMAGE_MAX_SIZE: "26214400" # 25 MiB, same limit as `make image`
 
 jobs:
+  # Pull requests run ci.yml on their own and do not publish.
+  ci:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  e2e:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/e2e.yml
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,6 +67,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # git describe for the version string
+
+      # Before anything is pushed: a tag that disagrees with the chart or has no CHANGELOG
+      # section must not leave a published image behind without a release.
+      - name: Tag matches the chart and the CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bash hack/release-notes.sh "${GITHUB_REF_NAME#v}" >/dev/null
 
       - name: Version metadata
         id: ver
@@ -83,7 +105,8 @@ jobs:
         run: docker run --rm k9w:ci version
 
   publish:
-    needs: build # only after the size gate and the smoke test
+    # No status function in `if`, so a failed or skipped need skips this job.
+    needs: [build, ci, e2e]
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
@@ -102,13 +125,30 @@ jobs:
         id: name
         run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
+      # Runs for older commits can finish after newer ones: only the branch tip may move edge.
+      - name: Is this still the branch tip?
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          edge=false
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)"
+            if [[ "$tip" == "$GITHUB_SHA" ]]; then
+              edge=true
+            else
+              echo "::notice::$GITHUB_REF_NAME moved on to $tip: edge is left to that commit"
+            fi
+          fi
+          echo "edge=$edge" >> "$GITHUB_OUTPUT"
+
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: ${{ steps.name.outputs.image }}
           tags: |
-            type=edge,branch=main
-            type=edge,branch=master
+            type=edge,branch=main,enable=${{ steps.tip.outputs.edge }}
+            type=edge,branch=master,enable=${{ steps.tip.outputs.edge }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
@@ -141,7 +181,7 @@ jobs:
             VERSION=${{ needs.build.outputs.version }}
             COMMIT=${{ needs.build.outputs.commit }}
             DATE=${{ needs.build.outputs.date }}
-          provenance: mode=max
+          provenance: mode=max,version=v1 # SLSA v1; attested below
           sbom: true
           cache-from: type=gha,scope=publish
           cache-to: type=gha,mode=max,scope=publish
@@ -174,6 +214,23 @@ jobs:
             cosign attest --yes --type spdxjson --predicate "$sbom" "${IMAGE}@${platform}"
           done
 
+      # The SLSA provenance buildx stored (provenance: above) is unsigned too: same treatment.
+      - name: Attest the provenance
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          index="$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}")"
+          for arch in amd64 arm64; do
+            platform="$(jq -er --arg a "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest' <<<"$index")"
+            provenance="$RUNNER_TEMP/provenance-$arch.json"
+            docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
+              --format "{{ json (index .Provenance \"linux/$arch\").SLSA }}" >"$provenance"
+            jq -e '.buildDefinition.buildType' "$provenance" >/dev/null # SLSA v1, not "null"
+            cosign attest --yes --type slsaprovenance1 --predicate "$provenance" "${IMAGE}@${platform}"
+          done
+
       - name: Summary
         env:
           IMAGE: ${{ steps.name.outputs.image }}
@@ -189,3 +246,11 @@ jobs:
             echo "${TAGS}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: publish # the release page appears only once the tag's image is pushed and signed
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write # create the release and upload the chart
+      id-token: write # keyless signing of the chart
+    uses: ./.github/workflows/release.yml

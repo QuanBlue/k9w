@@ -36,6 +36,7 @@ type ioStream struct {
 	id     string
 	exec   bool
 	ai     bool // an assistant turn; counts against neither limit
+	aiDone bool // the closing event of the turn was sent (under conn.mu)
 	ctx    context.Context
 	cancel context.CancelFunc
 

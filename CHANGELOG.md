@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Assistant over the socket
+
+- A question sent right after the answer's end no longer fails with "an assistant turn is
+  already running on this connection".
+
 ### Sign-in
 
 - Over plain `http://`, WebKit browsers (Safari) refuse the session cookie. The sign-in screen

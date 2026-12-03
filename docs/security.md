@@ -586,6 +586,7 @@ For anyone not in `k9w:admin` or `k9w:app-admin` (the dev identity counts as adm
 
 - every object route (read, describe, apply, delete, scale, restart, Secret reveal), including the Namespace object itself;
 - Helm routes (history, manifest, notes, values, rollback, uninstall);
+- the XRay (`/api/xray`): a protected namespace in the path is refused, and an all-namespaces tree leaves its objects out;
 - WebSocket subscriptions, log streams and exec;
 - the assistant's reads (list, get, describe, logs, Helm). Its proposals fail at their live read.
 

@@ -80,6 +80,8 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `s` | Shell (pods and containers); needs the server flag, see below |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
+| `Shift-j` | Jump to the owner of the row (see [Related objects](#related-objects); not in containers or Helm releases) |
+| `Shift-x` | XRay of a pod, workload, Job, CronJob or Service (see [Related objects](#related-objects)) |
 | `a` | Assistant panel, when the server has it on (see [Assistant](#assistant-a-ai)) |
 
 ### Filters
@@ -120,6 +122,8 @@ Bookmarks are kept in this browser only (local storage, one list per k9w address
 | Services | Pods selected by the service |
 | Nodes | Pods scheduled on the node |
 | Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs | Pods selected by the object's selector |
+| CronJobs | The Jobs it controls (then `Enter` for a Job's pods) |
+| CustomResourceDefinitions | The objects it defines, in the namespace you last used (`Esc` returns; `d` and `y` describe the definition) |
 | Roles, ClusterRoles | The rules of the role (`d` and `y` still describe it and show its YAML) |
 | Anything else | Describe |
 
@@ -128,6 +132,23 @@ Bookmarks are kept in this browser only (local storage, one list per k9w address
 The rules view (`:rbac`, `Enter` on a Role or ClusterRole, `r` on a RoleBinding or ClusterRoleBinding, which opens the role its `roleRef` names) is the k9s Rbac table: one row per resource and API group with the columns `NAME`, `APIGROUP`, `GET`, `LIST`, `WATCH`, `CREATE`, `PATCH`, `UPDATE`, `DELETE`, `DEL-LIST` (the `deletecollection` verb), `EXTRAS` and `RESOURCE-NAMES`. A green `✓` means the role allows the verb, a red `×` that it does not. The verb `*` marks every column and is listed in `EXTRAS`; other verbs (`bind`, `escalate`, `impersonate`, `use`, `approve`, `sign`...) appear in `EXTRAS`. A subresource such as `pods/exec` shows as `exec`; non-resource URLs (`/healthz`) come last. Rules with the same resource and group merge; a rule limited by `resourceNames` stays on its own row, with the names in `RESOURCE-NAMES`. Rows are sorted by group (core first), then resource. The role is read with your own identity, so a protected namespace or a role you may not read shows the usual error. The table follows changes to the role. `/` filters, `d` and `y` describe the role, `Esc` goes back.
 
 A service without a selector, or a workload with an empty selector, shows a message instead of a list. `Esc` returns to where you came from, with the cursor on the row you left.
+
+### Related objects
+
+`Shift-j` goes from a row to its controlling owner (without a controller, its first owner): the owner's list opens with the cursor on it, so pod, ReplicaSet, Deployment are two presses, and `Esc` walks back. A row without an owner says so. The owner is read from the object's `ownerReferences`; what you may not list shows the usual refusal.
+
+`Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service opens its XRay, the k9s `:xray` tree: Deployment, ReplicaSets, pods, containers (CronJob, Jobs, pods; a Service, the pods it selects), and under each pod the ServiceAccount, ConfigMaps, Secrets and PersistentVolumeClaims its spec names. A workload without pods shows what its template names; old ReplicaSets without pods are counted on one line. `:xray <resource> [namespace|all]` (for example `:xray deploy`) shows every object of a resource.
+
+| Key | Action |
+|---|---|
+| `Enter` | A pod: its containers. A container: its logs. Anything else: describe |
+| `d` `y` | Describe, YAML of the object on the line |
+| `l` `p` | Logs, previous logs of the pod or container |
+| `s` | Shell (needs the server flag) |
+| `/` | Filter lines (substring, `!` inverts; matching lines only, without their parents) |
+| `Esc` | Back |
+
+The XRay is read-only and is read again every few seconds. It is read with your own identity: a list you may not read is a line saying "no access", protected namespaces are left out, and the ConfigMaps, Secrets, claims and accounts are shown by name only and never read. The tree keeps its order (no sorting), and is cut at 200 roots or 3000 lines with a notice.
 
 ### Namespace shortcuts
 

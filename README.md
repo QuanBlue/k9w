@@ -31,7 +31,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 ## Why k9w
 
-- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
+- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-j` to the owner, `shift-x` for the XRay of a workload. New to the keys? Click the key hints, the toolbar and the column headers.
 - **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor (TOTP or passkey) required. Every risky capability is opt-in and enforced by the server.
 - **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.

@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Navigation between related objects (assessment 1, k9s-ux-5, k9s-ux-6)
+
+- `Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service,
+  or `:xray <resource> [namespace|all]`, shows the k9s XRay tree down to the containers, with
+  the ServiceAccount, ConfigMaps, Secrets and claims each pod names. It is read-only, read with
+  your own permissions, leaves protected namespaces out, and never reads the referenced objects.
+  New read endpoint: `GET /api/xray/...`.
+- `Shift-j` jumps from a row to its controlling owner.
+- `Enter` on a CustomResourceDefinition lists its objects, and on a CronJob the Jobs it
+  controls (both opened Describe before; `d` still describes).
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

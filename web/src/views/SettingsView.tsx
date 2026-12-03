@@ -596,6 +596,10 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
                 </Show>
                 <Show when={cs.some((c) => c.key === "external-url")}>
                   <p class="confirm-warn">Changing external-url means you sign in again at the new address, and confirm there.</p>
+                  <p class="confirm-warn">
+                    A new host name also stops every passkey from working: they belong to the old name. Make sure each account, yours first, has an authenticator app
+                    or recovery codes.
+                  </p>
                 </Show>
               </>
             }

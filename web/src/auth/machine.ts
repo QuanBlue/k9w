@@ -6,6 +6,8 @@ import type { AuthMethods, LoginNext, Me } from "../api";
 
 export type AuthState =
   | { s: "loading" }
+  /** An enrollment link was opened: its owner chooses a password. */
+  | { s: "link"; token: string }
   /** resume: the screen shows because the session ended or was missing, so the address is kept for after sign-in. */
   | { s: "login"; notice?: string; resume?: boolean }
   /** A temporary password (set by an admin) must be replaced before anything else. */

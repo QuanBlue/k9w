@@ -133,7 +133,7 @@ describe("completions", () => {
     expect(completions("dep", reg, ns)[0]).toBe("deployments");
     expect(completions("po", reg, ns)[0]).toBe("pods");
     // Shortest first among the full names.
-    expect(completions("se", reg, ns).slice(0, 4)).toEqual(["secrets", "services", "settings", "serviceaccounts"]);
+    expect(completions("se", reg, ns).slice(0, 4)).toEqual(["secrets", "services", "sessions", "settings"]);
     expect(completions("clu", reg, ns)[0]).toBe("cluster");
     expect(completions("cert", reg, ns)).toContain("certificates.cert-manager.io");
     expect(completions("logo", reg, ns)).toEqual(["logout", "logout-all"]);

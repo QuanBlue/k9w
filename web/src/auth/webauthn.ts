@@ -143,6 +143,10 @@ export interface Passkey {
   aaguid?: string;
   /** It works at this server's address. */
   usable: boolean;
+  /** Disabled: its counter went backwards, it may have been copied. */
+  suspect?: boolean;
+  /** Never verified its user: it signs in but cannot confirm actions. */
+  unverified?: boolean;
 }
 
 export interface PasskeyList {

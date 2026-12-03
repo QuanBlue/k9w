@@ -2,12 +2,14 @@
 // choice on <html> before anything renders.
 import "./legacy";
 import "./theme";
-import { createEffect, createSignal, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { ApiError, errorText, getMe, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setRestoreRunningHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
+import { chunkText, orElse } from "./components/ChunkFailed";
+import { takeEnrollToken } from "./auth/enrollLink";
 import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
 import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
@@ -18,6 +20,22 @@ import { createRouter } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
 import "./themes.css";
+
+const LinkScreen = lazy(
+  orElse(
+    () => import("./auth/LinkScreen"),
+    () => (
+      <p class="boot" role="alert">
+        {chunkText("the account setup")}
+      </p>
+    ),
+  ),
+);
+
+// Before the router reads the address: the token of an enrollment link leaves it at once.
+const enrollToken = takeEnrollToken(window.location, window.history);
+// A link pasted into this tab changes the fragment only: load again to take it.
+window.addEventListener("hashchange", () => window.location.hash.startsWith("#enroll=") && window.location.reload());
 
 const router = createRouter(window.history, window.location.pathname, window.location.search, BASE);
 window.addEventListener("popstate", (e) => router.sync(window.location.pathname, window.location.search, e.state));
@@ -33,7 +51,7 @@ setSessionRotatedHandler(() => {
 });
 
 function Root(): JSX.Element {
-  const [st, setSt] = createSignal<AuthState>({ s: "loading" });
+  const [st, setSt] = createSignal<AuthState>(enrollToken ? { s: "link", token: enrollToken } : { s: "loading" });
   const dispatch = (ev: AuthEvent) => setSt((s) => reduce(s, ev));
 
   const isDenied = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 403 && e.code === "forbidden";
@@ -164,6 +182,10 @@ function Root(): JSX.Element {
     onCleanup(() => clearTimeout(timer));
   });
   const warning = () => (st().s === "app" && phaseAt(sessionEnd(), now()) === "warn" && dismissed() !== sessionEnd() ? sessionEnd() : undefined);
+  // Requests other than /api/me slide the idle timeout too: before the warning is believed, ask
+  // again (in the background, so that asking is not activity).
+  const warned = createMemo(() => st().s === "app" && phaseAt(sessionEnd(), now()) === "warn");
+  createEffect(on(warned, (w) => w && void checkSession(true), { defer: true }));
   async function signInAgain() {
     try {
       await logout();
@@ -212,6 +234,13 @@ function Root(): JSX.Element {
         </Match>
         <Match when={st().s === "login"}>
           <LoginScreen dispatch={dispatch} notice={(st() as { notice?: string }).notice} />
+        </Match>
+        <Match when={st().s === "link" && (st() as { token: string }).token}>
+          {(token) => (
+            <Suspense>
+              <LinkScreen token={token()} dispatch={dispatch} />
+            </Suspense>
+          )}
         </Match>
         <Match when={st().s === "totp"}>
           <TotpScreen dispatch={dispatch} user={(st() as { user?: string }).user} methods={(st() as { methods?: AuthMethods }).methods} />

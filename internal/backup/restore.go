@@ -153,7 +153,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 			res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
 		}
 		opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Failure,
-			Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s part=%s written=%d", b.FileSHA256, part, len(res.Written))})
+			Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s part=%s written=%d", short(b.FileSHA256), part, len(res.Written))})
 		return res, pe
 	}
 
@@ -205,10 +205,18 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 	// do it under the lock, then let go.
 	_ = opts.Sleep(ctx, opts.Settle)
 	res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
-	c := b.Manifest.Counts
 	opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Success,
-		Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s", b.FileSHA256, c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))})
+		Detail: restoreDetail(opts.Source, b, res)})
 	return res, nil
+}
+
+// restoreDetail is the audit detail of a successful restore. The log refuses a
+// detail over 160 characters as a whole ("<invalid>"), so the hashes are cut to
+// 16 characters (as backup_upload does): the worst case stays under it.
+func restoreDetail(source string, b *Bundle, res *Result) string {
+	c := b.Manifest.Counts
+	return sourceDetail(source) + fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s",
+		short(b.FileSHA256), c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))
 }
 
 func short(s string) string {

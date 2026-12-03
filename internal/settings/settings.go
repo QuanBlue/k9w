@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -252,8 +253,47 @@ func (f *File) Clone() *File {
 	return c
 }
 
-// Validate checks the file's shape: the version, and that every key is
-// editable. Values are validated by config.Load.
+// keyName is the shape of a setting name: a serve flag.
+var keyName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// Unknown lists, sorted, the keys of f this k9w does not know: written by a
+// newer version before a downgrade. They are kept in the file (so that the
+// upgrade finds them again) and never applied: only the keys in Keys reach the
+// serve arguments.
+func (f *File) Unknown() []string {
+	var out []string
+	add := func(m map[string]string) {
+		for k := range m {
+			if _, ok := Lookup(k); !ok && !isRetired(k) {
+				out = append(out, k)
+			}
+		}
+	}
+	add(f.Values)
+	if f.Pending != nil {
+		add(f.Pending.Previous)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// warned remembers the files whose unknown keys were already logged: the
+// store reads its file often.
+var warned sync.Map
+
+func warnUnknown(path string, f *File) {
+	keys := f.Unknown()
+	if len(keys) == 0 {
+		return
+	}
+	if _, seen := warned.LoadOrStore(path+"|"+strings.Join(keys, ","), true); !seen {
+		slog.Warn("settings: keys this version does not know (written by a newer k9w?) are kept in the file but not applied", "file", path, "keys", keys)
+	}
+}
+
+// Validate checks the file's shape: the version, and the names and values.
+// A key this version does not know is accepted (see Unknown), so that a
+// downgrade keeps the other settings. Values are validated by config.Load.
 func (f *File) Validate() error {
 	if f.Version != Version {
 		return fmt.Errorf("unsupported version %d (want %d)", f.Version, Version)
@@ -263,8 +303,8 @@ func (f *File) Validate() error {
 			if isRetired(k) {
 				continue
 			}
-			if _, ok := Lookup(k); !ok {
-				return fmt.Errorf("%s: unknown setting %q", where, k)
+			if !keyName.MatchString(k) {
+				return fmt.Errorf("%s: %q is not a setting name", where, k)
 			}
 			if !ValidValue(v) {
 				return fmt.Errorf("%s: invalid value for %q", where, k)
@@ -323,6 +363,7 @@ func Load(path string) (*File, error) {
 	if f != nil {
 		f.MAC = ""
 		warnRetired(path, dropRetired(f))
+		warnUnknown(path, f)
 	}
 	return f, err
 }
@@ -467,7 +508,11 @@ func (s *Store) Path() string { return s.path }
 func (s *Store) Load() (*File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.load()
+	f, err := s.load()
+	if f != nil {
+		warnUnknown(s.path, f)
+	}
+	return f, err
 }
 
 // load reads and verifies the file; s.mu is held.
@@ -569,6 +614,9 @@ func (s *Store) Snapshot() (*File, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, err := s.load()
+	if f != nil {
+		warnUnknown(s.path, f)
+	}
 	return f, s.token(), err
 }
 
@@ -600,6 +648,9 @@ func (s *Store) UpdateIf(token string, fn func(*File) error) (*File, error) {
 	return f, nil
 }
 
+// FailedPath is where Quarantine puts an unusable file.
+func FailedPath(path string) string { return path + ".failed" }
+
 // Quarantine moves an unusable file aside, to <path>.failed, keeping it for
 // inspection.
 func (s *Store) Quarantine() error {
@@ -630,7 +681,7 @@ func (s *Store) QuarantineIf(token string) error {
 }
 
 func (s *Store) quarantine() error {
-	err := os.Rename(s.path, s.path+".failed")
+	err := os.Rename(s.path, FailedPath(s.path))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

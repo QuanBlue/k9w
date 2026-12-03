@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -169,6 +170,8 @@ type DrainResult struct {
 	Name      string `json:"name"`
 	Status    string `json:"status"`
 	Message   string `json:"message,omitempty"`
+	// Attempt counts the evictions a disruption budget has refused so far.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // callTimeout bounds one eviction or one look at the node.
@@ -200,11 +203,13 @@ func (c *Client) Drain(ctx context.Context, node string, plan []PlanPod, o Drain
 			pods = append(pods, &state{pod: p, res: DrainResult{Namespace: p.Namespace, Name: p.Name, Status: DrainPending}})
 		}
 	}
+	var reported = map[*state]DrainResult{}
 	set := func(s *state, status, msg string) {
-		if s.res.Status == status && s.res.Message == msg {
+		s.res.Status, s.res.Message = status, msg
+		if last, ok := reported[s]; ok && last == s.res {
 			return
 		}
-		s.res.Status, s.res.Message = status, msg
+		reported[s] = s.res
 		report(s.res)
 	}
 	left := len(pods)
@@ -234,8 +239,12 @@ func (c *Client) Drain(ctx context.Context, node string, plan []PlanPod, o Drain
 				s.done, left = true, left-1
 				set(s, DrainEvicted, "already gone")
 			case isStatus && se.Code == http.StatusTooManyRequests:
-				s.next = time.Now().Add(max(retry, se.RetryAfter))
-				set(s, DrainBlocked, se.Message)
+				wait := max(retry, se.RetryAfter)
+				s.next = time.Now().Add(wait)
+				// Every refusal is reported, so that a budget which will never
+				// allow the eviction does not look like a hang.
+				s.res.Attempt++
+				set(s, DrainBlocked, fmt.Sprintf("%s (attempt %d, next in %s)", blockedBy(se), s.res.Attempt, wait.Round(time.Second)))
 			case isStatus && se.Code == http.StatusConflict:
 				// Another pod of that name, or a concurrent change: the look
 				// below tells whether ours is still there.
@@ -280,4 +289,16 @@ func (c *Client) Drain(ctx context.Context, node string, plan []PlanPod, o Drain
 		out[i] = s.res
 	}
 	return out
+}
+
+// blockedBy is the API server's reason for refusing an eviction, with its
+// causes: they name the disruption budget and what it needs.
+func blockedBy(se *StatusError) string {
+	msg := se.Message
+	for _, c := range se.Causes {
+		if c.Message != "" && !strings.Contains(msg, c.Message) {
+			msg += " " + c.Message
+		}
+	}
+	return msg
 }

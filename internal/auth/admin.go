@@ -297,7 +297,7 @@ func (s *Service) create(r *http.Request, req createRequest) (store.User, string
 		return store.User{}, "", errUserExists
 	case err != nil:
 		s.log.Error("admin: creating user", "err", err)
-		return store.User{}, "", ErrUnavailable
+		return store.User{}, "", storeError(err)
 	}
 	s.invalidate(u.Username)
 	return u, pw, nil

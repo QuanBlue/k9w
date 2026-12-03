@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/app"
@@ -170,6 +171,7 @@ type candidate struct {
 	file     *settings.File
 	rollback bool
 	keys     []string
+	details  []string
 	failed   bool // the file on disk is unusable: keep a copy aside
 	// token names the file as it was read to make the list (settings.Store.Snapshot).
 	// A write the candidate causes applies only if the file still is that one: a
@@ -199,7 +201,7 @@ func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate 
 		p := f.Clone()
 		keys := p.Pending.Keys
 		p.Values, p.Pending = p.Pending.Previous, nil
-		return candidate{file: p, rollback: true, keys: keys}
+		return candidate{file: p, rollback: true, keys: keys, details: rollbackDetails(keys, f.Values, p.Values)}
 	}
 	switch {
 	case f.Pending.Expired(s.now()):
@@ -214,7 +216,8 @@ func (s *supervisor) candidatesFrom(cur *generation, fallback bool) []candidate 
 			// fallback keeps the one now on disk, not the start-time one.
 			prev := keepLiveGroups(cur.file.Values, f.Values)
 			if !maps.Equal(prev, f.Values) {
-				out = append(out, candidate{file: &settings.File{Version: settings.Version, Values: prev}, rollback: true, keys: diffKeys(prev, f.Values)})
+				keys := diffKeys(prev, f.Values)
+				out = append(out, candidate{file: &settings.File{Version: settings.Version, Values: prev}, rollback: true, keys: keys, details: rollbackDetails(keys, f.Values, prev)})
 			}
 		}
 	}
@@ -312,7 +315,13 @@ func (s *supervisor) persistRollback(c candidate) {
 func (s *supervisor) queueRollback(c candidate) {
 	s.log.Warn("settings rolled back", "keys", strings.Join(c.keys, ","))
 	s.mu.Lock()
-	s.queued = append(s.queued, audit.Event{Action: audit.SettingsRollback, Resource: "settings", Name: strings.Join(c.keys, ","), Outcome: audit.Success})
+	details := c.details
+	if len(details) == 0 {
+		details = []string{""}
+	}
+	for _, d := range details {
+		s.queued = append(s.queued, audit.Event{Action: audit.SettingsRollback, Resource: "settings", Name: strings.Join(c.keys, ","), Outcome: audit.Success, Detail: d})
+	}
 	s.mu.Unlock()
 }
 
@@ -356,13 +365,30 @@ func (s *supervisor) prepare(ctx context.Context, f *settings.File, cur *generat
 		rl = cur.relay
 	} else {
 		ln, err := s.listen(cfg.Listen)
-		if err != nil {
+		switch {
+		case err == nil:
+			rl = newRelay(ln)
+		case cur != nil && errors.Is(err, syscall.EADDRINUSE) && samePort(cur.cfg.Listen, cfg.Listen):
+			// Another host on the port the running server holds: its socket
+			// has to go first. It comes back if this one cannot be opened.
+			if err := cur.relay.swap(s.listen, cfg.Listen); err != nil {
+				b.close()
+				return nil, err
+			}
+			rl = cur.relay
+		default:
 			b.close()
 			return nil, err
 		}
-		rl = newRelay(ln)
 	}
 	return &generation{cfg: cfg, file: f, b: b, relay: rl, errc: make(chan error, 1)}, nil
+}
+
+// samePort reports whether two listen addresses use one port, other than "any".
+func samePort(a, b string) bool {
+	_, pa, errA := net.SplitHostPort(a)
+	_, pb, errB := net.SplitHostPort(b)
+	return errA == nil && errB == nil && pa == pb && pa != "0"
 }
 
 // refuseKubeconfig reports whether the settings set a kubeconfig or context,
@@ -526,6 +552,22 @@ func (s *supervisor) pendingTimer() *time.Timer {
 		d = max(0, p.Deadline.Sub(s.now())) + 100*time.Millisecond
 	}
 	return time.NewTimer(d)
+}
+
+// rollbackDetails says what a rollback puts back: the rejected value was, the
+// restored one is. A setting absent from a file is its flag or default.
+func rollbackDetails(keys []string, rejected, restored map[string]string) []string {
+	val := func(m map[string]string, k string) string {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		return "default"
+	}
+	var cs []settings.Change
+	for _, k := range keys {
+		cs = append(cs, settings.Change{Key: k, Old: val(rejected, k), New: val(restored, k)})
+	}
+	return settings.AuditDetails(cs)
 }
 
 // keepLiveGroups returns a copy of vals whose "groups" value is the one in

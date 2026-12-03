@@ -60,6 +60,28 @@ change flags, chart values or the API.
 - Events are newest first by default and show a COUNT column.
 - On a narrow screen lists drop the less useful columns and keep NAME, STATUS and READY; `w`
   shows all of them.
+### Streams: shells, logs and watches
+
+- Open shells, log follows and watches are checked against the cluster's RBAC again
+  (`--stream-recheck-interval`, 60 s); what is no longer allowed is closed.
+- A logout, a password or passkey change and a user or group change end the open sockets
+  concerned at once (on the replica that handled it; others within 60 s).
+- A step-up no longer ends the shells and log follows of other tabs. Nothing new can start
+  on the replaced session; port forwards still end.
+- Closing a shell now ends its processes in the container (Ctrl-C and end of input), instead
+  of leaving them running.
+- New limits: every shell ends after `--exec-max-lifetime` (4 h), and one user has at most
+  `--max-shells-per-user` (8) open. **Upgrade note:** long-running shells are now cut at 4 h;
+  raise the flag (up to 24 h) if you need longer. The Helm chart has no values for these three
+  flags yet, so a chart install runs with the defaults.
+- Resizing the window no longer restarts a shell's idle timeout; only input does.
+- A large paste into a shell is split into small frames instead of closing the socket. The
+  server refuses a stdin frame over 32 KiB.
+- Audit: shell records carry a session id, the end reason, the duration and the exit code
+  (never what was typed or printed); reading a log is recorded as `logs`. A shell the cluster
+  refused is now one `exec_start` record, without an `exec_end`.
+- The process row budget for cached tables is 200,000 rows (was 250,000): the old one did not
+  fit the chart's 192Mi. With many users on very large tables, `too_many_watches` comes sooner.
 
 ### Added
 

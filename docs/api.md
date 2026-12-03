@@ -77,9 +77,11 @@ Requirements:
   and close the socket when the session ends.
 - On watch failure (410 Gone, network), re-list and send a fresh `cols` + `rows`
   snapshot; the client replaces the table.
-- Server ping every 30 s; close idle exec sessions after the configured timeout.
+- Server ping every 30 s; close idle exec sessions after the configured timeout, and every
+  exec session after the maximum lifetime.
+- Check open watches, log follows and exec sessions against RBAC again, every 60 s by default.
 - Limit concurrent subscriptions (default 12; log streams count too and may go 20 past it,
-  [ADR 0011](decisions/0011-aggregated-logs.md)) and exec sessions (default 2) per connection.
+  [ADR 0011](decisions/0011-aggregated-logs.md)) and exec sessions (default 2) per connection, and exec sessions per user (default 8).
 - Limit open connections: 16 per user and 256 per process. An upgrade over a limit is
   `429 too_many_connections` (the client retries with backoff); during shutdown it is
   `503 shutting_down`.
@@ -248,7 +250,13 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
   own limit.
 - There is no operation for the logs of several pods: the aggregated view opens one `logs`
   stream per container, each checked like any other.
-- `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401).
+- `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401),
+  `too_many_shells` (429); for a running one `idle_timeout` and `max_lifetime` (408).
+- Open watches, `logs` and `exec` get `err` 403 with reason `access_removed` when the cluster
+  no longer allows them, or `access_unverified` when it gave no answer several times.
+- One stdin frame holds at most 32 KiB. A larger one is dropped, with an `err` of id `""` and
+  code 413; split a paste into several frames. A frame over the general limit (68 KiB) still
+  closes the socket.
 
 **Binary frames (terminal data).** Layout: one byte `N` (1–255), then `N` bytes of stream
 `id` (ASCII), then the payload. Client → server payload is stdin. Server → client payload
@@ -267,7 +275,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   It sends nothing on a timer while idle.
 - **Session end.** The server re-checks each WebSocket every 60 s and closes it with status
   `1008` and reason `session ended` after logout, logout-all, a disabled, deleted or
-  regrouped account, or the idle or absolute timeout. The client then calls `/api/me` and
+  regrouped account, or the idle or absolute timeout. A logout, a password or passkey change
+  and a change to users or groups are applied to the open sockets of that replica at once. The client then calls `/api/me` and
   routes by its answer; it reconnects only after `/api/me` returns `200`.
 - A refused `/ws` upgrade answers with the same `{"error":{"code"}}` body as `/api/me`.
 - **Step-up.** `POST /api/auth/stepup {code}` → `{stepUpValidUntil}`; with a passkey, the
@@ -276,7 +285,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   replaces the session: the answer sets a new cookie and the old one is revoked (the
   absolute timeout does not move). The client then fetches the new CSRF token with
   `GET /api/me` and opens a new WebSocket before it re-sends `exec`. A WebSocket opened
-  before the step-up never gains it; the server closes it at its next re-check. Other
+  before the step-up never gains it: its open streams and subscriptions stay, and asking it
+  for anything new closes it (`1008`), so the client replaces it first. Other
   tabs of the browser fetch the new token after a `403 csrf_failed` and retry once. If
   the server cannot record the revocation (table full), it ends all other sessions of
   the account instead.
@@ -293,7 +303,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   `503 auth_unavailable`, `400 bad_request`, `413 body_too_large`,
   `415 unsupported_media_type`. `429 rate_limited` is also returned when the
   password-hash queue is full.
-- **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`. A log stream
+- **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`; maximum lifetime:
+  `err` 408, reason `max_lifetime`. A log stream
   that fails midway: `err` 502 (not `end`). `unsub` and `close` both end any kind of stream.
 
 ---
@@ -455,7 +466,7 @@ not audited. It works in local mode and in a cluster.
 Collected: assistant turns (tokens, duration, outcome `done`, `stopped`, `failed`, `limit` for a cut
 off turn, `blocked` for the input guard, `policy` for a proposal refused by k9w's policy), tool calls by tool name, decisions on proposals
 (`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
-audited actions by kind (apply, delete, scale, restart, exec_start, secret_reveal, helm_rollback,
+audited actions by kind (apply, delete, scale, restart, exec_start, logs, secret_reveal, helm_rollback,
 and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,
 `feature_disabled`). Never collected: message text, prompts, object names, secrets. Bounds: 200 users, 50
 models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M

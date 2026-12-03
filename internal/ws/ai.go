@@ -39,6 +39,9 @@ func (c *conn) ai(m ClientMsg) {
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "the assistant is not enabled on this server"))
 		return
 	}
+	if !c.sessionFresh() {
+		return
+	}
 	st := c.newStream(m.ID, false)
 	st.ai = true
 	c.mu.Lock()

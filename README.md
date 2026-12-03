@@ -208,6 +208,9 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--session-idle-timeout` | `12h` | End idle sessions (never above the absolute timeout) |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--exec-max-lifetime` | `4h` | Close a shell that has been open this long |
+| `--max-shells-per-user` | `8` | Shells one user may have open at once, on each replica |
+| `--stream-recheck-interval` | `60s` | How often open shells, log follows and watches are checked against RBAC again |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
 | `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |

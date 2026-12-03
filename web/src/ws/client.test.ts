@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { backoffDelay, RATE_RETRY_MS, SLOW_RETRY_MS, WsClient, wsURL } from "./client";
+import { backoffDelay, RATE_RETRY_MS, SLOW_RETRY_MS, WsClient, wsURL, STDIN_CHUNK_BYTES } from "./client";
 import { decodeBinary, encodeBinary, type TableFrame } from "./protocol";
 
 class FakeWS {
@@ -241,6 +241,76 @@ describe("WsClient streams (logs, exec)", () => {
     expect(next.sent).toMatchObject([{ op: "sub" }, { op: "exec", id: h.id }]);
     vi.advanceTimersByTime(60_000);
     expect(FakeWS.last).toBe(next); // the old close schedules nothing
+  });
+
+  it("sessionReplaced: restarts at once with no stream, otherwise when the streams end", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    c.subscribe("v1/pods", "d", () => {});
+    let ws = FakeWS.last!;
+    c.sessionReplaced();
+    expect(FakeWS.last).not.toBe(ws); // nothing to keep
+
+    ws = FakeWS.last!;
+    ws.open();
+    const shell = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    c.sessionReplaced();
+    expect(FakeWS.last).toBe(ws); // the shell stays
+    shell.sendData("ls\r");
+    expect(ws.bin).toHaveLength(1);
+    shell.close();
+    expect(FakeWS.last).not.toBe(ws);
+    expect(ws.sent.at(-1)).toEqual({ op: "close", id: shell.id });
+
+    // A stream the server ends counts too.
+    ws = FakeWS.last!;
+    ws.open();
+    const logs = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: false, previous: false }, { onFrame: () => {} });
+    c.sessionReplaced();
+    ws.recv({ id: logs.id, t: "end" });
+    expect(FakeWS.last).not.toBe(ws);
+  });
+
+  it("sessionReplaced: something new goes on a new socket, and the shell ends as disconnected", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const frames: string[] = [];
+    c.openStream(
+      { op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 },
+      { onFrame: (f) => frames.push(f.t === "err" ? f.reason! : f.t) },
+    );
+    const old = FakeWS.last!;
+    c.sessionReplaced();
+    c.subscribe("v1/pods", "d", () => {});
+    const next = FakeWS.last!;
+    expect(next).not.toBe(old);
+    expect(old.sent).toHaveLength(1); // only the exec: the new sub never reaches the old socket
+    next.open();
+    expect(next.sent).toMatchObject([{ op: "sub" }]);
+    expect(frames).toEqual(["disconnected"]);
+    c.subscribe("v1/services", "d", () => {});
+    expect(FakeWS.last).toBe(next); // no longer stale
+  });
+
+  it("splits a large paste into stdin frames the server accepts", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const h = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    const paste = "é".repeat(STDIN_CHUNK_BYTES + 7); // two bytes each
+    h.sendData(paste);
+    const parts = FakeWS.last!.bin.map((b) => decodeBinary(b)!);
+    expect(parts.length).toBe(3);
+    expect(parts.every((p) => p.id === h.id && p.payload.length <= STDIN_CHUNK_BYTES)).toBe(true);
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.payload.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p.payload, at);
+      at += p.payload.length;
+    }
+    expect(new TextDecoder().decode(all)).toBe(paste);
   });
 
   it("sends selectors on sub", () => {

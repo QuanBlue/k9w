@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,9 @@ type payload struct {
 	// LID is random per login and kept when a step-up replaces the session
 	// (LoginID). Absent from the cookies of older releases.
 	LID string `json:"lid,omitempty"`
+	// Rot: a step-up replaced an earlier session of this login, and what is
+	// still open on that one follows the whole login (CheckOpen).
+	Rot bool `json:"rot,omitempty"`
 	// Pending is the TOTP secret during enrollment, between "start" and
 	// "confirm". The cookie is encrypted, so it stays confidential.
 	Pending string `json:"pe,omitempty"`
@@ -167,6 +171,13 @@ func (s Session) LoginID() string {
 	h := sha256.Sum256([]byte("k9w/login-ref/v1\x00" + s.p.UID + "\x00" + s.p.User + "\x00" + strconv.FormatInt(s.p.Issued, 10)))
 	return base64.RawURLEncoding.EncodeToString(h[:18])
 }
+
+// loginRefPrefix marks the entry of a whole login in the session table, the
+// revocation list and the shared activity, next to those of its sessions. It is
+// a reference (store.SessionRef keeps it as it is); no session ID looks so.
+const loginRefPrefix = "h:login."
+
+func loginRef(p payload) string { return loginRefPrefix + Session{p: p}.LoginID() }
 
 // StepUpAt is when the session's last second-factor verification was made;
 // zero when it has none.
@@ -355,7 +366,7 @@ func (t *sessionTable) active(now time.Time, idle time.Duration) map[string]bool
 	defer t.mu.Unlock()
 	ids := map[string]bool{}
 	for id, e := range t.m {
-		if !e.revoked && !e.rotated && now.Before(e.expires) && !e.seen.IsZero() && now.Sub(e.seen) < idle {
+		if !e.revoked && !e.rotated && !strings.HasPrefix(id, loginRefPrefix) && now.Before(e.expires) && !e.seen.IsZero() && now.Sub(e.seen) < idle {
 			ids[id] = true
 		}
 	}
@@ -381,7 +392,7 @@ func (s *Service) ActiveSessions() int {
 		_ = s.remote.ensure(ctx, revocationFresh)
 	}
 	for _, id := range s.activity.live(ctx, now, s.idle) {
-		if _, revoked := s.table.get(id); !revoked {
+		if _, revoked := s.table.get(id); !revoked && !strings.HasPrefix(id, loginRefPrefix) {
 			ids[id] = true
 		}
 	}

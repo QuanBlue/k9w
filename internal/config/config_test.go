@@ -201,6 +201,9 @@ func TestLoad(t *testing.T) {
 				if c.Mode != ModeLocal || c.Dev || c.Kubeconfig != "/home/x/kc" || c.UsersFile != "/tmp/users.json" || c.Context != "kind-x" {
 					t.Fatalf("got %+v", c)
 				}
+				if c.ExecMaxLifetime != 4*time.Hour || c.MaxShellsPerUser != 8 || c.StreamRecheckInterval != time.Minute {
+					t.Errorf("stream defaults: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
+				}
 				if c.TOTPIssuer != "k9w" || c.SessionIdle != 12*time.Hour || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
@@ -358,6 +361,40 @@ func TestLoad(t *testing.T) {
 			name:    "exec idle timeout zero",
 			args:    []string{"--dev-kubeconfig", "--exec-idle-timeout", "0s"},
 			wantErr: "exec-idle-timeout",
+		},
+		{
+			name:    "exec max lifetime above a day",
+			args:    []string{"--dev-kubeconfig", "--exec-max-lifetime", "25h"},
+			wantErr: "exec-max-lifetime",
+		},
+		{
+			name:    "no shells per user",
+			args:    []string{"--dev-kubeconfig", "--max-shells-per-user", "0"},
+			wantErr: "max-shells-per-user",
+		},
+		{
+			name:    "shells per user env not a number",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"K9W_MAX_SHELLS_PER_USER": "many"},
+			wantErr: "invalid number",
+		},
+		{
+			name:    "stream recheck too often",
+			args:    []string{"--dev-kubeconfig", "--stream-recheck-interval", "1s"},
+			wantErr: "stream-recheck-interval",
+		},
+		{
+			name: "stream limits",
+			args: []string{"--dev-kubeconfig", "--exec-max-lifetime", "30m"},
+			env:  map[string]string{"K9W_MAX_SHELLS_PER_USER": "3", "K9W_STREAM_RECHECK_INTERVAL": "15s"},
+			check: func(t *testing.T, c *Config) {
+				if c.ExecMaxLifetime != 30*time.Minute || c.MaxShellsPerUser != 3 || c.StreamRecheckInterval != 15*time.Second {
+					t.Errorf("limits: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
+				}
+				if c.Sources["exec-max-lifetime"] != "flag" || c.Sources["max-shells-per-user"] != "env" {
+					t.Errorf("sources: %v %v", c.Sources["exec-max-lifetime"], c.Sources["max-shells-per-user"])
+				}
+			},
 		},
 		{
 			name: "dev defaults",

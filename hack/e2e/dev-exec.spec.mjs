@@ -503,6 +503,71 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await expect(page.locator(".xterm")).toHaveCount(0);
 });
 
+test("a shell address never starts a shell by itself: reload, Back, Forward", async () => {
+  await openPods();
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  const execs = () => w.sent.filter((s) => s.includes('"op":"exec"')).length;
+  const pressS = async () => {
+    await selectRow(page, pod);
+    await page.keyboard.press("s");
+    await waitTerm(page, PROMPT);
+    return execs();
+  };
+  const asks = async (started, how) => {
+    await expect(page, how).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+    await expect(page.getByRole("dialog"), how).toContainText("opened by a link, a reload or the browser history");
+    await page.waitForTimeout(500);
+    expect(execs(), how).toBe(started);
+  };
+  const backToPods = async () => {
+    await page.goBack();
+    await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+    await loaded(page);
+  };
+
+  let started = await pressS();
+  await page.reload();
+  await asks(started, "reload");
+  await backToPods();
+  await page.goForward();
+  await asks(started, "forward after a reload");
+  await backToPods();
+
+  started = await pressS();
+  await backToPods();
+  await page.goForward();
+  await asks(started, "forward in the app");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+});
+
+// Cutting the connection alone leaves the shell running in the container: the
+// server hangs it up first.
+test("closing a shell ends its processes in the container", async () => {
+  await openPods();
+  const pod = (await names(page)).find((n) => n.startsWith("web-"));
+  const script = 'for p in /proc/[0-9]*; do tr "\\0" " " <$p/cmdline; echo; done 2>/dev/null';
+  const processes = () =>
+    kubectl("exec", "-n", NS, pod, "--", "sh", "-c", script)
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l === "sh" || l.endsWith("sleep 987"))
+      .sort();
+  const before = processes();
+  await selectRow(page, pod);
+  await page.keyboard.press("s");
+  await waitTerm(page, PROMPT);
+  // A nested shell with a program in the foreground.
+  await page.keyboard.type("sh");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/bin/sleep 987");
+  await page.keyboard.press("Enter");
+  await expect.poll(processes).toContain("/bin/sleep 987");
+  await page.goBack();
+  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+  await expect.poll(processes, { timeout: 15_000 }).toEqual(before);
+});
+
 test("a container without a shell goes back with the error in the status line", async () => {
   await gotoShell("noshell");
   await expect(page.locator(".flash-err")).toContainText("no shell in this container: /bin/sh was not found", { timeout: 20_000 });

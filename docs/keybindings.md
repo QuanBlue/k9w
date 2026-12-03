@@ -228,7 +228,7 @@ While the terminal runs, every key goes to the container, including `Esc` (vim, 
 | `Ctrl-Shift-X` | The session is closed and you return to the previous view |
 | The server needs a recent two-factor verification | A "Verify it's you" dialog opens; see below |
 
-A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server.
+A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server, and every shell after the maximum lifetime (default 4 hours, `--exec-max-lifetime`).
 
 ## Port forwarding
 

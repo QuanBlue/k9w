@@ -670,6 +670,10 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 	}
 	p := old
 	p.SID = sid
+	p.Rot = old.LID != ""
+	// Before the old ID is marked: a socket on it that is checked in between
+	// must already find the login in use.
+	s.noteLogin(p, now)
 	// Every copy of the old cookie was last refreshed by now, so the idle
 	// timeout ends them all before this entry is dropped.
 	until := now.Add(s.idle + clockSkew)
@@ -728,7 +732,12 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		exp := s.expiry(p)
-		if !s.table.revoke(p.SID, now, exp) || s.persistRevoked(r.Context(), p.User, p.SID, exp, false, now) != nil {
+		revoke := func(ref string) bool {
+			return s.table.revoke(ref, now, exp) && s.persistRevoked(r.Context(), p.User, ref, exp, false, now) == nil
+		}
+		// After a step-up, sockets of the replaced sessions may still be open
+		// (CheckOpen): the logout ends the whole login.
+		if !revoke(p.SID) || p.Rot && !revoke(loginRef(p)) {
 			// Revocation table full: end all of the user's sessions instead.
 			_, err := s.users.Update(r.Context(), p.User, func(u *store.User) error {
 				if !p.matches(*u) {

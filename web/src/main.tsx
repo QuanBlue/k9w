@@ -24,7 +24,13 @@ window.addEventListener("popstate", (e) => router.sync(window.location.pathname,
 
 const ws = new WsClient(wsURL(window.location, BASE, currentCluster()));
 window.addEventListener("online", () => ws.retryNow());
-setSessionRotatedHandler(() => ws.restart());
+// A step-up replaces the session cookie for every tab. What is open stays open (ws.sessionReplaced).
+const tabs = typeof BroadcastChannel === "function" ? new BroadcastChannel(`k9w-session${BASE}`) : undefined;
+tabs?.addEventListener("message", () => ws.sessionReplaced());
+setSessionRotatedHandler(() => {
+  ws.sessionReplaced();
+  tabs?.postMessage("rotated");
+});
 
 function Root(): JSX.Element {
   const [st, setSt] = createSignal<AuthState>({ s: "loading" });

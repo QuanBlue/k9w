@@ -64,6 +64,13 @@ const (
 	// DefaultTOTPIssuer is the name authenticator apps show.
 	DefaultTOTPIssuer = "k9w"
 	DefaultExecIdle   = 15 * time.Minute
+	// DefaultExecMaxLifetime closes a shell however busy it is.
+	DefaultExecMaxLifetime = 4 * time.Hour
+	// DefaultMaxShellsPerUser caps the shells one user has open at once.
+	DefaultMaxShellsPerUser = 8
+	// DefaultStreamRecheck is how often what is open (shells, log follows,
+	// watches) is checked against the cluster's RBAC again.
+	DefaultStreamRecheck = 60 * time.Second
 )
 
 // DefaultGroups is the default impersonation group allowlist.
@@ -152,6 +159,13 @@ type Config struct {
 	MaxExecSessions int
 	// ExecIdleTimeout ends a shell without input.
 	ExecIdleTimeout time.Duration
+	// ExecMaxLifetime ends a shell that has been open this long.
+	ExecMaxLifetime time.Duration
+	// MaxShellsPerUser is the cap on one user's open shells, over all sockets of
+	// this replica.
+	MaxShellsPerUser int
+	// StreamRecheckInterval is how often open streams are checked against RBAC.
+	StreamRecheckInterval time.Duration
 
 	LogLevel slog.Level
 
@@ -348,6 +362,20 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	execLife, err := envDur("K9W_EXEC_MAX_LIFETIME", DefaultExecMaxLifetime)
+	if err != nil {
+		return nil, err
+	}
+	streamRecheck, err := envDur("K9W_STREAM_RECHECK_INTERVAL", DefaultStreamRecheck)
+	if err != nil {
+		return nil, err
+	}
+	shells := DefaultMaxShellsPerUser
+	if v := getenv("K9W_MAX_SHELLS_PER_USER"); v != "" {
+		if shells, err = strconv.Atoi(v); err != nil {
+			return nil, fmt.Errorf("K9W_MAX_SHELLS_PER_USER: invalid number %q", v)
+		}
+	}
 	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a two-factor step-up outside dev mode (env K9W_READ_ONLY)")
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a two-factor step-up outside dev mode (env K9W_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a two-factor step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
@@ -358,6 +386,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 12h, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
+	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")
+	fs.IntVar(&shells, "max-shells-per-user", shells, "how many shells one user may have open at once, on each replica (env K9W_MAX_SHELLS_PER_USER)")
+	fs.DurationVar(&streamRecheck, "stream-recheck-interval", streamRecheck, "how often open shells, log follows and watches are checked against the cluster's RBAC again (env K9W_STREAM_RECHECK_INTERVAL)")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -393,14 +424,18 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		SessionIdle:      idle,
 		SessionMax:       absolute,
 		ExecIdleTimeout:  execIdle,
-		Features:         f,
-		VolumeStats:      *vs,
-		ObjectBackup:     *ob,
-		MaxSubscriptions: 12, // the Pulses dashboard holds eight table subscriptions, the header one more
-		MaxExecSessions:  2,
-		IgnoreSettings:   *ignoreSettings,
-		Sources:          map[string]string{},
-		Usage:            map[string]string{},
+		ExecMaxLifetime:  execLife,
+		MaxShellsPerUser: shells,
+
+		StreamRecheckInterval: streamRecheck,
+		Features:              f,
+		VolumeStats:           *vs,
+		ObjectBackup:          *ob,
+		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
+		MaxExecSessions:       2,
+		IgnoreSettings:        *ignoreSettings,
+		Sources:               map[string]string{},
+		Usage:                 map[string]string{},
 	}
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
@@ -553,6 +588,17 @@ func (c *Config) Validate() error {
 	}
 	if c.ExecIdleTimeout < time.Second || c.ExecIdleTimeout > 24*time.Hour {
 		return errors.New("--exec-idle-timeout must be between 1s and 24h")
+	}
+	if c.ExecMaxLifetime < time.Second || c.ExecMaxLifetime > 24*time.Hour {
+		return errors.New("--exec-max-lifetime must be between 1s and 24h")
+	}
+	if c.MaxShellsPerUser < 1 || c.MaxShellsPerUser > 100 {
+		return errors.New("--max-shells-per-user must be between 1 and 100")
+	}
+	// The floor keeps the reviews from loading the API server; the ceiling keeps
+	// "removed access closes the stream" true in a useful time.
+	if c.StreamRecheckInterval < 5*time.Second || c.StreamRecheckInterval > 10*time.Minute {
+		return errors.New("--stream-recheck-interval must be between 5s and 10m")
 	}
 	if len(c.Groups) == 0 {
 		return errors.New("group allowlist is empty")

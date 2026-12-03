@@ -639,8 +639,11 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrEnrollRequired
 	}
 	end := s.expiry(p)
-	if touch && s.activity != nil {
-		s.activity.note(p.SID, now, end)
+	if touch {
+		if s.activity != nil {
+			s.activity.note(p.SID, now, end)
+		}
+		s.noteLogin(p, now)
 	}
 	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p,
 		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idle), end)}
@@ -837,6 +840,54 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 		return Session{}, ErrUnauthenticated
 	}
 	return ns, nil
+}
+
+// noteLogin records activity of a login whose session a step-up replaced, so
+// that what is open on the replaced session stays while the user is active.
+func (s *Service) noteLogin(p payload, now time.Time) {
+	if !p.Rot {
+		return
+	}
+	ref, end := loginRef(p), s.expiry(p)
+	if s.table.touch(ref, now, end) && s.activity != nil {
+		s.activity.note(ref, now, end)
+	}
+}
+
+// CheckOpen is Revalidate for what is already open on a session (a socket with
+// its shells, log follows and watches): a step-up that replaced the session
+// does not end that. Everything else Revalidate refuses still does: logout (of
+// this session or of the one that replaced it), a raised epoch, a disabled or
+// deleted user, a group change and both timeouts. Nothing new may be started
+// on the strength of this check.
+func (s *Service) CheckOpen(ctx context.Context, sess Session) error {
+	_, err := s.Revalidate(ctx, sess)
+	if err == nil || errors.Is(err, ErrUnavailable) || sess.p.LID == "" || s.loggedOut(sess.p.SID) {
+		return err
+	}
+	// The same checks for the login instead of this one session ID.
+	login := sess
+	login.p.SID = loginRef(sess.p)
+	switch _, lerr := s.Revalidate(ctx, login); {
+	case lerr == nil:
+		return nil
+	case errors.Is(lerr, ErrUnavailable):
+		return lerr
+	}
+	return err
+}
+
+// loggedOut reports whether sid was revoked for another reason than a step-up
+// replacing it.
+func (s *Service) loggedOut(sid string) bool {
+	if _, revoked := s.table.get(sid); revoked && !s.table.rotated(sid) {
+		return true
+	}
+	if s.remote == nil {
+		return false
+	}
+	r, ok := s.remote.lookup(sid)
+	return ok && !r.Rotated
 }
 
 // accountEnded runs Options.AccountEnded for username, if set. It does not

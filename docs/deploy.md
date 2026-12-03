@@ -763,6 +763,28 @@ kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 While the policy exists (a Kustomize install, say), annotate a Secret before deleting it:
 `kubectl -n k9w annotate secret <name> k9w.io/allow-wipe=true`.
 
+### Rolling back to an older release
+
+An older k9w does not know what a newer one stored. Before going back:
+
+- **Settings changed in the admin console (local mode).** From this release on, k9w keeps keys
+  it does not know and applies the others. Releases before it (v0.1.0 included) set the **whole**
+  file aside as `settings.json.failed` when it holds one unknown key, such as
+  `feature-port-forward`, so session timeouts, the group allowlist and trusted proxies silently
+  go back to the flags and defaults. Reset newer settings first, or repeat the old values as
+  flags. After rolling forward again, check for `settings.json.failed` and rename it back.
+- **Passkeys.** A release without passkeys disables every account that has one ("the account is
+  disabled (delete and recreate it)"). Do not delete it: the newer release accepts it again.
+  Keep one administrator with TOTP only until you are sure you will not roll back.
+- **AI budgets.** An older release may neither count nor keep the daily token usage, so limits
+  restart from zero while it runs.
+- **Stored conversations.** A release without them shows none and does not delete those of
+  accounts you delete or disable; they are readable again after rolling forward.
+- **Restores.** An older replica ignores the restore lock. Do not restore while replicas run
+  different releases.
+- **Helm.** `helm rollback` brings back old values too. To change only the image, use
+  `helm upgrade --reuse-values --set image.tag=<old>`.
+
 ### What protects the state
 
 > Earlier versions of the chart listed the Secrets, empty, in every release, and

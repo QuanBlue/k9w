@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -168,10 +169,18 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if err != nil {
 		path = s.sup.Store().Path()
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"settings": rows, "pending": pending, "file": path,
 		"restartedAt": s.sup.RestartedAt().UTC().Format(time.RFC3339),
-	})
+	}
+	// What a downgrade or an unusable file left behind, for the console to say.
+	if u := f.Unknown(); len(u) > 0 {
+		out["ignored"] = u
+	}
+	if failed := settings.FailedPath(path); fileExists(failed) {
+		out["setAside"] = failed
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -413,6 +422,11 @@ func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed
 		}
 	}
 	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // samePort reports whether two listen addresses use one port, other than "any".

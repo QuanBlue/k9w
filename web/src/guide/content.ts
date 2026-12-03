@@ -161,7 +161,7 @@ const en: Section[] = [
       },
       { p: "A label filter (`/-l`) reads the list again with your Kubernetes label selector; a wrong one says what is wrong and keeps the rows. In the pods of a deployment, a pod must match both. The filter and the sort order are part of the address, so a link, a reload and `Esc` back from an object keep them." },
       { p: "**Bookmarks**: `shift-b` names the list you are on (cluster, resource, namespace, filter, order). `:bm` shows them: `Enter` opens, `r` renames, `ctrl-d` deletes, `/` filters. They stay in this browser (at most 100), and opening one is checked like any link." },
-      { p: "Events are newest first and show COUNT. On a narrow screen a list keeps NAME, STATUS, READY and what else fits; `w` shows every column. A list marked `[stale 12s]` is not being updated because the cluster does not answer: it keeps trying and refreshes by itself. With the viewer role the header says `[RO]` and write and shell keys are not hinted." },
+      { p: "Events are newest first and show COUNT. On a narrow screen a list keeps NAME, STATUS, READY and what else fits; `w` shows every column. A list marked `[stale 12s]` is not being updated because the cluster does not answer: it keeps trying and refreshes by itself. Rows kept while the list cannot be updated are dimmed, and a request that cannot reach the cluster has its status checked at once. With the viewer role the header says `[RO]` and write and shell keys are not hinted." },
       { p: "What `Enter` opens:" },
       {
         keys: [
@@ -591,7 +591,7 @@ const vi: Section[] = [
       },
       { p: "Bộ lọc label (`/-l`) đọc lại danh sách với label selector Kubernetes của bạn; selector sai thì báo lỗi ở đâu và giữ nguyên các dòng. Trong danh sách pod của một deployment, pod phải khớp cả hai. Bộ lọc và thứ tự sắp xếp nằm trong địa chỉ, nên liên kết, tải lại trang và `Esc` quay về từ một đối tượng đều giữ chúng." },
       { p: "**Dấu trang**: `shift-b` đặt tên cho danh sách đang xem (cụm, tài nguyên, namespace, bộ lọc, thứ tự). `:bm` liệt kê chúng: `Enter` mở, `r` đổi tên, `ctrl-d` xoá, `/` lọc. Chúng chỉ nằm trong trình duyệt này (tối đa 100), và mở một dấu trang được kiểm tra quyền như mọi liên kết." },
-      { p: "Events được sắp xếp mới nhất trước và có cột COUNT. Trên màn hình hẹp, danh sách giữ NAME, STATUS, READY và những cột còn vừa; `w` hiện mọi cột. Danh sách ghi `[stale 12s]` là đang không được cập nhật vì cụm không trả lời: nó vẫn thử lại và tự làm mới. Với vai trò viewer, header ghi `[RO]` và không gợi ý các phím ghi và shell." },
+      { p: "Events được sắp xếp mới nhất trước và có cột COUNT. Trên màn hình hẹp, danh sách giữ NAME, STATUS, READY và những cột còn vừa; `w` hiện mọi cột. Danh sách ghi `[stale 12s]` là đang không được cập nhật vì cụm không trả lời: nó vẫn thử lại và tự làm mới. Các dòng còn giữ lại khi không cập nhật được sẽ bị làm mờ, và khi một yêu cầu không tới được cụm thì trạng thái của cụm được kiểm tra ngay. Với vai trò viewer, header ghi `[RO]` và không gợi ý các phím ghi và shell." },
       { p: "`Enter` mở gì:" },
       {
         keys: [

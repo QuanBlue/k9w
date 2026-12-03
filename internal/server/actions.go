@@ -453,7 +453,7 @@ func (s *Server) handleRollout(w http.ResponseWriter, r *http.Request, id kube.I
 	}
 	h, err := c.RolloutHistory(r.Context(), gvr, ns, name)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	out := h.Revisions

@@ -7,6 +7,44 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Multi-cluster and network policy (assessment 1, WP6)
+
+- **The cluster k9w runs in is recognised by its certificate** (authz-2). Adding it again under
+  another id escaped the protected namespaces when the credential could not read
+  `kube-system` (the one the RBAC manifest makes cannot). k9w now compares the certificate the
+  remote API server presents with the primary's CA and serving key; readable `kube-system` UIDs
+  still decide. **Upgrade note:** a cluster that answers but cannot be told apart (plain `http`,
+  or the primary's identity unknown) is refused when added or edited, with "k9w cannot tell
+  whether this is the cluster it runs in"; a stored cluster is checked by the monitor, and until
+  its first check the protected namespaces apply to it as on the primary. A stored record found
+  to be the home cluster is refused and the console says to remove it.
+- **Testing a new cluster needs the two-factor step-up**, like adding one (authz-8). The console
+  asks for it.
+- **One message for every connection failure before a TLS server answered** in the cluster test
+  and in the AI model-list and check probes (authz-8, ai-9): refused, no answer, an unresolvable
+  name and a non-TLS server no longer tell a port scan apart.
+- **Network policy:** the IPv4-compatible IPv6 range `::/96` is unwrapped and judged as the IPv4
+  address it carries, `0.0.0.0/8` is refused, and a host spelled as a legacy number
+  (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`) is judged as the address it spells
+  (r2web-5). The deny lists (`--cluster-deny-cidrs`, `--ai-deny-cidrs`, Helm `clusters.denyCidrs`,
+  `ai.denyCidrs`) accept the word `private` for 10/8, 172.16/12, 192.168/16, 100.64/10 and
+  fc00::/7.
+- **A cluster's server URL may not have a path** (`https://host:6443` only). Stored clusters
+  with a path keep working; editing one asks for a URL without it.
+- **`k9w user delete` (CLI) while a single server runs:** the server reads the clusters store
+  again within seconds and before each change of its own, so a deleted account's access rows
+  neither keep applying nor come back (authz-5).
+- **PersistentVolumes bound to a claim in a protected namespace are hidden** from people who may
+  not reach that namespace: left out of the table, and their YAML and describe answer 404
+  (authz-7).
+- **`--protected-namespaces` adds to k9w's own namespace** in a cluster instead of replacing it
+  (authz-9). **Upgrade note:** an install that set a list without its own namespace now protects
+  that one as well; `-` alone still turns protection off. The effective list is logged at start.
+- **Opening k9w at its `--listen` address** redirects a page load to the external URL instead of
+  showing a sign-in that always answered "403 cross-origin request refused" (r2web-1).
+- **Sign-in rate limit per IPv6 /48:** next to the bucket per /64, every /48 has a bucket 8 times
+  larger that its /64s share, so rotating /64s no longer escapes the per-address limit (r2web-4).
+
 ### Fixed (chart)
 
 - **`helm upgrade --force` and `helm rollback --force` no longer wipe k9w's state.** The chart

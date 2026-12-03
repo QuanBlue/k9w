@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Clusters
+
+- An administrator can give each cluster, the primary one included, a short label and a colour
+  (Admin > Clusters, `m`): the header shows them, so that production does not look like a lab
+  cluster.
+
 ### Assistant
 
 - A proposal card for a change your Kubernetes permissions do not allow says **not allowed** and

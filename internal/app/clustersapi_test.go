@@ -142,6 +142,14 @@ func TestClustersAdminAPI(t *testing.T) {
 	}
 
 	// Update keeps the credentials that are not sent; the test of a stored cluster.
+	// The label and colour of the header (r2ops-8): a request of its own, checked.
+	r = keep(root.do("PUT", clustersPath+"/prod", `{"label":"PROD","color":"red"}`))
+	if r.status != 200 || r.json()["cluster"].(map[string]any)["label"] != "PROD" || r.json()["cluster"].(map[string]any)["color"] != "red" {
+		t.Fatalf("label %d %s", r.status, r.body)
+	}
+	expect(t, keep(root.do("PUT", clustersPath+"/prod", `{"color":"url(x)"}`)), 400, "invalid_cluster")
+	expect(t, keep(root.do("PUT", clustersPath+"/nope", `{"color":"red"}`)), 404, "unknown_cluster")
+	expect(t, keep(bob.do("PUT", clustersPath+"/prod", `{"color":"red"}`)), 403, "admin_required")
 	r = keep(root.do("PUT", clustersPath+"/prod", `{"displayName":"Production"}`))
 	if r.status != 200 || r.json()["cluster"].(map[string]any)["displayName"] != "Production" || r.json()["cluster"].(map[string]any)["authKind"] != "token" {
 		t.Fatalf("update %d %s", r.status, r.body)

@@ -1538,6 +1538,8 @@ namespace-scoped roles. `server` is returned to admins only; for everyone else i
 ]}
 ```
 
+`label` and `color` are there when an administrator gave the cluster one (G.3).
+
 `status` is `ok`, `unreachable` or `unknown` (not checked yet). It is the result of a cached health
 check (`/readyz` with k9w's own credentials, at most every 30 s per cluster, in the background), not
 a live call per request. `version` is the API server version when known. No credential, CA or
@@ -1561,7 +1563,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a two-factor step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
 | `GET /api/admin/clusters/{id}/rbac.yaml` | the same, built from the cluster's access table (G.5; the cluster id in a comment); also for `default`; `404 unknown_cluster` |
-| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`). Not counted by the rate limit when it carries only `access` |
+| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`), and `label`/`color` in a request of their own. Not counted by the rate limit when it carries only `access`, or only `label`/`color` |
 | `POST /api/admin/clusters/{id}/rbac-applied` | body `{}`: records the cluster's current RBAC manifest as applied (`rbacStale` becomes false). Needs a step-up. Audit `cluster_rbac_applied` |
 
 ```jsonc
@@ -1576,6 +1578,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
  "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // G.5; absent: admins only. PUT: absent keeps
+ "label":"PROD", "color":"red",  // shown in the header. label: at most 16 of A-Z a-z 0-9 . _ - and space;
+                                // color: red, orange, yellow, green, blue or magenta; "" removes; absent keeps
  "allowedGroups":["k9w:ops"],    // the old form of access, still read: each group becomes an entry (G.5). Not together with "access"
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails

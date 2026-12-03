@@ -502,7 +502,7 @@ test("admin creates a user with a link; session list; a temporary password must 
     await expect(p2.locator(".auth-title")).toHaveText("Set up two-factor authentication");
     temp.pw = chosen;
     await enroll(temp, false, p2);
-    await loaded(p2);
+    await expect(p2.locator(".frame-title").first()).toBeVisible();
     await p2.goto(`${BASE}/ns/${NS}/pods`);
     await expect(p2.locator(".frame-title").first()).toContainText(`Pods(${NS})`);
     await loaded(p2);
@@ -514,7 +514,7 @@ test("admin creates a user with a link; session list; a temporary password must 
       await p3.goto(`${BASE}/`);
       await signIn(temp, p3);
       await p3.fill("#totp-code", await nextTotp(temp.secret));
-      await loaded(p3);
+      await expect(p3.locator(".frame-title").first()).toBeVisible();
       await command(p2, "sessions");
       const list = p2.getByRole("listbox", { name: "Your sessions" });
       await expect(list.getByRole("option")).toHaveCount(2);

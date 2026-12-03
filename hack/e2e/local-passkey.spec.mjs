@@ -106,7 +106,7 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
 
   await openPasskeys();
   await expect(dialog()).toContainText("No passkeys yet");
-  await expect(dialog()).toContainText("It works at localhost only.");
+  await expect(dialog()).toContainText("It works at localhost only");
   await addPasskey("laptop");
   await expect(keyRows()).toHaveCount(1);
   await expect(keyRows().first()).toContainText("laptop");
@@ -239,7 +239,7 @@ test("a recovery-code sign-in is no step-up: the shell asks, and a passkey answe
   await signOut(page);
 });
 
-test("a signature counter that goes backwards is refused as a possible copy", async () => {
+test("a signature counter that goes backwards disables the passkey as a possible copy", async () => {
   await refill(5);
   const [c] = await credentials();
   expect(c.signCount).toBeGreaterThan(1);
@@ -251,7 +251,13 @@ test("a signature counter that goes backwards is refused as a possible copy", as
   await expect(page.locator(".auth-err")).toContainText("signature counter went backwards");
   await expect(authTitle()).toHaveText("Two-factor verification");
   expect(serverLog()).toContain("possible_clone");
+  // The half sign-in ended with every other session of the account: the next step leads back to
+  // the sign-in, where the passkey is offered no more.
   await page.getByRole("button", { name: "Use an authenticator code instead" }).click();
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await signIn(page, admin);
+  await expect(page.locator("#totp-code")).toBeFocused();
+  await expect(page.getByRole("button", { name: /passkey/i })).toHaveCount(0);
   await page.fill("#totp-code", await nextTotp(admin.secret));
   await expect(title(page)).toContainText("Pods(");
   await loaded(page);
@@ -259,6 +265,7 @@ test("a signature counter that goes backwards is refused as a possible copy", as
 
 test("deleting a passkey takes it off the sign-in; the session goes on", async () => {
   await openPasskeys();
+  await expect(keyRows().first()).toContainText("disabled: may be copied");
   await page.keyboard.press("d");
   await expect(topModal()).toContainText("Delete the passkey work laptop?");
   await expect(topModal().getByRole("button", { name: "<Cancel>" })).toBeFocused();

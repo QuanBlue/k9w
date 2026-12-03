@@ -17,6 +17,7 @@ change flags, chart values or the API.
   `k9w-edit` role has it; add it to custom roles that only grant `patch`). Assistant proposals
   are still server-side applied.
 - Schema and validation errors of the API server are shown as one readable line.
+- Describe, YAML and the editor show `[deleted]` when the object they show is deleted.
 
 ### Added
 

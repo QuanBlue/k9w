@@ -1,19 +1,22 @@
-// YAML editor (k9s "e"): CodeMirror with vim keys in the frame. Ctrl-s and :w apply with
-// server-side apply (:w stays, Ctrl-s and :wq go back), only :q goes back (asking first when
-// changed): Esc is vim's alone and never leaves the editor. A Secret is
+// YAML editor (k9s "e"): CodeMirror with vim keys in the frame. Ctrl-s and :w replace the
+// object, as kubectl edit does (:w stays, Ctrl-s and :wq go back), only :q goes back (asking
+// first when changed): Esc is vim's alone and never leaves the editor. A save refused because
+// the object changed meanwhile offers a reload or a diff, never an overwrite. A Secret is
 // fetched with its values (reveal), which live only in this view.
 
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, applyYaml, errorText, getObjectYaml, objectPath, revealSecret } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { Banner, Frame } from "../components/Frame";
-import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
+import { LeaveDialog } from "../components/Dialogs";
 import type { Editor } from "../editor/cm";
+import type ConflictDialogType from "../editor/ConflictDialog";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
 import { disabledReason, hiddenActions, isSecretRes, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
+import { goneText, useGone } from "./gone";
 
 type Phase = "disabled" | "confirm" | "loading" | "ready" | "error";
 
@@ -32,7 +35,10 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   const [dirty, setDirty] = createSignal(false);
   const [mode, setMode] = createSignal("-- NORMAL --");
   // "then" and "go" are where the person was heading when the editor asked.
-  const [dialog, setDialog] = createSignal<{ kind: "conflict"; message: string; then: () => void } | { kind: "leave"; go: () => void } | null>(null);
+  const [dialog, setDialog] = createSignal<
+    { kind: "conflict"; message: string; theirs: string; mine: string; View: typeof ConflictDialogType } | { kind: "leave"; go: () => void } | null
+  >(null);
+  const gone = useGone(env, props.res, ns, name, !reason);
   let host!: HTMLDivElement;
   let ed: Editor | undefined;
   let original = "";
@@ -59,11 +65,11 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       if (!alive) return;
       original = text;
       ed = mod.createEditor(host, text, {
-        onSave: () => void save(false),
+        onSave: () => void save(env.back),
         onChange: () => setDirty(ed?.value() !== original),
-        onWrite: () => void save(false, () => {}),
+        onWrite: () => void save(null),
         onQuit: leave,
-        onWriteQuit: () => void save(false),
+        onWriteQuit: () => void save(env.back),
         onMode: setMode,
       });
       setPhase("ready");
@@ -96,29 +102,86 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
     });
   });
 
-  /** Applies the text, then goes: back one level, or to where the person was heading. */
-  async function save(force: boolean, then: () => void = env.back) {
+  /** Saves the text, then goes: back one level, or to where the person was heading.
+   * then null: stays in the editor (:w). */
+  async function save(then: (() => void) | null) {
     if (!ed || busy()) return;
     setBusy(true);
     setErr(null);
-    const text = ed.value();
     try {
-      await withStepUp(() => applyYaml(path, text, force));
-      if (!alive) return;
-      original = text;
-      setDirty(false);
-      env.flash(`applied ${props.res.kind} ${scope}${force ? " (forced)" : ""}`);
-      then();
+      for (let attempt = 0; ; attempt++) {
+        const text = ed.value();
+        try {
+          const res = await withStepUp(() => applyYaml(path, text));
+          if (!alive) return;
+          env.flash(`applied ${props.res.kind} ${scope}`);
+          if (then) {
+            original = text;
+            setDirty(false);
+            then();
+          } else await adopt(text, res);
+          return;
+        } catch (e) {
+          if (!alive) return;
+          if (!(e instanceof ApiError) || e.code !== "edit_conflict") throw e;
+          const { rebase } = await import("../editor/conflict");
+          const theirs = await fetchYaml();
+          if (!alive) return;
+          // Only the status or bookkeeping moved (a controller at work): save on top of it.
+          const moved = attempt < 3 ? rebase(original, ed.value(), theirs) : null;
+          if (moved !== null) {
+            original = theirs;
+            ed.setValue(moved);
+            continue;
+          }
+          const View = (await import("../editor/ConflictDialog")).default;
+          if (alive) setDialog({ kind: "conflict", message: e.message, theirs, mine: ed.value(), View });
+          return;
+        }
+      }
     } catch (e) {
       if (!alive) return;
-      if (e instanceof ApiError && e.code === "apply_conflict") setDialog({ kind: "conflict", message: e.message, then });
-      else if (e instanceof ApiError && e.code === "masked_values")
+      if (e instanceof ApiError && e.code === "masked_values")
         setErr("The YAML holds masked values (********). Masked values cannot be applied: they would overwrite the real data. Reveal the Secret (open it with e) and edit the real values.");
+      else if (e instanceof ApiError && (e.code === "object_deleted" || e.code === "missing_resource_version")) setErr(`apply failed: ${e.message}`);
       else setErr(writeErrorText("apply", e));
     } finally {
       if (alive) setBusy(false);
       if (!dialog()) ed?.focus();
     }
+  }
+
+  /** After :w, the buffer becomes the object the server stored, so that the next save
+   * builds on its version. Text typed meanwhile is kept. */
+  async function adopt(sent: string, res: { yaml: string; masked?: boolean }) {
+    let stored = res.yaml;
+    try {
+      if (res.masked || secret) stored = await fetchYaml(); // the answer to a Secret hides its values
+    } catch {
+      if (alive) setErr("applied, but the object could not be read again: reload the view before the next save");
+      original = sent;
+      setDirty(ed?.value() !== original);
+      return;
+    }
+    if (!alive || !ed) return;
+    original = stored;
+    if (ed.value() === sent) ed.setValue(stored);
+    else {
+      const { withVersionOf } = await import("../editor/conflict");
+      const next = ed && withVersionOf(ed.value(), stored);
+      if (next) ed?.setValue(next);
+    }
+    setDirty(ed?.value() !== original);
+  }
+
+  /** The conflict dialog's reload: their object replaces the buffer. */
+  function reload(theirs: string) {
+    original = theirs;
+    ed?.setValue(theirs);
+    setDirty(false);
+    setErr(null);
+    closeDialog();
+    env.flash(`reloaded ${props.res.kind} ${scope}: your edits were dropped`, "warn");
   }
 
   function leave() {
@@ -129,7 +192,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   function act(b: Binding) {
     switch (b.action) {
       case "apply":
-        if (phase() === "ready") void save(false);
+        if (phase() === "ready") void save(env.back);
         return;
       case "reveal":
         if (phase() === "confirm") void load();
@@ -150,15 +213,18 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
     }),
   );
 
-  const closeDialog = () => {
+  function closeDialog() {
     setDialog(null);
     queueMicrotask(() => ed?.focus());
-  };
+  }
 
   return (
-    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, hint: phase() === "ready" ? "<ctrl-s> Apply  <:wq> Apply+Back  <:q> Back" : undefined }} class="frame-edit">
+    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, extra: gone() ? "[deleted]" : undefined, hint: phase() === "ready" ? "<ctrl-s> Apply  <:wq> Apply+Back  <:q> Back" : undefined }} class="frame-edit">
       <Show when={err()}>
         <Banner level="err">{err()}</Banner>
+      </Show>
+      <Show when={gone()}>
+        {(g) => <Banner level="warn">{goneText(g(), `${props.res.kind} ${scope}`)} The text is kept so you can copy it; it cannot be saved. &lt;:q&gt; leaves.</Banner>}
       </Show>
       <Show when={phase() === "confirm"}>
         <Banner level="warn">
@@ -183,22 +249,13 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       <Show when={dialog()} keyed>
         {(d) =>
           d.kind === "conflict" ? (
-            <ConfirmDialog
-              title="Apply conflict"
-              danger
-              confirmLabel="Force apply"
-              message={
-                <>
-                  <p>Other field managers own fields this edit changes:</p>
-                  <pre class="conflict">{d.message}</pre>
-                  <p>Force apply takes ownership of these fields. The other managers (kubectl, a controller) may change them back on their next apply.</p>
-                </>
-              }
-              onCancel={closeDialog}
-              onConfirm={() => {
-                setDialog(null);
-                void save(true, d.then);
-              }}
+            <d.View
+              title={`${props.res.kind} ${scope} changed`}
+              message={d.message}
+              theirs={d.theirs}
+              mine={d.mine}
+              onReload={() => reload(d.theirs)}
+              onClose={closeDialog}
             />
           ) : (
             <LeaveDialog
@@ -208,7 +265,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
               onCancel={closeDialog}
               onSave={() => {
                 setDialog(null);
-                void save(false, d.go);
+                void save(d.go);
               }}
               onDiscard={() => {
                 setDialog(null);

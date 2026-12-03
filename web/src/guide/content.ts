@@ -270,7 +270,7 @@ const en: Section[] = [
       { p: "k9w is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
       {
         keys: [
-          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves"],
+          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves. Applying replaces the object (a removed line is removed); if it changed meanwhile, nothing is written and you choose to reload or compare"],
           ["ctrl-d", "Delete; type the object name to confirm"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` stays the shell"],
@@ -698,7 +698,7 @@ const vi: Section[] = [
       { p: "Mặc định k9w chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
       {
         keys: [
-          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời"],
+          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời. Áp dụng sẽ thay thế object (dòng bị xóa thì bị xóa); nếu object đã thay đổi trong lúc đó thì không ghi gì và bạn chọn tải lại hoặc so sánh"],
           ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận"],
           ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
           ["s", "Scale (deployment, statefulset, replicaset); trên pod `s` vẫn là shell"],

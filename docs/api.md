@@ -32,7 +32,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
-| PUT | `/api/object/...` | apply edited YAML (server-side apply, field manager `k9w`) |
+| PUT | `/api/object/...` | replace the object with the edited YAML (field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
 | POST | `/api/restart/...` | rollout restart (patch the pod-template annotation) |
@@ -812,10 +812,16 @@ been applied.
 | Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
 | Reveal a Secret | `GET /api/object/_/v1/secrets/{ns}/{name}?format=yaml&reveal=true` | `secretReveal=true` |
 
-- **Edit** uses server-side apply with field manager `k9w`. The name, namespace, kind and
-  apiVersion in the YAML must match the path (`400 mismatch`). A field-ownership conflict
-  is `409 apply_conflict` with the conflicting fields in `message`; the client may retry
-  with `?force=true` after the user confirms. Success returns the new object as in B.3.
+- **Edit** replaces the object (a Kubernetes update, field manager `k9w`, strict field
+  validation), as `kubectl edit` does: a field the YAML leaves out is removed. The name,
+  namespace, kind and apiVersion in the YAML must match the path (`400 mismatch`), and
+  `metadata.resourceVersion` is required (`400 missing_resource_version`). If the object
+  changed since it was read the answer is `409 edit_conflict`; if it was deleted (or deleted
+  and created again) `404`/`409 object_deleted`. Nothing is written in either case, and
+  `?force=true` is refused. Schema and validation errors are `400`/`422 invalid` with one
+  readable line. Success returns the new object as in B.3. Needs the RBAC verb `update`.
+  An assistant proposal (`X-K9w-AI-Proposal`) is a server-side apply instead: a field
+  conflict is `409 apply_conflict`, which may be retried with `?force=true`.
 - **Secrets and masking.** YAML containing a masked value (`********`) is refused with
   `400 masked_values`, so a masked view can never overwrite real data. To edit a Secret
   the client first fetches it with `reveal=true` (needs `secretReveal`).
@@ -830,9 +836,9 @@ been applied.
 
 Implementation notes (M3):
 
-- Edit drops `metadata.managedFields` and `metadata.resourceVersion` before applying, so
-  an object that changed since it was loaded is not refused for that alone; field
-  ownership still reports real conflicts. One YAML document only; at most 1 MiB.
+- Edit drops `metadata.managedFields`, and `status` for resources with a `status`
+  subresource. For a Secret it keeps the live last-applied annotation, which the reveal view
+  hides. One YAML document only; at most 1 MiB.
 - Delete: `force` requires `gracePeriodSeconds` 0 (the default with `force`); a grace of
   0 without `force` is `400`. Propagation is `Background`.
 - Scale answers `{"replicas":n}`, restart `{"restartedAt":"<RFC 3339>"}`.

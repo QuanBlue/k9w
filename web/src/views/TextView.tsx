@@ -19,6 +19,7 @@ import { lineAt, prefixRows, readWrap, writeWrap } from "../text/wrap";
 import { ROW_H } from "../table/model";
 import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
+import { goneText, useGone } from "./gone";
 
 const OVERSCAN = 20;
 
@@ -61,6 +62,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   // A view of values opened without the key for this object (deep link, reload, Enter) asks first.
   const [ask, setAsk] = createSignal(sensitive && !off && !takeReveal(hvalues ? valuesKey(props.route.ns, props.route.name!) : objPath()));
   const [run, setRun] = createSignal(0);
+  const gone = useGone(env, props.res, ns(), props.route.name!, !helm && !off);
 
   createEffect(
     on(
@@ -349,7 +351,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   };
 
   return (
-    <Frame title={{ name: title(), scope: scope(), filter: query() || undefined, count: countText(), extra: helm && shownRev() ? "<revision:" + shownRev() + ">" : undefined }}>
+    <Frame title={{ name: title(), scope: scope(), filter: query() || undefined, count: countText(), extra: gone() ? "[deleted]" : helm && shownRev() ? "<revision:" + shownRev() + ">" : undefined }}>
       {/* Hidden on an error: there is nothing to wrap or search. Each entry is a button that presses its key. */}
       <Show when={!err()}>
         <div class="text-indicator" role="status" aria-live="off">
@@ -376,6 +378,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           </Key>
         </div>
       </Show>
+      <Show when={gone()}>{(g) => <Banner level="warn">{goneText(g(), scope())} The text below is the last one read.</Banner>}</Show>
       <Show when={masked()}>
         <Banner level="warn">
           {helm ? (

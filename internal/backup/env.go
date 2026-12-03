@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/filelock"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -140,7 +141,7 @@ func LocalEnv(usersFile string) (*Env, error) {
 		PartClusters: store.NewFileBackend(store.DefaultClustersFile(usersFile)),
 		PartAIUsage:  store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
 		PartStats:    &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
-		PartSettings: &rawFile{path: settings.Path(usersFile), key: settingsKey},
+		PartSettings: &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
 	}
 	convDir := store.DefaultConvDir(usersFile)
 	for i := range store.ConvShards {
@@ -183,9 +184,12 @@ func MemoryEnv(mode, namespace string) *Env {
 
 // rawFile keeps one file as one data key (stats.json, settings.json). Its
 // version is the hash of the content; an empty data map removes the file.
+// lock, if set, is the file's lock file, held from the version check to the
+// write: the settings file's, which k9w's own writers take too.
 type rawFile struct {
 	path string
 	key  string
+	lock string
 }
 
 func (f *rawFile) read() ([]byte, string, error) {
@@ -225,6 +229,15 @@ func (f *rawFile) Load(context.Context) (store.Snapshot, error) {
 
 // Save implements store.Backend.
 func (f *rawFile) Save(_ context.Context, base store.Snapshot, data map[string][]byte) error {
+	if f.lock != "" {
+		unlock, err := filelock.Lock(f.lock)
+		if err != nil && !errors.Is(err, filelock.ErrUnsupported) {
+			return err
+		}
+		if err == nil {
+			defer unlock()
+		}
+	}
 	_, v, err := f.read()
 	if err != nil {
 		return err

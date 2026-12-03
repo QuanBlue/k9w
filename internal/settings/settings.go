@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/filelock"
 	"github.com/QuanBlue/k9w/internal/integrity"
 )
 
@@ -221,6 +222,21 @@ func Path(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), FileName)
 }
 
+// LockPath is the lock file of the settings file at path. Every writer that
+// checks the file before it replaces it (the Store's writes, a restore) holds
+// it from the check to the rename, so no other write lands in between.
+func LockPath(path string) string { return path + ".lock" }
+
+// lock takes the lock of the settings file at path. Off Unix there is no file
+// lock; the writes of one process are still serialized by the Store's mutex.
+func lock(path string) (func(), error) {
+	unlock, err := filelock.Lock(LockPath(path))
+	if errors.Is(err, filelock.ErrUnsupported) {
+		return func() {}, nil
+	}
+	return unlock, err
+}
+
 // Clone returns a deep copy.
 func (f *File) Clone() *File {
 	c := &File{Version: Version, Values: map[string]string{}}
@@ -344,7 +360,14 @@ func loadFile(path string) (*File, bool, error) {
 // Save writes the file atomically with mode 0600: a temporary file in the same
 // directory, synced, then renamed. A file with no values and no pending change
 // is removed instead.
-func Save(path string, f *File) error { return save(path, f, nil) }
+func Save(path string, f *File) error {
+	unlock, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return save(path, f, nil)
+}
 
 // settingsDomain binds the MAC to this kind of record.
 const settingsDomain = "settings"
@@ -502,6 +525,11 @@ func (s *Store) dropRetired(f *File) {
 func (s *Store) Update(fn func(*File) error) (*File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := lock(s.path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	f, err := s.load()
 	if err != nil {
 		return nil, err
@@ -545,10 +573,17 @@ func (s *Store) Snapshot() (*File, string, error) {
 }
 
 // UpdateIf is Update that applies only if the file still is the one the token
-// names; otherwise it returns ErrChanged and writes nothing.
+// names; otherwise it returns ErrChanged and writes nothing. The file lock
+// (LockPath) is held from the check to the rename, so a restore, which takes
+// it too, cannot land in between.
 func (s *Store) UpdateIf(token string, fn func(*File) error) (*File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := lock(s.path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if s.token() != token {
 		return nil, ErrChanged
 	}
@@ -570,6 +605,11 @@ func (s *Store) UpdateIf(token string, fn func(*File) error) (*File, error) {
 func (s *Store) Quarantine() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := lock(s.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.quarantine()
 }
 
@@ -578,6 +618,11 @@ func (s *Store) Quarantine() error {
 func (s *Store) QuarantineIf(token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := lock(s.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if s.token() != token {
 		return ErrChanged
 	}

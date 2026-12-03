@@ -149,7 +149,8 @@ change flags, chart values or the API.
 - In local mode, a restore that lands while a settings restart is being built (the rollback of
   an unconfirmed change, or a restart that starts nothing) is no longer overwritten by the old
   settings: the supervisor writes `settings.json` only if it still is the file it read, so the
-  reload after the restore starts from the restored settings.
+  reload after the restore starts from the restored settings. The check and the write, and a
+  restore's write, hold the lock file `settings.json.lock`, so neither lands in between.
 - A kubeconfig or context set in the admin console is checked again each time k9w starts from
   it, not only when it is saved: if the file now signs in with an `exec` plugin or an auth
   provider, the restart refuses it, logs why and goes back to the previous settings.
@@ -159,10 +160,10 @@ change flags, chart values or the API.
 - After a restore, the server answers `503` from the moment it asks for the reload until the new
   generation serves, also while the reload is being retried (up to about 15 s), not only when
   the reload waits for the restore's own request.
-- Deleting the migration marker (`meta.integrity`) of the stored clusters no longer makes the
-  store accept old unbound (version 1) records again: the running process remembers the
-  marker, a store that holds a current record counts as migrated, and the next start writes
-  the marker back.
+- Stored clusters in the first, unbound record format (version 1, written only by builds before
+  0.1.0, whose group list and name were not bound to the credentials) are never read: before,
+  deleting the migration marker `meta.integrity` and every current record while k9w was stopped
+  made the store accept them again. Such a cluster is skipped with a warning and added again.
 - The containers view of a pod escapes the pod name in the field selector of its live watch
   (`\`, `,` and `=`, as Kubernetes does), so a name from the address bar stays one value.
 - The permission to open a shell without asking again, given by a key press or a pick, now

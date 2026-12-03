@@ -121,7 +121,8 @@ func TestSaveLoad(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("%v %v", st, err)
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+	// The file and its lock file (LockPath), no temporary file left behind.
+	if ents, _ := os.ReadDir(dir); len(ents) > 2 || slices.ContainsFunc(ents, func(e os.DirEntry) bool { return strings.HasSuffix(e.Name(), ".tmp") }) {
 		t.Fatalf("leftover files: %v", ents)
 	}
 	g, err := Load(path)

@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Sign-in
+
+- Over plain `http://`, WebKit browsers (Safari) refuse the session cookie. The sign-in screen
+  now says so instead of coming back empty; use `https`, Chrome or Firefox.
+
 ### Clusters
 
 - An administrator can give each cluster, the primary one included, a short label and a colour

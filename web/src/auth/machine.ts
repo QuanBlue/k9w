@@ -5,7 +5,8 @@
 import type { AuthMethods, LoginNext, Me } from "../api";
 
 export type AuthState =
-  | { s: "loading" }
+  /** signedIn: a password was just accepted with no further step. */
+  | { s: "loading"; signedIn?: boolean }
   /** resume: the screen shows because the session ended or was missing, so the address is kept for after sign-in. */
   | { s: "login"; notice?: string; resume?: boolean }
   /** A temporary password (set by an admin) must be replaced before anything else. */
@@ -47,7 +48,16 @@ function from401(code: string, notice?: string): AuthState {
   return notice ? { s: "login", notice, resume: true } : { s: "login", resume: true };
 }
 
-export function reduce(st: AuthState, ev: AuthEvent): AuthState {
+/**
+ * Said when a sign-in step over plain http answers "not signed in": the browser did not keep the
+ * Secure session cookie. Chromium and Firefox keep it for http://localhost and 127.0.0.1; WebKit
+ * (Safari) does not (assess-1 r2web-6). k9w does not drop Secure for it.
+ */
+export const COOKIE_LOST =
+  "The sign-in cookie did not come back. WebKit browsers (Safari) do not keep it over http://, localhost included: open k9w over https, or use Chrome or Firefox. If this browser is one of those, the sign-in step took too long: sign in again.";
+
+/** plainHttp: the page itself was loaded over http (only a loopback address works at all). */
+export function reduce(st: AuthState, ev: AuthEvent, plainHttp = false): AuthState {
   switch (ev.e) {
     case "me":
       // While the one-time recovery codes are on screen, stay there.
@@ -55,6 +65,9 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
       return { s: "app", me: ev.me };
     case "me401":
       if (st.s === "recovery") return st;
+      // Only right after a password: a page that merely loads signed out says nothing.
+      if (plainHttp && ev.code === "unauthenticated" && (st.s === "totp" || st.s === "enroll" || st.s === "changePw" || (st.s === "loading" && st.signedIn)))
+        return { s: "login", notice: COOKIE_LOST, resume: true };
       return from401(ev.code);
     case "meFailed":
       return { s: "error", message: ev.message };
@@ -64,7 +77,7 @@ export function reduce(st: AuthState, ev: AuthEvent): AuthState {
       if (ev.next === "change_password") return ev.user ? { s: "changePw", user: ev.user } : { s: "changePw" };
       if (ev.next === "totp") return step("totp", ev.user, ev.methods);
       if (ev.next === "enroll_totp") return step("enroll", ev.user, ev.methods);
-      return { s: "loading" };
+      return { s: "loading", signedIn: true };
     case "totpOk":
       return { s: "loading" };
     case "enrolled":

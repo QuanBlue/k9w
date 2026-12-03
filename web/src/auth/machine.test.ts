@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../api";
-import { reduce, type AuthEvent, type AuthState } from "./machine";
+import { reduce, type AuthEvent, type AuthState, COOKIE_LOST } from "./machine";
 
 const me = (mode: "dev" | "local"): Me => ({
   username: mode === "dev" ? "dev" : "alice",
@@ -10,7 +10,7 @@ const me = (mode: "dev" | "local"): Me => ({
   mode,
 });
 
-const run = (events: AuthEvent[], from: AuthState = { s: "loading" }) => events.reduce(reduce, from);
+const run = (events: AuthEvent[], from: AuthState = { s: "loading" }) => events.reduce((st, ev) => reduce(st, ev), from);
 
 describe("auth state machine", () => {
   it("switch account: totp/enroll -> an empty login form, other states untouched", () => {
@@ -112,5 +112,20 @@ describe("auth state machine", () => {
     expect(run([{ e: "denied", message: "no" }])).toEqual({ s: "denied", message: "no" });
     expect(run([{ e: "me", me: me("local") }, { e: "denied", message: "no" }]).s).toBe("denied");
     expect(run([{ e: "denied", message: "no" }, { e: "retry" }]).s).toBe("loading");
+  });
+});
+
+describe("a sign-in step whose cookie did not come back", () => {
+  const lost = { e: "me401", code: "unauthenticated" } as const;
+  it("says why over plain http", () => {
+    for (const s of ["totp", "enroll", "changePw"] as const) {
+      expect(reduce({ s }, lost, true)).toEqual({ s: "login", notice: COOKIE_LOST, resume: true });
+      expect(reduce({ s }, lost, false)).toEqual({ s: "login", resume: true });
+    }
+    // A page that was never signed in says nothing.
+    expect(reduce({ s: "loading" }, lost, true)).toEqual({ s: "login", resume: true });
+    // Without a second factor the first request after the password is the one that fails.
+    const signedIn = reduce({ s: "login" }, { e: "login", next: "done" }, true);
+    expect(reduce(signedIn, lost, true)).toEqual({ s: "login", notice: COOKIE_LOST, resume: true });
   });
 });

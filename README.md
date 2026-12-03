@@ -114,7 +114,7 @@ Open `http://127.0.0.1:8080`. Another kubeconfig needs `=`: `--dev-kubeconfig=/p
 
 ### 2. Container image, with login (local mode)
 
-Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
+Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. Open it in Chrome or Firefox: Safari and other WebKit browsers refuse the sign-in cookie over plain http. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
 
 ```sh
 mkdir -p ~/.config/k9w

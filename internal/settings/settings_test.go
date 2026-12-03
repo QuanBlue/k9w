@@ -130,9 +130,9 @@ func TestSaveLoad(t *testing.T) {
 		t.Fatalf("%+v %v", g, err)
 	}
 	// Saving an invalid file leaves the old one.
-	g.Values["users-file"] = "/etc/passwd"
+	g.Values["Users File"] = "/etc/passwd"
 	if err := Save(path, g); err == nil {
-		t.Fatal("saved an unknown key")
+		t.Fatal("saved a name that is no setting name")
 	}
 	if h, err := Load(path); err != nil || len(h.Values) != 1 {
 		t.Fatalf("%+v %v", h, err)
@@ -148,7 +148,7 @@ func TestSaveLoad(t *testing.T) {
 
 func TestLoadRejects(t *testing.T) {
 	for name, body := range map[string]string{
-		"unknown key":   `{"version":1,"values":{"users-file":"x"}}`,
+		"bad key name":  `{"version":1,"values":{"--users-file":"x"}}`,
 		"unknown field": `{"version":1,"values":{},"extra":1}`,
 		"version":       `{"version":2,"values":{}}`,
 		"not a string":  `{"version":1,"values":{"read-only":false}}`,
@@ -257,5 +257,46 @@ func TestStoreWritesOnlyIfTheFileIsUnchanged(t *testing.T) {
 	}
 	if _, err := os.Stat(st.Path() + ".failed"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A downgrade (r2life-1): a key a newer version added stays in the file and is
+// never applied, and the other settings keep working.
+func TestUnknownKeysAreKeptAndNotApplied(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	path := filepath.Join(t.TempDir(), "settings.json")
+	st := NewStore(path)
+	st.SetIntegrity(key, false)
+	if _, err := st.Update(func(f *File) error {
+		f.Values["session-idle-timeout"] = "2h0m0s"
+		f.Values["users-file"] = "/etc/passwd"
+		f.Values["feature-from-the-future"] = "true"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Overlay(); !slices.Equal(got, []string{"--session-idle-timeout=2h0m0s"}) {
+		t.Fatalf("overlay %q", got)
+	}
+	if got := f.Unknown(); !slices.Equal(got, []string{"feature-from-the-future", "users-file"}) {
+		t.Fatalf("unknown %q", got)
+	}
+	// A later write (the console) does not lose them.
+	if _, err := st.Update(func(f *File) error { f.Values["read-only"] = "false"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = st.Load(); err != nil || f.Values["feature-from-the-future"] != "true" || len(f.Values) != 4 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(raw, key, false); err != nil {
+		t.Fatalf("a backup with an unknown key is refused: %v", err)
 	}
 }

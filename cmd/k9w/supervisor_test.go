@@ -400,7 +400,7 @@ func TestUnusableFileAtStart(t *testing.T) {
 	var path string
 	h := startSup(t, func(st *settings.Store) {
 		path = st.Path()
-		if err := os.WriteFile(path, []byte(`{"version":1,"values":{"nope":"x"}}`), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(`{"version":1,"values":{"Not A Key":"x"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})

@@ -387,7 +387,7 @@ func (s *Service) codeError(w http.ResponseWriter, try loginTry, err error, user
 		return err
 	default:
 		s.log.Error("auth: updating user record", "err", err)
-		return ErrUnavailable
+		return storeError(err)
 	}
 }
 

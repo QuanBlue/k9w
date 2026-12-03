@@ -224,6 +224,16 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       <Show when={st.readOnly()}>
         <Banner level="info">{st.state()?.hint || MANAGED_SETTINGS_TEXT}</Banner>
       </Show>
+      <Show when={st.state()?.ignored?.length}>
+        <Banner level="warn">
+          This version of k9w does not know these saved settings, so they are not applied (they stay in the file): {st.state()!.ignored!.join(", ")}
+        </Banner>
+      </Show>
+      <Show when={st.state()?.setAside}>
+        <Banner level="warn">
+          An earlier settings file could not be used and was moved to {st.state()!.setAside}. Check the values here, then delete or rename that file.
+        </Banner>
+      </Show>
       <div class="set-wrap">
       <Show when={!st.readOnly()}>
         <p class="set-keyhint">? keys</p>

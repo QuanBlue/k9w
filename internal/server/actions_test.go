@@ -536,7 +536,7 @@ func TestDrain(t *testing.T) {
 			if len(api.calls()) != 0 {
 				t.Fatalf("writes %q", api.calls())
 			}
-			if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain failure v1/nodes  n1"}) {
+			if lines := actionAudit(e); len(lines) != 1 || !strings.HasPrefix(lines[0], "node_drain failure v1/nodes  n1 blocked=default/") {
 				t.Fatalf("audit %q", lines)
 			}
 		}
@@ -557,6 +557,13 @@ func TestDrain(t *testing.T) {
 		if !blocked {
 			t.Fatalf("the refusal was not reported: %+v", a.lines)
 		}
+		// Each retry is reported, with its number.
+		again := slices.ContainsFunc(a.lines, func(l drainLine) bool {
+			return l.Pod != nil && l.Pod.Name == "web-2" && l.Pod.Attempt == 2 && strings.Contains(l.Pod.Message, "attempt 2, next in")
+		})
+		if !again {
+			t.Fatalf("the retry was not reported: %+v", a.lines)
+		}
 		calls := api.calls()
 		if calls[0] != cordon || calls[1] != evict("default", "web-1") || len(calls) != 5 {
 			t.Fatalf("writes %q", calls)
@@ -566,7 +573,7 @@ func TestDrain(t *testing.T) {
 				t.Fatalf("eviction %s lacks %s", api.body(1), s)
 			}
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain success v1/nodes  n1 evicted=2 of=2 skipped=2"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4", "node_drain success v1/nodes  n1 evicted=2 of=2 skipped=2"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -586,7 +593,7 @@ func TestDrain(t *testing.T) {
 		if got["web-1"] != "evicted" || got["web-2"] != "blocked" {
 			t.Fatalf("results %v", got)
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain failure v1/nodes  n1 evicted=1 of=2 skipped=2"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4", "node_drain failure v1/nodes  n1 evicted=1 of=2 skipped=2 reason=timeout left=default/web-2"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -611,7 +618,7 @@ func TestDrain(t *testing.T) {
 		if *a.done.OK || !strings.Contains(a.done.Message, "cancelled") {
 			t.Fatalf("done %+v", a.done)
 		}
-		if lines := actionAudit(e); len(lines) != 1 || !strings.HasPrefix(lines[0], "node_drain failure") {
+		if lines := actionAudit(e); len(lines) != 2 || !strings.HasPrefix(lines[1], "node_drain failure") || !strings.Contains(lines[1], "reason=cancelled") {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -661,8 +668,13 @@ func TestDrain(t *testing.T) {
 			}
 		}
 		time.Sleep(2 * short)
-		if lines := actionAudit(e); len(lines) != 0 {
+		// Only the start line is there: the drain is still running.
+		if lines := actionAudit(e); len(lines) != 1 || !strings.Contains(lines[0], "start pods=2") {
 			t.Fatalf("the drain ended already: %q", lines)
+		}
+		// A second drain of the node is refused while this one runs.
+		if w := e.do("POST", drain, "", true); w.Code != 409 || errorCode(t, w) != "drain_running" {
+			t.Fatalf("second drain %d %s", w.Code, w.Body)
 		}
 		api.mu.Lock()
 		api.pdb["web-1"] = 0
@@ -677,12 +689,38 @@ func TestDrain(t *testing.T) {
 			}
 		}
 		_ = res.Body.Close()
-		for deadline := time.Now().Add(10 * time.Second); len(actionAudit(e)) == 0; time.Sleep(10 * time.Millisecond) {
+		ended := func() string {
+			for _, l := range actionAudit(e) {
+				if strings.Contains(l, "evicted=") {
+					return l
+				}
+			}
+			return ""
+		}
+		for deadline := time.Now().Add(10 * time.Second); ended() == ""; time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("the drain did not end when the client left")
 			}
 		}
-		if lines := actionAudit(e); !strings.HasPrefix(lines[0], "node_drain failure") {
+		if l := ended(); !strings.HasPrefix(l, "node_drain failure") {
+			t.Fatalf("audit %q", l)
+		}
+	})
+
+	t.Run("an uncordon by someone else stops it", func(t *testing.T) {
+		e, api := newActionsEnv(t, &writeAuth{stepUp: true}, rw)
+		api.add("default", "web-1", "ReplicaSet", "")
+		api.pdb["web-1"] = -1
+		time.AfterFunc(100*time.Millisecond, func() {
+			api.mu.Lock()
+			api.cordoned = false
+			api.mu.Unlock()
+		})
+		a := readDrain(t, e.do("POST", drain, `{"timeoutSeconds":30}`, true))
+		if *a.done.OK || !strings.Contains(a.done.Message, "uncordoned by someone else") || !strings.Contains(a.done.Message, "no longer cordoned") {
+			t.Fatalf("done %+v", a.done)
+		}
+		if lines := actionAudit(e); len(lines) != 2 || !strings.Contains(lines[1], "reason=uncordoned left=default/web-1") {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -802,5 +840,17 @@ func TestActionAuditNamesAreListed(t *testing.T) {
 		if !slices.Contains(audit.Actions(), op.action.String()) {
 			t.Errorf("%s is not in audit.Actions()", op.action)
 		}
+	}
+}
+
+// A long list of pods is cut to fit the audit detail, with what was left out.
+func TestFitPods(t *testing.T) {
+	pods := []string{"default/" + strings.Repeat("a", 60), "default/" + strings.Repeat("b", 60), "default/" + strings.Repeat("c", 60)}
+	got := podList("blocked=", pods)
+	if len(got) > maxDetail || !strings.HasSuffix(got, "more=1") {
+		t.Fatalf("%d %q", len(got), got)
+	}
+	if got := fitPods(" left=", pods, 10); got != "" {
+		t.Fatalf("%q", got)
 	}
 }

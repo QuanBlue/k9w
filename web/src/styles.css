@@ -1044,6 +1044,9 @@ body.splitting .admin-main {
   overflow: auto;
   position: relative;
 }
+.rows-old ~ .grid {
+  opacity: 0.65;
+}
 .grid:focus-visible {
   outline: none; /* frame border + cursor bar show focus */
 }

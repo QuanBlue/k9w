@@ -619,3 +619,13 @@ func TestNamespaceGroupPrefixIsReserved(t *testing.T) {
 		t.Fatal("a user was given a namespace role group")
 	}
 }
+
+// A write refused because the Secret is full says so (state-2).
+func TestStoreErrorOfAFullSecret(t *testing.T) {
+	if e := storeError(&store.FullError{Secret: "k9w-users"}); !errors.Is(e, ErrStateFull) {
+		t.Fatalf("%v", e)
+	}
+	if e := storeError(errors.New("boom")); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("%v", e)
+	}
+}

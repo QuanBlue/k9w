@@ -221,6 +221,12 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 			return 1
 		}
 		users, deps.Logins, deps.LoginsKey = o.users, o.logins, o.csrf
+		// A restore replaces the accounts and the keys: a change made now
+		// would be overwritten, or signed with a key about to go.
+		if l := o.lock; a.cmd != "list" && l != nil && !l.Stale(deps.Now()) {
+			fmt.Fprintf(stderr, "k9w user %s: a restore is replacing the state (the keys hold its lock); try again when it ends, or remove a lock left behind with 'k9w restore --unlock'\n", a.cmd)
+			return 1
+		}
 	}
 	c := &cli{ctx: ctx, args: a, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
 	if err := c.run(a); err != nil {
@@ -236,6 +242,8 @@ type opened struct {
 	users  store.Users
 	logins store.Backend
 	csrf   []byte
+	// lock is the restore lock the keys held when they were read, or nil.
+	lock *store.RestoreLock
 }
 
 func openUsers(usersFile string) (opened, error) {
@@ -264,7 +272,15 @@ func openUsers(usersFile string) (opened, error) {
 	if err != nil {
 		return opened{}, err
 	}
-	return opened{users: users, logins: lb, csrf: keys.CSRF}, nil
+	o := opened{users: users, logins: lb, csrf: keys.CSRF}
+	snap, err := kb.Load(context.Background())
+	if err != nil {
+		return opened{}, fmt.Errorf("reading the keys: %w", err)
+	}
+	if l, ok := store.ReadRestoreLock(snap.Data); ok {
+		o.lock = &l
+	}
+	return o, nil
 }
 
 type cli struct {

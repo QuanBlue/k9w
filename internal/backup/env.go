@@ -127,6 +127,9 @@ func LocalEnv(usersFile string) (*Env, error) {
 	}
 	dir := filepath.Dir(usersFile)
 	st, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("backup: %s does not exist (create it first, with mode 0700)", dir)
+	}
 	if err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("backup: %s is not a directory", dir)
 	}

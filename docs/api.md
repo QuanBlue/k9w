@@ -26,6 +26,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET, POST | `/api/auth/webauthn/credentials`, `.../rename`, `.../delete` | the caller's passkeys (B.10) |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
+| GET | `/api/session` | `{authenticated: true}`, or `{authenticated: false, code}` with `200`: what the page asks first, so that a sign-in screen logs no `401` |
 | GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
 | GET | `/api/resources` | API discovery: group, version, resource, kind, shortNames, namespaced, verbs |
 | GET | `/api/namespaces` | namespace names the user can list |
@@ -153,6 +154,10 @@ Added after M0. Same standing as the rest of this file.
 See `docs/decisions/0002-m1-m3-contract.md`.
 
 ### B.1 `/api/me`
+
+`GET /api/session` (no session needed) answers `200` with `{"authenticated": true}`, or
+`{"authenticated": false, "code": "..."}` where `code` is what `/api/me` would answer with `401`.
+Refusals that are not about signing in keep their status.
 
 ```jsonc
 {"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
@@ -811,6 +816,10 @@ See `docs/decisions/0004-base-path.md`, `docs/decisions/0005-write-actions.md` a
   base path is `404`, except `/healthz` and `/readyz`, which are also answered at the root
   for kubelet probes and reveal nothing.
 - The reverse proxy forwards the path **unchanged** (no prefix stripping, no rewrite).
+- Only the addresses of the app's pages (`<base>/`, `[c/<cluster>/]ns/<ns>/<resource>[/<name>[/<view>]]`)
+  answer `200` with `index.html`; any other unknown path is `404` (with the same page, which says
+  there is no such page). Whether a namespace or object exists is not known before sign-in.
+- Static files carry `Vary: Accept-Encoding` and are sent as brotli or gzip when the client accepts it.
 - `index.html` is served with `<base href="<base>/">` set by the server; built assets use
   relative URLs, so one binary and one image work under any base path chosen at deploy time.
 - Session cookie: `__Host-k9w; Path=/` when the base path is `""`; otherwise
@@ -1556,7 +1565,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 ```jsonc
 // Request body of POST and PUT (unknown fields are refused: 400 bad_request)
 {"id":"prod",                    // add only: a DNS label (a-z, 0-9, '-'), at most 40 characters, not "default"; unique
- "displayName":"Production",     // default: the id; at most 64 characters
+ "displayName":"Production",     // default: the id; at most 64 characters, no invisible or
+                                // text-direction characters, not the name of another cluster
  // credentials: a kubeconfig ...
  "kubeconfig":"apiVersion: v1\n...", "context":"prod-admin",   // context: default the file's current-context
  // ... or the pieces

@@ -569,7 +569,7 @@ func TestConcurrentUse(t *testing.T) {
 				_, _ = r.FactoryFor(kube.Identity{Username: "u", Cluster: id})
 				r.Admin()
 			}
-			if _, err := r.Update(ctx, id, Spec{DisplayName: "x"}, false); err != nil {
+			if _, err := r.Update(ctx, id, Spec{DisplayName: "x-" + id}, false); err != nil {
 				t.Error(err)
 			}
 			if i%2 == 0 {

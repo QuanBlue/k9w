@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -348,6 +349,9 @@ func cleanDisplayName(name, id string) (string, error) {
 		return "", invalid("displayName", "at most %d characters", maxDisplayName)
 	case strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f }):
 		return "", invalid("displayName", "must not contain control characters")
+	// Format characters (bidi overrides, zero-width) and line separators make a name read as another one.
+	case strings.ContainsFunc(name, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }):
+		return "", invalid("displayName", "must not contain invisible or text-direction characters")
 	}
 	return name, nil
 }

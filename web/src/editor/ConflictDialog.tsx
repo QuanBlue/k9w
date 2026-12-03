@@ -4,6 +4,7 @@
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { Modal } from "../components/Dialogs";
 import { Hints } from "../components/MenuBox";
+import { visible } from "../text/visible";
 import { lineDiff, withoutNoise } from "./conflict";
 
 export default function ConflictDialog(props: {
@@ -29,7 +30,7 @@ export default function ConflictDialog(props: {
             <span class="diff-del">- theirs (the object now)</span> <span class="diff-add">+ yours (the editor)</span>
           </p>
           <pre class="conflict diff" tabindex="0" aria-label="differences between theirs and yours">
-            <For each={lineDiff(withoutNoise(props.theirs), withoutNoise(props.mine))}>
+            <For each={lineDiff(withoutNoise(visible(props.theirs)), withoutNoise(visible(props.mine)))}>
               {(l) => <div classList={{ "diff-del": l.op === "-", "diff-add": l.op === "+", dim: l.op === "…" }}>{l.op === "…" ? "…" : `${l.op} ${l.text}`}</div>}
             </For>
           </pre>

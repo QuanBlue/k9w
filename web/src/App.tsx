@@ -45,6 +45,7 @@ import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
+import { visible } from "./text/visible";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
@@ -304,6 +305,9 @@ export function App(props: AppProps): JSX.Element {
   onMount(async () => {
     void loadClusters(false);
     ws.start();
+    // Said before the first-visit hint, which keeps quiet while there is a message.
+    const unknown = router.takeUnknownPath();
+    if (unknown) setFlash(`k9w has no page "${visible(unknown).slice(0, 80)}": showing pods in default`, "warn");
     try {
       setReg(new Registry(await getResources()));
     } catch (e) {
@@ -324,10 +328,25 @@ export function App(props: AppProps): JSX.Element {
     }
   });
 
+  // A namespace is looked up before it joins the quick keys, so a typo in an address does not, and its
+  // empty lists can say that it is not there. When the list cannot be read, nothing is claimed.
+  const [missingNs, setMissingNs] = createSignal<string | undefined>();
+  let known: Promise<readonly string[] | null> | undefined;
+  // A namespace-scoped user gets its own namespaces only: that list cannot say what exists.
+  const readNamespaces = () => (known = restrictedNamespaces(props.me.access) ? Promise.resolve(null) : getNamespaces().catch(() => null));
+  async function noteNamespace(ns: string) {
+    let list = await (known ?? readNamespaces());
+    // Made since the list was read.
+    if (list && !list.includes(ns)) list = await readNamespaces();
+    const absent = !!list && !list.includes(ns);
+    if (untrack(route).ns === ns) setMissingNs(absent ? ns : undefined);
+    if (!absent) useNamespace(ns);
+  }
   createEffect(
     on(route, (r) => {
       if (r.ns !== CLUSTER_NS) setLastNs(r.ns);
-      if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) useNamespace(r.ns);
+      if (r.ns !== untrack(missingNs)) setMissingNs(undefined);
+      if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) void noteNamespace(r.ns);
     }),
   );
 
@@ -446,6 +465,7 @@ export function App(props: AppProps): JSX.Element {
     rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
     recallCursor: (path) => cursors.get(path),
     usageHistory,
+    missingNs,
   };
 
   /** Esc at the top of the stack (a view opened with :, 0-9 or a link) has nowhere to go. */
@@ -791,6 +811,20 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
+        {/* The first Tab stop: past the header, to the table or text of the view. */}
+        <button
+          type="button"
+          class="skip-link"
+          on:keydown={(e: KeyboardEvent) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            e.stopPropagation();
+            focusView();
+          }}
+          onClick={focusView}
+        >
+          Skip to the view
+        </button>
         <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (

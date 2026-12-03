@@ -17,6 +17,7 @@ import type { FeedSink, LogFeed } from "../logs/feed";
 import { formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
 import { cuesFor, sameCues } from "../text/edges";
+import { visible } from "../text/visible";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
@@ -72,7 +73,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
 
   /** Characters a line takes with what is shown before its text. */
   const lineChars = (l: Pick<LogLine, "ts" | "text" | "tag">, ts: boolean, tag: boolean) =>
-    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length;
+    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + visible(l.text).length;
 
   // ---- layout (heights per line in wrap mode) and the visible window ----
   const layout = createMemo(() => {
@@ -118,7 +119,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       const l = buf.at(i);
       if (!l) break;
       seqs.push(l.seq);
-      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: l.text, info: !!l.info, tag: l.tag });
+      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: visible(l.text), info: !!l.info, tag: l.tag });
     }
     return { top: (L.prefix ? L.prefix[first]! : first) * LH, seqs, info };
   });
@@ -409,7 +410,8 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         buf.mark(markLine(new Date()));
         return schedule();
       case "copy": {
-        const text = linesText(buf, showTs(), prefix());
+        // What is copied reads as what is shown (marked); a saved file (ctrl-s) holds the raw lines.
+        const text = visible(linesText(buf, showTs(), prefix()));
         const n = buf.length;
         navigator.clipboard.writeText(text).then(
           () => env.flash(`copied ${n} line${n === 1 ? "" : "s"} to the clipboard`),

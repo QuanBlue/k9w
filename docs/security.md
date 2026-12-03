@@ -118,8 +118,10 @@ confirms both halves: separate sessions, and a page of one instance reading the 
 
 The same applies to what k9w keeps in the browser's local storage. Bookmarks (`:bm`) are
 names and k9w addresses: no object data, Secret values or tokens, but they do show names of
-namespaces, resources and filters to anyone with the same browser profile, any k9w account
-used in it, and any script of the same origin. Opening a bookmark is opening a link: the
+namespaces, resources and filters to anyone with the same browser profile and any script of
+the same origin. Each account sees its own list only. Signing out drops the recently used
+namespaces, the id of the last assistant conversation and the header's usage history, and so
+does signing in as another account. Opening a bookmark is opening a link: the
 server and Kubernetes check it as the signed-in user.
 
 Use a dedicated host (`https://k9w.example.com`) when shells, Secret reveal or write actions
@@ -639,7 +641,7 @@ Not covered:
 
 ### Reveal
 
-With `--feature-secret-reveal`, `GET /api/object/_/v1/secrets/<ns>/<name>?reveal=true` returns the Secret with its real `data` (base64, as stored), without `managedFields` and without the last-applied annotation. It passes the write gates above (CSRF token, flag, step-up, RBAC `get`), answers with `Cache-Control: no-store`, and is audited as `secret_reveal` with the Secret's name only. The page asks for an explicit key press for each Secret (`x` to decode, `e` to edit, `Enter` when arriving by a link), keeps the values only while the view is open, and never stores them. Values are not written to any log; the e2e suite greps the server output for the test values.
+With `--feature-secret-reveal`, `GET /api/object/_/v1/secrets/<ns>/<name>?reveal=true` returns the Secret with its real `data` (base64, as stored), without `managedFields` and without the last-applied annotation. It passes the write gates above (CSRF token, flag, step-up, RBAC `get`), answers with `Cache-Control: no-store`, and is audited as `secret_reveal` with the Secret's name only. The page asks for an explicit key press for each Secret (`x` to decode, `e` to edit, `Enter` when arriving by a link), keeps the values only while the view is open, drops them after 60 seconds without input or when the tab is hidden (the editor of a Secret does not), and never stores them. Values are not written to any log; the e2e suite greps the server output for the test values.
 
 ## Feature flags
 
@@ -722,8 +724,10 @@ A failed write to one sink does not stop k9w or the other sinks; it is logged at
 
 ## HTTP hardening
 
-- Response headers on every response (answers under `/_pf/` replace most of them; see [Port forwarding](#port-forwarding)): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Strict-Transport-Security` is added when the external URL is `https`.
+- Response headers on every response (answers under `/_pf/` replace most of them; see [Port forwarding](#port-forwarding)): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `connect-src` the origin and its WebSocket form, `object-src 'none'`, `base-uri` exactly `<origin><base>/` (the `<base href>` the server puts in `index.html`), `form-action 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. `Permissions-Policy` turns off camera, microphone, geolocation, payment and USB. `Strict-Transport-Security` is added when the external URL is `https`; it has `includeSubDomains`, so every host below k9w's host name must then serve `https` too.
 - API and auth responses are `Cache-Control: no-store`.
+- Static files are sent with brotli or gzip compression; API responses are not compressed.
+- Text from the cluster is shown with bidi and zero-width characters marked (tables, describe, YAML, logs, editor). A shell shows its output as a terminal does.
 - Only resources discovery lists are read or written; the API server path verbs `watch` and `proxy` are refused as resource names, and a read must return the requested object, so Secret masking cannot be bypassed through another API path.
 - Timeouts: 10 s for headers, 30 s to read a request, 60 s to write a response, 120 s idle; 30 s for an API call. Header size limit 32 KiB.
 - Request bodies: 1 MiB, and 4 KiB on auth endpoints. Bodies that go through a port forward are streamed without this limit.

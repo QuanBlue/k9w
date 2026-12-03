@@ -305,6 +305,9 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   return me;
 }
 
+/** Whether there is a session, answered 200 either way; `code` says why not (docs/api.md B.2). */
+export const getSession = () => request<{ authenticated: boolean; code?: string }>("/api/session", { auth: true });
+
 export async function getNamespaces(): Promise<string[]> {
   const body = await request<{ namespaces: string[] }>("/api/namespaces");
   return [...body.namespaces].sort();

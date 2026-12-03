@@ -21,6 +21,7 @@ import {
 } from "../workload";
 import { LeaveDialog, Modal } from "./Dialogs";
 import { Hints } from "./MenuBox";
+import { visible } from "../text/visible";
 import "./actions.css";
 
 type Flash = (text: string, level?: "warn" | "err") => void;
@@ -197,7 +198,7 @@ function DrainDialog(props: ActionDialogProps): JSX.Element {
       );
       if (!alive) return;
       setResults(Object.fromEntries((done.results ?? []).map((r) => [podName(r), r])));
-      setSummary({ ok: !!done.ok, text: done.message ?? "" });
+      setSummary({ ok: !!done.ok, text: visible(done.message ?? "") });
     } catch (e) {
       if (!alive) return;
       setSummary({ ok: false, text: writeErrorText("drain", e) });
@@ -303,7 +304,7 @@ function DrainDialog(props: ActionDialogProps): JSX.Element {
                   return (
                     <li class={`drain-${r().status}`}>
                       <span>{key}</span> <b>{r().status}</b>
-                      <Show when={r().message}> {r().message}</Show>
+                      <Show when={r().message}> {visible(r().message!)}</Show>
                     </li>
                   );
                 }}
@@ -331,7 +332,7 @@ function PodList(props: { title: string; pods: DrainPlan["pods"]; warn?: boolean
         <For each={props.pods}>
           {(p) => (
             <li>
-              <span>{podName(p)}</span> <span class="act-dim">{p.reason ?? p.owner}</span>
+              <span>{podName(p)}</span> <span class="act-dim">{visible(p.reason ?? p.owner ?? "")}</span>
             </li>
           )}
         </For>

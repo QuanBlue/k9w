@@ -141,10 +141,10 @@ export function formatRoute(r: Route): string {
   return q.length ? `${p}?${q.join("&")}` : p;
 }
 
-/** Resolves a location to a route, or to the canonical path to redirect to. */
-export function resolve(pathname: string, search = ""): { route: Route; redirect?: string } {
+/** Resolves a location to a route, or to the canonical path to redirect to. unknown: k9w has no such page. */
+export function resolve(pathname: string, search = ""): { route: Route; redirect?: string; unknown?: string } {
   const r = parseRoute(pathname, search);
-  if (!r) return { route: DEFAULT_ROUTE, redirect: formatRoute(DEFAULT_ROUTE) };
+  if (!r) return { route: DEFAULT_ROUTE, redirect: formatRoute(DEFAULT_ROUTE), unknown: pathname === "/" || pathname === "" ? undefined : pathname };
   const canonical = formatRoute(r);
   return canonical === pathname + search ? { route: r } : { route: r, redirect: canonical };
 }
@@ -225,6 +225,8 @@ export interface Router {
   setGuard(g: LeaveGuard): () => void;
   /** Runs go once the guard allows it: for leaving the view without a move, as signing out does. */
   leave(go: () => void): void;
+  /** The address the page was opened on, when k9w has no such page; told once. */
+  takeUnknownPath(): string | undefined;
 }
 
 /**
@@ -246,6 +248,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
     setCurrentCluster(l.route.cluster);
     setLoc(l);
   };
+  let unknownPath = first.unknown;
   let child = firstState.child;
   let guard: LeaveGuard | null = null;
   /** The next popstate is the one back() asked for after the guard said yes. */
@@ -267,6 +270,11 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
   }
 
   const router: Router = {
+    takeUnknownPath() {
+      const p = unknownPath;
+      unknownPath = undefined;
+      return p;
+    },
     loc,
     route: () => loc().route,
     cluster: () => loc().route.cluster ?? DEFAULT_CLUSTER,

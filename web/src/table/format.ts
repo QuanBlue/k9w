@@ -2,6 +2,7 @@
 // is shown in binary units like kubectl and k9s (740Ki, 512Mi, 1.2Gi); %USED is coloured by how
 // full the volume is.
 
+import { visible } from "../text/visible";
 import { cellText, type Col } from "../ws/protocol";
 
 const UNITS = ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"];
@@ -23,7 +24,7 @@ export function formatBytes(n: number): string {
 /** Text of a cell, formatted by its column type. */
 export function formatCell(col: Col | undefined, v: unknown): string {
   if (col?.type === "bytes" && typeof v === "number") return formatBytes(v);
-  return cellText(v);
+  return visible(cellText(v));
 }
 
 /** Class of a %USED cell: warn from 75, hot from 90. */

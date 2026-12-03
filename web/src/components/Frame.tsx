@@ -54,6 +54,10 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
           <span class="t-hint"> {props.title.hint}</span>
         </Show>
       </div>
+      <h1 class="sr-only">
+        {props.title.name}
+        {props.title.scope !== undefined ? ` ${props.title.scope}` : ""}
+      </h1>
       {props.children}
     </main>
   );

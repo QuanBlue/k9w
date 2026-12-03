@@ -10,6 +10,7 @@ import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
+import { visible } from "../text/visible";
 import { getRollout, imageChanges, imagesText, ROLLOUT_COLS, rolloutRows, undoRollout, type Revision } from "../workload";
 import { disabledReason, hiddenActions, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
@@ -149,7 +150,7 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
                   Roll {what()} back {d.from ? `from revision ${d.from.revision} ` : ""}to revision {d.to.revision}?
                 </p>
                 <ul class="undo-changes">
-                  <For each={imageChanges(d.from, d.to)}>{(line) => <li>{line}</li>}</For>
+                  <For each={imageChanges(d.from, d.to)}>{(line) => <li>{visible(line)}</li>}</For>
                 </ul>
                 <p class="confirm-warn">
                   The pod template is replaced by that of revision {d.to.revision}, as kubectl rollout undo does, and the pods are replaced.

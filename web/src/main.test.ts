@@ -40,7 +40,9 @@ it("marks the reconnect check as background, and the keep-alive not", async () =
   const marks: (string | undefined)[] = [];
   vi.stubGlobal("window", { history: { state: null, replaceState() {} }, location: { pathname: "/", search: "" }, addEventListener() {} });
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null, addEventListener() {}, removeEventListener() {} });
-  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    // The session probe of the page load comes before the first /api/me.
+    if (path.endsWith("/api/session")) return new Response(JSON.stringify({ authenticated: true }));
     marks.push((init.headers as Record<string, string>)["X-K9w-Background"]);
     return new Response(JSON.stringify({ username: "alice", csrfToken: "t", mode: "local" }));
   });

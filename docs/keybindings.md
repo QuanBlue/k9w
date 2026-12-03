@@ -246,6 +246,8 @@ k9w port-forward --local-port 5432
 
 It listens on `127.0.0.1` only (`--address ::1` for IPv6), carries every local connection to the pod port through k9w, and exits when the forward ends. `K9W_PF_LINK` or `--link-file` give the link without a prompt, `--ca-file` trusts a private certificate authority. The link is never taken as an argument, which other users of the machine could read.
 
+The command is the `k9w` program itself. Releases ship no binaries yet, so build it on your computer, from a checkout of the repository (`go build ./cmd/k9w`) or with `go install github.com/QuanBlue/k9w/cmd/k9w@<version>` for a version that has it.
+
 | Key | In the dialog |
 |---|---|
 | `Tab` `Shift-Tab` | Next or previous field or button |

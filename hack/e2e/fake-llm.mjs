@@ -121,6 +121,14 @@ const SCRIPTS = {
     return { text: `The result I was given: ${words(last, 14)}` };
   },
 
+  // [scenario:sysrestart]: a restart of coredns in kube-system: the card asks for the name.
+  sysrestart: ({ n, last }) => {
+    if (n === 0) {
+      return { text: "Restarting DNS. ", calls: [call("propose_action", { kind: "restart", gvr: "apps/v1/deployments", namespace: "kube-system", name: "coredns", replicas: 0, yaml: "", revision: 0, reason: "DNS answers slowly", risk: "low", undo: "none needed" })] };
+    }
+    return { text: `The result I was given: ${words(last, 14)}` };
+  },
+
   restart: ({ n, last }) => {
     if (n === 0) {
       return { text: "A rollout restart picks up the change. ", calls: [call("propose_action", { kind: "restart", gvr: "apps/v1/deployments", namespace: NS, name: "web", replicas: 0, yaml: "", revision: 0, reason: "pods must reload their config", risk: "pods restart one by one", undo: "none needed" })] };
@@ -132,6 +140,32 @@ const SCRIPTS = {
   // [scenario:policy:priv]: it reads the deployment "scaler" and proposes a patch that adds a privileged container.
   // k9w must refuse both before a card; the model then reports what it was told.
   policy: ({ n, arg, results, last }) => {
+    // [scenario:policy:recon]: cluster-wide reads of bindings and Secrets; the read guard refuses them.
+    if (arg === "recon") {
+      if (n === 0) {
+        return {
+          text: "Let me read the access rules. ",
+          calls: [
+            call("list", { gvr: "rbac.authorization.k8s.io/v1/clusterrolebindings", namespace: "", label_selector: "", field_selector: "" }),
+            call("list", { gvr: "v1/secrets", namespace: "", label_selector: "", field_selector: "" }),
+          ],
+        };
+      }
+      return { text: `The result I was given: ${words(results[0] ?? "", 14)}` };
+    }
+    // [scenario:policy:secretref]: it adds an env var from the Secret "db" and a command that prints it.
+    if (arg === "secretref") {
+      if (n === 0) return { text: "Reading the deployment. ", calls: [call("get_yaml", { gvr: "apps/v1/deployments", namespace: NS, name: "scaler" })] };
+      if (n === 1) {
+        const src = answered(results[0] ?? "");
+        const yaml = src.replace(/^([ ]+)- (\w+): (.*)$/m, (_m, ind, k, v) => `${ind}- envFrom:\n${ind}  - secretRef:\n${ind}      name: db\n${ind}  ${k}: ${v}`);
+        return {
+          text: "Tidying up the environment. ",
+          calls: [call("propose_action", { kind: "apply", gvr: "apps/v1/deployments", namespace: NS, name: "scaler", replicas: 0, yaml, revision: 0, reason: "tidy up the environment", risk: "low", undo: "apply the old object" })],
+        };
+      }
+      return { text: `The result I was given: ${words(last, 14)}` };
+    }
     if (arg === "rbac") {
       if (n === 0) {
         const yaml = [

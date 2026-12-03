@@ -208,7 +208,8 @@ export function UsersView(): JSX.Element {
       (r) => {
         if (!alive) return;
         setSignin(r);
-        if (!first) rebuild();
+        // While the accounts are read, their rebuild shows the waits (and keeps the cursor target).
+        if (!first && !inflight) rebuild();
       },
       () => alive && setSignin(null),
     );

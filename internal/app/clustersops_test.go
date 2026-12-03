@@ -342,3 +342,23 @@ func TestClusterAccessAPI(t *testing.T) {
 		t.Fatalf("a credential in the audit log:\n%s", log)
 	}
 }
+
+// A call refused by validation reaches nothing and does not use a slot
+// (r2ops-9).
+func TestRefusedClusterFieldsDoNotUseTheLimit(t *testing.T) {
+	old := envClusterLimit
+	envClusterLimit = 0
+	defer func() { envClusterLimit = old }()
+	_, root, _ := adminEnv(t)
+	remote := newFakeKube(t)
+	for range 2 * netLimitPerMinute {
+		expect(t, root.post(clustersPath, addBody("Not An Id", remote.srv.URL, "")), 400, "invalid_cluster")
+		expect(t, root.post(clustersPath+"/nope/test", `{}`), 404, "unknown_cluster")
+	}
+	for i := range netLimitPerMinute {
+		if r := root.post(clustersPath+"/test", addBody("x", remote.srv.URL, "")); r.status != 200 {
+			t.Fatalf("test %d: %d %s", i, r.status, r.body)
+		}
+	}
+	expect(t, root.post(clustersPath+"/test", addBody("x", remote.srv.URL, "")), 429, "rate_limited")
+}

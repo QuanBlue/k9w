@@ -592,3 +592,18 @@ func TestBackupOneImportAtATime(t *testing.T) {
 	}
 	release2()
 }
+
+// The slot is the account's, not the login's: a person who signed in again
+// replaces their own pending preview; another account is still refused
+// (state-5).
+func TestPreviewSlotBelongsToTheAccount(t *testing.T) {
+	b := newBackupAPI(&backupAPI{now: time.Now})
+	b.pending["old"] = &pendingRestore{user: "root", login: "gone", expires: time.Now().Add(time.Minute)}
+	var ae *auth.Error
+	if err := b.reserveLocked("ann"); !errors.As(err, &ae) || ae.Code != "backup_busy" {
+		t.Fatalf("another account: %v", err)
+	}
+	if err := b.reserveLocked("root"); err != nil || len(b.pending) != 0 {
+		t.Fatalf("own preview: %v, %d pending", err, len(b.pending))
+	}
+}

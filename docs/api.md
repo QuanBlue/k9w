@@ -319,7 +319,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   account has a group outside the allowlist; `/api/me` answers this too, and the client
   shows a message, not the login form), `403 totp_not_enrolled` (a code for an account
   without TOTP), `409 already_enrolled`,
-  `503 auth_unavailable`, `400 bad_request`, `413 body_too_large`,
+  `503 auth_unavailable`, `507 state_full` (a change that would grow `k9w-users` past 1 MiB; the
+  message says what to do), `400 bad_request`, `413 body_too_large`,
   `415 unsupported_media_type`. `429 rate_limited` is also returned when the
   password-hash queue is full.
 - **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`; maximum lifetime:
@@ -398,7 +399,7 @@ Editable keys (anything else is `400 unknown_setting`):
   `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
   no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
   `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
-  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound;
+  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound (another host on the same port is allowed: the server closes its socket and opens the new one, going back if that fails);
   `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
   `ServerVersion` call within 5 s; `409 change_pending` while an earlier change awaits
   confirmation.
@@ -522,10 +523,11 @@ preview**. The passphrase is never logged, stored or answered.
   "dir": "/home/me/.k9w",              // local mode; "namespace": "k9w" in a cluster
   "externalURL": "https://k9w.example.com/",
   "confirm": "restore",                // what a restore asks to type: the namespace in a cluster
-  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,
+  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,   // a new file also needs 6 different characters
   "safetyOnDisk": true,                // local mode also keeps the safety backup in dir
   "restoreLock": {"by": "alice", "until": "2026-12-02T10:25:00Z"},  // only while a restore holds it
-  "pending": {"token": "...", "expiresAt": "..."}                    // a checked backup of this login
+  "pending": {"token": "...", "expiresAt": "..."},                   // a checked backup of this account
+  "usage": [{"secret": "k9w-users", "bytes": 912345, "limit": 1048576}]  // in a cluster: the state Secrets, fullest first
 }
 
 // PreviewAnswer
@@ -557,7 +559,7 @@ preview**. The passphrase is never logged, stored or answered.
 }
 ```
 
-**Export.** `400 weak_passphrase` (fewer than 16 characters, or more than 1 KiB), `429 backup_busy`
+**Export.** `400 weak_passphrase` (fewer than 16 characters or 6 different ones, or more than 1 KiB; opening a file only needs the length), `429 backup_busy`
 (this process runs another backup step, or the state kept changing while it was read, three
 rounds; `Retry-After` in both cases), `429 rate_limited`, `500 backup_failed`, `503
 backup_unavailable` (also for `GET /api/admin/backup`: the state cannot be opened). The headers
@@ -567,8 +569,8 @@ connection is aborted, the file has no last chunk and never opens), not as compl
 **Preview.** The server reads the passphrase field (at most 4 KiB), then streams the file
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
-only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. One backup step at a time per process, an export, a decryption or a restore (shared with
+only, until it is restored, replaced by the same account's next upload (from any login), dropped, or 10 minutes
+pass. A restore replaces everything but today's AI token counts and running cooldowns, which keep the higher value, so it gives no budget back (statistics do go back). One backup step at a time per process, an export, a decryption or a restore (shared with
 the preview and restore from a bucket and the scheduled upload, Appendix J), and one
 checked backup per process, the one being decrypted included: the room is reserved before the
 upload is read (`429 backup_busy` for both; argon2 alone takes up to 128 MiB). 5 exports and
@@ -931,7 +933,7 @@ Body, every field optional:
 
 - Plan, per pod of the node: `skip` for static (mirror) pods and ignored DaemonSet pods; `refuse` for pods that need an option that is off; otherwise `evict`. Finished pods are always evicted.
 - `dryRun` answers `{"pods":[{"namespace","name","owner","action","reason"?}],"unschedulable":bool}`.
-- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout.
+- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout, and every refusal is reported (`attempt` counts them, `message` has the budget's reason and when the next try is). One drain of a node runs at a time: a second one is `409 drain_running` (per replica). A drain stops when the node is uncordoned by someone else.
 - If any pod of the node is in a protected namespace, a caller outside `k9w:admin` gets `403 namespace_protected`, dry run included.
 
 The answer of a drain that started is `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
@@ -943,7 +945,7 @@ The answer of a drain that started is `200`, `Content-Type: application/x-ndjson
 {"type":"done","ok":false,"message":"drain incomplete (timed out after 2m0s): 3 of 4 pods evicted; the node stays cordoned","results":[...]}
 ```
 
-`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s) or the timeout stops the drain; the node stays cordoned. The audit line is written when it ends: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
+`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s), an uncordon or the timeout stops the drain; the node stays cordoned (unless uncordoned, which `message` then says). A first audit line (`unknown`, `start pods=N`) is written before the first eviction, so a drain cut by a crash is on record; an ending that is not complete adds `reason=cancelled|timeout|session_end|shutdown|uncordoned` and `left=<namespace/name,...>` (cut to fit, `more=N`), and a `drain_blocked` refusal has `blocked=...`. The final line: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
 
 #### Rollout history and undo
 
@@ -1202,7 +1204,7 @@ Prompts, answers and tool results are never logged.
 Conversations are stored, sealed with `conv-key` of `k9w-keys` and bound to their id, owner and
 cluster: in a cluster in the Secrets `k9w-conv-0` … `k9w-conv-15`, in local mode in the
 `conversations/` directory next to the users file, in dev mode in memory. A finished turn is
-saved about 2 seconds later (at once when it waits for an answer or a decision). A stored
+saved before its `done` event (a failed save is tried again), so any replica continues it. A stored
 conversation is at most 256 KiB after compression (a bigger one is stored compacted); an
 account keeps its 10 most recently used ones, and one unused for 7 days is deleted.
 
@@ -1625,7 +1627,8 @@ A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved
 its users get `403` from that cluster until the credentials are granted `impersonate`.
 
 Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
-unknown_cluster`, `409 store_conflict`, `429 rate_limited` (below), `501 clusters_unavailable`
+unknown_cluster`, `409 store_conflict`, `507 state_full` (the clusters Secret is at 1 MiB),
+`429 rate_limited` (below), `501 clusters_unavailable`
 (nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
 
 **Addresses that are refused (SSRF).** A server address is checked when the cluster is added or
@@ -1641,7 +1644,7 @@ text. A stored cluster whose address is refused later is shown as `unreachable` 
 **Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
 requests, which make k9w dial an address an admin chose, share one budget of 5 per minute per
 administrator (a sliding window). The sixth gets `429 {"error":{"code":"rate_limited","message":"..."}}`
-with a `Retry-After` header in seconds. Deleting and listing are not counted.
+with a `Retry-After` header in seconds. Deleting and listing are not counted, and neither is a request refused by validation before anything was looked up or connected to (a bad field other than `server`, an unknown id).
 
 **RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
 the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the
@@ -1808,8 +1811,10 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   it does not keep a login alive).
 - **k9w** (`k9w`, members of `k9w:admin` only, absent otherwise and when there is nothing to say):
   problems of k9w itself, added to every report the admin is served (not shared with other
-  callers). Today one finding: `BackupFailed` (`warn`) when the last scheduled backup to object
-  storage failed, or none succeeded for two schedule periods plus the catch-up (Appendix J). It
+  callers). Findings: `BackupFailed` (`warn`) when the last scheduled backup to object
+  storage failed, could not remove old backups, or none succeeded for two schedule periods plus
+  the catch-up (Appendix J); `StateAlmostFull` (`warn`) when a state Secret is at least 80% of
+  its 1 MiB; and the sign-in warnings of appendix B. It
   counts in the top-level `severity`. As of the scheduler's last read of its state (at most 30 s old).
 
   ```jsonc

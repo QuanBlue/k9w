@@ -184,6 +184,7 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 	if opts.Version != "" && m.K9WVersion != "" && m.K9WVersion != opts.Version {
 		*w = append(*w, fmt.Sprintf("The backup was written by k9w %s and is restored by %s; older records are migrated at the next start, as in an upgrade.", m.K9WVersion, opts.Version))
 	}
+	*w = append(*w, "Statistics go back to what the backup holds. AI tokens already used today are kept: a restore gives no budget back.")
 	*w = append(*w, "Every session ends: everyone signs in again. Port forwards, sign-in lockouts and passkey requests in progress are dropped.")
 
 	pv.ValuesDiff = valuesDiff(env.Values, b.Values)

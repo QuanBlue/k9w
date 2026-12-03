@@ -52,3 +52,12 @@ func (l *netLimiter) allow(user string, now time.Time) (time.Duration, bool) {
 	l.hits[user] = append(h, now)
 	return 0, true
 }
+
+// refund takes back the newest call of user: it turned out to reach nothing.
+func (l *netLimiter) refund(user string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hits[user]; len(h) > 0 {
+		l.hits[user] = h[:len(h)-1]
+	}
+}

@@ -296,7 +296,7 @@ func TestRoundTripLocalToLocal(t *testing.T) {
 	if d := load(t, dst.Backends[PartKeys]); d[store.KeyRestoreLock] != nil || string(d[store.KeyRestoreID]) != r.RestoreID {
 		t.Fatalf("keys after: lock %q id %q", d[store.KeyRestoreLock], d[store.KeyRestoreID])
 	}
-	if len(al.ev) != 1 || al.ev[0].Action != audit.BackupRestore || al.ev[0].Outcome != audit.Success || !strings.Contains(al.ev[0].Detail, b.FileSHA256) {
+	if len(al.ev) != 1 || al.ev[0].Action != audit.BackupRestore || al.ev[0].Outcome != audit.Success || !strings.Contains(al.ev[0].Detail, "sha256="+b.FileSHA256[:16]+" ") {
 		t.Fatalf("audit %+v", al.ev)
 	}
 	for _, e := range []string{"users.json", "users.keys.json", "settings.json"} {

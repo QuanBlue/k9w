@@ -560,6 +560,9 @@ func (s *Scheduler) warning(st State, now time.Time) string {
 	if st.Last != nil && !st.Last.OK {
 		return fmt.Sprintf("the last backup to object storage failed (%s): %s", st.Last.Finished.UTC().Format(time.RFC3339), st.Last.Error)
 	}
+	if st.Last != nil && st.Last.PruneError != "" {
+		return fmt.Sprintf("the last backup to object storage was uploaded, but old backups could not be removed (%s): %s", st.Last.Finished.UTC().Format(time.RFC3339), st.Last.PruneError)
+	}
 	// No previous slot in the search window (a clock far behind): no
 	// period to measure against, no warning.
 	if prev := s.o.Cron.Prev(now); st.LastOK != nil && !prev.IsZero() {

@@ -218,7 +218,7 @@ The step-up rule:
 - If the last verification is older, k9w opens a "Verify it's you" dialog. After a valid code or passkey, k9w renews the session, reconnects and opens the shell. Shells open in other tabs of the same browser session end.
 - The check runs on the server when the shell is requested. The page cannot skip it.
 
-Other limits: 2 shells at once per browser tab, and a shell with no input for 15 minutes is closed (`--exec-idle-timeout`). What the shell may do in the container depends on RBAC for `pods/exec`, and the container's own user. Shell start and end are written to the audit log; what is typed is not.
+Other limits: 2 shells at once per browser tab and 8 per user (`--max-shells-per-user`); a shell with no input for 15 minutes is closed (`--exec-idle-timeout`), and every shell after 4 hours (`--exec-max-lifetime`). What the shell may do in the container depends on RBAC for `pods/exec`, and the container's own user. Shell start and end and log reads are written to the audit log; what is typed or printed is not.
 
 Run with `--feature-exec` only on clusters you are willing to give that power.
 

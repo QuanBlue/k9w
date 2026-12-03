@@ -240,7 +240,7 @@ const en: Section[] = [
               ["exit / ctrl-d", "End the shell from inside; the view closes"],
             ],
           },
-          { p: "A shell opened from a link or a reload asks first. The server closes a shell with no input for 15 minutes (the default, `--exec-idle-timeout`)." },
+          { p: "A shell opened from a link or a reload asks first. The server closes a shell with no input for 15 minutes (the default, `--exec-idle-timeout`) and any shell after 4 hours (`--exec-max-lifetime`); when your access in the cluster is removed, open shells and log views close within about a minute." },
         ],
       },
       {
@@ -668,7 +668,7 @@ const vi: Section[] = [
               ["exit / ctrl-d", "Thoát shell từ bên trong; màn hình tự đóng"],
             ],
           },
-          { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Server đóng shell không có thao tác nhập trong 15 phút (mặc định, `--exec-idle-timeout`)." },
+          { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Server đóng shell không có thao tác nhập trong 15 phút (mặc định, `--exec-idle-timeout`) và mọi shell sau 4 giờ (`--exec-max-lifetime`); khi quyền của bạn trong cluster bị gỡ, shell và khung log đang mở sẽ đóng trong khoảng một phút." },
         ],
       },
       {

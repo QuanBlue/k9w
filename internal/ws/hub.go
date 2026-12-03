@@ -83,6 +83,10 @@ func ClusterStreams(f FactoryFunc) StreamerFunc {
 
 type clientSource struct{ c *kube.Client }
 
+var _ AccessChecker = clientSource{}
+
+func (s clientSource) Can(ctx context.Context, a kube.Access) (bool, error) { return s.c.Can(ctx, a) }
+
 func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
 	if gvr == kube.HelmGVR {
 		// Helm releases live in Secrets; the virtual resource is served from them.

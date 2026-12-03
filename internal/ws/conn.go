@@ -88,6 +88,9 @@ type Handler struct {
 	// that Recheck, the gate of anything new, refuses (a session a step-up
 	// replaced). Nil uses Recheck for both.
 	RecheckOpen func(*http.Request) error
+	// AccessInterval is how often the cluster is asked whether what is open is
+	// still allowed (default 60 s).
+	AccessInterval time.Duration
 	// RecheckFresh is how long a passed re-check also covers new
 	// subscriptions and log streams (default 5 s).
 	RecheckFresh time.Duration
@@ -455,6 +458,9 @@ func (c *conn) run(ctx context.Context) {
 	go c.pinger(ctx)
 	if c.h != nil && c.h.Recheck != nil {
 		go c.rechecker(ctx)
+	}
+	if c.h != nil && c.h.Streams != nil {
+		go c.accessRechecker(ctx)
 	}
 	for {
 		typ, data, err := c.ws.Read(ctx)

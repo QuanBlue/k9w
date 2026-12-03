@@ -2,9 +2,11 @@ package ws
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -204,6 +206,133 @@ func TestLogReadAudit(t *testing.T) {
 	}
 	if !evs[1].Previous || evs[2].Outcome != "denied: rbac" {
 		t.Fatalf("audit %+v", evs)
+	}
+}
+
+// accessStreamer is a fakeStreamer whose cluster answers access reviews.
+type accessStreamer struct {
+	*fakeStreamer
+	mu     sync.Mutex
+	denied func(kube.Access) bool
+	broken bool
+	asked  []kube.Access
+}
+
+func (a *accessStreamer) Can(_ context.Context, q kube.Access) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked = append(a.asked, q)
+	if a.broken {
+		return false, io.ErrUnexpectedEOF
+	}
+	return a.denied == nil || !a.denied(q), nil
+}
+
+func (a *accessStreamer) set(denied func(kube.Access) bool) {
+	a.mu.Lock()
+	a.denied = denied
+	a.mu.Unlock()
+}
+
+func following() *fakeStreamer {
+	return &fakeStreamer{logs: func(ctx context.Context, _, _ string, _ kube.LogOptions) (io.ReadCloser, error) {
+		r, w := io.Pipe()
+		go func() { <-ctx.Done(); w.Close() }()
+		return r, nil
+	}}
+}
+
+// streams-1: removing the user's RBAC closes the open shell, log follow and
+// watch at the next access re-check; what is still allowed stays.
+func TestAccessRecheckClosesStreams(t *testing.T) {
+	as := &accessStreamer{fakeStreamer: following()}
+	aud := &recAuditor{}
+	src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+	url, hd := limitServer(t, limitHub(src, HubOptions{}), func(h *Handler) {
+		h.Streams = func(kube.Identity) (Streamer, error) { return as, nil }
+		h.ExecEnabled, h.Dev, h.Auditor, h.AccessInterval = true, true, aud, 30*time.Millisecond
+	})
+	c, _, err := dial(t, url, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	openShell(t, c, "sh")
+	write(t, c, `{"op":"logs","id":"lg","ns":"team-a","pod":"p","container":"app","follow":true}`)
+	write(t, c, `{"op":"sub","id":"tb","gvr":"v1/configmaps","ns":"team-a"}`)
+	for { // the snapshot
+		if f := readFrame(t, c); f.ID == "tb" && f.T == "rows" {
+			break
+		}
+	}
+	waitUntil(t, "a check of all three", func() bool {
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		got := map[string]bool{}
+		for _, q := range as.asked {
+			got[q.Verb+" "+q.Resource+"/"+q.Subresource+" "+q.Namespace] = true
+		}
+		return got["create pods/exec default"] && got["get pods/log team-a"] && got["list configmaps/ team-a"] && got["watch configmaps/ team-a"]
+	})
+	// Another namespace going away changes nothing here.
+	as.set(func(q kube.Access) bool { return q.Namespace == "other" })
+	time.Sleep(100 * time.Millisecond)
+	as.set(func(kube.Access) bool { return true })
+
+	got := map[string]frame{}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for len(got) < 3 {
+		typ, b, err := c.Read(ctx)
+		if err != nil {
+			t.Fatalf("%v; got %+v", err, got)
+		}
+		if typ == websocket.MessageText {
+			var f frame
+			if err := json.Unmarshal(b, &f); err != nil {
+				t.Fatal(err)
+			}
+			if f.T == "err" {
+				got[f.ID] = f
+			}
+		}
+	}
+	for id, f := range got {
+		if f.Code != 403 || f.Reason != "access_removed" {
+			t.Errorf("%s: %+v", id, f)
+		}
+	}
+	waitUntil(t, "exec.end", func() bool { e, ok := ended(aud); return ok && e.Outcome == "access_removed" })
+	if n := hd.Hub.Watches(); n != 0 {
+		t.Errorf("%d watches left with cached rows", n)
+	}
+}
+
+// A user whose role allows only "get" on pods/exec keeps the shell, and a
+// cluster that does not answer closes it only after several checks.
+func TestAccessRecheckExecVerbAndNoAnswer(t *testing.T) {
+	as := &accessStreamer{fakeStreamer: &fakeStreamer{}, denied: func(q kube.Access) bool { return q.Verb == "create" }}
+	var checks atomic.Int32
+	c, _ := streamServer(t, as.fakeStreamer, func(h *Handler) {
+		h.ExecEnabled, h.AccessInterval = true, 20*time.Millisecond
+		h.Streams = func(kube.Identity) (Streamer, error) { checks.Add(1); return as, nil }
+	})
+	openShell(t, c, "s")
+	base := checks.Load()
+	waitUntil(t, "several checks", func() bool { return checks.Load() > base+maxUnverified+1 })
+	as.mu.Lock()
+	as.broken = true
+	n := len(as.asked)
+	as.mu.Unlock()
+	f := readFrame(t, c)
+	if f.T != "err" || f.ID != "s" || f.Reason != "access_unverified" {
+		t.Fatalf("got %+v", f)
+	}
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	// Two questions (create or get) per check.
+	if asked := len(as.asked) - n; asked < 2*maxUnverified {
+		t.Fatalf("closed after %d questions", asked)
 	}
 }
 

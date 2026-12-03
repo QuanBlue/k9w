@@ -15,8 +15,8 @@ import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
-import { ALL_NS, formatRoute, withoutListState, type Route } from "../router";
-import { parseTableFilter } from "../filter";
+import { ALL_CONTAINERS, ALL_NS, formatRoute, withoutListState, type Route } from "../router";
+import { filterError, parseTableFilter } from "../filter";
 import { fieldEquals, joinSelectors } from "../selector";
 import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
@@ -96,6 +96,15 @@ export function tableKeys(env: Env, m: TableModel, b: Binding): boolean {
       const names = SORT_COLS[b.action]!;
       const col = names.find((n) => m.cols().some((c) => c.name.toUpperCase() === n));
       if (!col || !m.toggleSort(col)) env.flash(`no ${names[0]} column in this view`, "warn");
+      else env.flash(`sorted by ${col} ${m.sort().desc ? "descending" : "ascending"}`);
+      return true;
+    }
+    case "sortCpu":
+    case "sortMem": {
+      // k9s shift-c / shift-m: the biggest first; the same key again reverses.
+      const col = b.action === "sortCpu" ? "CPU" : "MEM";
+      if (!m.toggleSort(col, true)) env.flash(`no ${col} column in this view`, "warn");
+      else if (!m.hasUsage(col)) env.flash(`no ${col} figures to sort by: is metrics-server installed?`, "warn");
       else env.flash(`sorted by ${col} ${m.sort().desc ? "descending" : "ascending"}`);
       return true;
     }
@@ -184,6 +193,9 @@ export function TableFrame(props: {
       </Show>
       <Show when={props.notice}>
         <Banner level="err">{props.notice}</Banner>
+      </Show>
+      <Show when={filterError(m.filter())}>
+        <Banner level="err">{filterError(m.filter())}</Banner>
       </Show>
       <Show when={m.loading() && !m.error() && !props.error}>
         <Banner level="info">Loading… {m.total() > 0 ? count(m.total(), "row") : ""}</Banner>
@@ -330,7 +342,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   const ctxs = createMemo<KeyCtx[]>(() => {
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
-    if (isPods()) c.push("pod");
+    if (isPods()) c.push("pod", "alllogs");
+    if (isPods() || (listRes().group === "" && listRes().resource === "nodes")) c.push("usage");
     if (aggregatesLogs(listRes())) c.push("wlogs");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
@@ -507,6 +520,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "logs":
       case "prevLogs":
         if (row) child(row, "logs", b.action === "prevLogs" ? { previous: true } : {});
+        return;
+      case "allLogs":
+        if (row) child(row, "logs", { container: ALL_CONTAINERS });
         return;
       case "shell":
         if (!row) return;
@@ -778,6 +794,8 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         return forContainer("logs");
       case "prevLogs":
         return forContainer("logs", true);
+      case "allLogs":
+        return env.router.navigate({ ns: props.route.ns, resource: "pods", name: pod(), view: "logs", container: ALL_CONTAINERS }, { child: true });
       case "shell":
         return forContainer("shell");
       case "portForward": {
@@ -790,7 +808,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "pf"] : ["global", "nav", "table", "pod"],
+      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "alllogs", "pf"] : ["global", "nav", "table", "pod", "alllogs"],
       labels: { select: "Logs" },
       helpTitle: "Containers",
       act,

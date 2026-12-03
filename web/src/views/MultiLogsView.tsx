@@ -1,5 +1,6 @@
 // "l" on a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service: the logs of all its
-// pods in one logs view (logs/aggregate.ts). Its own chunk, fetched the first time it opens.
+// pods in one logs view (logs/aggregate.ts). "shift-l" on a pod: the logs of all its containers
+// in the same view. Its own chunk, fetched the first time it opens.
 
 import { onCleanup, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
@@ -22,14 +23,18 @@ export default function MultiLogsView(props: { route: Route; res: ResourceInfo }
     p.catch((e: unknown) => {
       throw new Error(errorText(e));
     });
+  const onePod = res.group === "" && res.resource === "pods";
   const feed = createAggregate({
+    onePod: onePod ? name : undefined,
     ws: env.ws,
     scope: `${ns}/${name}`,
     kind: res.kind.toLowerCase(),
     fileName: `${res.kind.toLowerCase()}-${name}`,
     cap: LOG_CAP,
     query: () =>
-      plain(getObjectJson(objectPath(res, ns, name))).then(({ object }) => podQueryFor(res, object as Parameters<typeof podQueryFor>[1])),
+      onePod
+        ? Promise.resolve({ ns, fieldSelector: `metadata.name=${name}`, label: name })
+        : plain(getObjectJson(objectPath(res, ns, name))).then(({ object }) => podQueryFor(res, object as Parameters<typeof podQueryFor>[1])),
     getPod: (podNs, pod) => plain(getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, podNs, pod))).then((r) => r.object),
   });
   onCleanup(() => feed.dispose());

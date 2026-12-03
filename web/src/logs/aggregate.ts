@@ -2,6 +2,7 @@
 // object's selector, so a rollout's new pods are picked up and removed ones end with a marker.
 // Each container is an ordinary "logs" stream of the socket: the server checks every one of them
 // like any other (RBAC by impersonation, protected namespaces). At most MAX_STREAMS are open.
+// The same feed serves all containers of one pod (onePod), where the prefix is the container.
 
 import type { PodLike } from "../containers";
 import type { PodQuery } from "../drill";
@@ -18,10 +19,13 @@ export const RETRY_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 /** Colours of the prefixes (.ll-tag-N in styles.css). */
 export const TAG_COLOURS = 6;
 
-/** The containers worth following: the app containers, and the sidecars among the init containers. */
-export function logContainers(pod: PodLike): string[] {
+/**
+ * The containers worth following: the app containers, and the sidecars among the init containers.
+ * init: the other init containers too (the logs of one pod show everything it ran).
+ */
+export function logContainers(pod: PodLike, init = false): string[] {
   return [
-    ...(pod.spec?.initContainers ?? []).filter((c) => c.restartPolicy === "Always").map((c) => c.name),
+    ...(pod.spec?.initContainers ?? []).filter((c) => init || c.restartPolicy === "Always").map((c) => c.name),
     ...(pod.spec?.containers ?? []).map((c) => c.name),
   ];
 }
@@ -62,6 +66,8 @@ export interface AggregateOpts {
   /** The object's pod selector, read once. */
   query(): Promise<PodQuery | { error: string }>;
   getPod(ns: string, name: string): Promise<PodLike>;
+  /** The name of the pod when the feed is one pod's containers. */
+  onePod?: string;
   /** Lines the view keeps: a "head" range stops there. */
   cap: number;
   now?: () => number;
@@ -75,7 +81,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
   let sink: FeedSink | undefined;
   let preset: Preset;
   let ns = "";
-  let selector = "";
+  let selector: { labelSelector?: string; fieldSelector?: string } = {};
   let asked = false;
   let ready = false;
   let listed = false;
@@ -101,7 +107,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
   // ---- the pods ----
 
   function watchPods() {
-    unsub = o.ws.subscribe("v1/pods", ns, onPods, { labelSelector: selector });
+    unsub = o.ws.subscribe("v1/pods", ns, onPods, selector);
   }
 
   function onPods(f: TableFrame) {
@@ -173,7 +179,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
       (obj) => {
         p.fetching = false;
         if (disposed || pods.get(p.uid) !== p) return;
-        p.containers = logContainers(obj);
+        p.containers = logContainers(obj, o.onePod !== undefined);
         fill();
         sink?.draw();
       },
@@ -211,7 +217,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
       for (const c of p.containers) {
         const k = keyOf(p, c);
         if (streams.has(k) || streams.size >= MAX_STREAMS) continue;
-        const text = `${p.name}/${c}`;
+        const text = o.onePod === undefined ? `${p.name}/${c}` : c;
         let colour = colours.get(text);
         if (colour === undefined) colours.set(text, (colour = colours.size % TAG_COLOURS));
         const s: Stream = { pod: p, container: c, tag: { text, colour }, state: "live", openedSig: p.sig, lastLineAt: 0, tries: 0, said: false };
@@ -315,10 +321,15 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
     const followed = new Set([...streams.values()].map((s) => s.pod.uid)).size;
     const missing = [...pods.values()].some((p) => !p.containers || p.containers.some((c) => !streams.has(keyOf(p, c))));
     let notice: string | null = null;
+    const n = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
+    if (o.onePod !== undefined) {
+      if (streams.size >= MAX_STREAMS && missing) notice = `Capped at ${MAX_STREAMS} log streams: not all containers of the pod are followed.`;
+      else if (ready && listed && pods.size === 0) notice = `Pod ${o.onePod} is not there. It is picked up if it appears.`;
+      return { extra: ready && listed ? `<${n(streams.size, "container")}>` : "", notice, problem };
+    }
     if (streams.size >= MAX_STREAMS && missing)
       notice = `Capped at ${MAX_STREAMS} log streams: following ${followed} of ${pods.size} pods${followed === pods.size ? ", not all of their containers" : ""}.`;
     else if (ready && listed && pods.size === 0) notice = "No pods match the selector yet: new ones are picked up as they appear.";
-    const n = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
     return { extra: ready && listed ? `<${n(pods.size, "pod")}, ${n(streams.size, "container")}>` : "", notice, problem };
   }
 
@@ -342,7 +353,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
             if ("error" in q) fail(q.error);
             else {
               ns = q.ns;
-              selector = q.labelSelector ?? "";
+              selector = q.fieldSelector ? { fieldSelector: q.fieldSelector } : { labelSelector: q.labelSelector ?? "" };
               ready = true;
               watchPods();
             }

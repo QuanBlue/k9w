@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -38,6 +39,10 @@ type TestResult struct {
 	// read it ("" when they may not). It tells whether the cluster is the one
 	// k9w runs in; it is not part of any answer.
 	ClusterUID string `json:"-"`
+	// ServerCerts are the certificates the server presented (leaf first), read
+	// without trusting them: they tell whether the cluster is the one k9w runs
+	// in (home.go).
+	ServerCerts []*x509.Certificate `json:"-"`
 }
 
 const testTimeout = 10 * time.Second
@@ -81,6 +86,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	if ns, err := cs.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{}); err == nil {
 		res.ClusterUID = string(ns.UID)
 	}
+	res.ServerCerts = serverChain(ctx, c.Server, c.TLSServerName, np.DialContext)
 	if c.Insecure {
 		res.Warnings = append(res.Warnings, "the connection is not verified (http or skipped TLS verification); credentials can be read or forged on the way")
 	}
@@ -179,16 +185,17 @@ func errorClass(err error) string {
 		case code > 0:
 			return fmt.Sprintf("the server refused the request (HTTP %d)", code)
 		}
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout(), strings.Contains(low, "connection refused"):
-		// One class for "closed" and "filtered": telling them apart would make a
-		// test a port scan of the addresses the policy allows.
-		return "cannot reach the server (refused, or no answer in time)"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return Unreachable
 	case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
+		// A TLS server answered: the address was reached.
 		return "the server certificate is not trusted"
-	case strings.Contains(low, "tls"), strings.Contains(low, "http: server gave http response"):
-		return "the TLS handshake failed"
-	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
-		return "the host name does not resolve"
 	}
-	return "cannot reach the server"
+	return Unreachable
 }
+
+// Unreachable is the one answer for every failure before a TLS server
+// answered: refused, no answer in time, a name that does not resolve, a server
+// that does not speak TLS (authz-8 of assessment 1). Telling them apart would
+// make a test a port scan of the addresses the policy allows.
+const Unreachable = "cannot reach the server: refused, no answer in time, the name does not resolve, or it is not a TLS server"

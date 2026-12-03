@@ -1567,7 +1567,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `POST /api/admin/clusters` | body below: `201 {"cluster":AdminCluster}` |
 | `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
 | `DELETE /api/admin/clusters/{id}` | `204` |
-| `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
+| `POST /api/admin/clusters/test` | the body of an add: `200 TestResult`. Needs a two-factor step-up (`401 stepup_required`), like an add: a test connects to an address the admin chose. Every failure before a TLS server answered (refused, no answer in time, a name that does not resolve, not a TLS server) has the same `error` text |
 | `POST /api/admin/clusters/default/test` | the primary cluster: the monitor's check run now with k9w's own credential, plus the permission to impersonate; the body is ignored. Needs a two-factor step-up. Its kubeconfig and context are the settings `kubeconfig` and `context` (`PUT /api/admin/settings`, B.7): the admin console edits them in Clusters, not in Server |
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a two-factor step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |

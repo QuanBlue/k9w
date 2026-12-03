@@ -460,13 +460,13 @@ func TestIPLimiterBounded(t *testing.T) {
 			t.Fatalf("%d entries", len(l.m))
 		}
 	}
-	// IPv6 /64 grouping keeps the map small for one network.
+	// IPv6 /64 grouping keeps the map small for one network: its /64 and its /48.
 	l = newIPLimiter(cfg)
 	for i := range 50 {
 		a := netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, 15: byte(i)})
 		l.allow(a, now)
 	}
-	if len(l.m) != 1 {
+	if len(l.m) != 2 {
 		t.Fatalf("v6 entries %d", len(l.m))
 	}
 }

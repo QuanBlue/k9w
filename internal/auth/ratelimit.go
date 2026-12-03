@@ -133,13 +133,20 @@ func (b *bucket) take(now time.Time, burst float64, every time.Duration) (time.D
 }
 
 // ipLimiter is a token bucket per client address. IPv6 addresses are grouped
-// by /64, the smallest block a single client usually controls.
+// by /64, the smallest block a single client usually controls, and every /48
+// has a second bucket, wideFactor times larger and faster, that all its /64s
+// share (r2web-4 of assessment 1: one client with a /48, or a provider block,
+// had a fresh bucket for each of its 65 536 /64s).
 type ipLimiter struct {
 	mu    sync.Mutex
 	cfg   RateLimits
 	m     map[netip.Prefix]*bucket
 	burst float64
 }
+
+// wideFactor is how much more the /48 bucket of IPv6 holds and refills than
+// one /64: room for a few busy homes or offices behind one /48.
+const wideFactor = 8
 
 func newIPLimiter(cfg RateLimits) *ipLimiter {
 	return &ipLimiter{cfg: cfg, m: map[netip.Prefix]*bucket{}, burst: float64(cfg.IPBurst)}
@@ -153,19 +160,47 @@ func ipKey(a netip.Addr) netip.Prefix {
 	return p
 }
 
-func (l *ipLimiter) allow(a netip.Addr, now time.Time) (time.Duration, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	k := ipKey(a)
+// wideKey is the /48 of an IPv6 address; false for IPv4.
+func wideKey(a netip.Addr) (netip.Prefix, bool) {
+	if a.Is4() {
+		return netip.Prefix{}, false
+	}
+	p, _ := a.Prefix(48)
+	return p, true
+}
+
+// bucketLocked returns the bucket of k, made full when new. l.mu is held.
+func (l *ipLimiter) bucketLocked(k netip.Prefix, burst float64, now time.Time) *bucket {
 	b, ok := l.m[k]
 	if !ok {
 		if len(l.m) >= l.cfg.MaxEntries {
 			l.evict(now)
 		}
-		b = &bucket{tokens: l.burst, last: now}
+		b = &bucket{tokens: burst, last: now}
 		l.m[k] = b
 	}
-	return b.take(now, l.burst, l.cfg.IPEvery)
+	return b
+}
+
+func (l *ipLimiter) allow(a netip.Addr, now time.Time) (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucketLocked(ipKey(a), l.burst, now)
+	wk, wide := wideKey(a)
+	if !wide {
+		return b.take(now, l.burst, l.cfg.IPEvery)
+	}
+	wb := l.bucketLocked(wk, l.burst*wideFactor, now)
+	wEvery := l.cfg.IPEvery / wideFactor
+	b.refill(now, l.burst, l.cfg.IPEvery)
+	wb.refill(now, l.burst*wideFactor, wEvery)
+	if b.tokens >= 1 && wb.tokens >= 1 {
+		b.tokens--
+		wb.tokens--
+		return 0, true
+	}
+	wait := time.Duration(max(1-b.tokens, 0) * float64(l.cfg.IPEvery))
+	return max(wait, time.Duration(max(1-wb.tokens, 0)*float64(wEvery))), false
 }
 
 // evict drops buckets that have refilled (forgetting them loses nothing),
@@ -176,7 +211,11 @@ func (l *ipLimiter) evict(now time.Time) {
 	var oldest netip.Prefix
 	var oldestT time.Time
 	for k, b := range l.m {
-		if b.full(now, l.burst, l.cfg.IPEvery) {
+		burst, every := l.burst, l.cfg.IPEvery
+		if k.Addr().Is6() && k.Bits() == 48 {
+			burst, every = burst*wideFactor, every/wideFactor
+		}
+		if b.full(now, burst, every) {
 			delete(l.m, k)
 			continue
 		}

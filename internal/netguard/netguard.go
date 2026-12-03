@@ -12,9 +12,12 @@
 // refused when it is dialed. Order of the rules, first match wins:
 //
 //  1. Link-local (169.254.0.0/16, fe80::/10), the cloud metadata addresses,
-//     unspecified and multicast addresses are always refused. An IPv6 address
-//     that embeds an IPv4 one (NAT64 64:ff9b::/96 and 64:ff9b:1::/48, 6to4
-//     2002::/16, IPv4-mapped) is checked as the IPv4 address it carries.
+//     unspecified addresses and "this network" (0.0.0.0/8), and multicast
+//     addresses are always refused. An IPv6 address that embeds an IPv4 one
+//     (NAT64 64:ff9b::/96 and 64:ff9b:1::/48, 6to4 2002::/16, IPv4-mapped and
+//     the old IPv4-compatible ::/96) is checked as the IPv4 address it carries.
+//     A host written as a legacy number (2130706433, 0x7f000001, 0177.0.0.1,
+//     127.1) is read as the IPv4 address the C library would make of it.
 //  2. A range in Deny is refused.
 //  3. A range in Allow is accepted.
 //  4. Loopback is refused unless AllowLoopback; so are the addresses in Own
@@ -32,6 +35,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -102,19 +107,28 @@ var metadataExtra = []netip.Prefix{
 }
 
 var (
+	thisNet    = netip.MustParsePrefix("0.0.0.0/8")
+	v4Compat   = netip.MustParsePrefix("::/96")
 	nat64Well  = netip.MustParsePrefix("64:ff9b::/96")
 	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour  = netip.MustParsePrefix("2002::/16")
 )
 
 // Embedded returns the IPv4 address an IPv6 address carries: NAT64
-// (64:ff9b::/96 and, per RFC 6052, 64:ff9b:1::/48) and 6to4 (2002::/16).
+// (64:ff9b::/96 and, per RFC 6052, 64:ff9b:1::/48), 6to4 (2002::/16) and the
+// deprecated IPv4-compatible form (::/96, RFC 4291 2.5.5.1; :: and ::1 are the
+// unspecified and loopback addresses, not IPv4 ones).
 func Embedded(a netip.Addr) (netip.Addr, bool) {
-	if !a.Is6() {
+	if !a.Is6() || a.Is4In6() {
 		return netip.Addr{}, false
 	}
 	b := a.As16()
 	switch {
+	case v4Compat.Contains(a):
+		if a.IsUnspecified() || a.IsLoopback() {
+			return netip.Addr{}, false
+		}
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
 	case nat64Well.Contains(a):
 		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
 	case nat64Local.Contains(a):
@@ -168,6 +182,8 @@ func (p *Policy) Check(a netip.Addr) error {
 	switch {
 	case a.IsUnspecified():
 		return &BlockedError{a, "the unspecified address"}
+	case thisNet.Contains(a):
+		return &BlockedError{a, "0.0.0.0/8 (\"this network\") reaches the host itself on some systems"}
 	case a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast():
 		return &BlockedError{a, "link-local addresses (169.254.0.0/16, fe80::/10) include the cloud metadata service and are always refused"}
 	case a.IsMulticast():
@@ -194,6 +210,62 @@ func (p *Policy) Check(a netip.Addr) error {
 	return nil
 }
 
+// LegacyIPv4 reads host the way inet_aton(3) does: one to four parts separated
+// by dots, each decimal, octal (leading 0) or hexadecimal (0x), the last part
+// filling the remaining bytes (127.1 is 127.0.0.1, 2130706433 and 0x7f000001
+// are too). Go's resolver treats such a host as a name, but the C library, a
+// proxy or another client may not, so the policy checks the address it spells.
+func LegacyIPv4(host string) (netip.Addr, bool) {
+	if host == "" || len(host) > 64 {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	vals := make([]uint64, len(parts))
+	for i, s := range parts {
+		base := 10
+		switch {
+		case len(s) > 2 && (s[:2] == "0x" || s[:2] == "0X"):
+			s, base = s[2:], 16
+		case len(s) > 1 && s[0] == '0':
+			s, base = s[1:], 8
+		}
+		v, err := strconv.ParseUint(s, base, 32)
+		if err != nil || s == "" {
+			return netip.Addr{}, false
+		}
+		vals[i] = v
+	}
+	var n uint64
+	last := len(vals) - 1
+	for i := 0; i < last; i++ {
+		if vals[i] > 0xff {
+			return netip.Addr{}, false
+		}
+		n |= vals[i] << (8 * (3 - i))
+	}
+	if vals[last] >= 1<<(8*(4-last)) {
+		return netip.Addr{}, false
+	}
+	n |= vals[last]
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), true
+}
+
+// Private are the ranges the keyword "private" stands for in an address list
+// (--cluster-deny-cidrs private, --ai-deny-cidrs private): RFC 1918, shared
+// address space (100.64.0.0/10, carrier-grade NAT and some pod networks), IPv6
+// unique local addresses. Loopback, link-local and k9w's own cluster have rules
+// of their own.
+var Private = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
 func (p *Policy) resolver() Resolver {
 	if p != nil && p.Resolver != nil {
 		return p.Resolver
@@ -205,6 +277,9 @@ func (p *Policy) resolver() Resolver {
 func (p *Policy) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return []netip.Addr{ip.WithZone("").Unmap()}, nil
+	}
+	if ip, ok := LegacyIPv4(host); ok {
+		return []netip.Addr{ip}, nil
 	}
 	ips, err := p.resolver().LookupNetIP(ctx, "ip", host)
 	if err != nil {

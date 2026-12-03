@@ -1,6 +1,7 @@
 {{- include "k9w.checkGroups" . -}}
 {{- $fullname := include "k9w.fullname" . -}}
 {{- $cluster := include "k9w.clusterName" . -}}
+{{- $sa := include "k9w.serviceAccountName" . -}}
 {{- if .Values.createNamespace }}
 apiVersion: v1
 kind: Namespace
@@ -10,10 +11,11 @@ metadata:
     {{- include "k9w.labels" . | nindent 4 }}
 ---
 {{- end }}
+{{- if not (.Values.serviceAccount | default dict).name }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $fullname }}
+  name: {{ $sa }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "k9w.labels" . | nindent 4 }}
@@ -24,6 +26,7 @@ metadata:
 # Mounted only into the k9w pod, which sets it explicitly.
 automountServiceAccountToken: false
 ---
+{{- end }}
 # Impersonation only, of exactly what k9w sends: the one user of this install
 # (k9w:install:<release namespace>; every account is sent as it, with the account
 # name in the extra k9w.io/user for the API server's audit log), and the groups of
@@ -74,7 +77,7 @@ roleRef:
   name: {{ $cluster }}-impersonate
 subjects:
   - kind: ServiceAccount
-    name: {{ $fullname }}
+    name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 ---
 # k9w's own Secrets, by name. create cannot be limited by name, so the chart creates them.
@@ -104,5 +107,5 @@ roleRef:
   name: {{ $fullname }}-secrets
 subjects:
   - kind: ServiceAccount
-    name: {{ $fullname }}
+    name: {{ $sa }}
     namespace: {{ .Release.Namespace }}

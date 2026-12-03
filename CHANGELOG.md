@@ -7,6 +7,19 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Helm chart
+
+- New values `execMaxLifetime`, `maxShellsPerUser`, `streamRecheckInterval` (the flags of the
+  stream limits), `extraEnv`, `extraVolumes`, `extraVolumeMounts`,
+  `serviceAccount.name` (run as an existing account) and `terminationGracePeriodSeconds`.
+  `resources` is checked for typos; requests and limits can still be changed or removed.
+- **Upgrade note:** the chart now refuses a `backup.objectStorage.webIdentity.audience` that an
+  API server accepts (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's, or empty).
+  Use the audience of your cloud's identity provider (`sts.amazonaws.com`).
+- The docs and install notes said the AI provider is unreachable without
+  `networkPolicy.ai.enabled`. On the default values it is reachable on 443: the API server rule
+  allows any address until `networkPolicy.apiServer.cidrs` is set.
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

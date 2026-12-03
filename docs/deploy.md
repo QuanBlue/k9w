@@ -214,6 +214,9 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `features.portForward` | `false` | Port forwarding to pods and Services over HTTP (`K9W_FEATURE_PORT_FORWARD`). See [Port forwarding](#port-forwarding) |
 | `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
+| `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
+| `maxShellsPerUser` | `8` | Shells one user may have open at once, on each replica (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
+| `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
 | `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/k9w/ai/keys/` |
@@ -226,7 +229,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
 | `rbac.accessNamespaces` | `[]` | Namespaces for the [access table](#who-may-use-a-cluster-the-access-table): each adds `k9w:ns:<namespace>:viewer`, `:editor` and `:admin` to the groups the impersonate ClusterRole allows. Without it a namespace-scoped entry in the console is refused by the API server (`403`) because k9w may not impersonate its group. The chart creates no bindings for these groups |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
-| `serviceAccount.annotations` | `{}` | |
+| `serviceAccount.name` | `""` | Run as this existing ServiceAccount of the release namespace: the chart creates none and binds its roles (and the state guard exemption) to it. Every pod that runs as it gets k9w's rights, which include impersonating the groups of `auth.groups`, so use an account of its own; `default` is refused |
+| `serviceAccount.annotations` | `{}` | Of the account the chart creates; refused with `serviceAccount.name` |
+| `extraEnv` | `[]` | More environment variables of the container. `K9W_*`, `POD_NAME` and `POD_NAMESPACE` are refused: use the values above |
+| `extraVolumes` / `extraVolumeMounts` | `[]` / `[]` | More volumes and mounts (not `hostPath`), such as a corporate CA bundle: see [Extra volumes](#extra-volumes) |
+| `terminationGracePeriodSeconds` | `45` | How long a stopping pod may take; at least 35, which k9w uses for writes already sent and open shells |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
 | `ingress.enabled` / `className` / `annotations` | `false` / `""` / `{}` | Host and path from `externalURL`, `pathType: Prefix` |
@@ -258,7 +265,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
 | `backup.objectStorage.webIdentity.stsCaConfigMap` | `""` | A ConfigMap with `ca.crt`, added to the system roots for the STS endpoint only (an STS with a private CA). `caConfigMap` is the storage's CA and does not apply to STS |
 | `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
-| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | See [Memory](#memory); large clusters need a higher limit |
+| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | Requests and limits, either may be removed. See [Memory](#memory); large clusters need a higher limit |
 | `stateGuard.enabled` | `true` | Admission policy that refuses to empty or delete k9w's Secrets (Kubernetes 1.30). See [What protects the state](#what-protects-the-state) |
 | `startupProbe.enabled` / `periodSeconds` / `failureThreshold` / `timeoutSeconds` | `true` / `2` / `60` / `3` | `GET /healthz`; liveness and readiness start once it has succeeded |
 | `podDisruptionBudget.enabled` / `minAvailable` / `maxUnavailable` | `true` / `""` / `""` | With `replicaCount` above 1. Both empty: `minAvailable: 1`; set at most one |
@@ -287,6 +294,23 @@ is not limited by this.
 
 Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.
+
+### Extra volumes
+
+A corporate CA that signs the API servers of remote clusters or a proxy can be added to the
+system roots with a ConfigMap (`ca.crt`) and `SSL_CERT_DIR`:
+
+```yaml
+extraVolumes:
+  - {name: corp-ca, configMap: {name: corp-ca}}
+extraVolumeMounts:
+  - {name: corp-ca, mountPath: /etc/corp-ca, readOnly: true}
+extraEnv:
+  - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/corp-ca"}
+```
+
+Where a feature has its own CA value (`caConfigMap` of the audit webhook, Prometheus, object
+storage and volume statistics), use that one.
 
 ## Enabling features
 
@@ -390,7 +414,7 @@ Notes:
 - **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
 - **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are stored encrypted in the Secrets `k9w-conv-0` … `k9w-conv-15` (key `conv-key` in `k9w-keys`) for up to 7 days without use, at most 10 per user; any replica continues them and a restart keeps them ([ADR 0014](decisions/0014-central-conversations.md)).
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
-- **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
+- **Egress.** `networkPolicy.ai.enabled=true` adds a rule for TCP on `networkPolicy.ai.ports` (default 443); with `networkPolicy.ai.to` empty it allows any address, because a public provider has no stable address. Narrow it with `networkPolicy.ai.to` (an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). **On the default values the switch changes nothing for a provider on 443 or 6443:** the API server rule has no `networkPolicy.apiServer.cidrs`, so it already lets the pod reach any address on those ports, and `ai.to` does not narrow them. Only once `apiServer.cidrs` is set does the AI rule decide: then, with `networkPolicy.ai.enabled=false`, the assistant cannot reach its provider (unless `extraEgress` allows it). If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
@@ -617,6 +641,8 @@ The chart renders one NetworkPolicy for the k9w pod:
   [Scheduled backups](#scheduled-backups-to-object-storage).
 - **Kubelets** (`volumeStats.enabled`): egress to TCP `volumeStats.port` (10250). `networkPolicy.kubelet.cidrs`
   limits it to the node address ranges (`networkPolicy.strict=true` requires it); see [Volume statistics](#volume-statistics).
+- The AI rule (`networkPolicy.ai`) and the others only add to what the API server rule allows. While
+  `apiServer.cidrs` is empty, that rule already allows any address on ports 443 and 6443.
 - Otherwise k9w needs nothing but the API server and DNS: logs, exec and metrics go through the API server, and replicas
   do not talk to each other. The exceptions are the AI assistant, which calls the model provider (see
   [AI assistant](#ai-assistant) for `networkPolicy.ai`), the audit webhook, the object storage of the scheduled
@@ -1131,7 +1157,10 @@ endpoint, and whoever runs that endpoint, or sits on the connection to it, holds
 Keep `webIdentity.audience` to the audience your cloud's identity provider trusts
 (`sts.amazonaws.com` on AWS). Never set one that the cluster's API server accepts (its default
 audience, `https://kubernetes.default.svc`, or any in its `--api-audiences`): the token would then
-also work as the `k9w` ServiceAccount against the API server. k9w refuses an `http` STS endpoint
+also work as the `k9w` ServiceAccount against the API server. The chart refuses the default
+audiences of common distributions (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's
+`https://container.googleapis.com/…`) and an empty one; an audience of your own `--api-audiences`
+it cannot recognise, and the Kustomize base or hand-written manifests are not checked. k9w refuses an `http` STS endpoint
 (the check is in the exchange itself, also for `k9w backup --s3-sts-endpoint`), and never follows a
 redirect with the token.
 
@@ -1404,6 +1433,13 @@ seconds are lost. That reset is a security cost, so the chart sets the limit to 
 evicted first under memory pressure, with the same reset. Two `k9w user`
 commands at the same time as a login can still exceed 192Mi; run CLI commands one at a
 time.
+
+**Sizing.** Leave the defaults for a few users on a small cluster. For more users with
+all-namespace views, or thousands of pods, raise `resources.limits.memory` first (`512Mi` for
+five users on 20,000 pods) and `requests.memory` with it. CPU has no limit on purpose: a
+password hash and a large list are short bursts. Both `requests` and `limits` can be removed
+(`--set resources.limits=null`); without a memory limit k9w sets no Go memory limit and only the
+node bounds it, which is not recommended.
 
 To run with 128Mi anyway, do not run `k9w user` while users log in, or run it from a
 separate one-off pod with the same image, ServiceAccount and `K9W_GROUPS`, so its hash

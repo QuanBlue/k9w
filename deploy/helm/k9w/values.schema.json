@@ -27,6 +27,15 @@
     },
     "namespace": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "resourceList": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "number", "minimum": 0},
+          {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei|[eE][0-9]+)?$"}
+        ]
+      }
+    },
     "volume": {
       "type": "object",
       "additionalProperties": false,
@@ -164,6 +173,23 @@
       "pattern": "^$|^https://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$|^http://(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])(:[0-9]{1,5})?/?$"
     },
     "execIdleTimeout": {"$ref": "#/definitions/duration"},
+    "execMaxLifetime": {"$ref": "#/definitions/duration"},
+    "maxShellsPerUser": {"type": "integer", "minimum": 1, "maximum": 100},
+    "streamRecheckInterval": {"$ref": "#/definitions/duration"},
+    "terminationGracePeriodSeconds": {"description": "k9w waits up to 35 s when it stops.", "type": "integer", "minimum": 35, "maximum": 3600},
+    "extraEnv": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1, "not": {"pattern": "^(K9W_.*|POD_NAME|POD_NAMESPACE)$"}}}
+      }
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": {"type": "object", "required": ["name"], "not": {"required": ["hostPath"]}}
+    },
+    "extraVolumeMounts": {"type": "array", "items": {"type": "object", "required": ["name", "mountPath"]}},
     "ai": {
       "description": "The AI assistant. Off by default; when on, cluster data goes to the providers of its configuration (config, or what an admin saves in the admin console).",
       "type": "object",
@@ -261,7 +287,10 @@
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"annotations": {"type": "object"}}
+      "properties": {
+        "annotations": {"type": "object"},
+        "name": {"description": "An existing ServiceAccount to run as. Empty: the chart creates one.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "not": {"const": "default"}}
+      }
     },
     "createNamespace": {"type": "boolean"},
     "service": {
@@ -381,7 +410,16 @@
         "extraEgress": {"type": "array", "items": {"type": "object"}}
       }
     },
-    "resources": {"type": "object"},
+    "resources": {
+      "description": "Requests and limits of the container; either may be left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {"$ref": "#/definitions/resourceList"},
+        "limits": {"$ref": "#/definitions/resourceList"},
+        "claims": {"type": "array"}
+      }
+    },
     "podSecurityContext": {
       "type": "object",
       "properties": {

@@ -48,8 +48,14 @@ console, section AI (key 5, or :aiadmin), to add providers, models and API keys.
 stored in the Secret k9w-ai, which this chart created empty.
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ai.enabled) }}
+{{- if .Values.networkPolicy.apiServer.cidrs }}
 NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
 (and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
+{{- else }}
+NetworkPolicy: networkPolicy.apiServer.cidrs is empty, so egress to ANY address on
+apiServer.ports is already allowed, a provider on 443 included. Set apiServer.cidrs and then
+networkPolicy.ai.enabled=true with networkPolicy.ai.to to restrict it.
+{{- end }}
 {{- end }}
 {{- if .Values.ai.metrics.prometheus.url }}
 Metrics: the assistant reads history from {{ .Values.ai.metrics.prometheus.url }} (tool query_metrics) with fixed query

@@ -78,6 +78,23 @@ good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPol
 good port-forward "${url[@]}" --set features.portForward=true
 good port-forward-origin "${url[@]}" --set features.portForward=true --set portForwardOrigin=https://pf.example.com
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+good stream-limits "${url[@]}" --set execMaxLifetime=30m --set maxShellsPerUser=2 --set streamRecheckInterval=15s
+bad shells-zero "maxShellsPerUser" "${url[@]}" --set maxShellsPerUser=0
+bad lifetime-text "execMaxLifetime" "${url[@]}" --set execMaxLifetime=long
+good extras "${url[@]}" --set 'extraEnv[0].name=SSL_CERT_DIR' --set 'extraEnv[0].value=/etc/corp-ca' \
+  --set 'extraVolumes[0].name=corp-ca' --set 'extraVolumes[0].configMap.name=corp-ca' \
+  --set 'extraVolumeMounts[0].name=corp-ca' --set 'extraVolumeMounts[0].mountPath=/etc/corp-ca' \
+  --set terminationGracePeriodSeconds=90
+bad extraenv-k9w "extraEnv" "${url[@]}" --set 'extraEnv[0].name=K9W_READ_ONLY' --set 'extraEnv[0].value=false'
+bad extravolume-hostpath "extraVolumes" "${url[@]}" --set 'extraVolumes[0].name=h' --set 'extraVolumes[0].hostPath.path=/'
+bad grace-too-short "terminationGracePeriodSeconds" "${url[@]}" --set terminationGracePeriodSeconds=5
+good existing-sa "${url[@]}" --set serviceAccount.name=k9w-run --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true
+bad sa-default "serviceAccount" "${url[@]}" --set serviceAccount.name=default
+bad sa-annotations "does not touch an existing account" "${url[@]}" --set serviceAccount.name=k9w-run --set 'serviceAccount.annotations.a=b'
+good no-limits "${url[@]}" --set resources.limits=null
+good no-resources "${url[@]}" --set resources.limits=null --set resources.requests=null
+bad resources-typo "resources" "${url[@]}" --set resources.limit.memory=1Gi
+bad resources-quantity "resources" "${url[@]}" --set resources.limits.memory=lots
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
 good rbac-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set 'protectedNamespaces={vault}'
@@ -159,6 +176,15 @@ good obs-older-values "${url[@]}" --set backup=null --set networkPolicy.objectSt
 good obs-older-values-on "${url[@]}" "${obs[@]}" --set networkPolicy.objectStorage=null --set backup.objectStorage.credentials.existingSecret=s3
 grep -A3 '# The object storage of the scheduled backups' "$out/obs-older-values-on.yaml" | grep -q 'port: 443' ||
   { echo "FAIL  obs-older-values-on: the egress rule names no port"; fail=1; }
+# The token for STS must never be one an API server accepts.
+irsa=(--set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup)
+i=0
+for aud in https://kubernetes.default.svc https://kubernetes.default.svc.cluster.local kubernetes.default.svc api k3s \
+  https://container.googleapis.com/v1/projects/p/locations/l/clusters/c ' '; do
+  i=$((i + 1))
+  bad "obs-api-audience-$i" "audience" "${url[@]}" "${obs[@]}" "${irsa[@]}" --set-string "backup.objectStorage.webIdentity.audience=$aud"
+done
+good obs-own-audience "${url[@]}" "${obs[@]}" "${irsa[@]}" --set backup.objectStorage.webIdentity.audience=minio
 bad obs-no-recipients "recipients" "${url[@]}" --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.example.com \
   --set backup.objectStorage.bucket=b-1 --set backup.objectStorage.credentials.existingSecret=s3
 bad obs-no-credentials "credentials.existingSecret" "${url[@]}" "${obs[@]}"

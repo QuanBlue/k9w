@@ -866,6 +866,12 @@ spec:
               value: "false"
             - name: K9W_EXEC_IDLE_TIMEOUT
               value: "15m"
+            - name: K9W_EXEC_MAX_LIFETIME
+              value: "4h"
+            - name: K9W_MAX_SHELLS_PER_USER
+              value: "8"
+            - name: K9W_STREAM_RECHECK_INTERVAL
+              value: "60s"
             - name: K9W_TRUSTED_PROXIES
               value: ""
             - name: K9W_LOG_LEVEL

@@ -100,8 +100,31 @@ func newRegistry(t *testing.T, b store.Backend, o Options) (*Registry, *Store) {
 		// The fake clusters of the tests listen on 127.0.0.1.
 		o.Net = &NetPolicy{AllowLoopback: true}
 	}
+	if o.HomeTLS == nil {
+		// The primary of the tests does not answer: it is a cluster with a CA of
+		// its own, which no fake API server's certificate matches.
+		o.HomeTLS = func(context.Context) *HomeTLS { return otherCA(t) }
+	}
 	r := New(newPrimary(t), st, o)
 	return r, st
+}
+
+// otherCA is the TLS identity of a cluster no test server belongs to.
+func otherCA(t *testing.T) *HomeTLS {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other-ca"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(c)
+	return &HomeTLS{Roots: pool}
 }
 
 func TestValidID(t *testing.T) {

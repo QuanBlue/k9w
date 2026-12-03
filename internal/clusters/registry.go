@@ -103,6 +103,9 @@ type Options struct {
 	// HomeUID replaces the lookup of the UID of the kube-system namespace of the
 	// cluster k9w runs in, for tests. "" means unknown.
 	HomeUID func(context.Context) string
+	// HomeTLS replaces the reading of the primary cluster's TLS identity (its CA
+	// and the key its API server presents), for tests. nil from it: unknown.
+	HomeTLS func(context.Context) *HomeTLS
 	// NoBackgroundChecks stops listing clusters from starting health checks
 	// (the CLI, which does not wait for them).
 	NoBackgroundChecks bool
@@ -129,8 +132,9 @@ type entry struct {
 	// k9w runs in (a record from a backup or another installation, never vetted
 	// by Add): it is refused like an unknown cluster.
 	home atomic.Bool
-	// uidRead is set once the kube-system UID of the entry was compared.
-	uidRead atomic.Bool
+	// verified is set once checkHome told whether the entry is the home cluster
+	// (home then says which). Until then the protected namespaces apply to it.
+	verified atomic.Bool
 
 	mu        sync.Mutex
 	status    string
@@ -176,7 +180,8 @@ type Registry struct {
 
 	wmu sync.Mutex // one change at a time
 
-	homeUID atomic.Pointer[string] // the UID of kube-system of the primary cluster, once read
+	homeUID atomic.Pointer[string]  // the UID of kube-system of the primary cluster, once read
+	homeTLS atomic.Pointer[HomeTLS] // the TLS identity of the primary cluster, once read
 
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
@@ -284,7 +289,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		defer r.wmu.Unlock()
 		return r.syncLocked(ctx)
 	}
-	list, err := r.store.Load(ctx)
+	snap, err := r.store.b.Load(ctx)
 	if err != nil {
 		// Whether a table of the primary cluster was saved is not known.
 		r.wmu.Lock()
@@ -292,8 +297,12 @@ func (r *Registry) Load(ctx context.Context) error {
 		r.wmu.Unlock()
 		return err
 	}
+	list := r.store.parse(snap)
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	// The version read: a change made later (Reload, freshLocked) applies the
+	// store again when another process (the CLI) moved it.
+	r.version.Store(&snap.Version)
 	next := map[string]*entry{}
 	for _, c := range list {
 		f, err := r.build(c)
@@ -576,8 +585,13 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 		return TestResult{}, err
 	}
 	res := r.test(ctx, c)
-	if r.isHome(ctx, res) {
+	switch r.homeVerdict(ctx, res) {
+	case HomeYes:
 		res.Warnings = append(res.Warnings, ErrHomeCluster.Error())
+	case HomeUnknown:
+		if res.OK {
+			res.Warnings = append(res.Warnings, ErrHomeUnknown.Error())
+		}
 	}
 	return res, nil
 }
@@ -846,13 +860,19 @@ func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
 // vet runs the connection test of a cluster that is about to be saved. It
 // refuses the cluster k9w itself runs in (it is the primary cluster, and
 // registering it again under another id would escape the protected-namespace
-// rules and the allowed groups of the primary one), and, unless force is set, a
-// cluster that does not answer. The test runs with force as well: the identity
-// of the cluster is checked either way.
+// rules and the allowed groups of the primary one), a cluster that answered but
+// cannot be told apart from it (home.go), and, unless force is set, a cluster
+// that does not answer. The test runs with force as well: the identity of the
+// cluster is checked either way.
 func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
 	res := r.test(ctx, c)
-	if r.isHome(ctx, res) {
+	switch r.homeVerdict(ctx, res) {
+	case HomeYes:
 		return invalid("server", "%s", ErrHomeCluster)
+	case HomeUnknown:
+		if res.OK {
+			return invalid("server", "%s", ErrHomeUnknown)
+		}
 	}
 	if !force && !res.OK {
 		return &UnreachableError{Result: res}
@@ -862,17 +882,6 @@ func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
 
 // ErrHomeCluster is why a cluster is refused when it is the one k9w runs in.
 var ErrHomeCluster = errors.New("this is the cluster k9w runs in; it is already the primary cluster")
-
-// isHome reports whether the tested cluster is the primary one: both answer
-// with the same UID for the kube-system namespace. A UID that cannot be read on
-// either side means "not known to be", never a refusal.
-func (r *Registry) isHome(ctx context.Context, res TestResult) bool {
-	if res.ClusterUID == "" {
-		return false
-	}
-	home := r.primaryUID(ctx)
-	return home != "" && home == res.ClusterUID
-}
 
 type actorKey struct{}
 
@@ -904,37 +913,6 @@ func (r *Registry) primaryUID(ctx context.Context) string {
 }
 
 const homeRefused = "this is the cluster k9w runs in; it is refused under another id: remove it"
-
-// checkHome compares the kube-system UID of a stored cluster, read with its own
-// credential, with the one of the primary cluster. Add and Update refuse the
-// home cluster; a record that came in another way (a restored backup, the
-// store edited by hand) is caught here, on its first successful check.
-func (r *Registry) checkHome(ctx context.Context, e *entry) {
-	if e.primary || e.uidRead.Load() {
-		return
-	}
-	home := r.primaryUID(ctx)
-	if home == "" {
-		return // nothing to compare with yet
-	}
-	c, err := e.factory.Own()
-	if err != nil {
-		return
-	}
-	o, err := c.GetObject(ctx, kubeSystem, "", "kube-system")
-	if err != nil {
-		return // cannot read kube-system: not known, as for Add
-	}
-	meta, _ := o["metadata"].(map[string]any)
-	uid, _ := meta["uid"].(string)
-	if uid == "" {
-		return
-	}
-	e.uidRead.Store(true)
-	if uid == home && !e.home.Swap(true) {
-		r.opt.Logger.Warn("clusters: a stored cluster is the cluster k9w runs in; it is refused, remove it", "cluster", e.id)
-	}
-}
 
 func (r *Registry) readPrimaryUID(ctx context.Context) string {
 	if r.primary == nil || r.primary.factory == nil {

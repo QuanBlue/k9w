@@ -51,6 +51,14 @@ func (s *Server) denyPath(w http.ResponseWriter, r *http.Request, id kube.Identi
 	return true
 }
 
+// hiddenObject answers a request for an object of a protected namespace that
+// is not in it (a volume bound to a claim there) as not found, so the answer
+// does not name the namespace. It is audited like the other refusals.
+func (s *Server) hiddenObject(w http.ResponseWriter, id kube.Identity, r *http.Request, gvr kube.GVR, name string) {
+	s.auditProtected(id, s.clientIP(r), gvr.String(), "", name)
+	writeError(w, http.StatusNotFound, "not_found", gvr.Resource+" \""+name+"\" not found")
+}
+
 // wsProtect is ws.Handler.Protect.
 func (s *Server) wsProtect(id kube.Identity, ip, op, ns string) string {
 	msg, denied := s.protect.Denied(id, ns)

@@ -46,10 +46,11 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
 	// The admin says the RBAC manifest of the cluster, as it is now, was applied.
 	adm.Handle("POST /api/admin/clusters/{id}/rbac-applied", c.svc.AdminOnly(true, c.rbacApplied))
-	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
-	// A test of a stored cluster uses its stored credential, so like the update
-	// it needs the step-up; a test of a cluster that is not saved yet carries its
-	// own credential and does not.
+	// Every test makes k9w connect to an address the admin chose, so like an add
+	// it needs the step-up (authz-8 of assessment 1: a stolen admin cookie without
+	// it could map the internal network); a test of a stored cluster also uses
+	// its stored credential.
+	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminOnlyBody(maxClusterBody, c.testNew))
 	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminOnlyBody(maxClusterBody, c.testStored))
 	// The RBAC manifest to apply to the cluster k9w is going to serve: one that
 	// does not exist yet (the Add dialog), or a stored one.

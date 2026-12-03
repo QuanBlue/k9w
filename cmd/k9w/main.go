@@ -254,6 +254,9 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 		log.Warn("frontend not built; serving a placeholder page")
 	}
 	log.Info("k9w started", "version", version, "mode", string(cfg.Mode), "listen", listen)
+	if !cfg.Dev {
+		log.Info("protected namespaces", "namespaces", strings.Join(cfg.ProtectedNamespaces, ","))
+	}
 }
 
 // warnPortForwardOrigin says at start that port forwards are served below k9w's

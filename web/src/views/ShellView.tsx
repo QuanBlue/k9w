@@ -80,6 +80,9 @@ export function ShellView(props: { route: Route }): JSX.Element {
     if (f.reason === "feature_disabled") return ended("shell is disabled on this server (features.exec is false)");
     if (f.reason === "disconnected") return ended("session ended: connection to the server was lost");
     if (f.reason === "idle_timeout") return ended("session closed by the server: no input for too long (idle timeout)");
+    if (f.reason === "access_removed") return ended(`shell closed: ${f.message}`);
+    // The server says in full why it ended or refused the shell.
+    if (f.reason === "max_lifetime" || f.reason === "access_unverified" || f.reason === "too_many_shells") return ended(f.message);
     if (/"\/bin\/sh".*(no such file or directory|executable file not found)/.test(f.message)) {
       return ended("no shell in this container: /bin/sh was not found");
     }

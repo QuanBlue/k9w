@@ -167,7 +167,7 @@ test("b: export: passphrase twice, Esc and an outside click close, then the down
 });
 
 test("c: a change after the export: a new account", async () => {
-  execFileSync(env("E2E_BIN"), ["user", "add", NEW_USER, "--group", "k9w:viewer", "--password", "--users-file", USERS], { input: "e2e-bk-added-password-1\n", stdio: ["pipe", "pipe", "pipe"] });
+  execFileSync(env("E2E_BIN"), ["user", "add", NEW_USER, "--group", "k9w:viewer", "--password", "--users-file", USERS], { input: "walnut-ferry-signal-41\n", stdio: ["pipe", "pipe", "pipe"] });
   await expect.poll(users).toContain(NEW_USER);
 });
 
@@ -425,7 +425,7 @@ test("j: a failed upload is shown with the storage's error and the warning; the 
 });
 
 test("k: preview of a backup in the bucket: the cursor, a wrong key, the right key; nothing is written", async () => {
-  execFileSync(env("E2E_BIN"), ["user", "add", NEW_USER2, "--group", "k9w:viewer", "--password", "--users-file", USERS], { input: "e2e-bk-added-password-2\n", stdio: ["pipe", "pipe", "pipe"] });
+  execFileSync(env("E2E_BIN"), ["user", "add", NEW_USER2, "--group", "k9w:viewer", "--password", "--users-file", USERS], { input: "walnut-ferry-signal-42\n", stdio: ["pipe", "pipe", "pipe"] });
   await expect.poll(users).toContain(NEW_USER2);
   // A new session by recovery code again: the check of a restore asks for the step-up.
   await signOut(page);

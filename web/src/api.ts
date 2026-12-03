@@ -387,6 +387,8 @@ export interface PortForward {
   port: number;
   /** The Service the pod was chosen from. */
   service?: string;
+  /** A raw TCP tunnel for k9w port-forward, not an HTTP link. */
+  tcp?: boolean;
   createdAt: string;
   expiresAt: string;
   lastActiveAt: string;
@@ -395,12 +397,35 @@ export interface PortForward {
 }
 
 /** A forward to a pod, or to a ready pod behind a Service (needs a step-up). */
-export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number }) =>
+export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number; tcp?: boolean }) =>
   request<PortForward>("/api/portforward", { method: "POST", body: q });
 /** The caller's own forwards, on every cluster. */
 export const listPortForwards = (o: { background?: boolean } = {}) =>
   request<{ forwards: PortForward[]; limit: number; idleTimeoutSeconds: number }>("/api/portforward", o);
 export const stopPortForward = (id: string) => request<object>(`/api/portforward/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
+
+// ---- can-i ----
+
+export interface CanIRules {
+  user: string;
+  namespace: string;
+  cluster: string;
+  noAccess?: boolean;
+  reason?: string;
+  resourceRules: { verbs: string[]; apiGroups?: string[]; resources?: string[]; resourceNames?: string[] }[];
+  nonResourceRules: { verbs: string[]; nonResourceURLs?: string[] }[];
+  incomplete?: boolean;
+  readOnly?: boolean;
+}
+
+export const getCanIRules = (namespace: string, user?: string) =>
+  request<CanIRules>(`/api/cani?${new URLSearchParams({ namespace, ...(user ? { user } : {}) }).toString()}`);
+
+export const getCanI = (q: { namespace: string; verb: string; group: string; resource: string; name?: string; user?: string }) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+  return request<{ user: string; allowed: boolean; reason?: string }>(`/api/cani?${p.toString()}`);
+};
 
 // ---- auth (B.2) ----
 

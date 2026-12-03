@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Advanced tools (assess-1 WP12)
+
+- TCP port forwarding: the port-forward dialog has a `Type` field, and a TCP forward is used with
+  the new `k9w port-forward` command, which listens on a loopback port of your computer and tunnels
+  every connection through k9w. Same gates, limits, audit (`proto=tcp`) and ends as an HTTP
+  forward. `:pf` has a new `TYPE` column. A proxy in front of k9w must pass WebSockets and the
+  `Authorization` header on `/_pf/_tcp`.
+- `:can-i` (`:cani`): what you may do in a namespace, or one check
+  (`:can-i delete pods`). Administrators can add `--as <user>` for another k9w account
+  (`GET /api/cani`, new audit action `access_check`).
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

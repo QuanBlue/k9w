@@ -1822,7 +1822,7 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
 
 CSRF token and `Origin`, the feature flag, a step-up (not in dev mode), protected namespaces, then Kubernetes as the user.
 
-Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
+Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `"tcp":true` makes a TCP forward (I.6) in place of an HTTP link. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
 
 `201`:
 
@@ -1833,7 +1833,7 @@ Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx
  "lastActiveAt":"2026-12-01T10:00:00Z","bytesIn":0,"bytesOut":0}
 ```
 
-`service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
+`tcp` is `true` on a TCP forward. `service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
 
 | Status | Code | When |
 |---|---|---|
@@ -1861,7 +1861,30 @@ Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `4
 
 ### I.5 Audit
 
-Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `proto=tcp` for a TCP forward and `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+
+### I.6 The TCP tunnel: `<base>/_pf/_tcp`
+
+For `k9w port-forward`. The forward's token (the path segment of `url`) is sent as `Authorization: Bearer <token>`, never in the path. A request with an `Origin` header is refused (`403`): the tunnel is not for browsers. No session, cookie or CSRF check, as for I.4, and the same checks of the forward run before every connection. With `--port-forward-origin` it answers on that host only.
+
+| Request | Answer |
+|---|---|
+| `GET` without an upgrade | `204`: the token is that of a live TCP forward. Opens nothing |
+| `GET` with a WebSocket upgrade, subprotocol `k9w.tcp.v1` | One connection to the pod port: binary messages carry its bytes in both directions |
+
+Errors are `text/plain`, before the upgrade: `404` unknown or ended forward; `409` an HTTP forward; `502` the pod port cannot be reached; `503` 16 connections of this forward are open on this replica, or the checks could not be made. The server closes with `1000` when the pod ends the connection and `1008` (reason `port forward ended: <end>`) when the forward does. There is no half-close: when either side closes, the connection is over.
+
+## Appendix K. can-i
+
+`GET /api/cani`, for a signed-in session; read only, nothing is stored in the cluster. The cluster is chosen as for every cluster API (G.1).
+
+| Query | Answer |
+|---|---|
+| `namespace=<ns>` | `{user, namespace, cluster, resourceRules, nonResourceRules, incomplete?, readOnly?, noAccess?, reason?}`: a `SelfSubjectRulesReview` made with the account's impersonated identity. Cluster-wide grants are included |
+| `namespace=<ns>&verb=<v>&resource=<r>[/<sub>][&group=][&name=]` | `{user, namespace, cluster, allowed, reason?}`: a `SelfSubjectAccessReview`. An empty `namespace` asks about all namespaces |
+| `&user=<name>` | About another account (members of `k9w:admin` or `k9w:app-admin`; `403 admin_required` otherwise). k9w computes that account's groups from the cluster's access table and asks with them |
+
+`allowed` is `false`, with a `reason`, when Kubernetes allows what k9w itself refuses: a protected namespace, roles, bindings and admission objects under namespace protection, a change on a read-only server, the shell or port forwarding while off. The rules of the first form are Kubernetes' own; `readOnly`, `noAccess` and `reason` say what k9w adds. Errors: `400 bad_request`, `403 namespace_protected` (a namespace protected from the caller), `404 not_found` (no such account). Audit: only a question about another account, `access_check` (resource `users`, name the account, namespace).
 
 ## Appendix J. Backups to object storage
 

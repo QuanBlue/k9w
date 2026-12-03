@@ -5,7 +5,7 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { ApiError, createPortForward, getObjectJson, objectPath, type PortForward } from "../api";
 import { withStepUp } from "../auth/stepup";
 import type { PodLike } from "../containers";
-import { parsePort, podPorts, rememberLink, safeLink, servicePorts, type PortChoice, type ServiceLike } from "../portforward";
+import { parsePort, podPorts, rememberLink, safeLink, servicePorts, tunnelCommand, type PortChoice, type ServiceLike } from "../portforward";
 import { writeErrorText } from "../writes";
 import { Modal } from "./Dialogs";
 import { Hints } from "./MenuBox";
@@ -37,39 +37,55 @@ function LinkBody(props: { forward: PortForward; url: string; onClose: () => voi
   let open: HTMLAnchorElement | undefined;
   let close!: HTMLButtonElement;
   let field!: HTMLInputElement;
+  let command: HTMLInputElement | undefined;
+  const tcp = () => !!props.forward.tcp;
   const [copied, setCopied] = createSignal("");
   const where = () => `${props.forward.namespace}/${props.forward.pod}, port ${props.forward.port}`;
   onMount(() => (open ?? close).focus());
-  async function copy() {
+  async function copy(text = props.url, from: HTMLInputElement = field) {
     try {
-      await navigator.clipboard.writeText(props.url);
+      await navigator.clipboard.writeText(text);
       setCopied("Copied to the clipboard.");
     } catch {
       // No clipboard API (plain http on another host): select it and try the old way.
-      field.focus();
-      field.select();
-      setCopied(document.execCommand("copy") ? "Copied to the clipboard." : "Press ctrl-c to copy the selected link.");
+      from.focus();
+      from.select();
+      setCopied(document.execCommand("copy") ? "Copied to the clipboard." : "Press ctrl-c to copy the selected text.");
     }
   }
   return (
     <div class="pf-link">
       <div class="confirm-msg">
         <p>Forwarding to {where()}.</p>
+        <Show when={tcp()}>
+          <p class="pf-note">1. Run this on your computer (it needs the k9w program):</p>
+          <input ref={command} class="pf-url" readonly aria-label="Port forward command" value={tunnelCommand(props.forward.port)} onFocus={(e) => e.currentTarget.select()} />
+          <p class="pf-note">2. When it asks, paste this link:</p>
+        </Show>
         <input ref={field} class="pf-url" readonly aria-label="Port forward link" value={props.url} onFocus={(e) => e.currentTarget.select()} />
         <p class="confirm-warn">{FORWARD_NOTE}</p>
-        <p class="pf-note">The page runs in a sandbox: it cannot keep cookies or local storage, so an application with its own login usually does not work.</p>
+        <p class="pf-note">
+          {tcp()
+            ? "The command listens on 127.0.0.1 only: connect your client there. Any program on your computer can use that port."
+            : "The page runs in a sandbox: it cannot keep cookies or local storage, so an application with its own login usually does not work."}
+        </p>
         <p class="pf-note" role="status">
           {copied()}
         </p>
       </div>
       <div class="row">
-        <Show when={safeLink(props.url)}>
+        <Show when={tcp()}>
+          <button type="button" class="btn" onClick={() => void copy(tunnelCommand(props.forward.port), command)}>
+            &lt;Copy command&gt;
+          </button>
+        </Show>
+        <Show when={!tcp() && safeLink(props.url)}>
           <a ref={open} class="btn" href={props.url} target="_blank" rel="noopener noreferrer">
             &lt;Open&gt;
           </a>
         </Show>
         <button type="button" class="btn" onClick={() => void copy()}>
-          &lt;Copy&gt;
+          {tcp() ? "<Copy link>" : "<Copy>"}
         </button>
         <button ref={close} type="button" class="btn btn-dim" onClick={() => props.onClose()}>
           &lt;Close&gt;
@@ -101,6 +117,7 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
     return String(list[picked()]?.port) === value() ? picked() : list.findIndex((c) => String(c.port) === value());
   };
   const [busy, setBusy] = createSignal(false);
+  const [tcp, setTcp] = createSignal(false);
   const [error, setError] = createSignal("");
   const [made, setMade] = createSignal<PortForward | null>(null);
   let alive = true;
@@ -129,7 +146,7 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
     setBusy(true);
     setError("");
     try {
-      const f = await withStepUp(() => createPortForward({ namespace: t.ns, ...(pod ? { pod: t.name } : { service: t.name }), port }));
+      const f = await withStepUp(() => createPortForward({ namespace: t.ns, ...(pod ? { pod: t.name } : { service: t.name }), port, ...(tcp() ? { tcp: true } : {}) }));
       if (f.url) rememberLink(f.id, f.url);
       if (alive) setMade(f);
     } catch (err) {
@@ -190,6 +207,11 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
                 value={value()}
                 onInput={(e) => setTyped(e.currentTarget.value.trim())}
               />
+              <label for="pf-type">Type:</label>
+              <select id="pf-type" onChange={(e) => setTcp(e.currentTarget.value === "tcp")}>
+                <option value="http">HTTP (open in the browser)</option>
+                <option value="tcp">TCP (k9w command line)</option>
+              </select>
             </div>
             <Show when={error()}>
               <p class="pf-error" role="alert">

@@ -306,7 +306,7 @@ A Helm release lives in Secrets (`sh.helm.release.v1.*`), so everything about it
 
 ## Port forwarding
 
-Off by default (`--feature-port-forward`). A browser cannot listen on a port of the user's computer, so k9w is an HTTP reverse proxy to one port of one pod: `shift-f` (`POST /api/portforward`) makes a link `<base>/_pf/<token>/` ([ADR 0010](decisions/0010-port-forward.md), docs/api.md). Whatever the pod answers there is untrusted content served by k9w.
+Off by default (`--feature-port-forward`). A browser cannot listen on a port of the user's computer, so in the browser k9w is an HTTP reverse proxy to one port of one pod: `shift-f` (`POST /api/portforward`) makes a link `<base>/_pf/<token>/` ([ADR 0010](decisions/0010-port-forward.md), docs/api.md). Whatever the pod answers there is untrusted content served by k9w.
 
 **Who may make one.** The gates of a write, in order ([Write actions](#write-actions)): Origin and CSRF checks, [protected namespaces](#1-protected-namespaces-enforced-in-k9w), the feature flag, a step-up outside dev mode, then Kubernetes as the user: for a Service, `get` on it and `list` on EndpointSlices (only a ready pod of the Service's own namespace is chosen); a `SelfSubjectAccessReview` for `create` on `pods/portforward`; and `get` on the pod. Every connection to the pod is then opened as the user, so the API server authorizes it again. `--read-only` does not cover port forwarding: what the application lets a request change, it changes. In a Helm install the chart gives `pods/portforward` to editors (in `rbac.namespaces`) and admins, not to viewers.
 
@@ -340,7 +340,24 @@ To a browser such a page is cross-origin to its own files. So `Cross-Origin-Reso
 | Access outliving its authorization | The checks of "When it ends" | Up to about 40 seconds after an RBAC change; up to 5 seconds after an account change made by the CLI |
 | Resource exhaustion | 5 forwards per user and 50 in all, counted over all replicas; per replica 64 requests at once per forward, WebSockets included, and 16 connections for ordinary requests; response headers of at most 64 KiB; nothing buffered | The server's body limit and read and write timeouts do not apply under `/_pf/`. Data volume is not limited, and ten users can take all 50 forwards |
 
-Also: only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other TCP protocols. An application that needs cookies or local storage, as most with their own sign-in do, does not work. Neither does one that loads files or calls itself by absolute path (`/static/app.js`): such a request leaves the link and reaches k9w's own host, which does not forward it.
+**TCP forwards** (`k9w port-forward`, docs/api.md I.6). A forward made with `Type: TCP` serves no page: its link answers only the tunnel, and the link of an HTTP forward does not open a tunnel. Everything above about who may make one, what the link is bound to, when it ends, limits (counted together with HTTP forwards) and audit applies. Differences:
+
+- The command sends the token in the `Authorization` header, so proxies that log paths do not record it. It reads the link from a hidden prompt, `K9W_PF_LINK` or a file, never from its arguments, and needs no password: it never holds a session.
+- Requests with an `Origin` header are refused, so no web page, the sandboxed ones included, can open a tunnel.
+- At most 16 connections per forward and replica, each its own stream to the pod, opened as the user.
+- The command listens on loopback only, and refuses a plain `http` link to another machine unless told `--insecure-http`. It follows no redirect.
+- **Remaining risk:** every program and user on the computer that runs the command can use the local port, as with `kubectl port-forward`. The bytes are not inspected or limited in volume. A proxy in front of k9w that demands its own login blocks the command, since it sends only the forward's token.
+
+Also: in the browser only plain HTTP (and WebSocket) reaches the pod, not HTTPS or other protocols; those need a TCP forward. An application that needs cookies or local storage, as most with their own sign-in do, does not work. Neither does one that loads files or calls itself by absolute path (`/static/app.js`): such a request leaves the link and reaches k9w's own host, which does not forward it.
+
+## can-i
+
+`:can-i` (`GET /api/cani`, docs/api.md K) tells what an account may do. It only asks the API server (`SelfSubjectRulesReview`, `SelfSubjectAccessReview`) with impersonation; it needs no permission of k9w's own account beyond the impersonation it already has.
+
+- Everyone may ask about themselves, in any namespace not protected from them. The API server answers a rules review in any namespace with the grants that apply there; it does not tell whether the namespace exists.
+- Members of `k9w:admin` and `k9w:app-admin` may ask about another account of this server. k9w takes that account's groups, applies the cluster's access table, and asks with those groups. The request keeps the administrator's name in `k9w.io/user`, so the API server's audit log names who asked. A disabled account, or one without access to the cluster, is answered as such. k9w's audit log records `access_check`.
+- For a caller who is not an administrator, names of protected namespaces are removed from rules that list namespaces, and the review's evaluation error (which can name roles) is never passed on.
+- The rules shown are those of Kubernetes RBAC. A single check also says when k9w would refuse the request anyway (protected namespace, read-only, a feature that is off). Neither is a promise: the API server and its admission controllers decide when the request is made.
 
 ## AI assistant
 
@@ -680,7 +697,8 @@ Written today:
 | `protected_namespace_denied` | A non-admin asked for a protected namespace, or wrote an RBAC object while protection is on |
 | `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
 | `node_cordon`, `node_uncordon`, `node_drain`, `rollout_undo`, `set_image`, `cronjob_trigger`, `cronjob_suspend`, `cronjob_resume` | Same outcomes as the write actions. `detail` holds `revision=N`, `containers=N`, `job=<name>`, or for a drain `evicted=N of=M skipped=K` or `dryrun` |
-| `port_forward` | A forward starts or is refused (detail `op=start id= port=`, with `service=` and `cluster=` when they apply), and ends (`op=stop id= end= in= out= seconds=`; `end` is `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed` or `shutdown`). Never the token, a path or a body |
+| `access_check` | An administrator asks what another account may do (`:can-i --as`); resource `users`, name the account, with the namespace ([can-i](#can-i)) |
+| `port_forward` | A forward starts or is refused (detail `op=start id= port=`, with `proto=tcp`, `service=` and `cluster=` when they apply), and ends (`op=stop id= end= in= out= seconds=`; `end` is `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed` or `shutdown`). Never the token, a path or a body |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal`, `ai_blocked`, `ai_leak_blocked` | The assistant ended a turn; a proposal was decided; the guard refused a message; an answer quoting the instructions was replaced. See [AI assistant](#what-the-audit-log-records) |

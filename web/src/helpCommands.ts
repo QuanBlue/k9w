@@ -16,6 +16,8 @@ const COMMANDS: Row[] = [
   [":helm [ns]", "Helm releases (also :chart, :charts)"],
   [":pulses [ns|all]", "Dashboard of the cluster's state (also :pulse, :pu)"],
   [":rbac [role]", "Rules of a ClusterRole (:rbac <name>) or a Role (:rbac <ns>/<name>); no name lists ClusterRoles"],
+  [":can-i [ns]", "What you may do in a namespace (also :cani); --as <user> for administrators"],
+  [":can-i <verb> <res>", "Check one action: [name] [-n ns|all] [--as user]"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":pf", "Active port forwards (also :portforwards)", "portForward"],
   [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],

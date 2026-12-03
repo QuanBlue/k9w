@@ -238,6 +238,14 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 
 `Shift-f` on a pod, a container or a service opens a dialog like the one of k9s: choose a declared port, or type another (for a service, one of its ports; k9w picks a ready pod behind it). With login on it needs a TOTP code from the last 15 minutes. The result shows the link, with `<Open>` (a new tab), `<Copy>` and `<Close>`.
 
+The dialog's `Type` field chooses between `HTTP` (that link) and `TCP`, for databases and other protocols a browser cannot speak. A TCP forward shows a command and the link; run the command on your own computer and paste the link at its prompt:
+
+```
+k9w port-forward --local-port 5432
+```
+
+It listens on `127.0.0.1` only (`--address ::1` for IPv6), carries every local connection to the pod port through k9w, and exits when the forward ends. `K9W_PF_LINK` or `--link-file` give the link without a prompt, `--ca-file` trusts a private certificate authority. The link is never taken as an argument, which other users of the machine could read.
+
 | Key | In the dialog |
 |---|---|
 | `Tab` `Shift-Tab` | Next or previous field or button |
@@ -245,7 +253,7 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 | `←` `→` | Move between the buttons of the result |
 | `Esc`, a click outside | Close |
 
-`:pf` lists your active forwards of every cluster with pod, port, service, idle time, bytes in and out, and age.
+`:pf` lists your active forwards of every cluster with pod, port, service, type (`http` or `tcp`), idle time, bytes in and out, and age.
 
 | Key | In `:pf` |
 |---|---|
@@ -299,6 +307,9 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
 | `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |
 | `:rbac <namespace>/<role>` | The rules of a namespaced Role |
+| `:can-i` `[namespace]` (`:cani`) | What you may do in a namespace: the resource and verb table of [RBAC rules](#rbac-rules), cluster-wide grants included. `:ns` and the number keys of namespaces switch it |
+| `:can-i <verb> <resource> [name]` | One check, answered `yes` or `no` in the status line, e.g. `:can-i delete deploy -n team`; `-n all` asks about all namespaces |
+| `:can-i ... --as <user>` | The same about another k9w account (members of `k9w:admin` or `k9w:app-admin`) |
 | `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
 | `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |
@@ -374,7 +385,8 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
-The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+
 
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.

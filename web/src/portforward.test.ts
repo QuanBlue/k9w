@@ -98,9 +98,9 @@ describe("the :pf list", () => {
       ["0123456789abcdef", "team-a", "web-0"],
       ["fedcba9876543210", "team-a", "web-0"],
     ]);
-    expect(rows[0]!.cells).toEqual(["web-0", "80", "", "default", "60s", "12B", "3.0Mi", "5m"]);
+    expect(rows[0]!.cells).toEqual(["web-0", "80", "", "http", "default", "60s", "12B", "3.0Mi", "5m"]);
     expect(rows[1]!.cells[2]).toBe("web");
-    expect(rows[1]!.cells[4]).toBe("<unknown>");
+    expect(rows[1]!.cells[5]).toBe("<unknown>");
     for (const r of rows) expect(r.cells).toHaveLength(FORWARD_COLS.length);
     const table = new TableData(true);
     table.apply({ id: "", t: "cols", cols: FORWARD_COLS });

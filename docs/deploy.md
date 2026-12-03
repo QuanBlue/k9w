@@ -774,7 +774,24 @@ While the policy exists (a Kustomize install, say), annotate a Secret before del
   `rollback --force` to an old release. k9w's own writes are not affected, nor is deleting the
   whole namespace. On an older cluster, or without the right to create admission policies
   (`stateGuard.enabled=false`), nothing refuses them: never replace or force manifests that
-  contain the Secrets.
+  contain the Secrets. The policy and its binding are cluster-scoped: a deployer with limited
+  rights (a CI role, an Argo CD project's resource allow list) needs these two kinds too.
+- **Kustomize on Kubernetes 1.29.** The base includes the policy, which 1.29 cannot apply.
+  Remove it in your overlay:
+
+  ```yaml
+  patches:
+    - patch: |-
+        $patch: delete
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicy
+        metadata: {name: k9w-k9w-state}
+    - patch: |-
+        $patch: delete
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicyBinding
+        metadata: {name: k9w-k9w-state}
+  ```
 - **Tools that render the chart** (`helm template`, Argo CD, `kubectl apply -k`) see plain
   Secrets without data, as before. Applying them keeps what is in them. Leave "replace" and
   "force" off for them; with the policy such a sync fails instead of erasing.

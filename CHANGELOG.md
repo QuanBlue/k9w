@@ -17,7 +17,10 @@ change flags, chart values or the API.
   one. Upgrading is safe: existing Secrets keep their data. Two things change: `helm rollback`
   to an earlier chart version fails once with `no Secret with the name ... found` (run it again,
   without `--force`), and deleting a state Secret by hand needs the annotation
-  `k9w.io/allow-wipe=true` or an uninstall first.
+  `k9w.io/allow-wipe=true` or an uninstall first. Whoever deploys needs the right to create
+  the cluster-scoped `ValidatingAdmissionPolicy` and its binding (or set
+  `stateGuard.enabled=false`), and a Kustomize overlay for Kubernetes 1.29 must remove them
+  from the base (docs/deploy.md "What protects the state").
 - Re-installing under another release name in the same namespace after `helm uninstall` works.
   A second release beside a running one is still refused.
 

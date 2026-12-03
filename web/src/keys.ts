@@ -68,6 +68,8 @@ export type Action =
   | "suspend"
   | "undo"
   | "rules"
+  | "jumpOwner"
+  | "xray"
   | "userAdd"
   | "clusterAdd"
   | "clusterEdit"
@@ -168,6 +170,8 @@ export type Action =
  * - rollout: a workload list with a rollout history (a read); rollouthist: that history (roll back)
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
+ * - owner: shift-j jumps to the controlling owner of the row; xray: shift-x opens the tree of
+ *   the workload, pod or service under the cursor (k9s :xray)
  * - users: account and group administration (:users, members of k9w:admin or k9w:app-admin); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
@@ -213,6 +217,8 @@ export type KeyCtx =
   | "helmhist"
   | "hvalues"
   | "rbac"
+  | "owner"
+  | "xray"
   | "users"
   | "clusters"
   | "pulses"
@@ -307,6 +313,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "values", help: "Toggle All Values", ctx: "hvalues", group: "resource", hint: true },
   // RBAC: (Cluster)RoleBindings open the rules of their role (Enter on a role does it too)
   { keys: ["r"], action: "rules", help: "Rules of the role", ctx: "rbac", group: "resource", hint: true },
+  // related objects (shift-j, and k9s :xray as a key)
+  { keys: ["J"], action: "jumpOwner", help: "Jump to owner", ctx: "owner", group: "resource" },
+  { keys: ["X"], action: "xray", help: "XRay (related resources)", ctx: "xray", group: "resource", hint: true },
   // account administration
   { keys: ["a"], action: "userAdd", help: "Add user", ctx: "users", group: "resource", hint: true },
   { keys: ["e"], action: "userGroups", help: "Edit groups", ctx: "users", group: "resource", hint: true },

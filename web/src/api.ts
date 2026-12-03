@@ -5,6 +5,7 @@
 import { auditQueryString } from "./adminAudit";
 import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
+import type { XTree } from "./xray";
 import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 import { createSignal } from "solid-js";
@@ -328,6 +329,10 @@ export const getObjectYaml = (path: string) => request<{ yaml: string; masked?: 
 export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean } = {}) =>
   request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
+
+/** The xray of one object, or without a name of every object of r in ns ("_all": in all). */
+export const getXRay = (r: { group: string; version: string; resource: string }, ns: string, name: string | undefined, o: { background?: boolean } = {}) =>
+  request<XTree>(`/api/xray/${[r.group || "_", r.version, r.resource, ns, ...(name ? [name] : [])].map(encodeURIComponent).join("/")}`, o);
 
 // ---- writes (D.2) ----
 

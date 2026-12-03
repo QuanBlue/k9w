@@ -12,9 +12,9 @@
 import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
 import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
-import { isNamespace, isResourceName } from "./names";
+import { isNamespace, isResourceName, XRAY_RES } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules", "jobs", "xray"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";
@@ -47,9 +47,9 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 /** Longer than any selector the server takes ("-l " and 1024 characters). */
 export const MAX_FILTER = 1100;
 
-/** Routes whose view is a table that keeps its filter and order in the address. */
+/** Routes whose view is a table that keeps its filter and order in the address (not the xray, a tree). */
 export function hasListState(r: Pick<Route, "name" | "view">): boolean {
-  return r.name === undefined || r.view === "pods" || r.view === "containers";
+  return r.name === undefined || r.view === "pods" || r.view === "jobs" || r.view === "containers";
 }
 
 /** The same view without its filter and order: what identifies the page being shown. */
@@ -156,7 +156,8 @@ export function listOf(r: Route): Route {
 
 /** Ancestors for a route that arrived without history state (deep link, reload). */
 export function deriveStack(r: Route): string[] {
-  if (r.name === undefined) return [];
+  // The xray of a whole resource has no list above it.
+  if (r.name === undefined || r.resource === XRAY_RES) return [];
   const list = formatRoute(listOf(r));
   if ((r.view === "logs" || r.view === "shell") && r.container && r.resource === "pods") {
     return [list, formatRoute({ ...listOf(r), name: r.name, view: "containers" })];

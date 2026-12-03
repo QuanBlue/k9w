@@ -13,6 +13,7 @@ import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../dril
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
+import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, xrayable, type OwnerRef } from "../nav";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
 import { ALL_NS, formatRoute, withoutListState, type Route } from "../router";
@@ -208,8 +209,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const drill = () => props.route.view === "pods";
-  const listRes = createMemo(() => (drill() ? (env.reg.byGroupResource("", "pods") ?? props.res) : props.res));
+  // A drill-down lists the pods of an object, or the Jobs of a CronJob.
+  const drill = () => props.route.view === "pods" || props.route.view === "jobs";
+  const listRes = createMemo(() => {
+    if (!drill()) return props.res;
+    const jobs = props.route.view === "jobs";
+    return env.reg.byGroupResource(jobs ? "batch" : "", jobs ? "jobs" : "pods") ?? props.res;
+  });
   const [query, setQuery] = createSignal<PodQuery | null>(null);
   const [qErr, setQErr] = createSignal<string | null>(null);
   /** This page, whatever its filter and order: what the cursor memory is keyed by. */
@@ -296,6 +302,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       getObjectJson(objectPath(props.res, wireNs(r.ns), r.name!))
         .then(({ object }) => {
           if (!alive) return;
+          if (r.view === "jobs") {
+            // Jobs carry no label of their CronJob: the rows it controls are picked out by uid.
+            const uid = (object as { metadata?: { uid?: string } }).metadata?.uid ?? "";
+            m.clear(false, true);
+            unsub = env.ws.subscribe(lr.gvr, wireNs(r.ns), (f) => onFrame(ownedFrame(f, uid)), { labelSelector: labels || undefined });
+            return;
+          }
           const q = podQueryFor(props.res, object as Parameters<typeof podQueryFor>[1]);
           if ("error" in q) {
             setQErr(q.error);
@@ -329,6 +342,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (aggregatesLogs(listRes())) c.push("wlogs");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
+    if (!helm()) c.push("owner");
+    if (xrayable(listRes())) c.push("xray");
     if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
     return c;
@@ -445,6 +460,10 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return "Logs";
       case "rules":
         return "Rules";
+      case "jobs":
+        return "Jobs";
+      case "instances":
+        return "Instances";
       default:
         return "Describe";
     }
@@ -467,7 +486,40 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       env.router.navigate({ ns: row.name, resource: "pods" }, { child: true });
       return;
     }
-    child(row, a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe");
+    if (a === "instances") return openInstances(row);
+    child(row, a === "containers" || a === "pods" || a === "rules" || a === "jobs" ? a : "describe");
+  }
+
+  /** Enter on a CustomResourceDefinition: the objects it defines (Esc returns). */
+  function openInstances(row: Row) {
+    const res = resourceOfCrd(env.reg, row.name);
+    if (!res) return env.flash(`${row.name} is not in the cluster's discovery (not served yet, or added after this page loaded: reload)`, "warn");
+    env.rememberCursor(path(), row.ns, row.name);
+    env.router.navigate({ ns: res.namespaced ? env.currentNs() : "_", resource: res.urlName }, { child: true });
+  }
+
+  /** shift-j: the list of the row's controlling owner, with the cursor on it. */
+  function jumpOwner(row: Row) {
+    const at = path();
+    getObjectJson<{ metadata?: { ownerReferences?: OwnerRef[]; namespace?: string } }>(rowPath(row)).then(
+      ({ object }) => {
+        if (path() !== at || env.router.route().resource !== props.route.resource) return;
+        const owner = ownerOf(object);
+        if (!owner) return env.flash(`${rowText(row)} has no owner`, "warn");
+        const res = resourceOfKind(env.reg, owner);
+        if (!res) return env.flash(`${rowText(row)} is owned by ${owner.kind} ${owner.name}, which k9w cannot list`, "warn");
+        // An owner is in the object's own namespace, or is cluster-scoped.
+        const ns = res.namespaced ? (object.metadata?.namespace ?? "") : "";
+        const list: Route = { ns: ns || "_", resource: res.urlName };
+        if (props.route.cluster) list.cluster = props.route.cluster;
+        env.rememberCursor(path(), row.ns, row.name);
+        env.rememberCursor(formatRoute(list), ns, owner.name);
+        env.flash(`owner: ${owner.kind} ${owner.name}`);
+        if (formatRoute(list) === path()) m.selectKeyWhere((r) => r.name === owner.name && r.ns === ns);
+        else env.router.navigate(list, { child: true });
+      },
+      (e) => env.flash(errorText(e), "err"),
+    );
   }
 
   /** r on a (Cluster)RoleBinding: the rules of the role its roleRef names. */
@@ -534,6 +586,12 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return;
       case "rules":
         if (row) openRoleRules(row);
+        return;
+      case "jumpOwner":
+        if (row) jumpOwner({ ns: row.ns, name: row.name });
+        return;
+      case "xray":
+        if (row) child(row, "xray");
         return;
       case "portForward":
         if (row) setDlg({ kind: "portforward", row: { ns: row.ns, name: row.name } });

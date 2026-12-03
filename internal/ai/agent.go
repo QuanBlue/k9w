@@ -67,8 +67,10 @@ type turn struct {
 
 	vi        bool // the person writes Vietnamese: fixed notes are too
 	usage     Usage
-	toolCalls int  // every tool call of the turn, answered or not
-	limitHit  bool // the model was told the limit was reached
+	toolCalls int // every tool call of the turn, answered or not
+	// heard: the model sent something (text, or a whole answer).
+	heard    atomic.Bool
+	limitHit bool // the model was told the limit was reached
 	// intent says whether the person's request reads as hunting for
 	// weaknesses (nil: not decided yet); sensitiveReads counts the reads of
 	// RBAC objects, ServiceAccounts and Secrets (recon.go).
@@ -140,9 +142,20 @@ func (t *turn) finish(end endInfo) {
 			s.markDirtyLocked(c, delay)
 		}()
 
+		// The turn is saved before the browser learns that it is done: the next
+		// message may reach another replica, and a crash right after must not
+		// lose an answer that was shown.
+		s.saveBeforeDone(t.c)
+
 		o := audit.Success
 		if end.failed {
 			o = audit.Failure
+		}
+		note := ""
+		if end.End == EndStopped && !t.heard.Load() && now.Sub(t.t0) >= noAnswerAfter {
+			// Closed or stopped after a long wait with nothing from the model:
+			// not a success.
+			o, note = audit.Failure, " reason=no_answer"
 		}
 		s.record(audit.Event{
 			Time:     now,
@@ -151,7 +164,7 @@ func (t *turn) finish(end endInfo) {
 			Action:   audit.AITurn,
 			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
 			Outcome:  o,
-			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
+			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, note),
 		})
 		s.opt.Stats.Turn(stats.TurnRec{
 			User: t.id.Username, Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
@@ -161,6 +174,10 @@ func (t *turn) finish(end endInfo) {
 	u := t.usage
 	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi, Rev: rev})
 }
+
+// noAnswerAfter is how long a turn that was stopped must have waited, with
+// nothing from the model, to be audited as a failure (a variable for tests).
+var noAnswerAfter = 10 * time.Second
 
 // statsOutcome is the outcome class of a turn for the statistics.
 func statsOutcome(end endInfo) string {
@@ -365,6 +382,7 @@ func (t *turn) complete(req Request, quiet bool) (*Response, error) {
 					return
 				}
 				shown.Store(true)
+				t.heard.Store(true)
 				t.partialMu.Lock()
 				t.partial.WriteString(delta)
 				t.partialMu.Unlock()
@@ -376,6 +394,7 @@ func (t *turn) complete(req Request, quiet bool) (*Response, error) {
 			err = errors.New("ai: provider returned nothing")
 		}
 		if err == nil {
+			t.heard.Store(true)
 			return resp, nil
 		}
 		if t.ctx.Err() != nil {

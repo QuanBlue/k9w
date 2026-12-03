@@ -890,3 +890,20 @@ func TestClaimTTLIsClamped(t *testing.T) {
 		}
 	}
 }
+
+// A run that uploads but cannot remove the old backups is warned about too:
+// retention would otherwise stop silently (r2incl-2).
+func TestFailedPruneWarns(t *testing.T) {
+	f := newFixture(t)
+	fill(f.bucket, 20, f.inst(t), f.tag(t))
+	f.bucket.delErr = &objstore.Error{Op: "delete", Status: 403, Code: "AccessDenied", Message: "denied"}
+	s := f.scheduler(t, "pod-a", nil)
+	s.Tick(context.Background())
+	if w := s.Warning(); !strings.Contains(w, "could not be removed") || !strings.Contains(w, "AccessDenied") {
+		t.Fatalf("warning %q", w)
+	}
+	st, _ := s.Status(context.Background(), "https://s3.example", "files")
+	if st.Warning == "" || st.Last == nil || !st.Last.OK {
+		t.Fatalf("%+v", st)
+	}
+}

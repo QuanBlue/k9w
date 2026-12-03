@@ -135,7 +135,7 @@ func (s *Server) helmHistory(w http.ResponseWriter, r *http.Request, id kube.Ide
 	}
 	hist, err := c.HelmHistory(r.Context(), ns, name)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	type rev struct {
@@ -164,7 +164,7 @@ func (s *Server) helmManifest(w http.ResponseWriter, r *http.Request, id kube.Id
 	}
 	rel, err := c.HelmGet(r.Context(), ns, name, rev)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	y, masked := kube.MaskManifest(rel.Manifest)
@@ -182,7 +182,7 @@ func (s *Server) helmNotes(w http.ResponseWriter, r *http.Request, id kube.Ident
 	}
 	rel, err := c.HelmGet(r.Context(), ns, name, rev)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"text": rel.MaskedNotes(), "revision": rel.Revision})

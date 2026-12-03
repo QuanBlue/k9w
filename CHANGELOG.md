@@ -38,6 +38,33 @@ change flags, chart values or the API.
   whole ids, and the header follows a rename.
 - Pages have a heading for screen readers, a "Skip to the view" link, and a layout that fits a
   phone.
+### State, backup and administration
+
+- A state Secret that reaches its 1 MiB limit now answers `507 state_full` instead of a generic
+  error, administrators are warned at 80%, and the credential fields of a cluster have size
+  limits (CA 64 KiB, client certificate 32 KiB, key and token 16 KiB; checked when sent).
+- An assistant turn is saved before the answer is reported done, connecting to a provider gives
+  up after 10 s, and a turn stopped before the model said anything is audited as a failure.
+- Restoring a backup keeps today's assistant usage, so it no longer refunds daily limits.
+- **New exports need a passphrase with at least 6 different characters.** Opening existing
+  backups is unchanged. A checked backup waiting for its restore belongs to the account that
+  uploaded it. The audit line of a restore is no longer `<invalid>`, and a failing prune of old
+  backups shows in the header diagnostic and the backup status.
+- The listen host can be changed on the same port. Settings changes and rollbacks are audited
+  with old and new values.
+- Settings this release does not know are kept and ignored instead of dropping every saved
+  setting; the admin console lists them, and says when a settings file was set aside. Releases
+  before this one do not do this: see "Rolling back to an older release" in docs/deploy.md.
+- `k9w user` commands that change something, and `k9w backup`, refuse while a restore holds the
+  lock. `k9w restore` says so when the data directory is missing, and "not known" when it cannot
+  tell this installation's address.
+- Drain: each retry against a disruption budget is shown with its reason and attempt number; one
+  drain of a node at a time (`409 drain_running`); uncordoning the node stops the drain; the
+  audit has a start line, the reason of an incomplete drain and the pods left or blocking.
+- A request that cannot reach a cluster has it checked at once, and rows that stopped updating
+  are dimmed.
+- Cluster add, update and test calls refused by validation no longer count against the limit of
+  5 a minute.
 ### Release and supply chain
 
 - Images and releases are published only after CI (tests, govulncheck, npm audit, chart

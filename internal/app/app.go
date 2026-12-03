@@ -539,7 +539,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		a.objBackup = ob
 		opts.AdminWarnings = func() []diag.Finding {
-			out := ob.warnings()
+			out := append(ob.warnings(), capacityWarnings(store.Usage())...)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			for _, w := range svc.SignInWarnings(ctx) {

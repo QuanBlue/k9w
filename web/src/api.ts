@@ -703,6 +703,10 @@ export interface SettingsState {
   readOnly?: boolean;
   /** Why they are read-only, as the server says it. */
   hint?: string;
+  /** Keys in the file this version does not know (kept, not applied). */
+  ignored?: string[];
+  /** An unusable settings file that was moved aside; the settings it held are not in use. */
+  setAside?: string;
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);

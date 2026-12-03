@@ -307,7 +307,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	if gvr == kube.PVsGVR && s.protect.HiddenNamespace(id) != nil {
 		obj, err := c.GetObject(r.Context(), gvr, ns, name)
 		if err != nil {
-			s.kubeError(w, err)
+			s.kubeError(w, r, err)
 			return
 		}
 		if s.protect.HiddenObject(id, gvr, obj) {

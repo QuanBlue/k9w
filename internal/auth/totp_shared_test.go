@@ -32,9 +32,10 @@ func twoProcesses(t *testing.T) *replicas {
 			o.Revocations = store.NewRevocations(r.keys)
 			o.Shared = &Shared{Replicas: 2, Logins: r.logins, Activity: r.activity, Challenges: r.challenges, LoginGap: -1}
 			// Many attempts of one account from one address.
-			o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000}
+			o.RateLimits = RateLimits{IPBurst: 1000}
 		})
 		h.users, h.keys, h.clock = own, r.a.keys, r.a.clock
+		h.svc.guard.wall = r.a.clock.Now
 		t.Cleanup(h.svc.Close)
 		return h
 	}

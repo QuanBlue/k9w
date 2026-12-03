@@ -61,7 +61,7 @@ func itReplica(t *testing.T, cfg *rest.Config, ns string, conflicts *atomic.Int6
 		o.Users, o.Keys, o.Now = users, keys, time.Now
 		o.Revocations = store.NewRevocations(keysBackend)
 		o.Shared = &Shared{Replicas: 2, Logins: backend(store.LoginsSecretName), Activity: backend(store.ActivitySecretName),
-			Challenges: backend(store.ChallengesSecretName)}
+			Challenges: backend(store.ChallengesSecretName), LoginGap: -1}
 		o.RateLimits = RateLimits{IPBurst: 1000}
 		o.MaxConcurrentHashes = 8
 	})
@@ -179,11 +179,11 @@ func TestIntegrationReplicas(t *testing.T) {
 	t.Run("lockout", func(t *testing.T) {
 		a.t, b.t = t, t
 		name, _ := user("lock")
-		for i := range 5 {
+		for i := range 3 {
 			expect(t, both[i%2].browser().login(name, wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 		}
 		for _, h := range both {
-			expect(t, h.browser().login(name, testPassword), http.StatusTooManyRequests, "rate_limited")
+			expect(t, h.browser().login(name, testPassword), http.StatusTooManyRequests, "locked")
 		}
 	})
 
@@ -198,15 +198,15 @@ func TestIntegrationReplicas(t *testing.T) {
 				switch errCode(rr) {
 				case "invalid_credentials":
 					tried.Add(1)
-				case "rate_limited":
+				case "locked", "busy":
 				default:
 					t.Errorf("%d %s", rr.Code, rr.Body)
 				}
 			})
 		}
 		wg.Wait()
-		if n := tried.Load(); n == 0 || n > 5 {
-			t.Fatalf("%d passwords were checked; the lockout starts after 5", n)
+		if n, limit := tried.Load(), int64(2*(RateLimits{}.withDefaults().freeFailures()+1)); n == 0 || n > limit {
+			t.Fatalf("%d passwords were checked; at most %d may be", n, limit)
 		}
 	})
 

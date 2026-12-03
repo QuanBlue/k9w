@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteObject, enrollConfirm, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
+import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
 
 type Call = { path: string; token?: string; body?: unknown };
 
@@ -118,5 +118,30 @@ describe("background requests", () => {
     await getMe({ background: true });
     expect(sent).toEqual([undefined, "1", "1", "1", "1"]);
     expect(lastRequestAt()).toBe(before);
+  });
+});
+
+describe("sign-in refusals and failures", () => {
+  it("names each refusal and its wait", () => {
+    expect(waitText(undefined)).toBe("a few seconds");
+    expect(waitText(45)).toBe("45 s");
+    expect(waitText(300)).toBe("5 min");
+    expect(errorText(new ApiError(429, "rate_limited", "x", 30))).toBe("too many attempts from your address, try again in 30 s");
+    expect(errorText(new ApiError(429, "locked", "x", 1800))).toBe(
+      "too many failed sign-ins: try again in 30 min, or ask an administrator to unlock the account",
+    );
+    expect(errorText(new ApiError(503, "busy", "x", 2))).toBe("the server is busy checking passwords, try again in 2 s");
+  });
+
+  it("keeps the failures since the last sign-in once", () => {
+    expect(takeRecentFailures()).toBeUndefined();
+    const answer = { recentFailures: { count: 3, last: "2026-12-03T10:00:00Z" } };
+    expect(keepRecentFailures(answer)).toBe(answer);
+    keepRecentFailures({});
+    const f = takeRecentFailures();
+    expect(f?.count).toBe(3);
+    expect(takeRecentFailures()).toBeUndefined();
+    expect(recentFailuresText(f!)).toMatch(/^3 failed sign-ins on your account since your last sign-in, the last at .+\. If that was not you, change your password\.$/);
+    expect(recentFailuresText({ count: 1, last: "bad" })).toBe("1 failed sign-in on your account since your last sign-in. If that was not you, change your password.");
   });
 });

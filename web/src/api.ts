@@ -416,18 +416,18 @@ export interface AuthMethods {
 export const getAuthMethods = () => request<AuthMethods>("/api/auth/methods", { auth: true });
 
 export const login = (username: string, password: string) =>
-  request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
+  request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true }).then(keepRecentFailures);
 /** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
 export const choosePassword = (current: string, next: string) =>
   request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
-export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
+export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true }).then(keepRecentFailures);
 export const verifyRecovery = (recoveryCode: string) =>
-  request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
+  request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true }).then(keepRecentFailures);
 export const enrollStart = () =>
   request<{ secret: string; otpauthUrl: string; passwordRequired?: boolean }>("/api/auth/totp/enroll", { method: "POST", body: {}, auth: true });
 /** password is sent only when the start answer asked for it (enrolling from a full session). */
 export const enrollConfirm = (code: string, password?: string) =>
-  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true });
+  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true }).then(keepRecentFailures);
 
 /** Verifies a TOTP code as a step-up. */
 export const stepUp = (code: string): Promise<void> => rotateSession(STEPUP_PATH, { code });
@@ -450,10 +450,48 @@ export async function rotateSession(path: string, body: unknown): Promise<void> 
 export const logout = () => request<object>("/api/auth/logout", { method: "POST", body: {}, auth: true });
 export const logoutAll = () => request<object>("/api/auth/logout-all", { method: "POST", body: {}, auth: true });
 
+/** Failed sign-ins on the account since its previous sign-in, as the last step of a sign-in reports them. */
+export interface RecentFailures {
+  count: number;
+  /** RFC 3339. */
+  last: string;
+}
+let recentFailures: RecentFailures | undefined;
+
+/** Keeps the recentFailures of a sign-in answer for the app to show once it opens. */
+export function keepRecentFailures<T>(r: T): T {
+  const f = (r as { recentFailures?: RecentFailures } | null)?.recentFailures;
+  if (f && f.count > 0) recentFailures = f;
+  return r;
+}
+
+/** The failures kept by the last sign-in, once. */
+export function takeRecentFailures(): RecentFailures | undefined {
+  const f = recentFailures;
+  recentFailures = undefined;
+  return f;
+}
+
+export function recentFailuresText(f: RecentFailures): string {
+  const when = new Date(f.last);
+  const at = Number.isNaN(when.getTime()) ? "" : `, the last at ${when.toLocaleString()}`;
+  const n = f.count === 1 ? "1 failed sign-in" : `${f.count} failed sign-ins`;
+  return `${n} on your account since your last sign-in${at}. If that was not you, change your password.`;
+}
+
+/** A wait in seconds as people say it: "45 s", "5 min". */
+export function waitText(seconds: number | undefined): string {
+  if (seconds === undefined) return "a few seconds";
+  if (seconds < 90) return `${seconds} s`;
+  return `${Math.ceil(seconds / 60)} min`;
+}
+
 /** Human text for an error, with the wait for rate limits. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "rate_limited") return `too many attempts, try again in ${e.retryAfter ?? "a few"} s`;
+    if (e.code === "rate_limited") return `too many attempts from your address, try again in ${waitText(e.retryAfter)}`;
+    if (e.code === "locked") return `too many failed sign-ins: try again in ${waitText(e.retryAfter)}, or ask an administrator to unlock the account`;
+    if (e.code === "busy") return `the server is busy checking passwords, try again in ${waitText(e.retryAfter)}`;
     if (e.code === "invalid_credentials") return "invalid username or password";
     return e.status ? `${e.status} ${e.message}` : e.message;
   }
@@ -483,6 +521,31 @@ export const isAdmin = (me: Me) => me.mode === "local" && me.groups.includes(ADM
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
 
+/** An account that waits before it may sign in (GET /api/admin/signin). */
+export interface SignInDelay {
+  username: string;
+  /** When the last wait of an address or a known device ends (RFC 3339). */
+  until?: string;
+  /** Addresses (devices that are not known) and known devices that wait. */
+  addresses: number;
+  devices: number;
+  /** Over its failures per hour: devices that are not known wait until capUntil. */
+  overCap: boolean;
+  capUntil?: string;
+  /** Failures since the last successful sign-in. */
+  failures: number;
+}
+export interface SignInStatus {
+  delayed: SignInDelay[];
+  /** Names that are not accounts and wait. */
+  unknownNames: number;
+  cap: number;
+  capPer: string;
+  /** A peer that sends X-Forwarded-For or Forwarded without being a trusted proxy. */
+  untrustedProxy?: { peer: string; first: string; last: string; count: number };
+}
+export const signInStatus = (o: { background?: boolean } = {}) => request<SignInStatus>("/api/admin/signin", o);
+
 export const listUsers = (o: { background?: boolean } = {}) =>
   request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
 /** The answer carries the only copy of the new user's password. */
@@ -492,7 +555,7 @@ export const patchUser = (name: string, change: { groups?: string[]; disabled?: 
   request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
 /** reset-password answers with the only copy of the new password. */
-export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions") =>
+export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions" | "unlock") =>
   request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
 
 // ---- group management (admin console, Users section) ----

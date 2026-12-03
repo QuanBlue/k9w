@@ -336,7 +336,10 @@ func TestPasskeyRegistrationSizeLimits(t *testing.T) {
 }
 
 func TestPasskeyChallengeIsSingleUse(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, func(o *Options) {
+		// Many failures in a row; the waits are tested elsewhere.
+		o.RateLimits = RateLimits{Schedule: []time.Duration{0}}
+	})
 	k := h.passkeyUser("ann", viewer)
 	b := h.browser()
 	ok(t, b.login("ann", testPassword))
@@ -747,10 +750,9 @@ func TestPasskeyFailuresLockOut(t *testing.T) {
 	h.addPasskey("ann", k, "k")
 	b := h.browser()
 	ok(t, b.login("ann", testPassword))
-	for range 4 {
+	for range 2 {
 		o := parseOptions(t, b.post(pathLoginBegin, `{}`))
 		expect(t, b.post(pathLoginFinish, assertionBody(newSoftKey(t).assert(o))), 401, "invalid_credentials")
-		h.clock.Advance(time.Minute) // refill the account's attempt bucket
 	}
 	o := parseOptions(t, b.post(pathLoginBegin, `{}`))
 	expect(t, b.post(pathLoginFinish, assertionBody(newSoftKey(t).assert(o))), 401, "invalid_credentials")
@@ -758,11 +760,11 @@ func TestPasskeyFailuresLockOut(t *testing.T) {
 		t.Fatalf("audit %+v", e)
 	}
 	rr := b.post(pathLoginBegin, `{}`)
-	expect(t, rr, 429, "rate_limited")
+	expect(t, rr, 429, "locked")
 	if rr.Header().Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
-	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "rate_limited")
+	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "locked")
 }
 
 func TestPasskeyEndpointsRefuseWrongCalls(t *testing.T) {

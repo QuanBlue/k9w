@@ -108,38 +108,6 @@ func TestCheckPasswordPolicy(t *testing.T) {
 	}
 }
 
-func TestHashLimiter(t *testing.T) {
-	l := newHashLimiter(1, 1, time.Hour)
-	rel, err := l.acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// One waiter is allowed; it gives up when its context ends.
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error)
-	go func() {
-		_, err := l.acquire(ctx)
-		done <- err
-	}()
-	for l.waiting.Load() != 1 {
-		time.Sleep(time.Millisecond) // waiting for the goroutine to queue, not for time to pass
-	}
-	// The queue is full: the next caller is refused at once.
-	if _, err := l.acquire(context.Background()); !errors.Is(err, errHashBusy) {
-		t.Fatalf("got %v", err)
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, errHashBusy) {
-		t.Fatalf("waiter: %v", err)
-	}
-	rel()
-	rel2, err := l.acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel2()
-}
-
 func TestMatchTOTPWindow(t *testing.T) {
 	secret, _, _ := newTOTPKey("k9w", "alice")
 	now := time.Unix(1_800_000_015, 0) // mid-step
@@ -502,146 +470,6 @@ func TestIPLimiterBounded(t *testing.T) {
 	}
 }
 
-// attempt makes one admitted, failing attempt and reports whether it was
-// admitted.
-func attempt(l *userLimiter, name string, exists bool, now time.Time) bool {
-	release, _, ok := l.check(name, now)
-	if ok {
-		l.fail(name, exists, now)
-		release(exists)
-	}
-	return ok
-}
-
-func TestUserLimiterBounded(t *testing.T) {
-	cfg := RateLimits{MaxEntries: 4, UserBurst: 100}.withDefaults()
-	l := newUserLimiter(cfg)
-	now := time.Unix(1000, 0)
-	// An existing account is locked out.
-	for range cfg.LockoutAfter {
-		attempt(l, "alice", true, now)
-	}
-	// An attacker sprays names with one failure each: the map stays bounded.
-	for i := range 100 {
-		if !attempt(l, "spray"+itoa(i), false, now) {
-			t.Fatalf("spray %d refused", i)
-		}
-		if len(l.m) > cfg.MaxEntries {
-			t.Fatalf("%d entries", len(l.m))
-		}
-	}
-	// Even a table full of locked-out names refuses no new name, and none of
-	// them displaces the account.
-	for i := range 3 * cfg.MaxEntries {
-		for range cfg.LockoutAfter {
-			if !attempt(l, "locked"+itoa(i), false, now) {
-				t.Fatalf("locked%d refused", i)
-			}
-		}
-		if len(l.m) > cfg.MaxEntries {
-			t.Fatalf("%d entries", len(l.m))
-		}
-	}
-	if _, _, ok := l.check("alice", now); ok {
-		t.Fatal("lockout dropped")
-	}
-	if len(l.known) != 1 {
-		t.Fatalf("known entries %d", len(l.known))
-	}
-	// Very long names share one key.
-	if userKey(strings.Repeat("x", 500)) != userKey(strings.Repeat("y", 500)) {
-		t.Fatal("long names not collapsed")
-	}
-}
-
-func TestUserLimiterEvictionOrder(t *testing.T) {
-	cfg := RateLimits{MaxEntries: 3, UserBurst: 100}.withDefaults()
-	l := newUserLimiter(cfg)
-	now := time.Unix(1000, 0)
-	for range cfg.LockoutAfter {
-		attempt(l, "locked", false, now)
-	}
-	for range 3 {
-		attempt(l, "three", false, now)
-	}
-	attempt(l, "one", false, now.Add(time.Second))
-	attempt(l, "new", false, now.Add(2*time.Second))
-	if l.m["one"] != nil || l.m["three"] == nil || l.m["locked"] == nil {
-		t.Fatal("did not evict the unlocked entry with the fewest failures")
-	}
-}
-
-func TestUserLimiterInFlight(t *testing.T) {
-	cfg := RateLimits{MaxEntries: 1, UserBurst: 100}.withDefaults()
-	l := newUserLimiter(cfg)
-	now := time.Unix(1000, 0)
-	var releases []func(bool)
-	for i := range cfg.LockoutAfter {
-		release, _, ok := l.check("a", now)
-		if !ok {
-			t.Fatalf("attempt %d refused", i)
-		}
-		releases = append(releases, release)
-	}
-	if _, _, ok := l.check("a", now); ok {
-		t.Fatal("more attempts in flight than the lockout allows")
-	}
-	// An entry in flight is not evicted.
-	if _, _, ok := l.check("b", now); ok {
-		t.Fatal("entry in flight evicted")
-	}
-	// Attempts that end without a failure free their reservation.
-	for _, release := range releases {
-		release(false)
-		release(false) // a second call changes nothing
-	}
-	if l.m["a"].inflight != 0 {
-		t.Fatalf("in flight %d", l.m["a"].inflight)
-	}
-	// After the lockout, one attempt at a time.
-	for range cfg.LockoutAfter {
-		l.fail("a", false, now)
-	}
-	now = now.Add(cfg.LockoutBase)
-	release, _, ok := l.check("a", now)
-	if !ok {
-		t.Fatal("refused after the lockout")
-	}
-	if _, _, ok := l.check("a", now); ok {
-		t.Fatal("two attempts after the lockout")
-	}
-	// A success while in flight keeps the entry until the release.
-	l.success("a")
-	if l.m["a"] == nil {
-		t.Fatal("entry dropped while in flight")
-	}
-	release(false)
-	if len(l.m) != 0 {
-		t.Fatal("clean entry kept")
-	}
-}
-
-func TestUserBucket(t *testing.T) {
-	cfg := RateLimits{UserBurst: 2, UserEvery: 10 * time.Second}.withDefaults()
-	l := newUserLimiter(cfg)
-	now := time.Unix(1000, 0)
-	l.check("a", now)
-	l.check("a", now)
-	if _, d, ok := l.check("a", now); ok || d != 10*time.Second {
-		t.Fatalf("third attempt: %v %v", d, ok)
-	}
-	if _, _, ok := l.check("a", now.Add(10*time.Second)); !ok {
-		t.Fatal("not refilled")
-	}
-	// Failures are forgotten after ForgetAfter.
-	for range 4 {
-		l.fail("b", false, now)
-	}
-	if d := l.fail("b", false, now.Add(cfg.ForgetAfter+time.Second)); d != 0 {
-		t.Fatal("old failures counted")
-	}
-}
-
 func TestSessionTableBounded(t *testing.T) {
 	tb := newSessionTable(3)
 	now := time.Unix(1000, 0)
@@ -681,6 +509,8 @@ func TestErrorMapping(t *testing.T) {
 		{ErrInvalidCredentials, 401, "invalid_credentials"},
 		{ErrCSRF, 403, "csrf_failed"},
 		{rateLimited(1500 * time.Millisecond), 429, "rate_limited"},
+		{locked(1500 * time.Millisecond), 429, "locked"},
+		{busy(), 503, "busy"},
 		{errors.New("raw failure with detail"), 500, "internal"},
 	}
 	for _, tt := range tests {
@@ -693,7 +523,7 @@ func TestErrorMapping(t *testing.T) {
 		if rr.Code != tt.status || errCode(rr) != tt.code || strings.Contains(rr.Body.String(), "detail") {
 			t.Errorf("WriteError(%v) = %d %s", tt.err, rr.Code, rr.Body)
 		}
-		if tt.code == "rate_limited" && rr.Header().Get("Retry-After") != "2" {
+		if (tt.code == "rate_limited" || tt.code == "locked" || tt.code == "busy") && rr.Header().Get("Retry-After") != "2" {
 			t.Errorf("Retry-After %q", rr.Header().Get("Retry-After"))
 		}
 	}
@@ -756,7 +586,7 @@ func TestNewValidation(t *testing.T) {
 			o.Keys = &store.Keys{TOTP: keys.TOTP, CSRF: keys.CSRF, Session: [][]byte{[]byte("x")}}
 		}},
 		{"bad origin", func(o *Options) { o.ExternalOrigin = "http://k9w.example.com" }},
-		{"idle too short", func(o *Options) { o.IdleTimeout = time.Minute }},
+		{"idle too short", func(o *Options) { o.IdleTimeout = 59 * time.Second }},
 		{"absolute < idle", func(o *Options) { o.IdleTimeout = time.Hour; o.AbsoluteTimeout = 30 * time.Minute }},
 		{"system group", func(o *Options) { o.AllowedGroups = []string{"system:masters"} }},
 		{"bad proxy", func(o *Options) { o.TrustedProxies = []netip.Prefix{{}} }},

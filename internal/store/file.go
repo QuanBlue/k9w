@@ -50,6 +50,12 @@ func DefaultAIUsageFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "ai-usage.json")
 }
 
+// DefaultLoginsFile returns the store of the sign-in limits that goes with a
+// users file: "logins.json" in the same directory.
+func DefaultLoginsFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "logins.json")
+}
+
 // DefaultClustersFile returns the clusters store that goes with a users file:
 // "clusters.json" in the same directory.
 func DefaultClustersFile(usersFile string) string {

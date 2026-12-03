@@ -45,8 +45,8 @@ type Options struct {
 	// SelfSubjectAccessReview). A card whose write it denies is shown as not
 	// allowed; the write itself is refused by the API server whatever the card
 	// says. nil asks nothing.
-	Can func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error)
-	Audit   audit.Auditor
+	Can   func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error)
+	Audit audit.Auditor
 	// Stats counts turns, tool calls and proposal decisions for the Statistics
 	// page; nil counts nothing.
 	Stats  *stats.Collector

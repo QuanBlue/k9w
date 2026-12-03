@@ -728,10 +728,15 @@ func (w *watch) setStaleLocked(body []byte) {
 }
 
 func (w *watch) apply(m msg) {
-	m.rows = w.visible(m.rows)
 	if m.event != "" {
 		for _, e := range m.rows {
 			if e.uid == "" {
+				continue
+			}
+			if w.hide != nil && w.hide(e.scopeNS(), e.name) {
+				// A row that becomes hidden (a volume bound to a claim in a
+				// protected namespace) leaves the table the subscribers have.
+				w.pending[e.uid] = pend{e: e, deleted: true}
 				continue
 			}
 			if w.lay != nil {
@@ -745,6 +750,7 @@ func (w *watch) apply(m msg) {
 		}
 		return
 	}
+	m.rows = w.visible(m.rows)
 	if m.cols != nil {
 		if m.lay != nil && len(w.table) > 0 {
 			w.carried = w.table
@@ -1261,7 +1267,7 @@ func (w *watch) visible(rows []entry) []entry {
 	}
 	out := rows[:0:0]
 	for _, e := range rows {
-		if !w.hide(e.ns, e.name) {
+		if !w.hide(e.scopeNS(), e.name) {
 			out = append(out, e)
 		}
 	}

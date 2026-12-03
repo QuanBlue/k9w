@@ -587,6 +587,8 @@ For anyone not in `k9w:admin` or `k9w:app-admin` (the dev identity counts as adm
 - WebSocket subscriptions, log streams and exec;
 - the assistant's reads (list, get, describe, logs, Helm). Its proposals fail at their live read.
 
+A PersistentVolume bound to a claim in a protected namespace is cluster-scoped but belongs to it: for the same people it is left out of the PersistentVolumes table (live; a volume that gets bound there leaves the table), and its YAML and describe answer `404 not_found`, which does not name the namespace (assessment 1, authz-7: the `CLAIM` column, `spec.claimRef` and the local-path host path named k9w's namespace and data volume). The protected namespaces also apply to a stored cluster that may be the home cluster until its check tells (see "The home cluster under an alias").
+
 A write whose target the check cannot read is refused with `400 bad_request` before anything else runs; it is never let through unchecked.
 
 Reads are covered, so a non-admin cannot even list Secrets or ConfigMaps there. In all-namespaces lists and watches the rows of protected namespaces are dropped, and the namespace list does not contain them (decision: hidden rather than shown greyed out, so the name of k9w's namespace is not advertised). The error body keeps the API's usual shape `{"error":{"code":"namespace_protected","message":"..."}}`.

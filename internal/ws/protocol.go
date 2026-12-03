@@ -204,8 +204,19 @@ type wireRow struct {
 // entry is one encoded row as kept in a watch's table.
 type entry struct {
 	uid, ns, name string
-	row           []byte
-	u             *usage // extended tables only
+	// claimNS is the namespace of a PersistentVolume's claim: a cluster-scoped
+	// row hidden where that namespace is (authz-7 of assessment 1).
+	claimNS string
+	row     []byte
+	u       *usage // extended tables only
+}
+
+// scopeNS is the namespace that decides whether the row is hidden.
+func (e entry) scopeNS() string {
+	if e.ns == "" {
+		return e.claimNS
+	}
+	return e.ns
 }
 
 func encodeRow(r *kube.Row) (entry, error) {
@@ -218,7 +229,7 @@ func encodeRow(r *kube.Row) (entry, error) {
 	if err != nil {
 		return entry{}, err
 	}
-	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, row: b}, nil
+	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, row: b}, nil
 }
 
 func rowsBody(rows []entry, more bool) []byte {

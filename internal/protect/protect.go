@@ -208,6 +208,18 @@ func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
 	return p.IsProtected
 }
 
+// HiddenObject reports whether id must not see obj at all, a cluster-scoped
+// object that belongs to a protected namespace: a PersistentVolume bound to a
+// claim there (authz-7 of assessment 1: its claimRef and local path named
+// k9w's namespace and data volume). The answer to a hidden object is "not
+// found", which does not name the namespace.
+func (p *Policy) HiddenObject(id kube.Identity, gvr kube.GVR, obj kube.Object) bool {
+	if !p.Enabled() || IsAdmin(id) || !p.home(id) || gvr != kube.PVsGVR || obj == nil {
+		return false
+	}
+	return p.IsProtected(kube.ClaimNamespace(obj))
+}
+
 // Hidden returns the row filter of a Table watch of gvr for id: it reports
 // whether the row (namespace and name) is in a protected namespace, or is the
 // Namespace object of one. It returns nil when nothing is hidden from id.

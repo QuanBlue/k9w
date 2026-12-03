@@ -68,8 +68,10 @@ export interface AccessEntry {
   subject: "user" | "group";
   name: string;
   role: AccessRole | "custom";
-  /** Empty: all namespaces. */
+  /** Empty: all namespaces, unless none is set. */
   namespaces: string[];
+  /** No namespace yet (assess-1 D3): the entry gives nothing until an administrator assigns namespaces. */
+  none?: boolean;
 }
 
 export interface ApiResource {
@@ -460,7 +462,7 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ---- account administration (members of k9w:admin, local mode) ----
+// ---- account administration (members of k9w:admin or k9w:app-admin, local mode) ----
 
 /** An account as the admin API shows it: never a hash or a secret. */
 export interface AdminUser {
@@ -479,7 +481,9 @@ export interface AdminUser {
 }
 
 export const ADMIN_GROUP = "k9w:admin";
-export const isAdmin = (me: Me) => me.mode === "local" && me.groups.includes(ADMIN_GROUP);
+/** Administers k9w without Kubernetes rights of its own (assess-1 D4): those come from the access tables. */
+export const APP_ADMIN_GROUP = "k9w:app-admin";
+export const isAdmin = (me: Me) => me.mode === "local" && (me.groups.includes(ADMIN_GROUP) || me.groups.includes(APP_ADMIN_GROUP));
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
 
@@ -687,6 +691,8 @@ export interface ClusterTest {
   ok: boolean;
   version?: string;
   canImpersonate: boolean;
+  /** The credentials may impersonate any user, not only k9w's own: too wide (assess-1 authz-1). */
+  impersonatesAnyUser?: boolean;
   warnings: string[];
   error?: string;
 }

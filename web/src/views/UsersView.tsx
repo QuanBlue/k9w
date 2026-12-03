@@ -1,4 +1,4 @@
-// :users — account and group administration for members of k9w:admin (local mode). A k9s-style
+// :users — account and group administration for members of k9w:admin or k9w:app-admin (local mode). A k9s-style
 // table: by default a tree, Group -> users (v toggles the flat list of accounts); every change
 // is a key (or a header hint, or a button) that opens a dialog. Changes need a recent two-factor
 // step-up, asked for by withStepUp. The table is re-read every few seconds, so changes made
@@ -76,7 +76,7 @@ function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "groups_managed") return `${what}: ${MANAGED_GROUPS_TEXT}`;
     if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-    if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
+    if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage accounts`;
     if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
     if (e.code === "last_group") return `${what}: that would leave the user in no group; add them to another group first`;
     return `${what}: ${e.message}`;
@@ -94,7 +94,7 @@ export function UsersView(): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin or k9w:app-admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
   /** The clusters with their access tables, for the read-only "reach" line; empty when they could not be read. */

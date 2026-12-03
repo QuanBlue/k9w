@@ -46,6 +46,23 @@ const view = { u: { name: "e2e-ai-view" }, groups: ["k9w:viewer"] };
 const norbac = { u: { name: "e2e-ai-norbac" }, groups: ["k9w:editor"] };
 const all = [adm, ed1, ed2, lim, view, norbac];
 
+// The server lets one administrator start 20 connection checks (model lists, model checks, metrics
+// tests) a minute. This file makes more than that, so on a fast run a later test would get 429:
+// each test starts only when the last minute left room for its own checks.
+const PROBE_LIMIT = 20; // aiProbeLimitPerMinute in internal/app/aiapi.go
+const PROBE_WINDOW = 62_000; // the minute, and a margin for the server seeing a request later
+const PROBES_PER_TEST = 8; // more than any one test makes
+const PROBE_ROUTE = /\/api\/admin\/ai\/(models|check-draft|metrics\/check|providers\/[^/]+\/check)$/;
+const probes = []; // when the admin's page asked, oldest first
+
+async function probeRoom() {
+  const over = probes.length - (PROBE_LIMIT - PROBES_PER_TEST);
+  if (over <= 0) return;
+  const wait = probes[over - 1] + PROBE_WINDOW - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+test.beforeEach(probeRoom);
+
 test.beforeAll(async ({ browser }) => {
   await fake.reset();
   for (const s of all) {
@@ -60,6 +77,9 @@ test.beforeAll(async ({ browser }) => {
     s.w = watch(s.page);
     await trackCsp(s.page);
   }
+  adm.page.on("request", (r) => {
+    if (r.method() === "POST" && PROBE_ROUTE.test(new URL(r.url()).pathname)) probes.push(Date.now());
+  });
 });
 test.afterAll(async () => {
   // The server limits sign-in attempts per address (20 at once, one more every 3 s). This file used
@@ -845,8 +865,6 @@ test("e: reset to file brings the file's configuration back; accounts outside th
 test("m: metrics: the admin console shows the Prometheus of the file and tests it; a refused address and a wrong token say why; an editor without rights gets no metrics, and no query reaches the Prometheus", async () => {
   test.setTimeout(300_000);
   const { page } = adm;
-  // The connection checks of an administrator share a limit of 20 a minute and the tests before used it up: let it come back.
-  await new Promise((r) => setTimeout(r, 62_000));
   await prom.reset();
   await aiPage(adm);
   await expect(page.locator("#aia-prom-on")).toBeChecked();
@@ -999,8 +1017,7 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
 
 test("no console errors and no CSP violations in the admin's page", async () => {
   // 502: the model list of the server that wanted a key (test g) was refused, as it should be.
-  // 429: the connection checks of an administrator are limited to 20 a minute and this file uses
-  // them up (see test m); on a slow run a model list asked for by the later tests can be refused.
-  await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404|429|502)/]);
+  // No 429: the tests wait for room under the limit of connection checks (probeRoom above).
+  await expectClean(adm.page, adm.w, [/Failed to load resource: the server responded with a status of (401|403|404|502)/]);
   await expectClean(ed1.page, ed1.w, [/Failed to load resource: the server responded with a status of (401|403|404)/]);
 });

@@ -498,7 +498,8 @@ backup:
       accessKeyIdKey: access-key-id
       secretAccessKeyKey: secret-access-key
     # Temporary credentials from STS for a projected ServiceAccount token (AWS IRSA): the role
-    # trusts the cluster's OIDC provider for system:serviceaccount:<namespace>:<fullname>.
+    # trusts the cluster's OIDC provider for system:serviceaccount:<namespace>:<fullname>
+    # (serviceAccount.name in place of <fullname> when set).
     # The chart projects the token itself; the EKS pod identity webhook is not needed.
     webIdentity:
       roleArn: ""

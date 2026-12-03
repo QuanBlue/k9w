@@ -1128,6 +1128,9 @@ and `region: auto`. GKE Workload Identity does not issue S3 credentials. On **R2
     "oidc.eks.<region>.amazonaws.com/id/<id>:aud": "sts.amazonaws.com"}}}]}
 ```
 
+The `sub` is `system:serviceaccount:<namespace>:<name of the k9w ServiceAccount>`: the release's
+full name (`k9w` above), or `serviceAccount.name` when you set it.
+
 Permissions: `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and
 `s3:DeleteObject` on `arn:aws:s3:::<bucket>/k9w/*`.
 

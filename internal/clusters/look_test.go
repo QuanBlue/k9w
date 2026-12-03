@@ -22,7 +22,7 @@ func TestClusterLook(t *testing.T) {
 		t.Fatalf("add: %+v, %v", a.Info, err)
 	}
 	for _, bad := range []Spec{
-		{Label: str("‮evil")},
+		{Label: str("\u202eevil")},
 		{Label: str("<b>x</b>")},
 		{Label: str("seventeen chars!!")},
 		{Color: str("#f00")},

@@ -38,7 +38,7 @@ function Root(): JSX.Element {
   const dispatch = (ev: AuthEvent) => {
     // Whose browser state this is must be settled before the app of this account is built.
     if (ev.e === "me") claimUser(ev.me.username);
-    setSt((s) => reduce(s, ev, location.protocol === "http:"));
+    setSt((s) => reduce(s, ev, globalThis.location?.protocol === "http:"));
     // After the app is gone, so that nothing of it is written back.
     if (ev.e === "loggedOut") clearUserState();
   };

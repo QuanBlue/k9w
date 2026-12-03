@@ -293,7 +293,13 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		}
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success})
+	var diffs []settings.Change
+	for _, k := range changed {
+		diffs = append(diffs, settings.Change{Key: k, Old: settings.Value(curCfg, k), New: settings.Value(ncfg, k)})
+	}
+	for _, detail := range settings.AuditDetails(diffs) {
+		s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success, Detail: detail})
+	}
 	s.sup.Restart("settings change by " + sess.Username)
 
 	var confirmBy any
@@ -363,7 +369,14 @@ func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
 // logged.
 func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed []string, web map[string]string) error {
 	if slices.Contains(changed, "listen") {
-		ln, err := net.Listen("tcp", ncfg.Listen)
+		addr := ncfg.Listen
+		if samePort(s.cfg.Listen, addr) {
+			// The port is held by this server until the restart replaces
+			// its socket: check only that the new host can be bound.
+			host, _, _ := net.SplitHostPort(addr)
+			addr = net.JoinHostPort(host, "0")
+		}
+		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			return settingsErr(http.StatusBadRequest, "listen_unavailable", fmt.Sprintf("--listen %s: cannot bind: %v", ncfg.Listen, err))
 		}
@@ -400,6 +413,13 @@ func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed
 		}
 	}
 	return nil
+}
+
+// samePort reports whether two listen addresses use one port, other than "any".
+func samePort(a, b string) bool {
+	_, pa, errA := net.SplitHostPort(a)
+	_, pb, errB := net.SplitHostPort(b)
+	return errA == nil && errB == nil && pa == pb && pa != "0"
 }
 
 func (s *settingsAPI) logWarn(msg string, err error) {

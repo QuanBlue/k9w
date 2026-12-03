@@ -391,7 +391,7 @@ Editable keys (anything else is `400 unknown_setting`):
   `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
   no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
   `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
-  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound;
+  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound (another host on the same port is allowed: the server closes its socket and opens the new one, going back if that fails);
   `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
   `ServerVersion` call within 5 s; `409 change_pending` while an earlier change awaits
   confirmation.

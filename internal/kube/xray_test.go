@@ -87,6 +87,29 @@ func TestXRayDeployment(t *testing.T) {
 	}
 }
 
+func TestXRayScaledToZeroShowsWhatTheTemplateUses(t *testing.T) {
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/shop/deployments/idle":
+			io.WriteString(w, `{"metadata":{"namespace":"shop","name":"idle","uid":"d1"},"spec":{"replicas":0,"template":{"spec":{"volumes":[{"persistentVolumeClaim":{"claimName":"data"}}]}}}}`)
+		case "/apis/apps/v1/namespaces/shop/replicasets":
+			io.WriteString(w, `{"items":[{"metadata":{"namespace":"shop","name":"idle-1","uid":"rs1","ownerReferences":[{"uid":"d1"}]},"spec":{"replicas":0}}]}`)
+		case "/api/v1/namespaces/shop/pods":
+			io.WriteString(w, `{"items":[]}`)
+		default:
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+	}))
+	tree, err := c.XRay(context.Background(), deploymentsGVR, "shop", "idle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Deployment idle\n Note 1 earlier ReplicaSet(s) without pods\n PersistentVolumeClaim data"
+	if got := strings.Join(xrayLines(tree.Nodes, 0), "\n"); got != want {
+		t.Fatalf("tree:\n%s", got)
+	}
+}
+
 func TestXRaySaysWhatItMayNotList(t *testing.T) {
 	c := testClient(t, xrayAPI(true))
 	tree, err := c.XRay(context.Background(), deploymentsGVR, "shop", "web", nil)

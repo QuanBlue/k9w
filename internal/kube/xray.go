@@ -178,6 +178,7 @@ func (b *xrayBuilder) add(n *XRayNode, kind, name, status string) {
 }
 
 // owned appends the objects of gvr that o owns, or a line saying why it cannot.
+// found counts the lines of objects added, -1 when they cannot be listed.
 func (b *xrayBuilder) owned(n *XRayNode, gvr GVR, o *xrayObj) (found int) {
 	l := b.list(gvr)
 	if l.err != nil {
@@ -189,11 +190,12 @@ func (b *xrayBuilder) owned(n *XRayNode, gvr GVR, o *xrayObj) (found int) {
 		if child.ns != o.ns {
 			continue // an owner reference never crosses namespaces
 		}
-		found++
+		// A ReplicaSet without pods is counted, and carries nothing.
 		if child.idle && len(b.list(podsGVR).byOwner[child.uid]) == 0 {
 			idle++
 			continue
 		}
+		found++
 		if c := b.node(gvr, child); c != nil {
 			n.Children = append(n.Children, c)
 		}

@@ -9,15 +9,14 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// The remote credential may impersonate any user name (Kubernetes cannot
-// restrict by prefix), so containment is in k9w: every name it sends carries
-// the k9w: prefix, and a name that does not fit is refused before a request.
+// k9w sends one user per install on every cluster (the manifest limits the
+// credential to it), with the account in the k9w.io/user extra; a name that
+// does not fit is refused before a request (assess-1 authz-1).
 func TestRemoteImpersonationAlwaysCarriesThePrefix(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups{"k9w:viewer"}})
 	ctx := context.Background()
-	groups := []string{"k9w:viewer"}
-	if _, err := r.Add(ctx, Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", AllowedGroups: &groups}, false); err != nil {
+	if _, err := r.Add(ctx, Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", Access: &[]AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}}, false); err != nil {
 		t.Fatal(err)
 	}
 	f, err := r.FactoryFor(kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}, Cluster: "prod"})
@@ -41,12 +40,12 @@ func TestRemoteImpersonationAlwaysCarriesThePrefix(t *testing.T) {
 	}
 	n := 0
 	for _, q := range remote.requests()[before:] {
-		if !strings.Contains(q, " as ") || strings.Contains(q, " as  ") {
+		if !strings.Contains(q, " as ") || strings.Contains(q, " as / ") {
 			continue // a request without impersonation (the monitor) is not under test
 		}
 		n++
-		if !strings.Contains(q, " as k9w:") {
-			t.Errorf("a request left without the prefix: %s", q)
+		if !strings.Contains(q, " as k9w:install:local/") {
+			t.Errorf("a request left without the install user: %s", q)
 		}
 	}
 	if n < 3 {

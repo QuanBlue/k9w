@@ -642,11 +642,15 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
   admin (impersonated, a `SelfSubjectAccessReview`), whether that admin may `bind` the
   `ClusterRole` (in each namespace of a `RoleBinding`); if not, `403 bind_forbidden` and
   nothing is created. An admin can therefore not hand out more than their own RBAC lets them.
+  The admin is asked about as the groups the primary cluster's access table gives them; with no row
+  there (a `k9w:app-admin` only) the answer is `403 bind_forbidden`. The role `edit` binds the
+  Secret-free ClusterRole `k9w-edit`, created first when it does not exist; `view`, `admin` and
+  `cluster-admin` are the built-in ones.
   Holding the role's rules is not enough: the admin needs the `bind` verb on the role, or `*`
   (cluster-admin has it).
   The Kubernetes error text is not returned (it is logged): `rbac_failed` carries a class
   such as "k9w's own account may not manage these RBAC objects", and so does `rbacError`.
-- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`), `409 group_in_use`
+- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`), `409 group_in_use`
   (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
   the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if
   that cannot be done, and nothing changes.
@@ -1472,8 +1476,10 @@ k9w serves its **primary cluster** (the kubeconfig or ServiceAccount it was star
 `default`, display name the context or `in-cluster`) and any number of **remote clusters** an admin
 adds in the console. k9w connects to each directly with the credentials the admin gave (no agent).
 On every cluster it acts as the signed-in user, exactly as on the primary one: impersonating
-`k9w:<user>` and the user's k9w groups, so the cluster's own RBAC decides. The credentials need the
-`impersonate` verb on `users` and `groups` there (the connection test checks it).
+the install user `k9w:install:<name>` with the groups the access table gives, and the account in the
+user extra `k9w.io/user`, so the cluster's own RBAC decides. The credentials need the `impersonate`
+verb on `users` (that one name), `userextras/k9w.io/user` and `groups` there; the connection test checks
+it, and sets `impersonatesAnyUser` when they may impersonate any user (too wide).
 
 ### G.1 The cluster selector
 
@@ -1586,7 +1592,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 // TestResult
 {"ok":true,                      // /version answered with these credentials
  "version":"v1.34.0",
- "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate users and groups
+ "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate the install user, its extra k9w.io/user and the groups
+ "impersonatesAnyUser":false,    // true: the credentials may impersonate any user (system:kube-controller-manager is asked); a warning too
  "warnings":[],                  // e.g. cannot impersonate, no CA given, unverified connection
  "error":"..."}                  // only when ok is false; never contains a credential
 ```
@@ -1682,9 +1689,10 @@ enforces it.
 
 ```jsonc
 {"subject":"user",         // "user" or "group"
- "name":"bob",             // a username, or a group name (not k9w:admin, not system:..., not k9w:ns:...)
+ "name":"bob",             // a username, or a group name (not system:..., kubeadm:... or k9w:ns:...)
  "role":"viewer",          // "viewer", "editor" or "admin"; "custom" only comes from the migration (below)
- "namespaces":["team-a"]}  // empty: all namespaces; else DNS-1123 labels, at most 50
+ "namespaces":["team-a"],  // empty: all namespaces; else DNS-1123 labels, at most 50
+ "none":true}              // optional: no namespace yet, the entry gives nothing; only with "namespaces":[]
 ```
 
 - **No entry, no access.** An account that no entry names has no access: the cluster is not listed for it
@@ -1694,8 +1702,13 @@ enforces it.
   cluster fields, so the page can say who is signed in and offer the other clusters.
 - **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
   are joined. The role on a cluster replaces the account's global role group there.
-- **`k9w:admin` is always cluster admin** on every cluster and namespace. It is the fixed row of the table,
-  it cannot be edited, and `access` may not contain it.
+- **`k9w:admin` is admin on all namespaces unless the table says otherwise.** A table without a `k9w:admin` row
+  behaves as if it had `{"subject":"group","name":"k9w:admin","role":"admin","namespaces":[]}`; the admin API
+  shows that row first (`access` of `AdminCluster`), and a `PUT` with exactly that row stores the table without it.
+  Any other `k9w:admin` row replaces it on that cluster. `k9w:app-admin` administers k9w (the `/api/admin/...`
+  routes) and has no Kubernetes rights of its own; `custom` is refused for it.
+- **`"none":true`** names an account or group without giving it anything. The migration makes viewer and editor
+  rows like that.
 - **What is impersonated.** Only what the table gives, never the account's other groups: a role on all
   namespaces gives `k9w:viewer`, `k9w:editor` or `k9w:admin`; a role in a namespace gives `k9w:ns:<namespace>:<role>`.
   The prefix `k9w:ns:` is reserved (groups with it cannot be created or allowlisted). The manifest binds these groups.
@@ -1710,11 +1723,13 @@ enforces it.
   `rbacStale` is true until `POST .../rbac-applied`. k9w cannot reach the cluster as its admin: an administrator
   applies the manifest (`kubectl apply -f`). Until then the cluster does not enforce the change (a removed entry stops
   at once: k9w no longer impersonates for it; a role added or raised has no effect until its binding exists).
-- **Migration.** A store from before the table gets its tables from the old lists: the group allowlist (`groups`)
+- **Migration.** A cluster with no stored table gets one from the old lists: the group allowlist (`groups`)
   seeds the primary's, each remote cluster's `allowedGroups` its own. `k9w:viewer` and `k9w:editor` become viewer
-  and editor on all namespaces; `k9w:admin` is the fixed row; any other allowlisted group becomes a `custom` entry,
-  impersonated as it is, so the cluster's bindings for it keep working. Nobody loses access, and nothing is out of
-  date until the table is changed. The old `allowedGroups` of a `PUT` or `POST` is still read (and converted).
+  and editor rows with `"none":true` (assess-1 D3: no namespace until an administrator assigns some); `k9w:admin`
+  keeps its implicit row and `k9w:app-admin` gets none; any other allowlisted group becomes a `custom` entry,
+  impersonated as it is, so the cluster's bindings for it keep working. The old `allowedGroups` of a `PUT` or `POST`
+  is still read and converted the same way. Without any clusters store the old roles on all namespaces stay.
+  `k9w cluster access <id> [--set FILE|-]` shows and replaces a table from a shell.
 - The primary cluster's table is stored in `clusters.json` too, as a sealed record (a changed file is refused: the
   primary then admits administrators only). Without a store (dev mode) it is derived from the `groups` allowlist.
 

@@ -1,11 +1,7 @@
 package kube
 
 import (
-	"net/http"
-	"slices"
-
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 )
 
 // ClientsetFor returns a typed client that acts as id (impersonated, with the
@@ -21,14 +17,5 @@ func (f *Factory) ClientsetFor(id Identity) (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := rest.CopyConfig(f.base)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: groups}
-	inner := cfg.WrapTransport
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if inner != nil {
-			rt = inner(rt)
-		}
-		return &impersonationGuard{next: rt, user: user, groups: slices.Clone(groups)}
-	}
-	return NewClientset(cfg)
+	return NewClientset(f.impersonatedConfig(user, id.Username, groups))
 }

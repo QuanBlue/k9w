@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -34,10 +35,34 @@ const (
 )
 
 // builtinGroups cannot be deleted.
-var builtinGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var builtinGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
 
-// groupRoles are the default ClusterRoles a group can get.
+// groupRoles are the roles a group can get: the ClusterRole of each is
+// clusterRoleOf. "edit" is k9w's Secret-free k9w-edit, as in the access-table
+// manifest (assess-1 authz-10); "admin" and "cluster-admin" include Secrets.
 var groupRoles = []string{"view", "edit", "admin", "cluster-admin"}
+
+// clusterRoleOf is the ClusterRole bound for a role of groupRoles.
+func clusterRoleOf(role string) string {
+	if role == "edit" {
+		return clusters.EditRoleName
+	}
+	return role
+}
+
+// ensureEditRole creates the ClusterRole k9w-edit when it is missing (the
+// manifest of the access table makes it too); an existing one is kept.
+func ensureEditRole(ctx context.Context, cs kubernetes.Interface) error {
+	_, err := cs.RbacV1().ClusterRoles().Get(ctx, clusters.EditRoleName, metav1.GetOptions{})
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	_, err = cs.RbacV1().ClusterRoles().Create(ctx, clusters.EditRole(), metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
+}
 
 var reGroupName = regexp.MustCompile(`^[a-z0-9]([a-z0-9:._-]{0,62}[a-z0-9])?$`)
 
@@ -60,6 +85,9 @@ type groupsAPI struct {
 	// k9w creates the bindings with its own credential, so what the admin may
 	// bind is asked of the API server in their name (checkBind).
 	asUser func(kube.Identity) (kubernetes.Interface, error)
+	// resolve turns the admin's account into its identity on the primary
+	// cluster (the groups its access table gives); nil: the account's groups.
+	resolve func(kube.Identity) (kube.Identity, error)
 	// grant and forget keep the access tables of the clusters in step with the
 	// allowlist: a group that is created can use the primary cluster (its bindings
 	// decide what it may do); a group that is deleted leaves every table. Nil: none.
@@ -321,7 +349,14 @@ func (g *groupsAPI) checkBind(ctx context.Context, sess auth.Session, role strin
 	if g.asUser == nil {
 		return groupsErr(http.StatusNotImplemented, "bind_unchecked", "cannot check the RBAC permissions of your account here")
 	}
-	cs, err := g.asUser(kube.Identity{Username: sess.Username, Groups: slices.Clone(sess.Groups)})
+	id := kube.Identity{Username: sess.Username, Groups: slices.Clone(sess.Groups)}
+	if g.resolve != nil {
+		var err error
+		if id, err = g.resolve(id); err != nil {
+			return groupsErr(http.StatusForbidden, "bind_forbidden", "your account has no access to this cluster in its access table, so it cannot bind roles here")
+		}
+	}
+	cs, err := g.asUser(id)
 	if err != nil {
 		return g.rbacFailure("impersonate admin", err)
 	}
@@ -377,14 +412,20 @@ func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGrou
 	if slices.Contains(cur, req.Name) {
 		return groupsErr(http.StatusConflict, "group_exists", "this group already exists")
 	}
-	if err := g.checkBind(r.Context(), sess, req.Role, nss); err != nil {
+	role := clusterRoleOf(req.Role)
+	if err := g.checkBind(r.Context(), sess, role, nss); err != nil {
 		return err
 	}
 	cs, err := g.rbac()
 	if err != nil {
 		return g.rbacFailure("own client", err)
 	}
-	undo, err := createBindings(r.Context(), cs, req.Name, req.Role, nss)
+	if role == clusters.EditRoleName {
+		if err := ensureEditRole(r.Context(), cs); err != nil {
+			return g.rbacFailure("create k9w-edit", err)
+		}
+	}
+	undo, err := createBindings(r.Context(), cs, req.Name, role, nss)
 	if err != nil {
 		undo()
 		var ae *auth.Error

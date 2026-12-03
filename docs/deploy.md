@@ -1,9 +1,11 @@
 # Deploying k9w in a cluster
 
 k9w runs as one pod (or [several](#replicas)) with a ServiceAccount that may only impersonate
-users and the allowlisted groups, and read and update its own Secrets. Every request a user makes
-goes to the API server as `k9w:<username>` with the user's groups, so Kubernetes RBAC
-decides what each user can do. See [security.md](security.md) for the threat model.
+one user, `k9w:install:<release namespace>`, and the allowlisted groups, and read and update its own
+Secrets. Every request a user makes goes to the API server as that user with the groups the
+cluster's access table gives the account, and the account's name in the user extra `k9w.io/user`,
+so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
+boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
 
 The Helm chart in `deploy/helm/k9w` is the source of truth. The Kustomize base in
 `deploy/kustomize/base/install.yaml` is generated from it by `make kustomize`; CI fails
@@ -180,14 +182,14 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
 
 ## Who may use a cluster: the access table
 
-Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is always cluster admin. The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
+Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is admin on all namespaces unless the table has a `k9w:admin` row of its own; `k9w:app-admin` administers k9w with no Kubernetes rights of its own. A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
 
 In a cluster, the primary cluster is the one k9w runs in, and what k9w may impersonate and what the groups may do there is the chart's RBAC:
 
 - **Cluster-wide roles work as before.** The chart binds `k9w:viewer`, `k9w:editor` and `k9w:admin` (`rbac.defaultBindings`), so a table with viewer, editor or admin on all namespaces needs nothing more.
 - **Namespace roles need two things you provide.** Set `rbac.accessNamespaces` to the namespaces you will use (`helm upgrade --set 'rbac.accessNamespaces={team-a,team-b}'`) so that k9w may impersonate `k9w:ns:team-a:viewer` and so on, and bind those groups to roles in the namespaces. The console builds the bindings for you: `GET /api/admin/clusters/default/rbac.yaml`, or `y` on the `default` row, shows the manifest for the table as it is now (`kubectl -n team-a create rolebinding` equivalents for each listed namespace and role). Its impersonator `ClusterRole` is named `k9w-impersonator` too: apply only the bindings from it, or let it replace the chart's role if you manage the allowlist yourself.
 - **After a change in the table the console says "RBAC manifest out of date"** until you apply the manifest and press Applied. Until then the cluster does not know the new bindings.
-- **Upgrade.** The first start of a version with tables seeds them from what was in force: the `auth.groups` allowlist for the primary cluster, `allowedGroups` for each remote one (`k9w:viewer` and `k9w:editor` become viewer and editor on all namespaces, any other allowlisted group is kept as it is). Nobody loses access.
+- **Upgrade.** A cluster with no stored table gets one from the `auth.groups` allowlist (the primary cluster) or `allowedGroups` (a remote one). Since assess-1, `k9w:viewer` and `k9w:editor` become rows **without namespaces**: viewers and editors of such a cluster see nothing until you assign namespaces, `k9w:admin` keeps admin on all namespaces, and any other allowlisted group is kept as it is. A table you saved before keeps its rows. See [Upgrading to the install user](#upgrading-to-the-install-user).
 - **Remote clusters** get their own manifest from the console (`y` on the row); in it the impersonator role names exactly the groups the table can produce.
 
 ## Values
@@ -201,7 +203,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
 | `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
-| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (`k9w:app-admin` is never impersonated, so it is left out there). `system:*` and `kubeadm:*` are refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
@@ -718,6 +720,30 @@ users keep working. To make room delete unused accounts, passkeys or clusters. A
 is bounded: CA data 64 KiB, client certificate 32 KiB, key and token 16 KiB.
 
 ## Upgrade and uninstall
+
+### Upgrading to the install user
+
+From assess-1 on, k9w impersonates `k9w:install:<release namespace>` (in local mode `k9w:install:local`, or
+`--install-name`) instead of `k9w:<username>`, and sends the account in the user extra `k9w.io/user`.
+
+1. **The chart's ClusterRole changes with the upgrade.** Nothing to do for the primary cluster.
+2. **Remote clusters:** open Admin > Clusters, `y` on each remote row, and apply the new manifest there
+   (`kubectl apply -f`), then press Applied. Until then the old impersonator role refuses the new user
+   name: the cluster shows as reachable but every request is `403`. The connection test (`t`) says
+   whether the credentials can impersonate the install user, and warns if they may impersonate any user.
+3. **Bindings to `k9w:<username>`.** A `RoleBinding` or `ClusterRoleBinding` whose subject is a `User`
+   named `k9w:<someone>` no longer applies. List them with
+   `kubectl get rolebindings,clusterrolebindings -A -o json | jq -r '.items[] | select(any(.subjects[]?; .kind=="User" and (.name|startswith("k9w:")))) | "\(.kind) \(.metadata.namespace // "-") \(.metadata.name)"'`
+   and replace each with a user row in the cluster's access table, then delete it.
+4. **Viewers and editors.** On a cluster with no saved table they have no namespace until you assign some:
+   Admin > Clusters, `x`, then for each row type namespaces or click `none` to make it `all`.
+   From a shell: `printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' | kubectl -n <ns> exec -i deploy/<release>-k9w -- k9w cluster access default --set -`
+   (then restart k9w).
+5. **Administrators.** `k9w:admin` keeps admin on all namespaces of every cluster. To make one administrator
+   a viewer on a production cluster: move the account from `k9w:admin` to `k9w:app-admin` (Admin > Users) and
+   give it a `viewer` row on that cluster and the rows it should have elsewhere; or, to lower every
+   `k9w:admin` member there, add a `k9w:admin` row with role `viewer` to that cluster's table.
+6. **`kubeadm:` groups** are refused in `auth.groups`, `--groups` and accounts, like `system:` ones.
 
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values

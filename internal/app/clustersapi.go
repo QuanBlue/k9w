@@ -452,7 +452,9 @@ func accessDetail(t []clusters.AccessEntry) string {
 	d := "entries=" + strconv.Itoa(len(t)) + " roles=" + strings.Join(parts, ",") + " ns=" + strconv.Itoa(len(nss))
 	for _, e := range t {
 		where := "all"
-		if len(e.Namespaces) > 0 {
+		if e.None {
+			where = "none"
+		} else if len(e.Namespaces) > 0 {
 			where = strings.Join(e.Namespaces, ",")
 		}
 		item := " " + e.Subject + ":" + auditSafe(e.Name) + "=" + e.Role + "/" + where

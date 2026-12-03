@@ -577,9 +577,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                   <input id="aia-prom-insecure" type="checkbox" disabled={ro()} checked={p().insecureSkipTLSVerify} onChange={(e) => st.edit((f) => editMetrics(f, { insecureSkipTLSVerify: e.currentTarget.checked }))} />
                   <span>skip the TLS certificate check</span>
                 </label>
-                <label class="check aia-flag" title="Members of k9w:admin may send their own PromQL through the assistant">
+                <label class="check aia-flag" title="Members of k9w:admin and k9w:app-admin may send their own PromQL through the assistant">
                   <input id="aia-prom-raw" type="checkbox" disabled={ro()} checked={p().allowRawPromQL} onChange={(e) => st.edit((f) => editMetrics(f, { allowRawPromQL: e.currentTarget.checked }))} />
-                  <span>allow raw PromQL for k9w:admin</span>
+                  <span>allow raw PromQL for k9w administrators</span>
                 </label>
               </div>
               <Show when={p().insecureSkipTLSVerify}>
@@ -589,7 +589,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               </Show>
               <Show when={p().allowRawPromQL}>
                 <p class="aia-dim aia-note aia-prom-raw-note" role="note">
-                  Raw PromQL is not limited by Kubernetes permissions: an administrator can read the metrics of every namespace through it. Only k9w:admin may use it; every use is written to the audit log.
+                  Raw PromQL is not limited by Kubernetes permissions: an administrator can read the metrics of every namespace through it. Only members of k9w:admin and k9w:app-admin may use it; every use is written to the audit log.
                 </p>
               </Show>
               <div class="aia-modelbar">

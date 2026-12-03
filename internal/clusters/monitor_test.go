@@ -306,7 +306,7 @@ func TestUsersSeeOnlyStatusAndVersion(t *testing.T) {
 	api := newMonitorAPI(t)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
 	spec := api.spec("prod")
-	spec.AllowedGroups = &[]string{"k9w:viewer"}
+	spec.Access = &[]AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}
 	if _, err := r.Add(context.Background(), spec, false); err != nil {
 		t.Fatal(err)
 	}

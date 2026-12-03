@@ -188,7 +188,7 @@ func (s *Server) handleCanI(w http.ResponseWriter, r *http.Request, id kube.Iden
 		}
 		allowed, err := c.Can(r.Context(), access)
 		if err != nil {
-			s.kubeError(w, err)
+			s.kubeError(w, r, err)
 			return
 		}
 		answer.Allowed = allowed
@@ -210,7 +210,7 @@ func (s *Server) handleCanI(w http.ResponseWriter, r *http.Request, id kube.Iden
 	}
 	rules, err := c.Rules(r.Context(), ns)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	// The evaluation error is not passed on: it can name roles and bindings

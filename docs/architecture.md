@@ -93,7 +93,7 @@ Watches are keyed by the impersonated identity. A watch opened for user A never 
 
 ### Full objects on demand only
 
-**Built.** Describe, YAML and the editor fetch the complete object when asked; describe and YAML remove `managedFields`, mask Secret values, answer, and keep nothing. Edit sends the YAML back as a server-side apply. The containers view is built in the browser from the pod object and has no endpoint.
+**Built.** Describe, YAML and the editor fetch the complete object when asked; describe and YAML remove `managedFields`, mask Secret values, answer, and keep nothing. Edit sends the YAML back as an update with its `resourceVersion`, as `kubectl edit` does. The containers view is built in the browser from the pod object and has no endpoint.
 
 ### Logs and shells stream with backpressure
 

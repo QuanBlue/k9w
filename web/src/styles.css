@@ -2425,6 +2425,15 @@ button.link:hover {
   padding: 4px 8px;
   border-left: 2px solid var(--pending);
 }
+.dialog-confirm.dialog-diff {
+  width: min(1100px, 94vw);
+}
+.diff-del {
+  color: var(--error);
+}
+.diff-add {
+  color: var(--add);
+}
 .btn-danger {
   color: var(--error);
   border-color: var(--error);

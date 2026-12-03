@@ -5,6 +5,7 @@ import { batch, createMemo, createSelector, createSignal, type Accessor, type Si
 import { filterKeys, parseTableFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
+import { defaultCols } from "./columns";
 import { DEFAULT_SORT, toggleSort, type SortSpec } from "./sort";
 import { stateCols, type StateCols } from "./status";
 
@@ -53,6 +54,8 @@ export interface TableModel {
   /** Installed by the view to scroll its element. */
   onScrollRequest?: (top: number) => void;
   apply(f: TableFrame): void;
+  /** Since when (epoch ms) the rows are not updated, and why; null while they are. */
+  stale: Accessor<{ since: number; message: string } | null>;
   /** Drop everything and show the loading state (view switch). keep: the filter and the order stay. */
   clear(withNs?: boolean, keep?: boolean): void;
   dispose(): void;
@@ -75,6 +78,7 @@ export function createTableModel(): TableModel {
   const [filter, setFilterRaw] = createSignal("");
   const [wide, setWide] = createSignal(false);
   const [sort, setSortSig] = createSignal<SortSpec>(DEFAULT_SORT);
+  const [stale, setStale] = createSignal<{ since: number; message: string } | null>(null);
   const [selKey, setSelKey] = createSignal<string | undefined>(undefined);
   let lastIdx = 0;
   let viewTop = 0;
@@ -102,10 +106,7 @@ export function createTableModel(): TableModel {
     { equals: false },
   );
 
-  const visibleCols = createMemo(() => {
-    const w = wide();
-    return cols().flatMap((c, i) => (w || c.priority === 0 ? [i] : []));
-  });
+  const visibleCols = createMemo(() => defaultCols(cols(), wide()));
 
   const selectedIndex = createMemo(() => {
     const ks = keys();
@@ -178,6 +179,7 @@ export function createTableModel(): TableModel {
 
   const model: TableModel = {
     cols,
+    stale,
     stateCols: sc,
     widths,
     keys,
@@ -257,6 +259,12 @@ export function createTableModel(): TableModel {
       viewHeight = height;
     },
     apply(f) {
+      if (f.t === "stale") {
+        setStale((s) => s ?? { since: Date.now(), message: f.message });
+        return;
+      }
+      // A new snapshot, or the end of the watch, ends the stale state.
+      if (f.t === "cols" || f.t === "err") setStale(null);
       const ch = data.apply(f);
       batch(() => {
         if (ch.reset) {
@@ -301,6 +309,7 @@ export function createTableModel(): TableModel {
         setTotal(0);
         setLoading(true);
         setError(null);
+        setStale(null);
         if (!keep) setFilterRaw("");
         setSelKey(undefined);
         lastIdx = 0;

@@ -12,6 +12,8 @@ import { modeLabel } from "./vimmode";
 
 export interface Editor {
   value(): string;
+  /** Replaces the text, touching only what differs so the cursor stays. */
+  setValue(next: string): void;
   focus(): void;
   destroy(): void;
 }
@@ -118,6 +120,14 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
   h.onMode(modeLabel("normal"));
   return {
     value: () => view.state.doc.toString(),
+    setValue: (next) => {
+      const cur = view.state.doc.toString();
+      let from = 0;
+      while (from < cur.length && from < next.length && cur[from] === next[from]) from++;
+      let tail = 0;
+      while (tail < cur.length - from && tail < next.length - from && cur[cur.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+      view.dispatch({ changes: { from, to: cur.length - tail, insert: next.slice(from, next.length - tail) } });
+    },
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };

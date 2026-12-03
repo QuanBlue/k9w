@@ -160,6 +160,7 @@ const en: Section[] = [
       },
       { p: "A label filter (`/-l`) reads the list again with your Kubernetes label selector; a wrong one says what is wrong and keeps the rows. In the pods of a deployment, a pod must match both. The filter and the sort order are part of the address, so a link, a reload and `Esc` back from an object keep them." },
       { p: "**Bookmarks**: `shift-b` names the list you are on (cluster, resource, namespace, filter, order). `:bm` shows them: `Enter` opens, `r` renames, `ctrl-d` deletes, `/` filters. They stay in this browser (at most 100), and opening one is checked like any link." },
+      { p: "Events are newest first and show COUNT. On a narrow screen a list keeps NAME, STATUS, READY and what else fits; `w` shows every column. A list marked `[stale 12s]` is not being updated because the cluster does not answer: it keeps trying and refreshes by itself. With the viewer role the header says `[RO]` and write and shell keys are not hinted." },
       { p: "What `Enter` opens:" },
       {
         keys: [
@@ -270,7 +271,7 @@ const en: Section[] = [
       { p: "k9w is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
       {
         keys: [
-          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves"],
+          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves. Applying replaces the object (a removed line is removed); if it changed meanwhile, nothing is written and you choose to reload or compare"],
           ["ctrl-d", "Delete; type the object name to confirm"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` stays the shell"],
@@ -588,6 +589,7 @@ const vi: Section[] = [
       },
       { p: "Bộ lọc label (`/-l`) đọc lại danh sách với label selector Kubernetes của bạn; selector sai thì báo lỗi ở đâu và giữ nguyên các dòng. Trong danh sách pod của một deployment, pod phải khớp cả hai. Bộ lọc và thứ tự sắp xếp nằm trong địa chỉ, nên liên kết, tải lại trang và `Esc` quay về từ một đối tượng đều giữ chúng." },
       { p: "**Dấu trang**: `shift-b` đặt tên cho danh sách đang xem (cụm, tài nguyên, namespace, bộ lọc, thứ tự). `:bm` liệt kê chúng: `Enter` mở, `r` đổi tên, `ctrl-d` xoá, `/` lọc. Chúng chỉ nằm trong trình duyệt này (tối đa 100), và mở một dấu trang được kiểm tra quyền như mọi liên kết." },
+      { p: "Events được sắp xếp mới nhất trước và có cột COUNT. Trên màn hình hẹp, danh sách giữ NAME, STATUS, READY và những cột còn vừa; `w` hiện mọi cột. Danh sách ghi `[stale 12s]` là đang không được cập nhật vì cụm không trả lời: nó vẫn thử lại và tự làm mới. Với vai trò viewer, header ghi `[RO]` và không gợi ý các phím ghi và shell." },
       { p: "`Enter` mở gì:" },
       {
         keys: [
@@ -698,7 +700,7 @@ const vi: Section[] = [
       { p: "Mặc định k9w chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
       {
         keys: [
-          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời"],
+          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời. Áp dụng sẽ thay thế object (dòng bị xóa thì bị xóa); nếu object đã thay đổi trong lúc đó thì không ghi gì và bạn chọn tải lại hoặc so sánh"],
           ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận"],
           ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
           ["s", "Scale (deployment, statefulset, replicaset); trên pod `s` vẫn là shell"],

@@ -181,7 +181,12 @@ func (r *Registry) monitor(ctx context.Context, e *entry) {
 		} else {
 			failures++
 		}
-		t := time.NewTimer(r.nextDelay(failures))
+		d := r.nextDelay(failures)
+		// The header of the primary cluster should recover soon after it does.
+		if e == r.primary && failures > 0 {
+			d = min(d, primaryRetry)
+		}
+		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -190,6 +195,10 @@ func (r *Registry) monitor(ctx context.Context, e *entry) {
 		}
 	}
 }
+
+// primaryRetry is the longest wait between checks of an unreachable primary
+// cluster.
+const primaryRetry = 5 * time.Second
 
 // nextDelay is the wait before the next check: the interval, doubled for
 // each failure in a row (at most 8 times the interval and MonitorMaxBackoff),

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Features } from "./api";
 import { bindingFor, bindingsFor, type KeyCtx } from "./keys";
-import { armReveal, armShell, decodeSecret, disabledReason, hiddenActions, SHELL_ARM_MS, takeReveal, takeShell, writeCtxs, writeErrorText } from "./writes";
+import { deniedActions, isViewer, armReveal, armShell, decodeSecret, disabledReason, hiddenActions, SHELL_ARM_MS, takeReveal, takeShell, writeCtxs, writeErrorText } from "./writes";
 
 const ro: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false };
 const rw: Features = { ...ro, readOnly: false };
@@ -173,5 +173,20 @@ describe("armShell", () => {
     armShell("/shell/a");
     vi.advanceTimersByTime(SHELL_ARM_MS - 1);
     expect(takeShell("/shell/a")).toBe(true);
+  });
+});
+
+describe("deniedActions", () => {
+  const access = (role: "viewer" | "editor", all = true, nsRoles?: Record<string, "viewer" | "editor">) => ({ role, all, namespaces: [], nsRoles });
+  it("hides writes and shells from a viewer", () => {
+    for (const a of ["edit", "delete", "kill", "shell", "portForward", "scale"]) expect(deniedActions(access("viewer"), "")).toContain(a);
+    expect(deniedActions(access("editor"), "a")).toEqual([]);
+    expect(deniedActions(undefined, "a")).toEqual([]);
+  });
+  it("follows the role of a namespace", () => {
+    const x = access("editor", false, { a: "viewer", b: "editor" });
+    expect(isViewer(x, "a")).toBe(true);
+    expect(isViewer(x, "b")).toBe(false);
+    expect(isViewer(x, "")).toBe(false);
   });
 });

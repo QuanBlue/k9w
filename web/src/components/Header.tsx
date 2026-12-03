@@ -107,11 +107,12 @@ function UsageRow(props: { name: string; history: readonly Usage[]; now: number 
 
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
-  // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on.
+  // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on. A viewer is [RO].
   const access = () => {
     const f = me()?.features;
     if (!f) return "";
-    return ` [${f.readOnly ? "RO" : "RW"}${f.exec ? "+shell" : ""}]`;
+    const viewer = me()?.access?.role === "viewer";
+    return ` [${f.readOnly || viewer ? "RO" : "RW"}${f.exec && !viewer ? "+shell" : ""}]`;
   };
   // A clock for the countdown, ticking only while there is a session end to count to.
   const [now, setNow] = createSignal(Date.now());

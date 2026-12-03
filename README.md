@@ -57,7 +57,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 **Operate**
 
 - Interactive shell in a container (`--feature-exec`).
-- Edit (server-side apply, conflicts are shown, force is explicit), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
+- Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.

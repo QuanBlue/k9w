@@ -94,6 +94,21 @@ func newWriteAPI(t *testing.T) *writeAPI {
 			status(w, 403, "Forbidden", `configmaps "forbidden" is forbidden: User "k9w:alice" cannot patch resource`)
 		case name == "gone":
 			status(w, 404, "NotFound", `pods "gone" not found`)
+		case r.Method == http.MethodPut:
+			var obj map[string]any
+			_ = json.Unmarshal(b, &obj)
+			meta, _ := obj["metadata"].(map[string]any)
+			switch {
+			case name == "cm" && meta["resourceVersion"] != "42":
+				status(w, 409, "Conflict", `Operation cannot be fulfilled on configmaps "cm": the object has been modified; please apply your changes to the latest version and try again`)
+			case strings.Contains(string(b), "webhook-says-no"):
+				status(w, 409, "Conflict", "admission webhook denied the request: try later")
+			case strings.Contains(string(b), "immutable-change"):
+				status(w, 422, "Invalid", `ConfigMap "cm" is invalid: data: Forbidden: field is immutable`, "FieldValueForbidden", "data")
+			default:
+				meta["managedFields"] = []any{map[string]any{"manager": "k9w"}}
+				_ = json.NewEncoder(w).Encode(obj)
+			}
 		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/scale"):
 			var p struct {
 				Spec struct {
@@ -242,6 +257,9 @@ func (e *writeEnv) do(method, target, body string, csrf bool) *httptest.Response
 	return w
 }
 
+// putQuery follows the path of the editor's write in the recorded calls.
+const putQuery = "?fieldManager=k9w&fieldValidation=Strict application/json"
+
 func applyBody(y string) string {
 	b, _ := json.Marshal(map[string]string{"yaml": y})
 	return string(b)
@@ -308,12 +326,12 @@ func TestWriteEndpoints(t *testing.T) {
 		{name: "wrong method on object", auth: writeAuth{stepUp: true}, flags: rw, method: "POST", path: cm, body: "{}",
 			status: 405, code: "method_not_allowed"},
 
-		// Apply.
+		// Apply (the editor): a replace with the version the object was read with.
 		{name: "apply", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?format=yaml", body: applyBody(cmYAML),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm",
+			status: 200, calls: []string{"PUT " + apiCM + putQuery}, audit: "apply success v1/configmaps default cm",
 			check: func(t *testing.T, e *writeEnv, w *httptest.ResponseRecorder) {
-				sent := e.api.bodyOf("PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml")
-				if strings.Contains(sent, "managedFields") || strings.Contains(sent, "resourceVersion") || !strings.Contains(sent, fakeYAMLWord) {
+				sent := e.api.bodyOf("PUT " + apiCM + putQuery)
+				if strings.Contains(sent, "managedFields") || !strings.Contains(sent, `"resourceVersion":"42"`) || !strings.Contains(sent, fakeYAMLWord) {
 					t.Fatalf("sent %s", sent)
 				}
 				var r struct {
@@ -326,18 +344,20 @@ func TestWriteEndpoints(t *testing.T) {
 				}
 			}},
 		{name: "apply in dev mode needs no step-up", dev: true, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
-		{name: "apply conflict", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  mode: owned-by-other\n"),
-			status: 409, code: "apply_conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm",
-			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
-				if !strings.Contains(w.Body.String(), ".data.mode") {
-					t.Fatalf("conflict message lacks the field: %s", w.Body)
-				}
-			}},
-		{name: "apply force", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?force=true", body: applyBody(cmYAML + "  mode: owned-by-other\n"),
-			status: 200, calls: []string{"PATCH " + apiCM + "?fieldManager=k9w&force=true application/apply-patch+yaml"}, audit: "apply success v1/configmaps default cm"},
-		{name: "apply: other 409 is not a field conflict", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  x: stale-uid\n"),
-			status: 409, code: "conflict", calls: []string{"PATCH " + apiCM + "?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply failure v1/configmaps default cm"},
+			status: 200, calls: []string{"PUT " + apiCM + putQuery}, audit: "apply success v1/configmaps default cm"},
+		{name: "apply: changed meanwhile", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(strings.Replace(cmYAML, `"42"`, `"41"`, 1)),
+			status: 409, code: "edit_conflict", calls: []string{"PUT " + apiCM + putQuery, "GET " + apiCM + " "}, audit: "apply failure v1/configmaps default cm"},
+		{name: "apply: no resourceVersion is never an unconditional overwrite", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(strings.Replace(cmYAML, "  resourceVersion: \"42\"\n", "", 1)),
+			status: 400, code: "missing_resource_version", calls: []string{"GET " + apiCM + " "}, audit: "apply failure v1/configmaps default cm"},
+		{name: "apply: a webhook's own 409 is passed on", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  x: webhook-says-no\n"),
+			status: 409, code: "conflict", calls: []string{"PUT " + apiCM + putQuery, "GET " + apiCM + " "}, audit: "apply failure v1/configmaps default cm"},
+		{name: "apply: immutable field", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(cmYAML + "  x: immutable-change\n"),
+			status: 422, code: "invalid", calls: []string{"PUT " + apiCM + putQuery}, audit: "apply failure v1/configmaps default cm"},
+		{name: "apply: deleted meanwhile", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: "/api/object/_/v1/configmaps/default/gone",
+			body:   applyBody(strings.Replace(cmYAML, "name: cm", "name: gone", 1)),
+			status: 404, code: "object_deleted", calls: []string{"PUT /api/v1/namespaces/default/configmaps/gone" + putQuery, "GET /api/v1/namespaces/default/configmaps/gone "}, audit: "apply failure v1/configmaps default gone"},
+		{name: "apply: force is for assistant proposals only", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?force=true", body: applyBody(cmYAML),
+			status: 400, code: "bad_request", audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: bad force value", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm + "?force=yes", body: applyBody(cmYAML),
 			status: 400, code: "bad_request", audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: name mismatch", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: cm, body: applyBody(strings.Replace(cmYAML, "name: cm", "name: other", 1)),
@@ -362,7 +382,7 @@ func TestWriteEndpoints(t *testing.T) {
 			status: 400, code: "bad_request", audit: "apply failure v1/configmaps default cm"},
 		{name: "apply: RBAC 403 passes through", auth: writeAuth{stepUp: true}, flags: rw, method: "PUT", path: "/api/object/_/v1/configmaps/default/forbidden",
 			body:   applyBody(strings.Replace(cmYAML, "name: cm", "name: forbidden", 1)),
-			status: 403, code: "forbidden", calls: []string{"PATCH /api/v1/namespaces/default/configmaps/forbidden?fieldManager=k9w application/apply-patch+yaml"},
+			status: 403, code: "forbidden", calls: []string{"PUT /api/v1/namespaces/default/configmaps/forbidden" + putQuery},
 			audit: "apply denied v1/configmaps default forbidden",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if !strings.Contains(w.Body.String(), "cannot patch resource") {
@@ -375,7 +395,7 @@ func TestWriteEndpoints(t *testing.T) {
 			body:   applyBody("apiVersion: v1\nkind: Secret\nmetadata: {name: db, namespace: default}\nstringData: {pw: \"********\"}\n"),
 			status: 400, code: "masked_values", audit: "apply failure v1/secrets default db"},
 		{name: "apply: real Secret values, result masked", auth: writeAuth{stepUp: true}, flags: all, method: "PUT", path: sec + "?format=yaml", body: applyBody(secretYAML(fakeSecretB64)),
-			status: 200, calls: []string{"PATCH /api/v1/namespaces/default/secrets/db?fieldManager=k9w application/apply-patch+yaml"}, audit: "apply success v1/secrets default db",
+			status: 200, calls: []string{"GET /api/v1/namespaces/default/secrets/db ", "PUT /api/v1/namespaces/default/secrets/db" + putQuery}, audit: "apply success v1/secrets default db",
 			check: func(t *testing.T, _ *writeEnv, w *httptest.ResponseRecorder) {
 				if strings.Contains(w.Body.String(), fakeSecretB64) || !strings.Contains(w.Body.String(), `"masked":true`) {
 					t.Fatalf("result not masked: %s", w.Body)

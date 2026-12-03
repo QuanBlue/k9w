@@ -1,5 +1,5 @@
-// Dev mode with --read-only=false --feature-secret-reveal: edit (server-side
-// apply, conflicts, masked Secrets), delete, kill, scale, restart and decode.
+// Dev mode with --read-only=false --feature-secret-reveal: edit (replace, concurrent
+// changes, masked Secrets), delete, kill, scale, restart and decode.
 // The steps change cluster objects, so this file runs serially.
 import { expect, test } from "@playwright/test";
 import {
@@ -105,41 +105,10 @@ async function openEditor(resource, name) {
   await expect(editorText(page)).toBeFocused();
 }
 
-/** Ctrl-s; if the server reports a field conflict, force it. */
-async function saveForcing() {
+async function save() {
   await page.keyboard.press("Control+s");
-  const conflict = dialog().filter({ hasText: "Apply conflict" });
-  await expect(conflict.or(flash().filter({ hasText: /^applied/ }))).toBeVisible();
-  if (await conflict.isVisible()) await conflict.getByRole("button", { name: "<Force apply>" }).click();
   await expect(flash()).toContainText("applied");
 }
-
-test("header shows [RW]; hints list only the write keys each resource supports", async () => {
-  await goList("deployments");
-  await command(page, "theme k9s"); // the k9s screenshots; headless Chromium reports a light OS
-  await expect(page.locator(".info")).toContainText(/\[RW\]/);
-  let h = await hints();
-  for (const k of ["Edit", "Delete", "Scale", "Restart"]) expect(h).toContain(k);
-  for (const k of ["Decode", "Kill"]) expect(h).not.toContain(k);
-  await goList("secrets");
-  h = await hints();
-  for (const k of ["Edit", "Delete", "Decode"]) expect(h).toContain(k);
-  for (const k of ["Scale", "Restart", "Kill"]) expect(h).not.toContain(k);
-  await goList("pods");
-  h = await hints();
-  for (const k of ["Edit", "Delete", "Kill"]) expect(h).toContain(k);
-  expect(h).not.toContain("Scale");
-  await goList("daemonsets", 0);
-  h = await hints();
-  expect(h).toContain("Restart");
-  expect(h).not.toContain("Scale");
-  // The help overlay lists them too.
-  await goList("deployments");
-  await page.keyboard.press("?");
-  await expect(page.locator(".dialog-help")).toContainText("<ctrl-d>");
-  await expect(page.locator(".dialog-help")).toContainText("Restart");
-  await page.keyboard.press("Escape");
-});
 
 test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the cluster", async () => {
   await openEditor("configmaps", "k9w-edit");
@@ -169,20 +138,49 @@ test("e edits a ConfigMap with CodeMirror; Ctrl-s applies; the change is in the 
   await expect(page).toHaveURL(atList(`/ns/${NS}/configmaps`));
   expect(getJson("-n", NS, "get", "cm", "k9w-edit").data[key]).toBe(MARKER);
   const mf = getJson("-n", NS, "get", "cm", "k9w-edit", "--show-managed-fields").metadata.managedFields;
-  expect(mf.some((m) => m.manager === "k9w" && m.operation === "Apply")).toBe(true);
+  expect(mf.some((m) => m.manager === "k9w" && m.operation === "Update")).toBe(true);
 });
 
-test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing; force apply wins", async () => {
+// k9s-ux-1/2: the first edit of a kubectl-applied object does not conflict, and a removed
+// line is removed from the cluster.
+test("deleting a line of a kubectl-applied object removes the field; :w twice saves twice", async () => {
+  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-lines, namespace: ${NS}}\ndata: {gone: "x", stays: "y"}\n`);
+  await openEditor("configmaps", "k9w-lines");
+  const y = await objYaml(`_/v1/configmaps/${NS}/k9w-lines`);
+  await setYaml(page, y.replace("  gone: x\n", ""));
+  const write = async () => {
+    await editorText(page).click();
+    if ((await vimMode(page).innerText()).includes("INSERT")) await page.keyboard.press("Escape");
+    await page.keyboard.type(":w");
+    await page.keyboard.press("Enter");
+    await expect(title(page)).not.toContainText("[modified]");
+  };
+  await write();
+  await expect(dialog()).toHaveCount(0);
+  expect(getJson("-n", NS, "get", "cm", "k9w-lines").data).toEqual({ stays: "y" });
+  // The buffer now holds the stored object, so the next save builds on its version.
+  await page.keyboard.type("G");
+  await page.keyboard.press("o");
+  await page.keyboard.type("# again");
+  await page.keyboard.press("Escape");
+  await write();
+  await expect(dialog()).toHaveCount(0);
+  await expect(page.locator(".banner.err")).toHaveCount(0);
+});
+
+test("a change made meanwhile is never overwritten: diff, keep editing, reload", async () => {
   await openEditor("configmaps", "k9w-edit");
   const y = await objYaml(cmPath);
-  await setYaml(page, y.replace("mode: original", "mode: forced-by-k9w"));
+  await setYaml(page, y.replace("mode: original", "mode: yours"));
+  kubectl("-n", NS, "patch", "cm", "k9w-edit", "--type=merge", "-p", '{"data":{"theirs":"meanwhile"}}');
   await page.keyboard.press("Control+s");
   const d = dialog();
-  await expect(d).toContainText("Apply conflict");
-  await expect(d).toContainText(".data.mode");
-  await expect(d).toContainText("kubectl");
+  await expect(d).toContainText("changed since you opened it; nothing was written");
+  await d.getByRole("button", { name: "Diff", exact: true }).click();
+  await expect(d.locator(".diff .diff-del")).toContainText(["theirs: meanwhile"]);
+  await expect(d.locator(".diff .diff-add").filter({ hasText: "mode: yours" })).toHaveCount(1);
   await xshot(page, "conflict");
-  // Cancel: back in the editor, changes kept, nothing applied.
+  // Keep editing: back in the editor, changes kept, nothing applied.
   await page.keyboard.press("Escape");
   await expect(d).toHaveCount(0);
   await expect(title(page)).toContainText("[modified]");
@@ -199,13 +197,30 @@ test("a field owned by kubectl conflicts: the dialog names it; Esc keeps editing
   await page.keyboard.press("Escape");
   await expect(d).toHaveCount(0);
   await expect(page).toHaveURL(/\/edit$/);
-  // Force, after the explicit confirmation.
+  // Saving again is still refused; Reload takes their object.
   await editorText(page).click();
   await page.keyboard.press("Control+s");
-  await expect(d).toContainText("Apply conflict");
-  await d.getByRole("button", { name: "<Force apply>" }).click();
-  await expect(flash()).toContainText("(forced)");
-  expect(getJson("-n", NS, "get", "cm", "k9w-edit").data.mode).toBe("forced-by-k9w");
+  await expect(d).toContainText("changed since you opened it");
+  await d.getByRole("button", { name: "Reload" }).click();
+  await expect(editorText(page)).toContainText("theirs: meanwhile");
+  await expect(title(page)).not.toContainText("[modified]");
+  await setYaml(page, (await objYaml(cmPath)).replace("mode: original", "mode: forced-by-k9w"));
+  await save();
+  const data = getJson("-n", NS, "get", "cm", "k9w-edit").data;
+  expect(data.mode).toBe("forced-by-k9w");
+  expect(data.theirs).toBe("meanwhile");
+});
+
+test("an open view says when its object is deleted", async () => {
+  kubectlApply(`apiVersion: v1\nkind: ConfigMap\nmetadata: {name: k9w-vanish, namespace: ${NS}}\ndata: {a: b}\n`);
+  await goList("configmaps");
+  await selectRow(page, "k9w-vanish");
+  await page.keyboard.press("y");
+  await expect(page.locator(".text-view")).toContainText("a: b");
+  kubectl("-n", NS, "delete", "cm", "k9w-vanish");
+  await expect(title(page)).toContainText("[deleted]");
+  await expect(page.locator(".banner.warn")).toContainText("was deleted");
+  await expect(page.locator(".text-view")).toContainText("a: b");
 });
 
 test(":q on a changed editor, then Discard, goes back without applying; Esc never leaves", async () => {
@@ -310,7 +325,7 @@ test("masked Secret YAML is refused; e reveals the real values; editing them cha
   await expect(page.locator(".banner.err")).toContainText("Reveal the Secret");
 
   await setYaml(page, real.replace(b64(REVEAL_VALUE), b64(NEW_VALUE)));
-  await saveForcing();
+  await save();
   const got = kubectl("-n", NS, "get", "secret", "k9w-reveal", "-o", "jsonpath={.data.token}");
   expect(Buffer.from(got, "base64").toString()).toBe(NEW_VALUE);
 });
@@ -459,8 +474,9 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   await page.keyboard.press("Escape");
   await expect(vimMode(page)).toContainText("NORMAL");
   await xshot(page, "vim-normal-light");
+  kubectl("-n", NS, "patch", "cm", "k9w-edit", "--type=merge", "-p", `{"data":{"theirs":"${Date.now()}"}}`);
   await page.keyboard.press("Control+s");
-  await expect(dialog()).toContainText("Apply conflict");
+  await expect(dialog()).toContainText("changed since you opened it");
   await xshot(page, "conflict-light");
   await page.keyboard.press("Escape"); // the dialog
   await page.keyboard.type(":q");

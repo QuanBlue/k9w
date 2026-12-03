@@ -142,8 +142,28 @@ export function TableFrame(props: {
 }): JSX.Element {
   const m = props.m;
   const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
+  // Rows that stopped updating say so, with their age.
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (!m.stale()) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
+  });
+  const staleTag = () => {
+    const s = m.stale();
+    return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
+  };
   return (
-    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: props.extra }}>
+    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, staleTag()].filter(Boolean).join(" ") || undefined }}>
+      <Show when={m.stale()}>
+        {(s) => (
+          <Banner level="warn">
+            {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
+            {s().message}. Trying again.
+          </Banner>
+        )}
+      </Show>
       <Show when={props.error}>
         <Banner level="err">{props.error}</Banner>
       </Show>

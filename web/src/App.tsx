@@ -18,6 +18,7 @@ import { crumbsFor } from "./crumbs";
 import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
 import { favourites, setNamespaceLimit, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
+import { wireNs } from "./views/env";
 import { finishStepUp } from "./auth/stepup";
 import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
@@ -36,7 +37,7 @@ import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { PULSES_RES } from "./names";
-import { isRestartable } from "./writes";
+import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
@@ -239,8 +240,10 @@ export function App(props: AppProps): JSX.Element {
   });
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let flashAt = 0;
   function setFlash(text: string, level: FlashLevel = "info") {
     clearTimeout(flashTimer);
+    flashAt = Date.now();
     setFlashSig({ text, level });
     flashTimer = setTimeout(() => setFlashSig(null), FLASH_MS);
   }
@@ -279,6 +282,13 @@ export function App(props: AppProps): JSX.Element {
   /** The cluster this page shows. */
   const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
   const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());
+  // While it is unreachable, ask every few seconds, so the header recovers when it does.
+  createEffect(() => {
+    const status = clusterInfo()?.status;
+    if (!status || status === "ok" || status === "unknown") return;
+    const t = setInterval(() => void loadClusters(), 5_000);
+    onCleanup(() => clearInterval(t));
+  });
 
   /** Switches cluster: the URL changes, and the host rebuilds the app on the new one. */
   function switchCluster(id: string) {
@@ -467,6 +477,20 @@ export function App(props: AppProps): JSX.Element {
   }
   // A jump from the full-screen view needs the view to be visible: dock the panel.
   createEffect(on(route, () => aiMode() === "full" && setAiMode("panel"), { defer: true }));
+  // A status line message belongs to the view it was said in: another view drops it, unless it
+  // was said just now (a write that goes back as it reports).
+  const viewKey = createMemo(() => [route().ns, route().resource, route().name, route().view].join("/"));
+  createEffect(
+    on(
+      viewKey,
+      () => {
+        if (Date.now() - flashAt <= 500) return;
+        clearTimeout(flashTimer);
+        setFlashSig(null);
+      },
+      { defer: true },
+    ),
+  );
 
   /** What the context chip sends: where the person is, and the row under the cursor. */
   const aiContext = createMemo<ViewContext | null>(() => {
@@ -751,7 +775,8 @@ export function App(props: AppProps): JSX.Element {
     const cur = route().ns;
     return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, press: String(i), active: (ns === "" ? ALL_NS : ns) === cur }));
   });
-  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, active()?.hidden));
+  const denied = createMemo(() => deniedActions(props.me.access, wireNs(route().ns)));
+  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, [...(active()?.hidden ?? []), ...denied()]));
 
   const connText = () => {
     const s = ws.state();
@@ -1061,6 +1086,8 @@ export function App(props: AppProps): JSX.Element {
             bindings={bindingsFor(ctxs())}
             labels={active()?.labels}
             hidden={active()?.hidden}
+            denied={denied()}
+            commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, admin: isAdmin(props.me) }}
             onGuide={() => {
               setHelpOpen(false);
               setGuideOpen(true);

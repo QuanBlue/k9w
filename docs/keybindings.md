@@ -24,6 +24,18 @@ A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts 
 
 Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
 
+## When the cluster stops answering
+
+A list that stops updating is marked `[stale 12s]` in its title with the reason, keeps its rows and asks again every few seconds. It refreshes by itself when the API server answers.
+
+## Columns
+
+`w` shows every column of a list. Events are newest first (LAST SEEN) unless you sort by another column, and show COUNT. A frame narrower than 90 characters keeps NAME, STATUS and READY and the other columns that fit, instead of scrolling sideways.
+
+## What your role shows
+
+With the viewer role (in the cluster's access table, or in the namespace you are in) the hints leave out every write, shell, port-forward and Secret key, the header shows `[RO]`, and `?` marks those keys "not allowed for your role". Pressing one still asks the server, which answers with its refusal. A status line message is dropped when you move to another view.
+
 ## Unsaved changes
 
 The YAML editor, the Security and Server sections of the admin console and its AI section hold your edits until you save them. Leaving one of them with unsaved edits, by any route (`Esc`, a command, another section, a breadcrumb, the browser's back and forward, switching cluster, signing out), opens an "Unsaved changes" dialog:
@@ -34,7 +46,7 @@ The YAML editor, the Security and Server sections of the admin console and its A
 | `<Discard>` | Drop the edits and go |
 | `<Cancel>` or `Esc` | Stay |
 
-- **Editor.** `<Apply>` can open the conflict dialog (`<Force apply>`). If the apply fails, you stay.
+- **Editor.** `<Apply>` can open the dialog for an object that changed meanwhile (below). If the apply fails, you stay.
 - **Security and Server.** `<Save>` opens the usual summary, asks for a code if needed and restarts k9w; you move on when k9w is back. If you cancel, the save is refused, or k9w moves to another address, you do not. The two sections share their edits, so moving between them asks too.
 - **AI.** If the save fails, you stay and the form shows why.
 - Closing or reloading the tab shows the browser's own prompt.
@@ -550,14 +562,14 @@ The editor is vim, always on (there is no switch). It opens in **normal mode**: 
 
 | Key | Action |
 |---|---|
-| `:w` | Apply (server-side apply, field manager `k9w`) and stay in the editor |
+| `:w` | Apply (replace the object, as `kubectl edit` does) and stay in the editor |
 | `:wq`, `:x` | Apply, then go back when it worked |
 | `:q` | Back; with changes that were not applied it asks first (see [Unsaved changes](#unsaved-changes)) |
 | `Ctrl-s` (`Cmd-s` on macOS) | Apply, then go back (in any mode) |
 | `Esc` | Vim's alone: from insert, visual or replace mode back to normal mode, or cancels a half-typed command (`d`, `3`...). In plain normal mode it does nothing, once or twice: only `:q` leaves |
 | Everything else | vim's normal, insert and visual keys, `/` search, `u` undo, `Ctrl-r` redo, `.` repeat. `q` records a macro (it does not leave) |
 
-The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[modified]` after a change. If another field manager owns a field you changed, the conflict dialog lists the fields and offers `<Force apply>`; it is never forced without that confirmation. YAML that still holds masked values (`********`) is refused: open a Secret with `e`, which reveals the real values first (and asks for `Enter` when you arrive by a link).
+The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[modified]` after a change. Apply replaces the whole object with what you see: a line you remove is removed (`status` and `managedFields` are not sent where the server owns them). If someone else changed the object since you opened it, nothing is written and a dialog offers `<Reload>` (drops your edits), `<Diff>` (the object now against your text) and `<Keep editing>` (also `Esc` or a click outside; saving stays refused until you reload). A change of only `status` or bookkeeping, such as a controller makes all the time, is taken over and your text is saved on top of it. There is no force. When the object is deleted, the editor, describe and YAML views show `[deleted]` and say so. YAML that still holds masked values (`********`) is refused: open a Secret with `e`, which reveals the real values first (and asks for `Enter` when you arrive by a link).
 
 ### Decode
 

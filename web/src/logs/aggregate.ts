@@ -105,7 +105,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
   }
 
   function onPods(f: TableFrame) {
-    if (disposed) return;
+    if (disposed || f.t === "stale") return; // the last known pods stay
     if (f.t === "err") {
       if (f.reason === "rate_limited") watchTimer = setTimeout(watchPods, 2000);
       else fail(`cannot watch the pods: ${f.code ? f.code + " " : ""}${f.message}`);

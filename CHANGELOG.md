@@ -38,6 +38,29 @@ change flags, chart values or the API.
 - `securityContext.runAsUser: 0` is refused, and so is an age recipient with a bad checksum
   (`backup.objectStorage.recipients`), which before passed the schema and crashed the rollout.
 
+### Changed
+
+- The YAML editor now replaces the object (an update with its `resourceVersion`, as
+  `kubectl edit` and k9s do) instead of server-side apply. A line you remove is removed, the first
+  edit of an object made with `kubectl apply` no longer conflicts, and there is no "Force" any
+  more: when someone else changed the object, nothing is written and you choose to reload or
+  compare. Unknown or duplicate fields are refused. Saving needs the `update` RBAC verb (the
+  `k9w-edit` role has it; add it to custom roles that only grant `patch`). Assistant proposals
+  are still server-side applied.
+- Schema and validation errors of the API server are shown as one readable line.
+- Describe, YAML and the editor show `[deleted]` when the object they show is deleted.
+- An account with the viewer role sees no write, shell or port-forward hints, and `[RO]` in the
+  header; `?` marks those keys. The keys still reach the server, which refuses them.
+- `?` lists every command, as far as the server and the account have it.
+- A status line message no longer follows you into another view.
+- Shell and log errors are plain words ("the container is not running"), without status numbers.
+- When the Kubernetes API stops answering, lists say `[stale 12s]` and keep trying, a new view
+  says it is still waiting, and the header recovers within seconds of the cluster. New `/ws`
+  frame `stale`.
+- Events are newest first by default and show a COUNT column.
+- On a narrow screen lists drop the less useful columns and keep NAME, STATUS and READY; `w`
+  shows all of them.
+
 ### Added
 
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live

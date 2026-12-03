@@ -1,0 +1,46 @@
+// The commands of the "?" overlay. Every word the command bar knows is named
+// here (helpCommands.test.ts), left out only when the server or the account has
+// no use for it.
+
+export interface CommandHelpOpts {
+  ai?: boolean;
+  portForward?: boolean;
+  admin?: boolean;
+}
+
+type Row = [command: string, description: string, needs?: keyof CommandHelpOpts];
+
+const COMMANDS: Row[] = [
+  [":<resource> [ns]", "Open a resource (pods, svc, deploy, crd...)"],
+  [":ns [name]", "Namespaces / switch namespace"],
+  [":helm [ns]", "Helm releases (also :chart, :charts)"],
+  [":pulses [ns|all]", "Dashboard of the cluster's state (also :pulse, :pu)"],
+  [":rbac [role]", "Rules of a ClusterRole (:rbac <name>) or a Role (:rbac <ns>/<name>); no name lists ClusterRoles"],
+  [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
+  [":pf", "Active port forwards (also :portforwards)", "portForward"],
+  [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],
+  [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],
+  [":theme", "Theme picker (live preview)"],
+  [":theme <name>|auto", "Set a theme; auto follows the OS"],
+  [":ai", "The assistant (also :assistant)", "ai"],
+  [":aikeys", "My API keys for the assistant", "ai"],
+  [":admin [section]", "Admin console", "admin"],
+  [":users", "Accounts", "admin"],
+  [":audit", "Audit log", "admin"],
+  [":settings", "Server settings", "admin"],
+  [":aiadmin", "Assistant administration", "admin"],
+  [":stats", "Statistics (also :statistics)", "admin"],
+  [":backup", "Backup and restore", "admin"],
+  [":passwd", "Change your password (when you signed in)"],
+  [":passkeys", "My passkeys: add, rename, delete (when you signed in)"],
+  [":logout", "Sign out"],
+  [":logout-all", "Sign out everywhere"],
+  [":q", "How to leave: k9w runs in a browser tab (also :quit)"],
+  [":help", "This help"],
+  [":guide", "User guide (English / Tiếng Việt)"],
+  [":about", "About k9w: version, license, repository (also :version)"],
+];
+
+export function commandRows(o: CommandHelpOpts): [string, string][] {
+  return COMMANDS.filter(([, , needs]) => !needs || o[needs]).map(([c, d]) => [c, d]);
+}

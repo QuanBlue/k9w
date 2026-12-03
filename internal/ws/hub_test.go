@@ -484,12 +484,66 @@ func TestHubRetriesThenFails(t *testing.T) {
 	s, r := newSub(t, "1")
 	_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
 	f := r.next(t)
+	if f.T != "stale" {
+		t.Fatalf("got %+v, want stale first", f)
+	}
+	f = r.next(t)
 	if f.T != "err" || f.Code != http.StatusBadGateway {
 		t.Fatalf("got %+v", f)
 	}
 	if src.listCount() != 3 { // first try + MaxRetries
 		t.Fatalf("lists=%d", src.listCount())
 	}
+}
+
+// An outage after the first list: one stale frame, no giving up, a fresh
+// snapshot when the API server answers again. A later subscriber is told too.
+func TestHubStaleUntilTheAPIReturns(t *testing.T) {
+	src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+	h := testHub(src)
+	defer h.Close()
+	s, r := newSub(t, "1")
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
+		t.Fatal(err)
+	}
+	r.snapshot(t)
+	stream := <-src.streams
+	src.setListErr(errors.New("dial tcp: connection refused"))
+	stream.ev <- errors.New("connection reset")
+	if f := r.next(t); f.T != "stale" {
+		t.Fatalf("got %+v, want stale", f)
+	}
+	late, lr := newSub(t, "2")
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", late); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := lr.next(t), lr.next(t), lr.next(t); a.T != "cols" || b.T != "rows" || c.T != "stale" {
+		t.Fatalf("late subscriber got %s %s %s", a.T, b.T, c.T)
+	}
+	for deadline := time.Now().Add(3 * time.Second); src.listCount() < 6; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d lists", src.listCount())
+		}
+	}
+	src.setListErr(nil)
+	if f := r.next(t); f.T != "cols" {
+		t.Fatalf("got %+v, want a fresh snapshot", f)
+	}
+}
+
+func TestCapDelay(t *testing.T) {
+	if d := capDelay(30*time.Second, nil); d != outageRetry {
+		t.Fatalf("%v", d)
+	}
+	if d := capDelay(30*time.Second, &kube.StatusError{Code: 429, RetryAfter: 40 * time.Second}); d != 40*time.Second {
+		t.Fatalf("%v", d)
+	}
+}
+
+func (f *fakeSource) setListErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 func TestHubSelectorsInKey(t *testing.T) {

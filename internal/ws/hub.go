@@ -141,6 +141,7 @@ type HubOptions struct {
 	RetryBase   time.Duration // first retry delay after a failure (1 s)
 	MaxRetries  int           // consecutive list failures before giving up (5)
 	ListTimeout time.Duration // per page (60 s)
+	SlowList    time.Duration // a first page later than this is reported as stale (10 s)
 	Logger      *slog.Logger
 
 	// MaxWatches and MaxWatchesPerIdentity bound the open watches, lingering
@@ -178,6 +179,9 @@ func (o *HubOptions) defaults() {
 	}
 	if o.MaxRetries == 0 {
 		o.MaxRetries = 5
+	}
+	if o.SlowList == 0 {
+		o.SlowList = 10 * time.Second
 	}
 	if o.ListTimeout == 0 {
 		o.ListTimeout = 60 * time.Second
@@ -612,6 +616,7 @@ type watch struct {
 	lingerGen uint64
 	idleSince time.Time // when the last subscriber left
 	closed    bool
+	stale     []byte           // stale body while the API server does not answer, else nil
 	counted   int              // rows reported to the hub's counters
 	lay       *layout          // extended tables: current layout
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
@@ -639,6 +644,7 @@ type msg struct {
 	more  bool
 	event kube.EventType // set for watch events
 	fail  []byte         // terminal err body
+	stale []byte         // the data is old from now on
 }
 
 func (w *watch) run(ctx context.Context) {
@@ -655,10 +661,18 @@ func (w *watch) run(ctx context.Context) {
 	}
 	t := time.NewTicker(w.hub.opt.Tick)
 	defer t.Stop()
+	slow := time.NewTimer(w.hub.opt.SlowList)
+	defer slow.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-slow.C:
+			w.mu.Lock()
+			if w.cols == nil && w.stale == nil {
+				w.setStaleLocked(staleBody(http.StatusGatewayTimeout, "the Kubernetes API server has not answered yet"))
+			}
+			w.mu.Unlock()
 		case r := <-polls:
 			w.mu.Lock()
 			w.applyUsageLocked(r)
@@ -669,6 +683,11 @@ func (w *watch) run(ctx context.Context) {
 				return
 			}
 			w.mu.Lock()
+			if m.stale != nil {
+				w.setStaleLocked(m.stale)
+				w.mu.Unlock()
+				continue
+			}
 			w.apply(m)
 			w.mu.Unlock()
 			if m.event == "" && w.overBudget() {
@@ -688,6 +707,15 @@ func (w *watch) run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// setStaleLocked tells the subscribers, once per outage, that no fresh data
+// comes. The next snapshot (a cols frame) ends it.
+func (w *watch) setStaleLocked(body []byte) {
+	if w.stale == nil {
+		w.broadcast(body)
+	}
+	w.stale = body
 }
 
 func (w *watch) apply(m msg) {
@@ -713,6 +741,7 @@ func (w *watch) apply(m msg) {
 			w.carried = w.table
 		}
 		w.cols, w.lay = m.cols, m.lay
+		w.stale = nil
 		w.table = make(map[string]entry, len(m.rows))
 		clear(w.pending)
 		w.broadcast(m.cols)
@@ -772,6 +801,9 @@ func (w *watch) flushLocked() {
 // snapshotLocked sends the current table to one subscriber.
 func (w *watch) snapshotLocked(s *Sub) {
 	if w.cols == nil {
+		if w.stale != nil {
+			s.Send(withID(s.ID, w.stale))
+		}
 		return // the first page has not arrived; it is broadcast when it does
 	}
 	s.Send(withID(s.ID, w.cols))
@@ -784,7 +816,11 @@ func (w *watch) snapshotLocked(s *Sub) {
 	})
 	// Chunks of at most a page of rows and about maxDiffBytes each.
 	bodies := rowsBodies(rows, w.listing)
-	if s.Wait != nil && len(bodies) > 1 {
+	paced := s.Wait != nil && len(bodies) > 1
+	if w.stale != nil {
+		bodies = append(bodies, w.stale)
+	}
+	if paced {
 		// A big table: replay it from a goroutine, a chunk each time the
 		// subscriber has room, and hold the live frames back meanwhile. Nothing
 		// blocks while the hub or the watch is locked.
@@ -956,6 +992,9 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 	}
 	w.ns = w.key.ns // Subscribe already dropped it for cluster-scoped resources
 	failures := 0
+	// listed: a list has worked. Such a watch holds rows somebody looks at, so it
+	// outlasts any outage and asks again every few seconds.
+	listed := false
 	// restarts counts watch failures and instant ends since a watch last ran
 	// for HealthyAfter, so a list that works with a watch that does not cannot
 	// re-list in a tight loop.
@@ -967,18 +1006,26 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 		}
 		if err != nil {
 			failures++
-			if !retryable(err) || failures > w.hub.opt.MaxRetries {
+			if !retryable(err) || (!listed && failures > w.hub.opt.MaxRetries) {
 				log.Debug("list failed", "err", err)
 				send(msg{fail: failBody(err)})
 				return
 			}
 			log.Debug("list failed, retrying", "err", err, "attempt", failures)
-			if !sleep(ctx, retryDelay(w.hub.opt.RetryBase, failures, err)) {
+			if failures == 1 && !send(msg{stale: staleFrom(err)}) {
+				return
+			}
+			delay := retryDelay(w.hub.opt.RetryBase, failures, err)
+			if listed {
+				delay = capDelay(delay, err)
+			}
+			if !sleep(ctx, delay) {
 				return
 			}
 			continue
 		}
 		failures = 0
+		listed = true
 		for {
 			start := time.Now()
 			err = w.watchOnce(ctx, rv, send, &rv)
@@ -1121,6 +1168,25 @@ func retryable(err error) bool {
 		return true
 	}
 	return se.Code == http.StatusGone || se.Code == http.StatusTooManyRequests || se.Code >= 500
+}
+
+// outageRetry is the longest wait between lists of a watch that had data.
+const outageRetry = 5 * time.Second
+
+// capDelay shortens d to outageRetry, but not below what the server asked for.
+func capDelay(d time.Duration, err error) time.Duration {
+	capped := min(d, outageRetry)
+	if se, ok := kube.AsStatus(err); ok {
+		capped = max(capped, min(se.RetryAfter, maxRetryAfter))
+	}
+	return capped
+}
+
+func staleFrom(err error) []byte {
+	if se, ok := kube.AsStatus(err); ok {
+		return staleBody(se.Code, se.Message)
+	}
+	return staleBody(http.StatusBadGateway, "cannot reach the Kubernetes API server")
 }
 
 func failBody(err error) []byte {

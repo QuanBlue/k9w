@@ -671,6 +671,9 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 	p := old
 	p.SID = sid
 	p.Rot = old.LID != ""
+	// Before the old ID is marked: a socket on it that is checked in between
+	// must already find the login in use.
+	s.noteLogin(p, now)
 	// Every copy of the old cookie was last refreshed by now, so the idle
 	// timeout ends them all before this entry is dropped.
 	until := now.Add(s.idle + clockSkew)
@@ -708,7 +711,6 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 		s.invalidate(old.User)
 		p.Epoch = u.SessionEpoch
 	}
-	s.noteLogin(p, now)
 	return p, nil
 }
 

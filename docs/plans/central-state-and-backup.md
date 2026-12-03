@@ -82,7 +82,7 @@ Ràng buộc: Secret tối đa 1 MiB; không cho k9w quyền tạo Secret tuỳ 
 | `k9w-ai` (cấu hình, API key đã mã hoá) | có | |
 | `k9w-clusters` (kubeconfig cluster từ xa, đã mã hoá) | có | |
 | `k9w-stats`, `k9w-ai-usage` | có | |
-| `k9w-conv-*` | tuỳ chọn khi export (mặc định có) | xem Q1 |
+| `k9w-conv-*` | tuỳ chọn khi export (~~mặc định có~~ **mặc định không**, ADR 0019) | xem Q1 |
 | `settings.json` (local mode) | có | |
 | `k9w-logins`, `k9w-activity`, `k9w-portforwards`, `k9w-challenges` | **không** | trạng thái ngắn hạn |
 | Audit | **không** | D2: nằm ở hệ thống log ngoài |
@@ -132,7 +132,7 @@ Ràng buộc: Secret tối đa 1 MiB; không cho k9w quyền tạo Secret tuỳ 
 
 | # | Câu hỏi | Chốt |
 |---|---|---|
-| Q1 | Bản backup có kèm hội thoại AI không? | Mặc định **có**, bỏ chọn được khi export (mặc định, chưa phản đối) |
+| Q1 | Bản backup có kèm hội thoại AI không? | ~~Mặc định **có**~~ Đã thay bằng [ADR 0019](../decisions/0019-backup-conversations-opt-in.md): mặc định **không**, phải chọn khi export |
 | Q2 | Mã hoá backup tự động lên object storage | **Khoá công khai (age/X25519)**, khoá riêng admin giữ ngoài cluster — *chủ dự án chốt* |
 | Q3 | Restore: thay toàn bộ hay gộp | **Thay toàn bộ** + đăng xuất mọi người; có xem trước và tự backup trạng thái hiện tại trước khi ghi — *chủ dự án chốt* |
 | Q4 | Hội thoại AI giữ bao lâu | Xoá sau **7 ngày** không dùng; tối đa **10 hội thoại/người**; pool 16 shard — *chủ dự án chốt* |

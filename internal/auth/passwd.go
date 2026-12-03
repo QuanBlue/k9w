@@ -156,7 +156,7 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		s.log.Error("auth: changing password", "err", err)
 		s.record(sess.Username, ip, audit.PasswordChange, audit.Failure)
-		return ErrUnavailable
+		return storeError(err)
 	}
 	try.succeed(now)
 	s.clearDelays(r.Context(), sess.Username)

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -136,4 +138,50 @@ func CheckUsage(data map[string][]byte) error {
 		return fmt.Errorf("%w: the usage counters", store.ErrNewerSchema)
 	}
 	return err
+}
+
+// KeepUsedToday returns the usage counters of a backup being restored with
+// what was already counted today kept: a restore must not give today's token
+// budgets back, nor end a running cooldown. For every person it takes the
+// higher count of today and the later end of a cooldown. Counters that cannot
+// be read (a damaged current state) leave the backup's as they are.
+func KeepUsedToday(restored, current map[string][]byte, now time.Time) (map[string][]byte, error) {
+	cur, err := decodeUsage(current[usageDataKey])
+	if err != nil {
+		return restored, nil
+	}
+	d, err := decodeUsage(restored[usageDataKey])
+	if err != nil {
+		return nil, err
+	}
+	today := dayKey(now)
+	changed := false
+	for key, n := range cur.Days[today] {
+		if have := d.Days[today][key]; n > have {
+			d.addTokens(today, key, n-have)
+			changed = true
+		}
+	}
+	for user, end := range cur.Cool {
+		if end > now.UnixMilli() && end > d.Cool[user] {
+			if d.Cool == nil {
+				d.Cool = map[string]int64{}
+			}
+			d.Cool[user] = end
+			changed = true
+		}
+	}
+	if !changed {
+		return restored, nil
+	}
+	raw, err := encodeUsage(d)
+	if err != nil {
+		return nil, err
+	}
+	out := maps.Clone(restored)
+	if out == nil {
+		out = map[string][]byte{}
+	}
+	out[usageDataKey] = raw
+	return out, nil
 }

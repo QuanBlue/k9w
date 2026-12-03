@@ -183,8 +183,13 @@ export function TableFrame(props: {
             {props.explain?.(err().code)}
             {err().code ? `${err().code}: ` : ""}
             {err().message}
+            {m.total() > 0 ? ". These rows are old." : ""}
           </Banner>
         )}
+      </Show>
+      {/* Rows kept under an error or a stalled watch are dimmed (styles.css). */}
+      <Show when={m.total() > 0 && (m.error() || m.stale())}>
+        <span class="rows-old" hidden />
       </Show>
       <Show when={props.notice}>
         <Banner level="err">{props.notice}</Banner>

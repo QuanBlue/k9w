@@ -29,7 +29,8 @@ it with `image.digest`, or set `image.pullPolicy=Always` to get the newest build
 pod restarts. Images are signed: [verify the image](security.md#verify-the-image).
 
 Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
-takes it in place of `deploy/helm/k9w`.
+takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package is signed:
+[verify the chart](security.md#verify-the-chart).
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \

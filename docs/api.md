@@ -181,10 +181,21 @@ given or enrolled; the codes keep their older names.)
 - `passwordRequired` is true when the caller already has a full session (an account that
   predates the mandatory second factor). Confirming then needs `{code, password}` with the
   current password: without it the answer is `400 bad_request`, a wrong one is
-  `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
+  `401 invalid_credentials` and counts toward the session's counter (the fifth failure ends
+  the session: `401 unauthenticated`); it never makes the account wait. Success ends
   every other session of the account; the answer carries the caller's new cookie.
 - Failed login: `401`, code `invalid_credentials`, same body for unknown user and wrong
-  password. Rate limit or lockout: `429`, code `rate_limited`, with a `Retry-After` header.
+  password. Refusals carry a `Retry-After` header: `429 locked` (a wait of the name, of the
+  name with this address, or of this known device), `429 rate_limited` (the limit per client
+  address), `503 busy` (too many passwords wait to be hashed). They are the same for names
+  that are not accounts. See [security.md](security.md#rate-limiting-and-lockout).
+- The answer of the step that completes a sign-in (`/api/auth/login` when no second factor
+  follows, `/api/auth/totp`, `/api/auth/totp/enroll`, the passkey `login/finish` and
+  `register/finish`) carries `recentFailures: {count, last}` when the account had failed
+  sign-ins since its previous one (`last` is RFC 3339). A sign-in with a second factor also
+  sets the known-device cookie `__Host-k9w-device` (`__Secure-k9w-device` under a base path).
+- Step-up and `POST /api/auth/password` from a session: a wrong code or password answers
+  `401 invalid_credentials`; the fifth ends the session (`401 unauthenticated`).
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
@@ -313,6 +324,8 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP, passkeys and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
+| POST | `/api/admin/users/{name}/unlock` | | `{user}`; clears the sign-in waits of the name (every address and device). Allowed on the caller's own account. Audited as `user_unlock` |
+| GET | `/api/admin/signin` | | `{delayed: [{username, until?, addresses, devices, overCap, capUntil?, failures}], unknownNames, cap, capPer, untrustedProxy?: {peer, first, last, count}}`: the accounts that wait now, how many names that are not accounts wait, and a peer that sent forwarding headers without being a trusted proxy (last 24 hours) |
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a

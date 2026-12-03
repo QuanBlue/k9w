@@ -104,7 +104,7 @@ Signed-in users manage passkeys with `:passkeys`: add, rename, delete (each need
 
 If every second factor is lost, an operator runs `k9w user reset-2fa <name>`; the user enrolls again at the next login and gets new recovery codes. A recovery code alone signs in but cannot add a new factor, because it is not a step-up.
 
-Wrong passwords and codes are rate limited, and repeated failures lock the account name for a growing time; see [security.md](security.md#rate-limiting-and-lockout).
+Wrong passwords and codes make the next attempts from that address wait (1, 5, then 30 minutes from the third failure), and a browser that signed in with a second factor is remembered for 90 days and keeps signing in while someone else guesses. The counts are kept in `logins.json` next to the users file; see [security.md](security.md#rate-limiting-and-lockout).
 
 ## Other `k9w user` commands
 
@@ -113,10 +113,11 @@ All take `--users-file` (or `K9W_USERS_FILE`). A running server notices changes 
 | Command | Effect |
 |---|---|
 | `k9w user list` | Name, groups, TOTP yes/no, number of passkeys, number of recovery codes left, status |
-| `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions. `--temporary` (also on `user add`) makes the user choose a new password at the next login |
+| `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions and clears the sign-in waits. `--temporary` (also on `user add`) makes the user choose a new password at the next login |
 | `k9w user disable <name>` | Blocks login and ends existing sessions |
 | `k9w user enable <name>` | Allows login again |
-| `k9w user reset-2fa <name>` | Removes TOTP, passkeys and recovery codes; ends existing sessions |
+| `k9w user unlock <name>` | Clears the sign-in waits of the name, from every address and device (also the `u` key in the admin console's Users section) |
+| `k9w user reset-2fa <name>` | Removes TOTP, passkeys and recovery codes; ends existing sessions; clears the sign-in waits |
 | `k9w user delete <name>` | Deletes the account, its stored conversations and its rows in the access tables of the clusters (`clusters.json`), so that an account created later under the same name does not inherit them. A running server keeps the tables it loaded until it restarts; delete accounts in the console to avoid that. If the tables cannot be written, the command says so and what to do |
 
 Each command writes one audit line (to standard error for the CLI). Passwords and hashes are never printed.

@@ -834,6 +834,7 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 
 | Cannot be read or written | Effect on a replica |
 |---|---|
+| Anything in `k9w-keys` | Three failed reads in a row (about 6 seconds; longer when the reads hang instead of failing) and the replica cannot see a restore's lock, so it behaves as if one held: every request but `/healthz` gets `503`, and sockets, port forwards and assistant turns are cut, until a read succeeds. This acts sooner than the 10 seconds of the next row |
 | Revoked sessions (`k9w-keys`) | Its last copy is used for 10 seconds, then every signed-in request gets `503 auth_unavailable`. A revocation it has seen is not forgotten |
 | Account records (`k9w-users`) | `503` once the cached record expires, as with one replica |
 | Sign-in limits (`k9w-logins`) | Its last copy and its own failures are used for 30 seconds (failures are written later); then no password or code is checked (`503`) |

@@ -3,9 +3,9 @@ package ai
 // How the Service keeps its conversations in the ConvStore (ADR 0014).
 //
 // The conversations in Service.convs are a cache of the store. A finished turn
-// marks its conversation dirty and saves it after convSaveDelay (at once when
-// it waits for a question or a proposal, which another replica may have to
-// answer). A turn that is still running lives only here: a replica that dies
+// marks its conversation dirty and saves it before the "done" event (a save
+// that fails is tried again), so that the next message may reach any replica.
+// Other changes are saved after convSaveDelay. A turn that is still running lives only here: a replica that dies
 // in it loses that turn and nothing before it. Before a conversation is used
 // it is read again from the store unless this replica has unsaved changes, so
 // whichever replica gets the next question continues it.
@@ -282,6 +282,20 @@ func (s *Service) save(ctx context.Context, c *conv, must bool) error {
 		return err
 	}
 	return err
+}
+
+// doneSaveTimeout bounds how long the end of a turn waits for its save.
+const doneSaveTimeout = 3 * time.Second
+
+// saveBeforeDone writes the conversation of a turn that just ended. A failure
+// is tried again later, like a timed save.
+func (s *Service) saveBeforeDone(c *conv) {
+	if s.cs == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), doneSaveTimeout)
+	defer cancel()
+	s.retryAfter(c, s.save(ctx, c, false))
 }
 
 // waitSave returns once a save of c that is writing has ended.

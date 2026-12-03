@@ -297,7 +297,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 			ev.Outcome = audit.Denied
 		}
 		ps.report("failed", clientMessage(err))
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 	}
 	s.record(ev)
 }

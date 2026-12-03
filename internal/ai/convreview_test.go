@@ -69,6 +69,32 @@ func (e *env) cached(conv string) *conv {
 	return e.svc.convs[conv]
 }
 
+// askUnsaved is a turn whose save fails, so the conversation stays unsaved on
+// this replica until something saves it (no retry timer is left running).
+func (e *env) askUnsaved(fs []*flakyBackend, text string) []Event {
+	return e.unsaved(fs, "", func() []Event { return e.ask(idAlice, "", text) })
+}
+
+// unsaved runs turn while the store refuses writes; conv is its conversation
+// when the events do not name it.
+func (e *env) unsaved(fs []*flakyBackend, conv string, turn func() []Event) []Event {
+	for _, f := range fs {
+		f.fail.Store(true)
+	}
+	evs := turn()
+	if conv == "" {
+		conv = convOf(evs)
+	}
+	c := e.cached(conv)
+	e.svc.mu.Lock()
+	c.saveTimer.Stop()
+	e.svc.mu.Unlock()
+	for _, f := range fs {
+		f.fail.Store(false)
+	}
+	return evs
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -151,11 +177,8 @@ func TestImmediateSaveThatFailsIsRetried(t *testing.T) {
 func TestDeleteWaitsForAFirstSaveInFlight(t *testing.T) {
 	a, b, fs := flakyReplicas(t)
 	a.script(stepText("x"))
-	conv := convOf(a.ask(idAlice, "", "one"))
+	conv := convOf(a.askUnsaved(fs, "one"))
 	c := a.cached(conv)
-	a.svc.mu.Lock()
-	c.saveTimer.Stop()
-	a.svc.mu.Unlock()
 	f := fs[shardOf(conv)]
 	f.hold.Store(true)
 	var wg sync.WaitGroup
@@ -178,9 +201,9 @@ func TestDeleteWaitsForAFirstSaveInFlight(t *testing.T) {
 // conversations are deleted is not stored afterwards; one started after the
 // deletion is.
 func TestDeletionMarkerStopsAFirstSaveOnAnotherReplica(t *testing.T) {
-	a, b, _ := replicas(t)
+	a, b, fs := flakyReplicas(t)
 	a.script(stepText("x"), stepText("y"))
-	before := convOf(a.ask(idAlice, "", "started before")) // on a, not saved yet
+	before := convOf(a.askUnsaved(fs, "started before")) // on a, not saved yet
 	a.clk.Advance(time.Second)
 	if err := b.svc.DeleteUser(context.Background(), "alice"); err != nil {
 		t.Fatal(err)
@@ -259,12 +282,11 @@ func TestSweepRechecksLastUse(t *testing.T) {
 // 7. A conversation too large to store, on its first save, stays on its
 // replica instead of vanishing at the next read.
 func TestTooLargeFirstSaveStaysOnItsReplica(t *testing.T) {
-	a, _, _ := replicas(t)
+	a, _, fs := flakyReplicas(t)
 	a.script(stepText("x"))
-	conv := convOf(a.ask(idAlice, "", "one"))
+	conv := convOf(a.askUnsaved(fs, "one"))
 	a.svc.mu.Lock()
 	c := a.svc.convs[conv]
-	c.saveTimer.Stop()
 	for i := range c.items {
 		c.items[i].Text = randText(400 << 10)
 	}

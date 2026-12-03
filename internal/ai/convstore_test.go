@@ -386,6 +386,21 @@ func TestAskOnOneReplicaContinueOnAnother(t *testing.T) {
 	}
 }
 
+// The conversation is stored when "done" is sent: the next message may reach
+// another replica at once (state-3), and a crash loses nothing shown (r2life-7).
+func TestStoredWhenDoneIsSent(t *testing.T) {
+	a, b, _ := replicas(t)
+	a.script(stepText("first"))
+	evs := a.ask(idAlice, "", "q")
+	conv, rev := convOf(evs), last(evs).Rev
+	// No flush, no wait.
+	b.script(stepText("second"))
+	evs = b.turn(idAlice, ClientTurn{Conv: conv, Rev: rev, Model: modelRef, Kind: TurnAsk, Text: "and now?"})
+	if d := last(evs); d.End != EndAnswer {
+		t.Fatalf("follow-up on the other replica: %+v", d)
+	}
+}
+
 func TestCloseSavesWhatIsPending(t *testing.T) {
 	a, b, _ := replicas(t)
 	a.script(stepText("answer"))
@@ -421,7 +436,7 @@ func TestStaleTabGetsConflict(t *testing.T) {
 }
 
 func TestConcurrentTurnsOnTwoReplicasLoserIsRefused(t *testing.T) {
-	a, b, _ := replicas(t)
+	a, b, fs := flakyReplicas(t)
 	a.script(stepText("one"))
 	evs := a.ask(idAlice, "", "q")
 	conv, rev1 := convOf(evs), last(evs).Rev
@@ -432,8 +447,13 @@ func TestConcurrentTurnsOnTwoReplicasLoserIsRefused(t *testing.T) {
 	// Both tabs ask at the same time, one on each replica.
 	a.script(stepText("from a"))
 	b.script(stepText("from b"))
-	evA := a.turn(idAlice, ClientTurn{Conv: conv, Rev: rev1, Model: modelRef, Kind: TurnAsk, Text: "qa"})
-	evB := b.turn(idAlice, ClientTurn{Conv: conv, Rev: rev1, Model: modelRef, Kind: TurnAsk, Text: "qb"})
+	// Neither save of the end of a turn works, so both run on revision 1.
+	evA := a.unsaved(fs, conv, func() []Event {
+		return a.turn(idAlice, ClientTurn{Conv: conv, Rev: rev1, Model: modelRef, Kind: TurnAsk, Text: "qa"})
+	})
+	evB := b.unsaved(fs, conv, func() []Event {
+		return b.turn(idAlice, ClientTurn{Conv: conv, Rev: rev1, Model: modelRef, Kind: TurnAsk, Text: "qb"})
+	})
 	a.flush()
 	b.flush() // conflict: b's copy is dropped
 	if _, ok := b.svc.convs[conv]; ok {

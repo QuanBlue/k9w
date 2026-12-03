@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -153,7 +154,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 			res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
 		}
 		opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Failure,
-			Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s part=%s written=%d", b.FileSHA256, part, len(res.Written))})
+			Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s part=%s written=%d", short(b.FileSHA256), part, len(res.Written))})
 		return res, pe
 	}
 
@@ -175,7 +176,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 		return fail("safety backup", err)
 	}
 
-	writes, skipped, err := prepare(b, cur, env)
+	writes, skipped, err := prepare(b, cur, env, opts.Now())
 	if err != nil {
 		return fail("prepare", err)
 	}
@@ -205,10 +206,18 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 	// do it under the lock, then let go.
 	_ = opts.Sleep(ctx, opts.Settle)
 	res.LockReleased = releaseLock(context.WithoutCancel(ctx), keysB, lock.ID) == nil
-	c := b.Manifest.Counts
 	opts.Audit.Record(audit.Event{Action: audit.BackupRestore, User: opts.By, Resource: "backup", Name: envName(env), Outcome: audit.Success,
-		Detail: sourceDetail(opts.Source) + fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s", b.FileSHA256, c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))})
+		Detail: restoreDetail(opts.Source, b, res)})
 	return res, nil
+}
+
+// restoreDetail is the audit detail of a successful restore. The log refuses a
+// detail over 160 characters as a whole ("<invalid>"), so the hashes are cut to
+// 16 characters (as backup_upload does): the worst case stays under it.
+func restoreDetail(source string, b *Bundle, res *Result) string {
+	c := b.Manifest.Counts
+	return sourceDetail(source) + fmt.Sprintf("sha256=%s users=%d admins=%d clusters=%d conversations=%d from=%s safety=%s",
+		short(b.FileSHA256), c.Users, c.Admins, c.Clusters, c.Conversations, b.Manifest.Mode, short(res.SafetySHA256))
 }
 
 func short(s string) string {
@@ -233,7 +242,7 @@ type partWrite struct {
 }
 
 // prepare computes what is written to every part, before anything is.
-func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
+func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []string, error) {
 	var out []partWrite
 	var skipped []string
 	for _, p := range parts() {
@@ -267,6 +276,13 @@ func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
 				out[name] = data[name]
 			}
 			data = out
+		case PartAIUsage:
+			// What was used today stays used (state-4).
+			d, err := ai.KeepUsedToday(data, cur.Parts[PartAIUsage], now)
+			if err != nil {
+				return nil, nil, fmt.Errorf("assistant usage: %w", err)
+			}
+			data = d
 		case PartStats:
 			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				// A stats.json of local mode is plain JSON of any size; a

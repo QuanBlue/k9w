@@ -210,6 +210,10 @@ func (b *backupAPI) info(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 			}
 		}
 	}
+	// How full the state Secrets are (empty in local mode: files).
+	if u := store.Usage(); len(u) > 0 {
+		out["usage"] = u
+	}
 	b.mu.Lock()
 	for tok, p := range b.pending {
 		if p.login == sess.LoginID() && b.now().Before(p.expires) {
@@ -284,7 +288,7 @@ func (b *backupAPI) export(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	if err := decodeBody(r, &body); err != nil {
 		return err
 	}
-	pass, err := backup.NewPassphrase(body.Passphrase)
+	pass, err := backup.NewExportPassphrase(body.Passphrase)
 	if err != nil {
 		return backupErr(http.StatusBadRequest, "weak_passphrase", strings.TrimPrefix(err.Error(), "backup: "))
 	}
@@ -481,19 +485,22 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// reserve makes room for a new checked backup of sess: it drops the login's
+// reserve makes room for a new checked backup of sess: it drops the account's
 // previous one and the expired ones, and refuses when the others fill the
 // process. It runs under the busy slot, so no other upload is in flight.
 func (b *backupAPI) reserve(sess auth.Session) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.reserveLocked(sess.LoginID())
+	return b.reserveLocked(sess.Username)
 }
 
-func (b *backupAPI) reserveLocked(login string) error {
+// reserveLocked drops the previous checked backup of the same account, of
+// whatever login: an administrator who lost the tab or signed in again is not
+// blocked by their own (state-5).
+func (b *backupAPI) reserveLocked(user string) error {
 	now := b.now()
 	for tok, p := range b.pending {
-		if p.login == login || !now.Before(p.expires) {
+		if p.user == user || !now.Before(p.expires) {
 			b.dropLocked(tok)
 		}
 	}
@@ -510,7 +517,7 @@ func (b *backupAPI) keep(sess auth.Session, bundle *backup.Bundle, pass *backup.
 	defer b.mu.Unlock()
 	now := b.now()
 	login := sess.LoginID()
-	if err := b.reserveLocked(login); err != nil {
+	if err := b.reserveLocked(sess.Username); err != nil {
 		return "", time.Time{}, err
 	}
 	tok := rand.Text()

@@ -257,7 +257,7 @@ func (s *Server) objectTarget(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	namespaced, found, err := c.Scope(r.Context(), gvr)
 	switch {
 	case err != nil:
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 	case !found:
 		writeError(w, http.StatusNotFound, "not_found", unknownResource)
 	case !namespaced:
@@ -287,7 +287,7 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 	}
 	obj, err := c.GetObject(r.Context(), gvr, ns, name)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	masked := kube.Sanitize(gvr, obj)
@@ -315,7 +315,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	}
 	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
@@ -335,7 +335,7 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kub
 	}
 	ns, err := c.Namespaces(r.Context())
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	if ns == nil {
@@ -353,7 +353,7 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube
 	}
 	rs, err := c.Resources(r.Context())
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	if rs == nil {
@@ -414,12 +414,16 @@ func apiNotFound(w http.ResponseWriter, _ *http.Request) {
 
 // kubeError passes Kubernetes errors through with their status. Other
 // errors (network, decoding) become 502 with a generic message.
-func (s *Server) kubeError(w http.ResponseWriter, err error) {
+func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 	if se, ok := kube.AsStatus(err); ok && se.Code >= 400 && se.Code < 600 {
 		writeError(w, se.Code, snake(se.Reason), se.Message)
 		return
 	}
 	s.log.Error("kubernetes request failed", "err", err)
+	// A request the caller gave up says nothing about the cluster.
+	if r.Context().Err() == nil {
+		s.clusters.Suspect(requestScope(r).info.ID)
+	}
 	writeError(w, http.StatusBadGateway, "upstream_error", "cannot reach the Kubernetes API server")
 }
 

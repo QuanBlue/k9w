@@ -611,3 +611,13 @@ func TestTestPrimary(t *testing.T) {
 		t.Fatalf("an unreachable primary must fail with an error: %+v", res)
 	}
 }
+
+// One record cannot take the shared store: the big fields are capped (state-2).
+func TestSpecSizeLimits(t *testing.T) {
+	big := strings.Repeat("a", maxCADataBytes+1)
+	_, err := resolve(Spec{Server: "https://h:6443", Token: "t", CAData: big}, nil)
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "caData" {
+		t.Fatalf("%v", err)
+	}
+}

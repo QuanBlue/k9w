@@ -323,6 +323,10 @@ func (s *SecretBackend) statusError(method string, code int, body []byte) error 
 	var st apiStatus
 	_ = json.Unmarshal(body, &st)
 	msg := st.Message
+	if (code == http.StatusUnprocessableEntity || code == http.StatusRequestEntityTooLarge) &&
+		(strings.Contains(msg, "Too long") || strings.Contains(msg, "may not be more than") || code == http.StatusRequestEntityTooLarge) {
+		return &FullError{Secret: s.name}
+	}
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
@@ -352,6 +356,7 @@ func (s *SecretBackend) Load(ctx context.Context) (Snapshot, error) {
 	if obj.Data == nil {
 		obj.Data = map[string][]byte{}
 	}
+	noteUsage(s.namespace, s.name, obj.Data)
 	return Snapshot{Data: obj.Data, Version: meta.ResourceVersion, meta: b}, nil
 }
 
@@ -390,5 +395,6 @@ func (s *SecretBackend) Save(ctx context.Context, base Snapshot, data map[string
 	if code != http.StatusOK {
 		return s.statusError("PUT", code, b)
 	}
+	noteUsage(s.namespace, s.name, data)
 	return nil
 }

@@ -712,6 +712,14 @@ at most two statistics updates and six usage updates a minute from a pod that ha
 count (more near a daily token limit), a write per sign-in attempt, per port forward made or
 ended and per passkey step, and about one per finished assistant turn (to the conversation's shard).
 
+**Capacity.** A Secret holds 1 MiB. In a cluster `k9w-users` takes roughly 2,000 to 2,800
+accounts (fewer with long names or passkeys) and `k9w-clusters` a few hundred clusters. When a
+Secret k9w has read or written is 80% full, administrators get a `StateAlmostFull` warning in
+the header diagnostic, and `GET /api/admin/backup` lists the usage. A write the API server
+refuses for size answers `507 state_full` and names the Secret; reads and sign-ins of enrolled
+users keep working. To make room delete unused accounts, passkeys or clusters. A cluster record
+is bounded: CA data 64 KiB, client certificate 32 KiB, key and token 16 KiB.
+
 ## Upgrade and uninstall
 
 ### Upgrading to the install user
@@ -781,6 +789,28 @@ kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 
 While the policy exists (a Kustomize install, say), annotate a Secret before deleting it:
 `kubectl -n k9w annotate secret <name> k9w.io/allow-wipe=true`.
+
+### Rolling back to an older release
+
+An older k9w does not know what a newer one stored. Before going back:
+
+- **Settings changed in the admin console (local mode).** From this release on, k9w keeps keys
+  it does not know and applies the others. Releases before it (v0.1.0 included) set the **whole**
+  file aside as `settings.json.failed` when it holds one unknown key, such as
+  `feature-port-forward`, so session timeouts, the group allowlist and trusted proxies silently
+  go back to the flags and defaults. Reset newer settings first, or repeat the old values as
+  flags. After rolling forward again, check for `settings.json.failed` and rename it back.
+- **Passkeys.** A release without passkeys disables every account that has one ("the account is
+  disabled (delete and recreate it)"). Do not delete it: the newer release accepts it again.
+  Keep one administrator with TOTP only until you are sure you will not roll back.
+- **AI budgets.** An older release may neither count nor keep the daily token usage, so limits
+  restart from zero while it runs.
+- **Stored conversations.** A release without them shows none and does not delete those of
+  accounts you delete or disable; they are readable again after rolling forward.
+- **Restores.** An older replica ignores the restore lock. Do not restore while replicas run
+  different releases.
+- **Helm.** `helm rollback` brings back old values too. To change only the image, use
+  `helm upgrade --reuse-values --set image.tag=<old>`.
 
 ### What protects the state
 

@@ -39,16 +39,49 @@ func (r *relay) view() *relayView {
 	return v
 }
 
+// listener is the socket in use; swap replaces it.
+func (r *relay) listener() net.Listener {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ln
+}
+
+// swap replaces the socket by one for addr, which may overlap the current one
+// (another host, the same port), so the current one is closed first. If addr
+// cannot be opened the old address is opened again and the error is returned.
+// Connections already accepted are not touched.
+func (r *relay) swap(listen func(string) (net.Listener, error), addr string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old := r.ln.Addr().String()
+	_ = r.ln.Close()
+	ln, err := listen(addr)
+	if err != nil {
+		back, berr := listen(old)
+		if berr != nil {
+			return errors.Join(err, berr) // the closed socket stays: the server ends
+		}
+		r.ln = back
+		return err
+	}
+	r.ln = ln
+	return nil
+}
+
 // Close closes the socket.
-func (r *relay) Close() error { return r.ln.Close() }
+func (r *relay) Close() error { return r.listener().Close() }
 
 // Addr is the address of the socket.
-func (r *relay) Addr() net.Addr { return r.ln.Addr() }
+func (r *relay) Addr() net.Addr { return r.listener().Addr() }
 
 func (r *relay) pump() {
 	for {
-		c, err := r.ln.Accept()
+		ln := r.listener() // waits for a swap in progress
+		c, err := ln.Accept()
 		if err != nil {
+			if r.listener() != ln {
+				continue // swapped: accept on the new socket
+			}
 			if errors.Is(err, net.ErrClosed) {
 				r.err = err
 				close(r.dead)
@@ -101,4 +134,4 @@ func (v *relayView) Close() error {
 	return nil
 }
 
-func (v *relayView) Addr() net.Addr { return v.r.ln.Addr() }
+func (v *relayView) Addr() net.Addr { return v.r.Addr() }

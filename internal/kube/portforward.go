@@ -32,42 +32,11 @@ import (
 // refusal is a *StatusError with code 403. The answer is checked again by the
 // API server when a stream is opened.
 func (c *Client) CanPortForward(ctx context.Context, ns, pod string) error {
-	if c.readOnly {
-		return ErrReadOnly
-	}
-	body, err := json.Marshal(map[string]any{
-		"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
-		"spec": map[string]any{"resourceAttributes": map[string]string{
-			"verb": "create", "version": "v1", "resource": "pods", "subresource": "portforward", "namespace": ns, "name": pod,
-		}},
-	})
+	ok, err := c.Can(ctx, Access{Verb: "create", Version: "v1", Resource: "pods", Subresource: "portforward", Namespace: ns, Name: pod})
 	if err != nil {
 		return err
 	}
-	u := c.base.JoinPath("apis", "authorization.k8s.io", "v1", "selfsubjectaccessreviews")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(string(body)))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return statusFromBody(resp)
-	}
-	var review struct {
-		Status struct {
-			Allowed bool `json:"allowed"`
-		} `json:"status"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxErrorBody)).Decode(&review); err != nil {
-		return fmt.Errorf("decode access review: %w", err)
-	}
-	if !review.Status.Allowed {
+	if !ok {
 		return &StatusError{Code: http.StatusForbidden, Reason: "Forbidden",
 			Message: fmt.Sprintf("you may not create pods/portforward on pod %q in namespace %q", pod, ns)}
 	}

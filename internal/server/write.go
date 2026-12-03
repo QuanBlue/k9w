@@ -517,6 +517,15 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if t.isSecret() && kube.HasMaskedValue(obj) {
 		return badRequest("masked_values", "the YAML holds masked values (********); reveal the Secret and edit the real values")
 	}
+	// Two ways to write. The editor replaces the object (editObject, edit.go);
+	// an assistant proposal, which the gate put into the context, stays a
+	// server-side apply.
+	if ps, _ := r.Context().Value(proposalKey{}).(*proposalState); ps == nil {
+		if force {
+			return badRequest("bad_request", "force applies only to assistant proposals; an edit is refused when the object changed")
+		}
+		return s.editObject(w, r, c, t, format, obj)
+	}
 	meta := obj["metadata"].(map[string]any)
 	// Server-side apply refuses managedFields; resourceVersion would turn
 	// every status update in between into a conflict. Field ownership
@@ -546,7 +555,7 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 			se, _ := kube.AsStatus(err)
 			return &refusal{status: http.StatusConflict, code: "apply_conflict", msg: se.Message, outcome: audit.Failure}
 		}
-		return err
+		return explainWrite(err)
 	}
 	masked := kube.Sanitize(t.gvr, res)
 	return s.writeObject(w, format, res, masked)

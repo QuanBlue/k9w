@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- The YAML editor now replaces the object (an update with its `resourceVersion`, as
+  `kubectl edit` and k9s do) instead of server-side apply. A line you remove is removed, the first
+  edit of an object made with `kubectl apply` no longer conflicts, and there is no "Force" any
+  more: when someone else changed the object, nothing is written and you choose to reload or
+  compare. Unknown or duplicate fields are refused. Saving needs the `update` RBAC verb (the
+  `k9w-edit` role has it; add it to custom roles that only grant `patch`). Assistant proposals
+  are still server-side applied.
+- Schema and validation errors of the API server are shown as one readable line.
+
 ### Added
 
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live

@@ -253,6 +253,21 @@ for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
   ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
 done
 
+# Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
+# to a hook that deletes before it creates), and the admission policy keeps them.
+for f in "$out/defaults.yaml" "$root/deploy/kustomize/base/install.yaml"; do
+  ! grep -q 'helm.sh/hook' "$f" || { echo "FAIL  $(basename "$f"): a hook without a cluster"; fail=1; }
+  [ "$(grep -c '^kind: ValidatingAdmissionPolicy$' "$f")" = 1 ] && [ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' "$f")" = 1 ] ||
+    { echo "FAIL  $(basename "$f"): no state guard"; fail=1; }
+  grep -qF -- "        resourceNames: [$(printf '%s, ' "${state[@]}" | sed 's/, $//')]" "$f" ||
+    { echo "FAIL  $(basename "$f"): the state guard does not name exactly k9w's own Secrets"; fail=1; }
+done
+good no-state-guard "${url[@]}" --set stateGuard.enabled=false
+good state-guard-old-kube "${url[@]}" --kube-version 1.29.0
+for r in no-state-guard state-guard-old-kube; do
+  ! grep -q 'ValidatingAdmissionPolicy' "$out/$r.yaml" || { echo "FAIL  $r: the state guard was rendered"; fail=1; }
+done
+
 # One replica: nothing of the several-replica set-up is rendered.
 for pat in 'K9W_REPLICAS' 'PodDisruptionBudget' 'sessionAffinity' 'podAntiAffinity' 'RollingUpdate' 'K9W_AUDIT'; do
   if grep -v '^ *#' "$out/defaults.yaml" | grep -q "$pat"; then

@@ -1,0 +1,66 @@
+{{- /*
+Refuses any request that would erase one of k9w's state Secrets (secrets.yaml):
+a replace that leaves it without data (`kubectl replace`, a GitOps "replace" or
+"force" sync, `helm rollback --force` to a release of an older chart) and a delete,
+even of an empty one (k9w cannot create it again, and `kubectl replace --force` deletes
+before it creates). Not refused: k9w itself (its ServiceAccount, or the field
+manager "k9w" of `k9w restore` run with an operator's kubeconfig, which empties the
+parts a backup lacks), the deletion of the namespace, and a Secret annotated
+k9w.io/allow-wipe=true. ValidatingAdmissionPolicy needs Kubernetes 1.30.
+*/ -}}
+{{- if and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+{{- $name := printf "%s-state" (include "k9w.clusterName" .) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE, DELETE]
+        # What is matched, not a permission.
+        resources:
+          - secrets
+        resourceNames: [{{ include "k9w.secretNames" . | replace " " ", " }}]
+  matchConditions:
+    # k9w's own writes are never judged.
+    - name: not-k9w
+      expression: >-
+        request.userInfo.username != "system:serviceaccount:" + request.namespace + ":{{ include "k9w.fullname" . }}"
+  validations:
+    - expression: >-
+        request.operation != "UPDATE"
+        || !has(oldObject.data) || size(oldObject.data) == 0
+        || (has(object.data) && size(object.data) > 0)
+        || (has(object.metadata.annotations) && "k9w.io/allow-wipe" in object.metadata.annotations && object.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (has(request.options) && has(request.options.fieldManager) && request.options.fieldManager == "k9w")
+      message: >-
+        refused: this would erase k9w state (accounts, keys, clusters). Do not use --force
+        or replace on these Secrets; see "Upgrade and uninstall" in docs/deploy.md.
+    - expression: >-
+        request.operation != "DELETE"
+        || (has(oldObject.metadata.annotations) && "k9w.io/allow-wipe" in oldObject.metadata.annotations && oldObject.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp))
+      message: >-
+        refused: k9w keeps its state in this Secret and cannot create it again. To delete it
+        on purpose, first run kubectl annotate secret NAME k9w.io/allow-wipe=true
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+{{- end }}

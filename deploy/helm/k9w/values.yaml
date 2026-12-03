@@ -470,3 +470,12 @@ priorityClassName: ""
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# ---- State protection (docs/deploy.md "Upgrade and uninstall") -----------------------
+# A ValidatingAdmissionPolicy that refuses to empty (`--force`, `kubectl replace`, a GitOps
+# "replace" sync) or delete k9w's own state Secrets, for everyone but k9w. Needs Kubernetes
+# 1.30 (skipped on older clusters) and the right to create admission policies. To delete a
+# Secret on purpose: kubectl annotate secret NAME k9w.io/allow-wipe=true, or uninstall the
+# release first (the policy goes with it, the Secrets stay).
+stateGuard:
+  enabled: true

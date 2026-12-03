@@ -29,6 +29,7 @@ type fakeAPI struct {
 	authSeen []string
 	impSeen  []string
 	paths    []string
+	managers []string // the fieldManager of each PUT
 }
 
 const fakeToken = "fake-test-token"
@@ -53,6 +54,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		f.write(w)
 	case http.MethodPut:
+		f.managers = append(f.managers, r.URL.Query().Get("fieldManager"))
 		var obj struct {
 			Metadata struct {
 				ResourceVersion string            `json:"resourceVersion"`
@@ -313,5 +315,28 @@ func TestInClusterOutsideCluster(t *testing.T) {
 	}
 	if _, err := InClusterNamespace(); err == nil {
 		t.Skip("running inside a cluster")
+	}
+}
+
+// The chart's admission policy refuses to empty a state Secret, except for the
+// writes named "k9w": a restore from outside the cluster empties parts.
+func TestSecretBackendNamesItsWrites(t *testing.T) {
+	f := &fakeAPI{exists: true, rv: 1, data: map[string][]byte{"a": []byte("1")}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	b, err := NewSecretBackend(&rest.Config{Host: srv.URL, BearerToken: fakeToken}, "k9w", UsersSecretName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	snap, err := b.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Save(ctx, snap, map[string][]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.managers) != 1 || f.managers[0] != "k9w" {
+		t.Fatalf("fieldManager of the writes: %q, want [k9w]", f.managers)
 	}
 }

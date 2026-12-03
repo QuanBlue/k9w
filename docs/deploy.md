@@ -79,8 +79,8 @@ route host, marked `# CHANGE`. Keep them equal. For a different namespace or a s
 render your own manifests with Helm (`helm template ... > install.yaml`) instead of
 patching the base.
 
-`kubectl delete -k` deletes the four Secrets too, unlike `helm uninstall`. Back them up
-first.
+`kubectl delete -k` deletes the namespace and with it k9w's Secrets, unlike `helm
+uninstall`. Back them up first.
 
 ## Create the first user
 
@@ -562,8 +562,9 @@ The chart renders one NetworkPolicy for the k9w pod:
 
 ## Where k9w keeps its data
 
-The chart creates these Secrets in the release namespace, empty, whatever the values, and the
-Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
+The chart creates these Secrets in the release namespace, empty, whatever the values (with
+Helm, in a hook, and only when one is missing: see [What protects the state](#what-protects-the-state)),
+and the Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
 All have `helm.sh/resource-policy: keep`. It uses them the same way with one replica and with
 several, and needs no database and no volume.
 
@@ -616,14 +617,52 @@ and add `k9w-conv-0` … `k9w-conv-15` to the `resourceNames` of the Role rule f
 k9w Secrets. `conv-key` is added to `k9w-keys` at the first start.
 
 The Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
-a new install in the same namespace (Helm or Kustomize) uses the same accounts, keys and
-clusters. To delete them:
+a new install in the same namespace (Helm, under the same or another release name, or
+Kustomize) uses the same accounts, keys and clusters. A second release beside a running one
+is refused, since the two would share them.
+
+To delete them on purpose, uninstall first (the admission policy goes with the release; give
+it a few seconds), then:
 
 ```sh
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
   k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
 kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 ```
+
+While the policy exists (a Kustomize install, say), annotate a Secret before deleting it:
+`kubectl -n k9w annotate secret <name> k9w.io/allow-wipe=true`.
+
+### What protects the state
+
+> Earlier versions of the chart listed the Secrets, empty, in every release, and
+> **`helm upgrade --force` or `helm rollback --force` then wiped every account, key and
+> cluster.** Upgrade to this chart before using `--force`. The upgrade itself is safe, with or
+> without `--force`: existing Secrets keep their data.
+
+- **Helm never writes a Secret that exists.** The chart leaves it out of the release. A missing
+  one is created by a `pre-install` and `pre-upgrade` hook, which is part of no release either,
+  so `upgrade` and `rollback`, forced or not, have nothing to replace. `helm get manifest` does
+  not show the Secrets (`helm get hooks` shows those a hook created). Do not install with
+  `--no-hooks`: the pod would not start for want of its Secrets. `helm upgrade` creates again a
+  Secret someone removed, empty: restore its content from a backup.
+- **An admission policy refuses the rest** (`stateGuard`, Kubernetes 1.30 or later): a request
+  that would leave one of these Secrets without data, and any delete of one. This covers
+  `kubectl replace`, `kubectl replace --force`, a GitOps "replace" or "force" sync, and
+  `rollback --force` to an old release. k9w's own writes are not affected, nor is deleting the
+  whole namespace. On an older cluster, or without the right to create admission policies
+  (`stateGuard.enabled=false`), nothing refuses them: never replace or force manifests that
+  contain the Secrets.
+- **Tools that render the chart** (`helm template`, Argo CD, `kubectl apply -k`) see plain
+  Secrets without data, as before. Applying them keeps what is in them. Leave "replace" and
+  "force" off for them; with the policy such a sync fails instead of erasing.
+- **Rolling back to an earlier chart version** fails the first time with
+  `no Secret with the name "k9w-users" found`, and changes none of the Secrets. Run the same
+  command again, **without `--force`**. The admission policy stays behind (the old release does
+  not know it); to remove it: `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding
+  <name>`, the one ending in `-state` that `kubectl get validatingadmissionpolicy` lists.
+- An upgrade is refused when one of these Secrets lacks `helm.sh/resource-policy: keep`
+  (re-created by hand): Helm could delete it. The message gives the command that adds it.
 
 ## Backup and restore
 
@@ -1185,7 +1224,8 @@ is not charged to the server's container.
   every minute with `keep` 2, retention, a missing bucket, `k9w backup --to`, and a restore
   from the bucket into local mode and into a kind namespace. Needs docker; kind and helm unless
   `NO_KIND=1`.
-- `hack/kind-install-e2e.sh`: kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
+- `hack/kind-install-e2e.sh` (which also forces an upgrade and a rollback and tries to
+  replace a state Secret): kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the
   gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `k9w:viewer` and

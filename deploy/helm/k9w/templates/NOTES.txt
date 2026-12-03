@@ -124,8 +124,14 @@ restoring one deletes the conversations stored at that time.
 
 k9w keeps its state (accounts, keys, sign-ins, statistics, assistant settings and conversations,
 remote clusters) in the Secrets k9w-* of this namespace. They are kept when the release is
-uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup);
-docs/deploy.md "Backup and restore".
+uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup), before
+upgrades, and turn on scheduled backups (backup.objectStorage); docs/deploy.md "Backup and restore".
+{{- if and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+An admission policy refuses to empty or delete these Secrets (stateGuard).
+{{- else }}
+WARNING: no admission policy protects these Secrets ({{ if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}stateGuard.enabled is false{{ else }}it needs Kubernetes 1.30{{ end }}):
+never replace or force-apply manifests that contain them, and never delete them.
+{{- end }}
 {{- $obs := include "k9w.objectStorage" . | fromJson }}
 {{- $ob := ((.Values.backup).objectStorage) | default dict }}
 {{- if $obs.on }}

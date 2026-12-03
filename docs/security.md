@@ -38,7 +38,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
 | Operator with `kubectl exec` into the k9w pod | Run `k9w user ...` and read the pod's Secrets, if RBAC allows |
 | Someone who can read the k9w namespace's Secrets | Read the user records and the keys, and with the keys decrypt TOTP secrets, stored API keys, remote cluster credentials and stored assistant conversations |
-| Someone who can write the k9w namespace's Secrets | Delete state, put back an older copy of a record, clear lockouts and token counters; not make a session or a valid signed record without the keys. See [Replicas](#replicas) |
+| Someone who can write the k9w namespace's Secrets | Delete state, put back an older copy of a record, clear lockouts and token counters; not make a session or a valid signed record without the keys. See [Replicas](#replicas). The chart's [state guard](deploy.md#what-protects-the-state) stops accidents (a forced upgrade, a replace), not this person: whoever may update a Secret may annotate it |
 | Whoever holds a backup file (`.k9wb`) | With the passphrase or an age identity, everything the keys protect. Without it, the size and the key derivation parameters. See [Backups](#backups) |
 | Whoever can read or write the backup bucket | Read: object names, sizes and times. Write: delete backups or plant one encrypted to the public keys. See [Scheduled backups](#scheduled-backups-to-object-storage) |
 | Someone who gets code execution inside k9w | Use the impersonation permission |

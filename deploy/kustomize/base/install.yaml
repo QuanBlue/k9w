@@ -891,3 +891,67 @@ spec:
               - ALL
             privileged: false
             readOnlyRootFilesystem: true
+---
+# Source: k9w/templates/state-guard.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: k9w-k9w-state
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE, DELETE]
+        # What is matched, not a permission.
+        resources:
+          - secrets
+        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
+  matchConditions:
+    # k9w's own writes are never judged.
+    - name: not-k9w
+      expression: >-
+        request.userInfo.username != "system:serviceaccount:" + request.namespace + ":k9w"
+  validations:
+    - expression: >-
+        request.operation != "UPDATE"
+        || !has(oldObject.data) || size(oldObject.data) == 0
+        || (has(object.data) && size(object.data) > 0)
+        || (has(object.metadata.annotations) && "k9w.io/allow-wipe" in object.metadata.annotations && object.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (has(request.options) && has(request.options.fieldManager) && request.options.fieldManager == "k9w")
+      message: >-
+        refused: this would erase k9w state (accounts, keys, clusters). Do not use --force
+        or replace on these Secrets; see "Upgrade and uninstall" in docs/deploy.md.
+    - expression: >-
+        request.operation != "DELETE"
+        || (has(oldObject.metadata.annotations) && "k9w.io/allow-wipe" in oldObject.metadata.annotations && oldObject.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp))
+      message: >-
+        refused: k9w keeps its state in this Secret and cannot create it again. To delete it
+        on purpose, first run kubectl annotate secret NAME k9w.io/allow-wipe=true
+---
+# Source: k9w/templates/state-guard.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: k9w-k9w-state
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+spec:
+  policyName: k9w-k9w-state
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: k9w

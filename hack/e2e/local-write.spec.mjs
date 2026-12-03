@@ -67,7 +67,9 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await selectRow(page, "lw-edit");
   await page.keyboard.press("e");
   await expect(page.locator(".editor-host .cm-editor")).toBeVisible();
-  await setYaml(page, `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: lw-edit, namespace: ${NS}}\ndata: {mode: viewer}\n`);
+  // The live object, so that the save carries its resourceVersion.
+  const live = (await api(page, "GET", `/api/object/_/v1/configmaps/${NS}/lw-edit?format=yaml`)).body.yaml;
+  await setYaml(page, live.replace("mode: original", "mode: viewer"));
   await page.keyboard.press("Control+s");
   await expect(page.locator(".banner.err")).toContainText(/apply refused by Kubernetes \(403\)/);
   await expect(page.locator(".banner.err")).toContainText(/forbidden/);

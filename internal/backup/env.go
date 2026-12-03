@@ -53,7 +53,7 @@ type part struct {
 // must already be in place.
 func parts() []part {
 	out := []part{
-		{PartUsers, true, store.UserSchemaPasskeys, store.UsersSecretName},
+		{PartUsers, true, store.UserSchemaLatest, store.UsersSecretName},
 		{PartAI, true, ai.StoreSchema, store.AISecretName},
 		{PartClusters, true, clusters.StoreSchema, store.ClustersSecretName},
 		{PartStats, false, stats.Schema, store.StatsSecretName},

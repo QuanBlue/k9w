@@ -58,7 +58,7 @@ const (
 
 // Defaults for the auth settings (spec 11.3).
 const (
-	DefaultSessionIdle     = 12 * time.Hour
+	DefaultSessionIdle     = 30 * time.Minute
 	DefaultSessionAbsolute = 12 * time.Hour
 	// MaxSessionAbsolute caps --session-absolute-timeout: one login lasts at most this long.
 	MaxSessionAbsolute = 12 * time.Hour
@@ -384,7 +384,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: a second factor (TOTP or passkey) is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
 	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
-	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 12h, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
+	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 30m, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
 	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")

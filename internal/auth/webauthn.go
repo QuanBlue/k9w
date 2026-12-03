@@ -113,6 +113,16 @@ type passkeyData struct {
 	RPID     string    `json:"rpId"`
 	Created  time.Time `json:"created"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+	// Suspect is when the signature counter went backwards: the passkey may
+	// have been copied, and it is refused from then on.
+	Suspect time.Time `json:"suspect,omitzero"`
+}
+
+// verifiedUser reports whether the authenticator has ever verified its user
+// (PIN, fingerprint, face) with this passkey: it did at registration or at a
+// later use.
+func (k passkeyData) verifiedUser() bool {
+	return protocol.AuthenticatorFlags(k.Flags).HasUserVerified()
 }
 
 // passkey is an opened stored credential.
@@ -183,7 +193,7 @@ func openPasskey(key []byte, u store.User, p store.Passkey) (passkey, error) {
 }
 
 // usablePasskeys are the passkeys of u that can answer a challenge here: those
-// that open and were made for this host name.
+// that open, were made for this host name and are not suspected to be copied.
 func (s *Service) usablePasskeys(u store.User) []passkey {
 	if s.rp.wa == nil {
 		return nil
@@ -195,7 +205,7 @@ func (s *Service) usablePasskeys(u store.User) []passkey {
 			s.log.Error("auth: cannot decrypt a passkey; was totp-key replaced?", "user", u.Username, "passkey", shortID(p.ID))
 			continue
 		}
-		if k.RPID == s.rp.id {
+		if k.RPID == s.rp.id && k.Suspect.IsZero() {
 			out = append(out, k)
 		}
 	}
@@ -361,6 +371,7 @@ func (cs *challengeStore) take(_ context.Context, k challengeKey, p payload, now
 
 var (
 	errClonedPasskey = errors.New("auth: passkey signature counter went backwards")
+	errNotVerified   = errors.New("auth: the authenticator did not verify the user")
 	errNoSuchPasskey = errors.New("auth: passkey is not registered")
 )
 
@@ -371,7 +382,15 @@ func (s *Service) beginAssertion(ctx context.Context, u store.User, p payload, p
 	if len(keys) == 0 {
 		return protocol.PublicKeyCredentialRequestOptions{}, errNoPasskey
 	}
-	opts, data, err := s.rp.wa.BeginLogin(newWAUser(u, keys), webauthn.WithUserVerification(protocol.VerificationPreferred))
+	// A step-up opens exec, Secrets and administration: the authenticator
+	// must verify the user. At sign-in the password is the other factor, and a
+	// passkey that never verified its user (an older registration with a key
+	// without a PIN) still signs in, but earns no step-up.
+	uv := protocol.VerificationRequired
+	if purpose == ceremonyLogin && slices.ContainsFunc(keys, func(k passkey) bool { return !k.verifiedUser() }) {
+		uv = protocol.VerificationPreferred
+	}
+	opts, data, err := s.rp.wa.BeginLogin(newWAUser(u, keys), webauthn.WithUserVerification(uv))
 	if err != nil {
 		return protocol.PublicKeyCredentialRequestOptions{}, err
 	}
@@ -385,21 +404,27 @@ func (s *Service) beginAssertion(ctx context.Context, u store.User, p payload, p
 // verifyAssertion checks what the authenticator returned for challenge c and
 // records the new signature counter, both inside the compare-and-swap that
 // writes the account: of two concurrent assertions with the same counter only
-// one passes. It returns the account and the ID of the passkey the response
-// names (empty when it names none).
+// one passes. It returns the account, the ID of the passkey the response
+// names (empty when it names none) and whether the authenticator verified the
+// user.
 //
 // The library checks the challenge, the origin, the RP ID hash, the user
 // presence flag, the signature and that the credential is the account's. User
-// verification is asked for but not required: the password is the other factor.
-// A counter that did not move forward is refused here (the library only marks
-// it); an authenticator without a counter reports 0 every time and passes.
-func (s *Service) verifyAssertion(ctx context.Context, p payload, c challenge, response []byte, now time.Time) (u store.User, id string, err error) {
+// verification is required for a step-up and for a passkey that has ever
+// verified its user. A counter that did not move forward is refused here (the
+// library only marks it) and marks the passkey suspect: whoever holds the other
+// copy cannot use it either, and every session of the account ends. An
+// authenticator without a counter reports 0 every time and passes.
+func (s *Service) verifyAssertion(ctx context.Context, p payload, c challenge, response []byte, purpose ceremony, now time.Time) (u store.User, id string, verified bool, err error) {
 	parsed, perr := protocol.ParseCredentialRequestResponseBytes(response)
 	if perr != nil {
-		return store.User{}, "", errWrongCode
+		return store.User{}, "", false, errWrongCode
 	}
 	id = passkeyID(parsed.RawID)
+	verified = parsed.Response.AuthenticatorData.Flags.HasUserVerified()
+	cloned := false
 	u, err = s.users.Update(ctx, p.User, func(u *store.User) error {
+		cloned = false
 		if u.Disabled || !p.matches(*u) {
 			return errStale
 		}
@@ -410,19 +435,34 @@ func (s *Service) verifyAssertion(ctx context.Context, p payload, c challenge, r
 		keys := s.usablePasskeys(*u)
 		j := slices.IndexFunc(keys, func(k passkey) bool { return k.id == id })
 		if j < 0 {
+			if k, oerr := openPasskey(s.keys.TOTP, *u, u.Passkeys[i]); oerr == nil && !k.Suspect.IsZero() {
+				return errClonedPasskey
+			}
 			return errNoSuchPasskey
+		}
+		if !verified && (purpose == ceremonyStepUp || keys[j].verifiedUser()) {
+			return errNotVerified
 		}
 		cred, verr := s.rp.wa.ValidateLogin(newWAUser(*u, keys), c.data, parsed)
 		if verr != nil {
 			return errWrongCode
 		}
-		if cred.Authenticator.CloneWarning {
-			return errClonedPasskey
-		}
 		d := keys[j].passkeyData
-		d.SignCount = cred.Authenticator.SignCount
-		d.Flags = uint8(cred.Flags.ProtocolValue())
-		d.LastUsed = now.UTC()
+		if cred.Authenticator.CloneWarning {
+			cloned = true
+			d.Suspect = now.UTC()
+			u.SessionEpoch++
+		} else {
+			d.SignCount = cred.Authenticator.SignCount
+			flags := cred.Flags.ProtocolValue()
+			// Once verified, always required. The library keeps the flags of
+			// the registration, so a first verification is noted here.
+			if verified || keys[j].verifiedUser() {
+				flags |= protocol.FlagUserVerified
+			}
+			d.Flags = uint8(flags)
+			d.LastUsed = now.UTC()
+		}
 		sealed, serr := sealPasskey(s.keys.TOTP, *u, d)
 		if serr != nil {
 			return serr
@@ -435,8 +475,11 @@ func (s *Service) verifyAssertion(ctx context.Context, p payload, c challenge, r
 	}
 	if err == nil {
 		s.invalidate(p.User)
+		if cloned {
+			err = errClonedPasskey
+		}
 	}
-	return u, id, err
+	return u, id, verified, err
 }
 
 // --- registration ---------------------------------------------------------
@@ -465,7 +508,7 @@ func (s *Service) beginRegistration(ctx context.Context, u store.User, p payload
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey:        protocol.ResidentKeyRequirementDiscouraged,
 			RequireResidentKey: protocol.ResidentKeyNotRequired(),
-			UserVerification:   protocol.VerificationPreferred,
+			UserVerification:   protocol.VerificationRequired,
 		}),
 		webauthn.WithExclusions(exclude),
 		webauthn.WithCredentialParameters(credentialAlgorithms()),

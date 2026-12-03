@@ -44,6 +44,12 @@ func (s *Service) serveAuth(w http.ResponseWriter, r *http.Request) {
 		h = s.handleLogoutAll
 	case "/api/auth/password":
 		h = s.handlePassword
+	case "/api/auth/enroll-link":
+		h = s.handleEnrollLink
+	case "/api/auth/sessions":
+		method, limit, h = http.MethodGet, 0, s.handleSessions
+	case "/api/auth/sessions/revoke":
+		h = s.handleSessionRevoke
 	default:
 		if method, limit, h = s.passkeyRoute(r.URL.Path); h == nil {
 			WriteError(w, errNotFound)
@@ -148,8 +154,11 @@ func (s *Service) checkPassword(ctx context.Context, name, pw string, try loginT
 	if len(pw) > MaxPasswordLen {
 		return u, exists, false, nil
 	}
+	// An account waiting for its enrollment link has no password: it costs
+	// and answers like an unknown name.
 	hash := s.dummyHash
-	if exists {
+	usable := exists && u.PasswordHash != ""
+	if usable {
 		hash = u.PasswordHash
 	}
 	match, params, verr := verifyPassword(hash, pw)
@@ -158,7 +167,7 @@ func (s *Service) checkPassword(ctx context.Context, name, pw string, try loginT
 		_, _, _ = verifyPassword(s.dummyHash, pw)
 		match = false
 	}
-	ok = match && exists && !u.Disabled
+	ok = match && usable && !u.Disabled
 	if ok && params != s.params {
 		// Parameters were raised (or lowered) since this hash was made.
 		if h, err := HashPassword(pw, s.params); err == nil {

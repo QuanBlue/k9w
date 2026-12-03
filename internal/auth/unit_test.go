@@ -94,15 +94,16 @@ func TestCheckPasswordPolicy(t *testing.T) {
 	}{
 		{"short-fake", false},
 		{"twelve-chars", true},
-		{strings.Repeat("é", 12), true},
-		{strings.Repeat("a", MaxPasswordLen), true},
+		{"éàçïü-unicode-é", true},
+		{strings.Repeat("walnut ferry ", 19) + "signals 42", false},
+		{strings.Repeat("a", MaxPasswordLen), false},
 		{strings.Repeat("a", MaxPasswordLen+1), false},
 		{"fake-password\n", false},
 		{"fake-pass\x00word", false},
 		{"fake-password-\xff", false},
 	}
 	for _, tt := range tests {
-		if err := CheckPasswordPolicy(tt.pw); (err == nil) != tt.ok {
+		if err := CheckPasswordPolicy("", tt.pw); (err == nil) != tt.ok {
 			t.Errorf("CheckPasswordPolicy(%q) = %v", tt.pw, err)
 		}
 	}
@@ -604,7 +605,7 @@ func TestNewValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.idle != 12*time.Hour || s.absolute != 12*time.Hour || !s.require2FA || s.issuer != "k9w" {
+	if s.idle != 30*time.Minute || s.absolute != 12*time.Hour || !s.require2FA || s.issuer != "k9w" {
 		t.Fatal("defaults")
 	}
 }

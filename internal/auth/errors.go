@@ -61,7 +61,9 @@ var (
 	// 401: the passkey request is unknown, too old or already answered.
 	ErrChallengeExpired = &Error{Status: http.StatusUnauthorized, Code: "challenge_expired", Message: "the passkey request expired or was already used; try again"}
 	// 401: the signature counter did not move forward, so the passkey may be a copy.
-	ErrPasskeyCloned = &Error{Status: http.StatusUnauthorized, Code: "passkey_cloned", Message: "passkey refused: its signature counter went backwards, which can mean it was copied; use another method and remove it"}
+	ErrPasskeyCloned = &Error{Status: http.StatusUnauthorized, Code: "passkey_cloned", Message: "passkey refused: its signature counter went backwards, which can mean it was copied; use another method and delete it, or ask an administrator to reset your two-factor"}
+	// 401: the authenticator did not verify its user (PIN, fingerprint, face).
+	ErrPasskeyUnverified = &Error{Status: http.StatusUnauthorized, Code: "passkey_unverified", Message: "the security key did not verify you: set a PIN or fingerprint on it and try again, or use another method"}
 	// 409: deleting the passkey would leave no usable second factor.
 	ErrLastFactor = &Error{Status: http.StatusConflict, Code: "last_factor", Message: "this is the only second factor that works here, and this server requires one; add another passkey first"}
 

@@ -204,7 +204,7 @@ func TestLoad(t *testing.T) {
 				if c.ExecMaxLifetime != 4*time.Hour || c.MaxShellsPerUser != 8 || c.StreamRecheckInterval != time.Minute {
 					t.Errorf("stream defaults: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
 				}
-				if c.TOTPIssuer != "k9w" || c.SessionIdle != 12*time.Hour || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
+				if c.TOTPIssuer != "k9w" || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
 				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin" || len(c.TrustedProxies) != 0 {
@@ -250,9 +250,9 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "idle follows a lowered absolute timeout",
-			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "4h"},
+			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "20m"},
 			check: func(t *testing.T, c *Config) {
-				if c.SessionIdle != 4*time.Hour || c.SessionMax != 4*time.Hour {
+				if c.SessionIdle != 20*time.Minute || c.SessionMax != 20*time.Minute {
 					t.Fatalf("idle %s max %s", c.SessionIdle, c.SessionMax)
 				}
 			},

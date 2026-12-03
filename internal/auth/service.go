@@ -34,7 +34,7 @@ const (
 	// withholds the idle-timeout extension; it grants nothing.
 	BackgroundHeader = "X-K9w-Background"
 
-	DefaultIdleTimeout     = 12 * time.Hour
+	DefaultIdleTimeout     = 30 * time.Minute
 	DefaultAbsoluteTimeout = 12 * time.Hour
 	// MaxAbsoluteTimeout is the longest a login can last.
 	MaxAbsoluteTimeout  = 12 * time.Hour
@@ -68,7 +68,7 @@ type Options struct {
 	// name and path (docs/api.md D.1).
 	BasePath string
 
-	IdleTimeout     time.Duration // default 12 h
+	IdleTimeout     time.Duration // default 30 min
 	AbsoluteTimeout time.Duration // default 12 h; at most MaxAbsoluteTimeout
 	// Revocations persists logged-out session IDs, so they stay refused after
 	// a restart. Nil keeps them in memory only (tests).
@@ -143,7 +143,9 @@ type Service struct {
 	// refresh is how often the cookie of an active session is re-issued.
 	refresh time.Duration
 	table   *sessionTable
-	revoked *store.Revocations
+	// sessions is what the session list shows (sessionlist.go).
+	sessions *sessionRegistry
+	revoked  *store.Revocations
 	// remote is what this replica knows of the others' sign-outs, nil unless
 	// there are several; activity is the shared session activity, nil without
 	// shared state.
@@ -333,7 +335,7 @@ func New(o Options) (*Service, error) {
 		params: params, hashes: newHashQueue(o.MaxConcurrentHashes, 5*time.Second, o.Logger),
 		dummyHash: dummy, ipLim: newIPLimiter(ipRL), ipLimRelaxed: newIPLimiter(ipRL.relaxed()), limits: rl,
 		refresh: min(refreshAfter, o.IdleTimeout/2),
-		table:   table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
+		table:   table, sessions: newSessionRegistry(maxSessions), revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
 		ended: o.AccountEnded,
 	}
@@ -609,7 +611,11 @@ func (s *Service) authenticate(r *http.Request) (Session, error) {
 	case stageChangePw:
 		return Session{}, ErrPasswordChangeRequired
 	}
-	return s.sessionFor(r.Context(), p, now, userActivity(r))
+	sess, err := s.sessionFor(r.Context(), p, now, userActivity(r))
+	if err == nil && userActivity(r) {
+		s.noteSession(r, p, now)
+	}
+	return sess, err
 }
 
 // userActivity reports whether r may slide the idle timeout. Requests marked
@@ -627,6 +633,14 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrUnauthenticated
 	}
 	if err := s.sharedRevocation(ctx, p.SID); err != nil {
+		return Session{}, err
+	}
+	// The owner ended this login from their session list.
+	lref := loginRef(p)
+	if _, revoked := s.table.get(lref); revoked {
+		return Session{}, ErrUnauthenticated
+	}
+	if err := s.sharedRevocation(ctx, lref); err != nil {
 		return Session{}, err
 	}
 	if touch {

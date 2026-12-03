@@ -69,6 +69,8 @@ type SignInStatus struct {
 	Cap            int             `json:"cap"`
 	CapPer         string          `json:"capPer"`
 	UntrustedProxy *UntrustedProxy `json:"untrustedProxy,omitempty"`
+	// Passkeys is what the host name means for the stored passkeys.
+	Passkeys *PasskeyHosts `json:"passkeys,omitempty"`
 }
 
 // SignInStatus returns the accounts that wait now, the names over their cap in
@@ -153,6 +155,13 @@ func (s *Service) SignInWarnings(ctx context.Context) []Warning {
 		out = append(out, Warning{Kind: "UntrustedProxy", Message: fmt.Sprintf(
 			"requests from %s carry X-Forwarded-For or Forwarded, but it is not in --trusted-proxies: every client behind it shares one address. Set trustedProxies to the proxy's addresses; until then the sign-in limit per address is relaxed for it", p.Peer)})
 	}
+	if h, err := s.PasskeyHostStats(ctx); err == nil && h.Orphaned > 0 {
+		msg := fmt.Sprintf("%d passkeys were made for another host name than the external URL and cannot be used", h.Orphaned)
+		if len(h.Stranded) > 0 {
+			msg += "; these accounts have no other second factor besides recovery codes: " + strings.Join(h.Stranded, ", ")
+		}
+		out = append(out, Warning{Kind: "PasskeyHostName", Message: msg + ". Go back to the old host name, or have the owners add new passkeys (an admin can reset their two-factor)"})
+	}
 	st, err := s.SignInStatus(ctx)
 	if err != nil {
 		return out
@@ -175,6 +184,9 @@ func (s *Service) adminSignIn(w http.ResponseWriter, r *http.Request, _ Session)
 	if err != nil {
 		s.log.Error("admin: reading the sign-in limits", "err", err)
 		return ErrUnavailable
+	}
+	if hosts, err := s.PasskeyHostStats(r.Context()); err == nil && hosts.Here+hosts.Orphaned > 0 {
+		st.Passkeys = &hosts
 	}
 	writeJSON(w, http.StatusOK, st)
 	return nil

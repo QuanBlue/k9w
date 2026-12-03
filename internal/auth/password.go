@@ -49,9 +49,11 @@ var (
 	errBadHash         = errors.New("auth: malformed password hash")
 )
 
-// CheckPasswordPolicy enforces the length policy and rejects control
-// characters (usually a pasted newline or terminal escape).
-func CheckPasswordPolicy(pw string) error {
+// CheckPasswordPolicy enforces the policy for a new password of username (which
+// may be empty): the length, no control characters (usually a pasted newline or
+// terminal escape), not the username, and not a common or trivial password
+// (weakpassword.go).
+func CheckPasswordPolicy(username, pw string) error {
 	if !utf8.ValidString(pw) {
 		return errPasswordInvalid
 	}
@@ -66,7 +68,7 @@ func CheckPasswordPolicy(pw string) error {
 			return errPasswordInvalid
 		}
 	}
-	return nil
+	return weakPassword(username, pw)
 }
 
 func (p PasswordParams) orDefault() PasswordParams {

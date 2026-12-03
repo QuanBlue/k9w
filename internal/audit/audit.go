@@ -55,6 +55,13 @@ var (
 	// LoginCap: a name reached its cap of failures per hour; devices that are
 	// not known now wait.
 	LoginCap = Action{"login_cap"}
+	// EnrollLink is the use of a one-time enrollment link (Denied: it was
+	// used, replaced, expired or wrong). UserLink is a new link issued to an
+	// existing account (CLI; the console records a password reset).
+	EnrollLink = Action{"enroll_link"}
+	UserLink   = Action{"user_link"}
+	// SessionRevoke is a user ending one of their other sessions.
+	SessionRevoke = Action{"session_revoke"}
 	// UserUnlock clears the sign-in waits of a name (CLI or admin console).
 	UserUnlock       = Action{"user_unlock"}
 	UserAdd          = Action{"user_add"}

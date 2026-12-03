@@ -434,6 +434,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		svc.WarnOrphanedPasskeys(ctx)
 		// A restore pauses this server, cuts what runs, fences its writes, then
 		// makes it reload (ADR 0016).
 		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now)
@@ -838,7 +839,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	// Records carry an HMAC under keys.Integrity. A record that fails the
 	// check cannot log in; it is audited once and the server keeps running.
 	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
-		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (delete and recreate it)", "user", name)
+		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (written by a newer k9w? upgrade again; else delete and recreate it)", "user", name)
 		al.Record(audit.Event{Action: audit.IntegrityViolation, Resource: "users", Name: name, Outcome: audit.Denied})
 	})
 	if err != nil {

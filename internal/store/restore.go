@@ -216,8 +216,8 @@ func CheckUsers(data map[string][]byte, key []byte, pending bool, adminGroup str
 		if key == nil && rec.MAC != "" {
 			return sum, fmt.Errorf("%w: user %q is signed but the keys have no integrity key", ErrIntegrity, name)
 		}
-		if rec.Schema > UserSchemaPasskeys {
-			return sum, fmt.Errorf("%w: user %q has record format %d; this k9w reads up to %d", ErrNewerSchema, name, rec.Schema, UserSchemaPasskeys)
+		if rec.Schema > UserSchemaLatest {
+			return sum, fmt.Errorf("%w: user %q has record format %d; this k9w reads up to %d", ErrNewerSchema, name, rec.Schema, UserSchemaLatest)
 		}
 		u, bad, err := s.decode(name, raw)
 		if err != nil {

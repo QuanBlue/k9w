@@ -39,7 +39,13 @@ const (
 type activityRecord struct {
 	Seen    int64 `json:"s"`
 	Expires int64 `json:"e"`
+	// M describes the session for the session list; absent from older
+	// releases, and dropped first when the document grows too large.
+	M *sessionMeta `json:"m,omitempty"`
 }
+
+// maxActivityBytes keeps the document within the 1 MiB of a Secret.
+const maxActivityBytes = 700 << 10
 
 type activitySync struct {
 	b     store.Backend
@@ -52,6 +58,8 @@ type activitySync struct {
 	pending map[string]activityRecord
 	// queued is the last time queued per session, to skip near repeats.
 	queued map[string]activityRecord
+	// meta describes the queued sessions.
+	meta map[string]sessionMeta
 	// timer runs the next write, due at due.
 	timer  *time.Timer
 	due    time.Time
@@ -63,7 +71,7 @@ type activitySync struct {
 func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, log *slog.Logger) *activitySync {
 	step := min(maxActivityStep, idle/4)
 	return &activitySync{b: b, now: now, log: log, step: step, every: min(maxActivityEvery, step/2),
-		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}}
+		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}, meta: map[string]sessionMeta{}}
 }
 
 // note records that sid was used at seen; expires is when its login ends.
@@ -84,6 +92,7 @@ func (a *activitySync) note(sid string, seen, expires time.Time) {
 		if len(a.queued) >= 2*maxActivity {
 			clear(a.queued)
 		}
+		maps.DeleteFunc(a.meta, func(id string, _ sessionMeta) bool { _, ok := a.queued[id]; return !ok })
 	}
 	r := activityRecord{Seen: seen.Unix(), Expires: expires.Unix()}
 	a.queued[sid], a.pending[sid] = r, r
@@ -92,6 +101,41 @@ func (a *activitySync) note(sid string, seen, expires time.Time) {
 	} else {
 		a.scheduleLocked(min(a.every, newSessionEvery))
 	}
+}
+
+// describe attaches the description of a session to what is written of it.
+func (a *activitySync) describe(ref string, m sessionMeta) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.queued[ref]; !ok || a.closed {
+		return
+	}
+	old, had := a.meta[ref]
+	if had && old == m {
+		return
+	}
+	a.meta[ref] = m
+	// A new description goes out with the next write, even without a newer time.
+	a.pending[ref] = a.queued[ref]
+	a.scheduleLocked(a.every)
+}
+
+// sessionsOf returns the described sessions of user that any replica wrote.
+func (a *activitySync) sessionsOf(ctx context.Context, user string) map[string]seenSession {
+	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	defer cancel()
+	snap, err := a.b.Load(ctx)
+	if err != nil {
+		a.log.Warn("auth: cannot read the shared session activity", "err", err)
+		return nil
+	}
+	out := map[string]seenSession{}
+	for ref, r := range decodeActivity(snap.Data[activityDataKey]) {
+		if r.M != nil && r.M.User == user {
+			out[ref] = seenSession{sessionMeta: *r.M, seen: time.Unix(r.Seen, 0), expires: time.Unix(r.Expires, 0)}
+		}
+	}
+	return out
 }
 
 // scheduleLocked makes sure what is pending is written within d.
@@ -116,6 +160,12 @@ func (a *activitySync) flush() {
 	a.mu.Lock()
 	batch := a.pending
 	a.pending = map[string]activityRecord{}
+	for ref, r := range batch {
+		if m, ok := a.meta[ref]; ok {
+			r.M = &m
+			batch[ref] = r
+		}
+	}
 	a.timer = nil
 	a.mu.Unlock()
 	if len(batch) == 0 {
@@ -149,8 +199,15 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 		}
 		m := decodeActivity(snap.Data[activityDataKey])
 		for sid, r := range batch {
-			if r.Seen > m[sid].Seen {
+			cur := m[sid]
+			if r.M == nil {
+				r.M = cur.M
+			}
+			if r.Seen > cur.Seen {
 				m[sid] = r
+			} else if cur.M == nil && r.M != nil {
+				cur.M = r.M
+				m[sid] = cur
 			}
 		}
 		now := a.now().Unix()
@@ -161,7 +218,7 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 				delete(m, id)
 			}
 		}
-		raw, err := json.Marshal(m)
+		raw, err := marshalActivity(m)
 		if err != nil {
 			return err
 		}
@@ -179,6 +236,32 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 	return store.ErrConflict
 }
 
+// marshalActivity encodes the document, leaving out the descriptions of the
+// least recently used sessions until it fits.
+func marshalActivity(m map[string]activityRecord) ([]byte, error) {
+	for {
+		raw, err := json.Marshal(m)
+		if err != nil || len(raw) <= maxActivityBytes {
+			return raw, err
+		}
+		var described []string
+		for id, r := range m {
+			if r.M != nil {
+				described = append(described, id)
+			}
+		}
+		if len(described) == 0 {
+			return raw, nil
+		}
+		slices.SortFunc(described, func(x, y string) int { return cmp.Compare(m[x].Seen, m[y].Seen) })
+		for _, id := range described[:(len(described)+3)/4] {
+			r := m[id]
+			r.M = nil
+			m[id] = r
+		}
+	}
+}
+
 // decodeActivity reads the document, by session reference. A damaged one is
 // empty: losing activity only ends sessions sooner. Entries of an earlier
 // release are keyed by session ID; they are read as references, and the next
@@ -193,6 +276,9 @@ func decodeActivity(raw []byte) map[string]activityRecord {
 		ref := store.SessionRef(sid)
 		if cur, ok := m[ref]; ok {
 			r.Seen, r.Expires = max(r.Seen, cur.Seen), max(r.Expires, cur.Expires)
+			if r.M == nil {
+				r.M = cur.M
+			}
 		}
 		m[ref] = r
 	}

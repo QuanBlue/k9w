@@ -22,7 +22,7 @@ func TestFallbackKeepsGroupsCreatedSinceStart(t *testing.T) {
 	})
 	setValues(t, h.st, map[string]string{"groups": liveGroups, "read-only": "false"}, nil)
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // read-only back to its default, in a new generation
+	h.waitFor(h.addr, "gen=2 idle=30m0s") // read-only back to its default, in a new generation
 	f, _ := h.st.Load()
 	if f.Values["groups"] != liveGroups {
 		t.Fatalf("the fallback dropped the live allowlist: %+v", f.Values)

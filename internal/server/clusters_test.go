@@ -33,7 +33,7 @@ func newRecordingAPI(t *testing.T, ns string) *recordingAPI {
 	a := &recordingAPI{}
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		a.seen = append(a.seen, r.Method+" "+r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
+		a.seen = append(a.seen, r.Method+" "+r.URL.Path+" as "+sentAs(r)+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
 		a.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -102,9 +102,12 @@ func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service, opts ...fu
 		api    *recordingAPI
 		groups *[]string
 	}{{"prod", e.prod, &everyone}, {"ops", e.ops, &opsOnly}} {
-		if _, err := e.reg.Add(context.Background(), clusters.Spec{ID: c.id, DisplayName: strings.ToUpper(c.id), Server: c.api.srv.URL, Token: "t", Insecure: &yes, AllowedGroups: c.groups}, false); err != nil {
+		if _, err := e.reg.Add(context.Background(), clusters.Spec{ID: c.id, DisplayName: strings.ToUpper(c.id), Server: c.api.srv.URL, Token: "t", Insecure: &yes, Access: allNamespaces(*c.groups)}, false); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := e.reg.SetAccess(context.Background(), clusters.DefaultID, *allNamespaces(everyone)); err != nil {
+		t.Fatal(err)
 	}
 	hub := ws.NewHub(ws.ClusterSource(e.reg.FactoryFor), ws.HubOptions{})
 	t.Cleanup(hub.Close)
@@ -421,4 +424,14 @@ func TestNamespaceScopedAccess(t *testing.T) {
 	if w := e.get("/api/clusters"); strings.Contains(w.Body.String(), `"id":"prod"`) {
 		t.Fatalf("the cluster is still listed: %s", w.Body)
 	}
+}
+
+// allNamespaces is the table that gives the groups their role on all namespaces
+// (the migration leaves viewers and editors without namespaces, assess-1 D3).
+func allNamespaces(groups []string) *[]clusters.AccessEntry {
+	t := clusters.MigrateAccess(groups)
+	for i := range t {
+		t[i].None = false
+	}
+	return &t
 }

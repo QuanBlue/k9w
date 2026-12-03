@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessEntry, AdminCluster } from "./api";
-import { accessCell, cleanTable, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
+import { accessCell, allNamespacesRow, cleanTable, effective, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
 
 const e = (subject: "user" | "group", name: string, role: AccessEntry["role"], namespaces: string[] = []): AccessEntry => ({ subject, name, role, namespaces });
 
@@ -14,7 +14,9 @@ describe("the checks of the access form", () => {
   it("refuses the names the server refuses", () => {
     expect(nameProblem("user", "bob")).toBe("");
     expect(nameProblem("user", "a:b")).toMatch(/no ':'/);
-    expect(nameProblem("group", "k9w:admin")).toMatch(/fixed row/);
+    // assess-1 D4: k9w:admin has a row like any group; kubeadm: is reserved (authz-10).
+    expect(nameProblem("group", "k9w:admin")).toBe("");
+    expect(nameProblem("group", "kubeadm:cluster-admins")).toMatch(/reserved/);
     expect(nameProblem("group", "k9w:ns:a:viewer")).toMatch(/reserved/);
     expect(nameProblem("group", "system:masters")).toMatch(/reserved/);
     expect(nameProblem("group", "a,b")).toMatch(/commas/);
@@ -26,6 +28,24 @@ describe("the checks of the access form", () => {
     expect(tableProblem([e("user", "bob", "viewer"), e("user", "bob", "viewer")])).toMatch(/row 2: the same entry twice/);
     expect(tableProblem([e("user", "bob", "viewer", ["Bad"])])).toMatch(/row 1: namespace "Bad"/);
     expect(tableProblem([e("user", "bob", "custom")])).toMatch(/custom/);
+    expect(tableProblem([e("group", "k9w:app-admin", "custom")])).toMatch(/no Kubernetes rights/);
+    expect(tableProblem([{ ...e("user", "bob", "viewer", ["a"]), none: true }])).toMatch(/none/);
+    expect(tableProblem([e("user", "bob", "viewer"), { ...e("user", "bob", "viewer"), none: true }])).toBe("");
+  });
+
+  it("keeps none on a row without namespaces only", () => {
+    expect(cleanTable([{ ...e("user", "bob", "viewer"), none: true }])).toEqual([{ ...e("user", "bob", "viewer"), none: true }]);
+    expect(cleanTable([{ ...e("user", "bob", "viewer", ["a"]), none: true }])).toEqual([e("user", "bob", "viewer", ["a"])]);
+    expect(cleanTable([{ ...e("user", "bob", "viewer"), none: false }])).toEqual([e("user", "bob", "viewer")]);
+  });
+
+  it("warns of rows on all namespaces, the default admin row aside (assess-1 D3)", () => {
+    expect(allNamespacesRow(e("group", "k9w:editor", "editor"))).toBe(true);
+    expect(allNamespacesRow({ ...e("group", "k9w:editor", "editor"), none: true })).toBe(false);
+    expect(allNamespacesRow(e("group", "k9w:editor", "editor", ["a"]))).toBe(false);
+    expect(allNamespacesRow(e("group", "k9w:admin", "admin"))).toBe(false);
+    expect(allNamespacesRow(e("group", "k9w:admin", "editor"))).toBe(true);
+    expect(allNamespacesRow(e("group", "ops", "custom"))).toBe(false);
   });
 
   it("cleans a table: trimmed, namespaces unique and sorted", () => {
@@ -37,8 +57,11 @@ describe("the cells", () => {
   it("says how many entries, and when the manifest is out of date", () => {
     expect(accessCell({ access: [] })).toBe("admins only");
     expect(accessCell({})).toBe("admins only");
-    expect(accessCell({ access: [e("user", "a", "viewer")] })).toBe("1 entry");
-    expect(accessCell({ access: [e("user", "a", "viewer"), e("user", "b", "viewer", ["x"])] })).toBe("2 entries (1 in namespaces)");
+    expect(accessCell({ access: [e("group", "k9w:admin", "admin")] })).toBe("admins only");
+    expect(accessCell({ access: [e("user", "a", "viewer")] })).toBe("2 entries");
+    expect(accessCell({ access: [e("group", "k9w:admin", "admin"), e("user", "a", "viewer"), e("user", "b", "viewer", ["x"]), { ...e("user", "c", "viewer"), none: true }] })).toBe(
+      "4 entries (1 in namespaces, 1 without namespaces)",
+    );
     expect(rbacCell({ rbacStale: true })).toBe("out of date");
     expect(rbacCell({})).toBe("ok");
   });
@@ -54,9 +77,18 @@ describe("what an account reaches", () => {
     expect(reachText(reachOf(table, "al", ["ops"])!)).toBe("viewer");
   });
 
-  it("gives nothing to somebody unlisted, and everything to k9w:admin", () => {
+  it("gives nothing to somebody unlisted, and everything to k9w:admin unless its row says otherwise", () => {
     expect(reachOf(table, "al", ["other"])).toBeUndefined();
     expect(reachOf([], "x", ["k9w:admin"])).toEqual({ role: "admin", all: true, ns: {} });
+    // assess-1 D4: a k9w:admin row lowers it on this cluster.
+    expect(reachOf([e("group", "k9w:admin", "viewer")], "x", ["k9w:admin"])).toEqual({ role: "viewer", all: true, ns: {} });
+    // k9w:app-admin administers k9w, with no Kubernetes rights of its own.
+    expect(reachOf([], "x", ["k9w:app-admin"])).toBeUndefined();
+    expect(effective([e("user", "a", "viewer")])[0]).toEqual(e("group", "k9w:admin", "admin"));
+  });
+
+  it("gives nothing for a row without namespaces (assess-1 D3)", () => {
+    expect(reachOf([{ ...e("group", "k9w:viewer", "viewer"), none: true }], "x", ["k9w:viewer"])).toBeUndefined();
   });
 
   it("summarises the clusters", () => {

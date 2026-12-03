@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"mime"
 	"net/http"
 	"slices"
@@ -12,9 +13,14 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// AdminGroup is the group whose members manage the accounts in the UI
-// (/api/admin/). The same group is bound to cluster-admin by default.
-const AdminGroup = "k9w:admin"
+// AdminGroup and AppAdminGroup are the groups whose members administer k9w
+// (/api/admin/: accounts, settings, clusters, backups). k9w:admin is also admin
+// on every cluster whose access table does not say otherwise; k9w:app-admin
+// gets its cluster rights from the access tables only (kube.IsAppAdmin).
+const (
+	AdminGroup    = kube.AdminGroup
+	AppAdminGroup = kube.AppAdminGroup
+)
 
 // AdminStepUpWindow is how recent the two-factor verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out
@@ -23,7 +29,7 @@ const AdminStepUpWindow = 5 * time.Minute
 
 // Errors of the admin API.
 var (
-	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " can manage accounts"}
+	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " or " + AppAdminGroup + " can manage accounts"}
 	errUserNotFound    = &Error{Status: http.StatusNotFound, Code: "user_not_found", Message: "no such user"}
 	errUserExists      = &Error{Status: http.StatusConflict, Code: "user_exists", Message: "a user with this name already exists"}
 	errSelfChange      = &Error{Status: http.StatusConflict, Code: "self_change", Message: "you cannot change your own account here; ask another admin"}
@@ -159,7 +165,7 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(sess.Groups, AdminGroup) {
+	if !kube.IsAppAdmin(sess.Groups) {
 		if m.write {
 			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.FeatureDenied, Resource: "users", Name: nameOrEmpty(r.PathValue("name")), Outcome: audit.Denied})
 		}

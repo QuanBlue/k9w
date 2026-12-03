@@ -24,9 +24,14 @@ metadata:
 # Mounted only into the k9w pod, which sets it explicitly.
 automountServiceAccountToken: false
 ---
-# Impersonation only. Kubernetes cannot restrict user names by prefix; the code adds
-# "k9w:" to every user name. Groups are limited to the allowlist. No serviceaccounts,
-# uids or userextras, and no read access to anything else.
+# Impersonation only, of exactly what k9w sends: the one user of this install
+# (k9w:install:<release namespace>; every account is sent as it, with the account
+# name in the extra k9w.io/user for the API server's audit log), and the groups of
+# the allowlist and of rbac.accessNamespaces. No other user (so not the built-in
+# system:kube-controller-manager and the like), no serviceaccounts or uids.
+# Whoever holds this token still has what those groups are bound to: k9w:admin is
+# cluster-admin by default (rbac.defaultBindings), so treat the release namespace
+# as a cluster-admin boundary (docs/security.md).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -37,11 +42,20 @@ rules:
   - apiGroups: [""]
     resources: [users]
     verbs: [impersonate]
+    resourceNames: [{{ include "k9w.installUser" . | quote }}]
+  - apiGroups: [authentication.k8s.io]
+    resources: [userextras/k9w.io/user]
+    verbs: [impersonate]
   - apiGroups: [""]
     resources: [groups]
     verbs: [impersonate]
     resourceNames:
-      {{- toYaml .Values.auth.groups | nindent 6 }}
+      {{- /* k9w:app-admin is never sent: it only administers k9w. */}}
+      {{- range .Values.auth.groups }}
+      {{- if ne . "k9w:app-admin" }}
+      - {{ . | quote }}
+      {{- end }}
+      {{- end }}
       {{- range $ns := .Values.rbac.accessNamespaces }}
       {{- range $role := list "viewer" "editor" "admin" }}
       - {{ printf "k9w:ns:%s:%s" $ns $role | quote }}

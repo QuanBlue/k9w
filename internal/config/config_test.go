@@ -207,7 +207,7 @@ func TestLoad(t *testing.T) {
 				if c.TOTPIssuer != "k9w" || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
-				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin" || len(c.TrustedProxies) != 0 {
+				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin,k9w:app-admin" || c.InstallName != "local" || len(c.TrustedProxies) != 0 {
 					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
 				}
 			},
@@ -784,6 +784,38 @@ func TestCheckTrustedProxies(t *testing.T) {
 			err = CheckTrustedProxies(ps)
 		}
 		if err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// assess-1 authz-10: kubeadm's groups are reserved like system: ones.
+func TestParseGroupsRefusesKubeadmGroups(t *testing.T) {
+	if _, err := ParseGroups("k9w:viewer,kubeadm:cluster-admins"); err == nil {
+		t.Fatal("accepted")
+	}
+}
+
+// assess-1 authz-1: the install name names the impersonated user.
+func TestInstallName(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	for _, c := range []struct {
+		v    string
+		mode Mode
+		env  map[string]string
+		want string
+	}{
+		{"", ModeLocal, nil, "local"},
+		{"", ModeInCluster, map[string]string{"POD_NAMESPACE": "k9w-prod"}, "k9w-prod"},
+		{" team.a ", ModeLocal, nil, "team.a"},
+	} {
+		got, err := InstallName(c.v, c.mode, env(c.env))
+		if err != nil || got != c.want {
+			t.Errorf("%q %s: %q %v", c.v, c.mode, got, err)
+		}
+	}
+	for _, bad := range []string{"A", "a_b", "a..b", ".a", strings.Repeat("a", 64), "k9w:x"} {
+		if _, err := InstallName(bad, ModeLocal, env(nil)); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}

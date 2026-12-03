@@ -52,10 +52,13 @@ export async function trackCsp(page) {
   });
 }
 
+// WebKit says this of every page with COOP and no COEP; k9w uses no SharedArrayBuffer.
+const NOISE = [/not cross-origin isolated because the Cross-Origin-Embedder-Policy header is missing/];
+
 export async function expectClean(page, w, allow = []) {
   const csp = await page.evaluate(() => window.__csp ?? []);
   expect(csp, "CSP violations").toEqual([]);
-  const bad = w.console.filter((m) => !allow.some((re) => re.test(m)));
+  const bad = w.console.filter((m) => ![...NOISE, ...allow].some((re) => re.test(m)));
   expect(bad, "console errors/warnings").toEqual([]);
 }
 

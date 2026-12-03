@@ -19,7 +19,16 @@ import (
 //     k9w:ns:<namespace>:<role>, with the namespace checked as a DNS-1123 label;
 //   - a "custom" entry (only made by the migration of an old allowlist) is a
 //     group of the group allowlist that is impersonated as it is: the cluster's
-//     own bindings decide what it may do.
+//     own bindings decide what it may do;
+//   - an entry marked None has no namespaces yet and gives nothing: the
+//     migration makes viewers and editors such entries, and an administrator
+//     assigns their namespaces (assess-1 D3).
+//
+// The group k9w:admin has the row an administrator gives it, like any group.
+// A table without a k9w:admin row gives it admin on all namespaces (cluster
+// admin), as every table did before the row could be changed; an explicit row
+// (viewer, some namespaces, none) replaces that on its cluster (assess-1 D4).
+// Being an administrator of k9w is a separate thing: see kube.IsAppAdmin.
 //
 // The other groups of the account are never passed on. Kubernetes RBAC on the
 // cluster does the enforcing; the manifest of RBACManifest holds the bindings
@@ -53,8 +62,44 @@ type AccessEntry struct {
 	Subject string `json:"subject"`
 	Name    string `json:"name"`
 	Role    string `json:"role"`
-	// Namespaces empty: all namespaces.
+	// Namespaces empty: all namespaces, unless None.
 	Namespaces []string `json:"namespaces"`
+	// None: no namespaces yet (Namespaces is empty); the entry gives nothing
+	// until an administrator assigns namespaces or all of them.
+	None bool `json:"none,omitempty"`
+}
+
+// adminEntry is the k9w:admin row a table has when it names no k9w:admin row.
+func adminEntry() AccessEntry {
+	return AccessEntry{Subject: SubjectGroup, Name: AdminGroup, Role: RoleAdmin, Namespaces: []string{}}
+}
+
+func isAdminRow(e AccessEntry) bool { return e.Subject == SubjectGroup && e.Name == AdminGroup }
+
+// Effective is the table with its implicit k9w:admin row (see above) first
+// when it names none: what Compute and the manifest use, and what the admin
+// API shows.
+func Effective(table []AccessEntry) []AccessEntry {
+	if slices.ContainsFunc(table, isAdminRow) {
+		return table
+	}
+	return append([]AccessEntry{adminEntry()}, table...)
+}
+
+// implicitAdmin drops a k9w:admin row that says what a table without one means
+// (admin on all namespaces), so that a saved table looks the same whether the
+// row was sent or not.
+func implicitAdmin(t []AccessEntry) []AccessEntry {
+	n := 0
+	for _, e := range t {
+		if isAdminRow(e) {
+			n++
+		}
+	}
+	if n != 1 {
+		return t
+	}
+	return slices.DeleteFunc(t, func(e AccessEntry) bool { return entryEqual(e, adminEntry()) })
 }
 
 func validRole(r string) bool {
@@ -98,7 +143,7 @@ func CleanAccess(in []AccessEntry, allowed []string) ([]AccessEntry, error) {
 		out = append(out, e)
 	}
 	sortAccess(out)
-	return slices.CompactFunc(out, entryEqual), nil
+	return implicitAdmin(slices.CompactFunc(out, entryEqual)), nil
 }
 
 type entryErr string
@@ -115,9 +160,6 @@ func checkEntry(e AccessEntry, allowed []string) error {
 		if err := kube.CheckGroupName(e.Name); err != nil || len(e.Name) > maxAccessSubjectLen || strings.ContainsRune(e.Name, ',') {
 			return entryErr("invalid group name")
 		}
-		if e.Name == AdminGroup {
-			return entryErr(AdminGroup + " is always cluster admin on every cluster; it cannot be edited")
-		}
 		if strings.HasPrefix(e.Name, kube.NSGroupPrefix) {
 			return entryErr("the group name prefix " + kube.NSGroupPrefix + " is reserved")
 		}
@@ -133,9 +175,12 @@ func checkEntry(e AccessEntry, allowed []string) error {
 			return entryErr("the custom role is for groups only")
 		case len(e.Namespaces) > 0:
 			return entryErr("the custom role applies to all namespaces")
-		case slices.Contains(kube.RoleGroups, e.Name) || !slices.Contains(allowed, e.Name):
+		case slices.Contains(kube.RoleGroups, e.Name) || e.Name == kube.AppAdminGroup || !slices.Contains(allowed, e.Name):
 			return entryErr("the custom role needs a group of the allowlist that is not a k9w role")
 		}
+	}
+	if e.None && (len(e.Namespaces) > 0 || e.Role == RoleCustom) {
+		return entryErr("an entry without namespaces lists none")
 	}
 	return nil
 }
@@ -157,7 +202,7 @@ func cleanNamespaces(in []string) ([]string, error) {
 }
 
 func entryEqual(a, b AccessEntry) bool {
-	return a.Subject == b.Subject && a.Name == b.Name && a.Role == b.Role && slices.Equal(a.Namespaces, b.Namespaces)
+	return a.Subject == b.Subject && a.Name == b.Name && a.Role == b.Role && slices.Equal(a.Namespaces, b.Namespaces) && a.None == b.None
 }
 
 func sortAccess(t []AccessEntry) {
@@ -171,6 +216,9 @@ func sortAccess(t []AccessEntry) {
 		}
 		if a.Role != b.Role {
 			return roleRank(a.Role) > roleRank(b.Role)
+		}
+		if a.None != b.None {
+			return a.None
 		}
 		return strings.Join(a.Namespaces, ",") < strings.Join(b.Namespaces, ",")
 	})
@@ -193,22 +241,24 @@ func cloneAccess(in []AccessEntry) []AccessEntry {
 	return out
 }
 
-// MigrateAccess is the table that gives a group allowlist (the allowedGroups of
-// a cluster, or the group allowlist of the server for the primary cluster) the
-// effective role it has without a table: k9w:viewer and k9w:editor on all
-// namespaces, any other group as a custom entry (impersonated as it is). k9w:admin
-// is not an entry: it always is cluster admin.
+// MigrateAccess is the table made from a group allowlist (the allowedGroups of a
+// cluster, or the group allowlist of the server for the primary cluster) when a
+// cluster has none: k9w:admin keeps admin on all namespaces (the implicit row),
+// k9w:viewer and k9w:editor get entries without namespaces, which an
+// administrator assigns (a role on all namespaces includes kube-system and every
+// namespace made later; for an editor that is as good as cluster admin), and any
+// other group becomes a custom entry (impersonated as it is).
 func MigrateAccess(groups []string) []AccessEntry {
 	out := []AccessEntry{}
 	for _, g := range groups {
 		e := AccessEntry{Subject: SubjectGroup, Name: g, Namespaces: []string{}}
 		switch g {
-		case AdminGroup:
+		case AdminGroup, kube.AppAdminGroup:
 			continue
 		case "k9w:viewer":
-			e.Role = RoleViewer
+			e.Role, e.None = RoleViewer, true
 		case "k9w:editor":
-			e.Role = RoleEditor
+			e.Role, e.None = RoleEditor, true
 		default:
 			if kube.CheckGroupName(g) != nil || strings.HasPrefix(g, kube.NSGroupPrefix) {
 				continue
@@ -219,6 +269,17 @@ func MigrateAccess(groups []string) []AccessEntry {
 	}
 	sortAccess(out)
 	return slices.CompactFunc(out, entryEqual)
+}
+
+// allowlistAccess is MigrateAccess with the viewers and editors on all
+// namespaces: the table of a server that has no store, where nobody can assign
+// namespaces.
+func allowlistAccess(groups []string) []AccessEntry {
+	t := MigrateAccess(groups)
+	for i := range t {
+		t[i].None = false
+	}
+	return t
 }
 
 // Grant is what an account may do on one cluster.
@@ -243,15 +304,12 @@ func (g Grant) None() bool { return len(g.Groups) == 0 }
 // ignored). An entry that does not pass the checks of CleanAccess is ignored too
 // (the table of a store somebody edited by hand); it never widens the grant.
 func Compute(table []AccessEntry, username string, member []string, allowed []string) Grant {
-	if slices.Contains(member, AdminGroup) {
-		return Grant{Groups: []string{AdminGroup}, All: true, Role: RoleAdmin}
-	}
 	groups := map[string]bool{}
 	nsRoles := map[string]string{}
 	var g Grant
-	for _, e := range table {
+	for _, e := range Effective(table) {
 		match := (e.Subject == SubjectUser && e.Name == username) || (e.Subject == SubjectGroup && slices.Contains(member, e.Name))
-		if !match || checkEntry(e, allowed) != nil {
+		if !match || e.None || checkEntry(e, allowed) != nil {
 			continue
 		}
 		ns, err := cleanNamespaces(e.Namespaces)
@@ -295,9 +353,10 @@ func Compute(table []AccessEntry, username string, member []string, allowed []st
 // impersonation permission of the manifest covers them): the cluster-wide role
 // groups that occur, the namespace groups, the custom groups.
 func tableGroups(table []AccessEntry) []string {
-	set := map[string]bool{AdminGroup: true}
-	for _, e := range table {
+	set := map[string]bool{}
+	for _, e := range Effective(table) {
 		switch {
+		case e.None:
 		case e.Role == RoleCustom:
 			set[e.Name] = true
 		case len(e.Namespaces) == 0:

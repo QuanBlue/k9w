@@ -239,7 +239,7 @@ export function formProblems(f: ClusterForm, edit: boolean, orig?: AdminCluster)
 }
 
 /** One line for a connection test result: "ok v1.34.0, can impersonate users and groups". */
-export function testSummary(t: { ok: boolean; version?: string; canImpersonate: boolean; error?: string }): string {
+export function testSummary(t: { ok: boolean; version?: string; canImpersonate: boolean; impersonatesAnyUser?: boolean; error?: string }): string {
   if (!t.ok) return `failed: ${t.error ?? "no answer"}`;
-  return `ok${t.version ? ` ${t.version}` : ""}, ${t.canImpersonate ? "can impersonate users and groups" : "CANNOT impersonate"}`;
+  return `ok${t.version ? ` ${t.version}` : ""}, ${t.canImpersonate ? "can impersonate users and groups" : "CANNOT impersonate"}${t.impersonatesAnyUser ? "; may impersonate ANY user (too wide: limit users/impersonate to k9w's own)" : ""}`;
 }

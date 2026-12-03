@@ -49,7 +49,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const st = props.store;
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin or k9w:app-admin, in local mode");
   const [list, setList] = createSignal<AdminCluster[]>([]);
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
@@ -123,7 +123,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   function adminError(what: string, e: unknown): string {
     if (e instanceof ApiError) {
       if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-      if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage clusters`;
+      if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage clusters`;
       if (e.code === "clusters_unavailable") return `${what}: ${e.message}`;
       return `${what}: ${e.message}`;
     }

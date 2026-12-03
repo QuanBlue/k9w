@@ -33,6 +33,37 @@ change flags, chart values or the API.
 - **Downgrade limit:** an older k9w disables accounts with a passkey or a pending enrollment
   link, and cannot restore backups made by this one
   ([docs](docs/deploy.md#going-back-to-an-older-release)).
+### Security and UX (web)
+
+- Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,
+  describe, YAML, decode, logs, drain and diagnostic texts and the editor. A copy reads as what
+  is shown; a saved log (`Ctrl-s`) keeps the raw lines.
+- Decoded Secrets and Helm values are hidden after 60 seconds without input, or when the tab is
+  hidden.
+- Signing out, or signing in as another account, drops the recent namespaces, the last
+  conversation id and the usage history from the browser. Bookmarks are now kept per account;
+  the old browser-wide list goes to the first account that signs in after the upgrade.
+- A namespace that does not exist says so and is not added to the quick keys. An address k9w
+  has no page for answers `404` (it was `200`) and the app says where it went.
+- Static files are compressed (brotli, gzip); `Permissions-Policy` is sent; the web manifest
+  has its own content type; `/healthz` and unknown API paths are `no-store`.
+- The first page load asks `GET /api/session`, so the sign-in screen logs no `401`.
+- Cluster display names may not hold invisible or text-direction characters, or repeat
+  another cluster's name. Stored names stay until they are changed. The cluster picker shows
+  whole ids, and the header follows a rename.
+- Pages have a heading for screen readers, a "Skip to the view" link, and a layout that fits a
+  phone.
+### Release and supply chain
+
+- Images and releases are published only after CI (tests, govulncheck, npm audit, chart
+  checks) and every e2e mode pass on the same commit. The release page appears after the
+  tag's image is pushed and signed. `edge` moves only if the commit is still the branch tip.
+- The Helm chart attached to a release is signed with cosign (keyless), and each platform
+  image now has its SLSA v1 build provenance attested. How to check both:
+  [docs/security.md](docs/security.md#verify-the-chart).
+- govulncheck and npm audit also run weekly. Renovate can update the Dockerfile base images
+  (now `tag@sha256`) and the tool versions pinned in the Makefile, workflows and scripts, and
+  waits 3 days after a release.
 
 ### Fixed (chart)
 
@@ -193,6 +224,11 @@ change flags, chart values or the API.
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.
 
+- `k9w:app-admin`: administers k9w (admin console, accounts, settings, access tables) with no
+  Kubernetes rights of its own, which come from each cluster's access table. `k9w cluster access
+  <id> [--set FILE|-]` shows and replaces an access table from a shell, checked and audited as in
+  the admin console.
+
 ### Changed
 
 - Sign-in limits (assessment 1, D2): failures make the next attempts from the same address
@@ -233,6 +269,36 @@ change flags, chart values or the API.
 - `k9w-activity` and the revoked-sessions list in `k9w-keys` hold a one-way hash of a session
   ID, never the ID. Old keys are still read and are not written again; while old and new pods
   run side by side, an old pod does not see a logout recorded by a new one.
+
+### Security
+
+Upgrade notes for this section are in docs/deploy.md "Upgrading to the install user".
+
+- k9w impersonates one user per install, `k9w:install:<name>` (the release namespace in a cluster,
+  `local` otherwise, `--install-name`), and sends the account in the user extra `k9w.io/user`, which
+  the API server's audit log shows (assess-1 authz-1, platform-1). The chart's ClusterRole and the
+  generated manifest allow only that user, so k9w's credential can no longer impersonate
+  `system:kube-controller-manager` or any other user. **Apply the new manifest to each remote
+  cluster** (Admin > Clusters, `y`, `kubectl apply -f`): until then its requests are refused. A
+  binding to a `User` named `k9w:<account>` no longer applies; move it to the access table. The
+  connection test warns when credentials may impersonate any user (`impersonatesAnyUser`).
+- `k9w:admin` is no longer cluster admin by a fixed rule: a table without a `k9w:admin` row gives it
+  admin on all namespaces (so administrators keep what they had), and a `k9w:admin` row lowers it on
+  one cluster (assess-1 authz-4, D4). To make one administrator a viewer on a production cluster, move
+  the account to `k9w:app-admin` and give it the rows it should have, or add a `k9w:admin` viewer row
+  there. Protected namespaces, diagnostics, raw PromQL and the admin API accept both groups.
+- Viewer and editor rows that the migration makes from `auth.groups` or `allowedGroups` have no
+  namespace until an administrator assigns some (assess-1 D3). **On a cluster whose table was never
+  saved, viewers and editors see nothing after the upgrade**: open Admin > Clusters, `x`, and give
+  each row its namespaces or all of them (the dialog warns that "all" includes `kube-system`), or
+  use `k9w cluster access default --set -`. Saved tables keep their rows; with no clusters store at
+  all the old roles stay.
+- `kubeadm:` groups are refused like `system:` ones in `--groups`, `auth.groups` and accounts
+  (kubeadm binds `kubeadm:cluster-admins` to `cluster-admin`). The groups API binds the role "edit"
+  to the Secret-free `k9w-edit` (created when missing) instead of the built-in `edit`, and checks the
+  administrator's right to bind it as the groups the access table gives them (assess-1 authz-10).
+- docs/security.md: the release namespace is a cluster-admin boundary (platform-14), and role group
+  names are shared between installs (authz-3).
 
 ### Fixed
 

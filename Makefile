@@ -4,7 +4,9 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 # Tools run at pinned versions through `go run`; no global install needed.
+# renovate: datasource=go depName=honnef.co/go/tools
 STATICCHECK := go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
+# renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 # Version metadata. The date comes from the commit (or SOURCE_DATE_EPOCH), never the wall clock.

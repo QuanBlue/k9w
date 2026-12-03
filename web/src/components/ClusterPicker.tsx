@@ -6,6 +6,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import type { ClusterInfo } from "../api";
 import { matchClusters, statusLabel } from "../clusters";
 import { Hints, MenuBox } from "./MenuBox";
+import { visible } from "../text/visible";
 
 export function ClusterPicker(props: {
   /** null while the list is being read. */
@@ -112,7 +113,7 @@ export function ClusterPicker(props: {
                 class="picker-item cp-row"
                 classList={{ sel: cur() === c.id }}
                 aria-selected={cur() === c.id}
-                title={`Switch to ${c.displayName} (${c.id})`}
+                title={`Switch to ${visible(c.displayName)} (${c.id})`}
                 onClick={() => {
                   setSel(c.id);
                   pick(c.id);
@@ -120,7 +121,7 @@ export function ClusterPicker(props: {
               >
                 <span class="cp-mark">{c.id === props.current ? "*" : ""}</span>
                 <span class="cp-id">{c.id}</span>
-                <span class="cp-name">{c.displayName}</span>
+                <span class="cp-name">{visible(c.displayName)}</span>
                 <span class={`cp-status cl-${c.status === "ok" ? "ok" : c.status === "unreachable" ? "bad" : "dim"}`}>{statusLabel(c.status)}</span>
                 <span class="cp-ver">{c.version ?? "-"}</span>
                 <span class="cp-server">{c.server}</span>

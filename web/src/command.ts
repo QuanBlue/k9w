@@ -21,7 +21,7 @@ export type Command =
   | { kind: "about" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
-  /** The admin console (members of k9w:admin), opened at a section. */
+  /** The admin console (members of k9w:admin or k9w:app-admin), opened at a section. */
   | { kind: "admin"; section: AdminSection }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }

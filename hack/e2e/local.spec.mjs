@@ -60,6 +60,9 @@ async function signOut() {
   await command(page, "logout");
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page.locator(".auth-notice")).toContainText("Signed out.");
+  // Nothing of the account stays for the next person at this browser.
+  const kept = await page.evaluate(() => [localStorage.getItem("k9w.recentNamespaces"), sessionStorage.getItem("k9w.ai.conv"), sessionStorage.getItem("k9w.pulse")]);
+  expect(kept).toEqual([null, null, null]);
 }
 
 test("an unauthenticated deep link shows the login page and keeps the URL", async () => {
@@ -67,6 +70,8 @@ test("an unauthenticated deep link shows the login page and keeps the URL", asyn
   expect(resp.status()).toBe(200);
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page).toHaveURL(`${BASE}/ns/${NS}/pods`);
+  // "Not signed in" is not an error: the console of the sign-in page stays empty.
+  expect(w.console).toEqual([]);
   await shot(page, "login");
   // The window and the page behind it stay apart in every kind of theme.
   await page.setViewportSize({ width: 1600, height: 900 });

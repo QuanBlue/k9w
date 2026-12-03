@@ -90,6 +90,7 @@ grep -q 'the backup to object storage failed' "$w/serve2.log" && ok "logged" || 
 state | grep -q 'NoSuchBucket' && ok "status: the error" || bad "status: the error"
 
 echo "== k9w backup --to, an age-keygen key"
+# renovate: datasource=go depName=filippo.io/age
 if (cd /tmp && GOFLAGS=-mod=mod go run filippo.io/age/cmd/age-keygen@v1.2.1 -o "$w/age-id.txt") >/dev/null 2>&1; then
   apub=$(sed -n 's/^# public key: //p' "$w/age-id.txt")
   "$k" backup --users-file "$w/src/users.json" --to s3://backups/manual/ --recipient "$apub" >/dev/null 2>&1 && ok "backup --to" || bad "backup --to"

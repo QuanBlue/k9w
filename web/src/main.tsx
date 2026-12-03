@@ -4,7 +4,7 @@ import "./legacy";
 import "./theme";
 import { createEffect, createMemo, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setRestoreRunningHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
+import { ApiError, errorText, getMe, getSession, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setRestoreRunningHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
@@ -13,6 +13,7 @@ import { takeEnrollToken } from "./auth/enrollLink";
 import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
 import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
+import { claimUser, clearUserState } from "./userState";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE, withBase } from "./base";
@@ -52,7 +53,13 @@ setSessionRotatedHandler(() => {
 
 function Root(): JSX.Element {
   const [st, setSt] = createSignal<AuthState>(enrollToken ? { s: "link", token: enrollToken } : { s: "loading" });
-  const dispatch = (ev: AuthEvent) => setSt((s) => reduce(s, ev));
+  const dispatch = (ev: AuthEvent) => {
+    // Whose browser state this is must be settled before the app of this account is built.
+    if (ev.e === "me") claimUser(ev.me.username);
+    setSt((s) => reduce(s, ev));
+    // After the app is gone, so that nothing of it is written back.
+    if (ev.e === "loggedOut") clearUserState();
+  };
 
   const isDenied = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 403 && e.code === "forbidden";
   const deniedText = (e: ApiError) => `${e.message || "this account may not use k9w"}. Ask a k9w administrator to check your account.`;
@@ -62,6 +69,12 @@ function Root(): JSX.Element {
 
   async function loadMe() {
     try {
+      // Not signed in is an ordinary answer here, not a 401 in the browser's console.
+      const probe = await getSession().catch(() => undefined);
+      if (probe && !probe.authenticated && probe.code && SESSION_CODES.has(probe.code)) {
+        dispatch({ e: "me401", code: probe.code });
+        return;
+      }
       const me = await getMe();
       noteSession(me);
       dispatch({ e: "me", me });

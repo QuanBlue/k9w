@@ -1,5 +1,5 @@
-// Bookmarks: named views, kept in this browser only (localStorage, one list per origin and base
-// path). A bookmark is nothing but a name and a k9w address, so opening one is the same as opening
+// Bookmarks: named views, kept in this browser only (localStorage, one list per origin, base
+// path and account). A bookmark is nothing but a name and a k9w address, so opening one is the same as opening
 // a link: the server and the cluster check it like any other. No server state, no object data.
 
 import { BASE } from "./base";
@@ -19,9 +19,16 @@ export interface Bookmark {
   path: string;
 }
 
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
-export const storageKey = (base: string = BASE) => `k9w.bookmarks:${base || "/"}`;
+// Whose bookmarks these are: set before the app of a signed-in user is built (userState.ts).
+let owner = "";
+export const setBookmarkOwner = (user: string): void => {
+  owner = user;
+};
+
+/** One list per base path and account. "" as the account: the list of releases that kept one per browser. */
+export const storageKey = (base: string = BASE, user: string = owner) => `k9w.bookmarks:${base || "/"}${user ? `:${user}` : ""}`;
 
 /** The route a stored address means, or null when it is not one k9w writes. */
 export function routeOf(path: string): Route | null {
@@ -72,7 +79,17 @@ function browserStore(): Store | null {
 
 export function loadBookmarks(store: Store | null = browserStore(), base: string = BASE): Bookmark[] {
   try {
-    return parseStore(store?.getItem(storageKey(base)) ?? null);
+    if (!store) return [];
+    let raw = store.getItem(storageKey(base));
+    // The list older releases kept per browser goes to the first account that reads it.
+    if (raw === null && owner && store.removeItem) {
+      raw = store.getItem(storageKey(base, ""));
+      if (raw !== null) {
+        store.setItem(storageKey(base), raw);
+        store.removeItem(storageKey(base, ""));
+      }
+    }
+    return parseStore(raw);
   } catch {
     return [];
   }

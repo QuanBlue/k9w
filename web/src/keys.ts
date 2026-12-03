@@ -168,7 +168,7 @@ export type Action =
  * - rollout: a workload list with a rollout history (a read); rollouthist: that history (roll back)
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
- * - users: account and group administration (:users, members of k9w:admin); u clears sign-in waits; the groups tree keys n m - D v h l
+ * - users: account and group administration (:users, members of k9w:admin or k9w:app-admin); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views

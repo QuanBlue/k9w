@@ -7,16 +7,20 @@ import (
 	"strconv"
 	"strings"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // RBACManifest is the YAML an admin applies to a cluster that k9w is going to
 // serve: what the credential k9w holds for it needs (impersonation, a read-only
 // look at nodes and metrics for the monitor) and the bindings that the access
-// table of the cluster needs (bindingsYAML). groups is k9w's impersonation
-// allowlist: the only groups the credential may impersonate. cluster, when not
-// empty, names the cluster in the header.
-func RBACManifest(groups []string, cluster string, table []AccessEntry) string {
+// table of the cluster needs (bindingsYAML). user is the one user k9w
+// impersonates (kube.InstallUser); groups is k9w's impersonation allowlist: the
+// only groups the credential may impersonate. cluster, when not empty, names
+// the cluster in the header.
+func RBACManifest(user string, groups []string, cluster string, table []AccessEntry) string {
 	groups = slices.Clone(groups)
 	slices.Sort(groups)
 	groups = slices.Compact(groups)
@@ -33,14 +37,17 @@ func RBACManifest(groups []string, cluster string, table []AccessEntry) string {
 #   1. Creates the ServiceAccount k9w-remote in the namespace k9w-system. This is a
 #      PLACEHOLDER: use another subject (a user, a group, another ServiceAccount) by
 #      editing "subjects" of the ClusterRoleBinding k9w-impersonator below.
-#   2. Lets that subject impersonate users and, of the groups, only the ones k9w may
-#      use (resourceNames). Kubernetes cannot limit impersonated user names by
-#      prefix; k9w itself prefixes every name with "k9w:". The same subject may read
-#      nodes and metrics.k8s.io nodes: k9w's monitor uses that, read-only, without
-#      impersonating anyone.
-#   3. Binds the groups that the access table of the cluster uses (k9w:admin always)
-#      to roles: the cluster's own RBAC decides what each person may do, k9w adds
-#      nothing on top. Each change of the table changes this manifest: apply it again.
+#   2. Lets that subject impersonate one user, the user of this k9w install (every
+#      k9w account is sent as that user, with the account's name in the extra
+#      k9w.io/user, which the API server's audit log shows), and of the groups only
+#      the ones k9w may use (resourceNames). No other user, no ServiceAccount, no
+#      uid: whoever holds this credential cannot act as system:kube-controller-manager
+#      or any other built-in user. It may read nodes and metrics.k8s.io nodes: k9w's
+#      monitor uses that, read-only, without impersonating anyone.
+#   3. Binds the groups that the access table of the cluster uses to roles: the
+#      cluster's own RBAC decides what each person may do, k9w adds nothing on top.
+#      Each change of the table changes this manifest: apply it again. Do not bind
+#      anything to the user above: k9w sends it for every account.
 #
 # Apply it as a cluster admin:
 #   kubectl apply -f rbac.yaml
@@ -83,6 +90,11 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [users]
+    verbs: [impersonate]
+    resourceNames: [` + strconv.Quote(user) + `]
+  # The k9w username, for the audit log. Any value: RBAC grants nothing to extras.
+  - apiGroups: [authentication.k8s.io]
+    resources: [userextras/` + kube.UserExtraKey + `]
     verbs: [impersonate]
   - apiGroups: [""]
     resources: [groups]
@@ -131,21 +143,47 @@ subjects:
 	return b.String()
 }
 
+// EditRoleName is the ClusterRole of editors: the built-in "edit" without
+// Secrets, serviceaccounts/token and impersonation. The manifest defines it and
+// the groups API binds it for the role "edit" (EditRole).
+const EditRoleName = "k9w-edit"
+
+// EditRole is the ClusterRole k9w-edit of the manifest, as an object.
+func EditRole() *rbacv1.ClusterRole {
+	w := []string{"create", "delete", "deletecollection", "patch", "update"}
+	rule := func(groups []string, res ...string) rbacv1.PolicyRule {
+		return rbacv1.PolicyRule{APIGroups: groups, Resources: res, Verbs: w}
+	}
+	return &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: EditRoleName, Labels: map[string]string{"app.kubernetes.io/managed-by": "k9w-access"}},
+		Rules: []rbacv1.PolicyRule{
+			rule([]string{""}, "pods", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
+			rule([]string{""}, "configmaps", "endpoints", "persistentvolumeclaims", "persistentvolumeclaims/status", "replicationcontrollers", "replicationcontrollers/scale", "serviceaccounts", "services", "services/proxy"),
+			rule([]string{"apps"}, "daemonsets", "deployments", "deployments/rollback", "deployments/scale", "replicasets", "replicasets/scale", "statefulsets", "statefulsets/scale"),
+			rule([]string{"autoscaling"}, "horizontalpodautoscalers"),
+			rule([]string{"batch"}, "cronjobs", "jobs"),
+			rule([]string{"extensions", "networking.k8s.io"}, "ingresses", "networkpolicies"),
+			rule([]string{"policy"}, "poddisruptionbudgets"),
+			rule([]string{"coordination.k8s.io"}, "leases"),
+		},
+	}
+}
+
 // managedLabel marks what the manifest creates, so that bindings of access that
 // was removed can be found and deleted.
 const managedLabel = "app.kubernetes.io/managed-by: k9w-access"
 
 // bindingsYAML is the part of the manifest that follows from the access table:
 // the cluster-wide bindings of the k9w groups that the table uses, the role
-// k9w-edit, and one RoleBinding per namespace and role. Administrators are
-// always bound.
+// k9w-edit, and one RoleBinding per namespace and role. The k9w:admin row is
+// the one of Effective: a table without one binds k9w:admin to cluster-admin.
 func bindingsYAML(table []AccessEntry) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s) }
 	wide := map[string]bool{}
 	perNS := map[string]map[string]bool{}
-	for _, e := range table {
-		if e.Role == RoleCustom || !validRole(e.Role) {
+	for _, e := range Effective(table) {
+		if e.Role == RoleCustom || e.None || !validRole(e.Role) {
 			continue
 		}
 		if len(e.Namespaces) == 0 {
@@ -179,10 +217,11 @@ func bindingsYAML(table []AccessEntry) string {
 # the table no longer needs; list them with
 #   kubectl get clusterrolebindings,rolebindings -A -l ` + managedLabel + `
 # and delete the ones you no longer want.
-# Administrators: everything, on every cluster, in every namespace. Remove this
-# binding to keep k9w from administering this cluster.
 `)
-	binding("ClusterRoleBinding", "k9w-admin", "", "cluster-admin", "ClusterRole", AdminGroup)
+	if wide[RoleAdmin] {
+		w("---\n# Admins on all namespaces (the k9w:admin row, unless the table lowers it, and every\n# other admin entry without namespaces): cluster-admin, kube-system included.\n")
+		binding("ClusterRoleBinding", "k9w-admin", "", "cluster-admin", "ClusterRole", roleGroup(RoleAdmin))
+	}
 	if wide[RoleViewer] {
 		w("---\n# Viewers on all namespaces: the built-in \"view\" role (read most things, no Secrets).\n")
 		binding("ClusterRoleBinding", "k9w-viewer", "", "view", "ClusterRole", "k9w:viewer")
@@ -232,10 +271,6 @@ rules:
 		binding("ClusterRoleBinding", "k9w-editor-view", "", "view", "ClusterRole", "k9w:editor")
 		binding("ClusterRoleBinding", "k9w-editor-edit", "", "k9w-edit", "ClusterRole", "k9w:editor")
 	}
-	if wide[RoleAdmin] {
-		// The group k9w:admin is bound above: an admin on all namespaces is the same thing.
-		w("# A table entry with the role admin on all namespaces uses the group k9w:admin, bound above.\n")
-	}
 	for _, ns := range nss {
 		roles := perNS[ns]
 		w("---\n# Namespace " + ns + ".\n")
@@ -267,7 +302,7 @@ func ManifestHash(y string) string {
 
 // manifest is the manifest of cluster id (the primary one: DefaultID) for table.
 func (r *Registry) manifest(id string, table []AccessEntry) string {
-	return RBACManifest(accessGroups(r.groupSource().Allowed(), table), id, table)
+	return RBACManifest(r.InstallUser(), accessGroups(r.groupSource().Allowed(), table), id, table)
 }
 
 // RBACManifest returns the manifest for this registry's group allowlist and

@@ -22,7 +22,6 @@ const StoreSchema = recordVersion
 // anything.
 func CheckStored(data map[string][]byte, key []byte) ([]string, error) {
 	s := &Store{key: key}
-	legacyOK := s.legacyAllowed(data)
 	var ids []string
 	for name, raw := range data {
 		if !strings.HasPrefix(name, entryPrefix) {
@@ -37,7 +36,7 @@ func CheckStored(data map[string][]byte, key []byte) ([]string, error) {
 		if len(key) != store.KeySize {
 			return nil, fmt.Errorf("the keys have no totp-key, but clusters are stored")
 		}
-		c, _, err := s.decode(name, raw, legacyOK)
+		c, _, err := s.decode(name, raw)
 		if err != nil {
 			return nil, fmt.Errorf("cluster entry %q: %v", name, err)
 		}

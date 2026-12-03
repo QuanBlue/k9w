@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -321,7 +321,12 @@ func TestStoreBindsThePlaintextFields(t *testing.T) {
 	}
 }
 
-func TestStoreMigratesVersion1RecordsOnce(t *testing.T) {
+// A version 1 record (its groups and name not bound to the credentials) is
+// never read: not in a fresh store without the marker, not by Migrate, not in
+// a backup's clusters part. Before, a store with no marker and no version 3
+// record accepted one, so whoever removed both while k9w was stopped could
+// replay an old record with edited groups.
+func TestVersion1RecordsAreNeverRead(t *testing.T) {
 	ctx := context.Background()
 	b := store.NewMemoryBackend()
 	st, _ := NewStore(b, testKey(1), nil)
@@ -330,13 +335,50 @@ func TestStoreMigratesVersion1RecordsOnce(t *testing.T) {
 	c := Stored{ID: "prod", DisplayName: "Production", AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
 		Creds: Credentials{Server: "https://prod.example.com:6443", Token: "t", CAData: f.ca()}}
 	v1 := legacyRecord(t, st, c)
+	// The worst case: no marker and no version 3 record.
 	snap, _ := b.Load(ctx)
 	if err := b.Save(ctx, snap, map[string][]byte{"cluster.prod": v1}); err != nil {
 		t.Fatal(err)
 	}
-	// Before the migration a version 1 record is accepted.
+	var logs strings.Builder
+	st, _ = NewStore(b, testKey(1), slogTo(&logs))
+	if got, err := st.Load(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("a version 1 record was read: %+v %v", got, err)
+	}
+	if !strings.Contains(logs.String(), "add the cluster again") {
+		t.Fatalf("no warning names the cause: %s", logs.String())
+	}
+	if n, err := st.Migrate(ctx); err != nil || n != 0 {
+		t.Fatalf("Migrate rewrote a version 1 record: %d %v", n, err)
+	}
+	snap, _ = b.Load(ctx)
+	if string(snap.Data["cluster.prod"]) != string(v1) {
+		t.Fatal("Migrate changed the version 1 record")
+	}
+	if got, _ := st.Load(ctx); len(got) != 0 {
+		t.Fatalf("read after Migrate: %+v", got)
+	}
+	if _, err := CheckStored(map[string][]byte{"cluster.prod": v1}, testKey(1)); err == nil {
+		t.Fatal("CheckStored accepted a version 1 record")
+	}
+}
+
+// A version 2 record (bound, but before the access table) is still read and
+// rewritten as version 3 once.
+func TestStoreMigratesVersion2RecordsOnce(t *testing.T) {
+	ctx := context.Background()
+	b := store.NewMemoryBackend()
+	st, _ := NewStore(b, testKey(1), nil)
+	f := newFakeAPI(t, true)
+	now := time.Now().UTC().Truncate(time.Second)
+	c := Stored{ID: "prod", DisplayName: "Production", AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
+		Creds: Credentials{Server: "https://prod.example.com:6443", Token: "t", CAData: f.ca()}}
+	snap, _ := b.Load(ctx)
+	if err := b.Save(ctx, snap, map[string][]byte{"cluster.prod": v2Record(t, st, c)}); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := st.Load(ctx); err != nil || len(got) != 1 || got[0].DisplayName != "Production" {
-		t.Fatalf("legacy record: %+v %v", got, err)
+		t.Fatalf("version 2 record: %+v %v", got, err)
 	}
 	n, err := st.Migrate(ctx)
 	if err != nil || n != 1 {
@@ -351,78 +393,6 @@ func TestStoreMigratesVersion1RecordsOnce(t *testing.T) {
 	}
 	if n, err := st.Migrate(ctx); err != nil || n != 0 {
 		t.Fatalf("second migration: %d %v", n, err)
-	}
-	// From now on an unbound record, even a genuine old one, is refused.
-	snap, _ = b.Load(ctx)
-	if err := b.Save(ctx, snap, map[string][]byte{"cluster.prod": v1, migratedKey: snap.Data[migratedKey]}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.Load(ctx); len(got) != 0 {
-		t.Fatalf("a version 1 record was accepted after the migration: %+v", got)
-	}
-}
-
-// Deleting the marker does not make the store accept version 1 records again:
-// not in the running process, which has seen the marker, and not after a
-// restart while a version 3 record shows that the migration has run.
-func TestMissingMarkerDoesNotReopenVersion1Records(t *testing.T) {
-	ctx := context.Background()
-	b := store.NewMemoryBackend()
-	st, _ := NewStore(b, testKey(1), nil)
-	f := newFakeAPI(t, true)
-	now := time.Now().UTC().Truncate(time.Second)
-	mk := func(id string) Stored {
-		return Stored{ID: id, DisplayName: id, AllowedGroups: []string{"k9w:ops"}, CreatedAt: now, UpdatedAt: now,
-			Creds: Credentials{Server: "https://" + id + ".example.com:6443", Token: "t", CAData: f.ca()}}
-	}
-	if _, err := st.Migrate(ctx); err != nil { // a store with no records gets the marker
-		t.Fatal(err)
-	}
-	if err := st.Create(ctx, mk("real")); err != nil {
-		t.Fatal(err)
-	}
-	// A genuine old record, replayed with the marker deleted (the groups of a
-	// version 1 record are not bound, so an edit of them would not be noticed).
-	replay := legacyRecord(t, st, mk("replayed"))
-	snap, _ := b.Load(ctx)
-	data := maps.Clone(snap.Data)
-	data["cluster.replayed"] = replay
-	delete(data, migratedKey)
-	if err := b.Save(ctx, snap, data); err != nil {
-		t.Fatal(err)
-	}
-	ids := func(s *Store) []string {
-		got, err := s.Load(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, c := range got {
-			out = append(out, c.ID)
-		}
-		return out
-	}
-	// The running process has seen the marker.
-	if got := ids(st); len(got) != 1 || got[0] != "real" {
-		t.Fatalf("the running store accepted a version 1 record: %v", got)
-	}
-	// After a restart there is no memory, but the version 3 record shows the
-	// migration has run; Migrate puts the marker back.
-	st2, _ := NewStore(b, testKey(1), nil)
-	if got := ids(st2); len(got) != 1 || got[0] != "real" {
-		t.Fatalf("a restarted store accepted a version 1 record: %v", got)
-	}
-	if n, err := st2.Migrate(ctx); err != nil || n != 0 {
-		t.Fatalf("migrate: %d %v", n, err)
-	}
-	if snap, _ = b.Load(ctx); len(snap.Data[migratedKey]) == 0 {
-		t.Fatal("the marker was not put back")
-	}
-	// The check of a backup's clusters part agrees.
-	data = maps.Clone(snap.Data)
-	delete(data, migratedKey)
-	if _, err := CheckStored(data, testKey(1)); err == nil {
-		t.Fatal("CheckStored accepted a version 1 record in a migrated store")
 	}
 }
 
@@ -473,6 +443,33 @@ func selfCA(t *testing.T) string {
 }
 
 func slogTo(w io.Writer) *slog.Logger { return slog.New(slog.NewTextHandler(w, nil)) }
+
+// aadLegacy is the additional data of version 1 records.
+func aadLegacy(id, server string, insecure bool) []byte {
+	return []byte("k9w/cluster/v1\x00" + id + "\x00" + server + "\x00" + fmt.Sprint(insecure))
+}
+
+// v2Record is a version 2 record: the whole record bound, no access table.
+func v2Record(t *testing.T, s *Store, c Stored) []byte {
+	t.Helper()
+	plain, err := json.Marshal(c.Creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := record{
+		V: v2Version, ID: c.ID, DisplayName: c.DisplayName, Server: c.Creds.Server, Insecure: c.Creds.Insecure,
+		AuthKind: c.Creds.AuthKind(), CAFingerprint: c.Creds.Fingerprint(), AllowedGroups: c.AllowedGroups,
+		CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
+	}
+	if r.Sealed, err = store.Seal(s.key, aadV2(r), plain); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
 
 // legacyRecord is what the store wrote before the whole record was bound:
 // version 1, the credentials sealed with the id, server and insecure flag only.

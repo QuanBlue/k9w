@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/store"
@@ -48,9 +47,13 @@ type Stored struct {
 // store, does not open: it is skipped at load with a warning. The non-secret
 // fields stay readable so that an admin can inspect the file.
 //
-// Records of version 1 (written before the whole record was bound) are accepted
-// until Migrate has rewritten them as version 2 and written the marker
-// "meta.integrity"; from then on a version 1 record is refused.
+// Records of version 1 (sealed with the id, server and insecure flag only, so
+// their group list and name are not bound) are always refused. Only builds
+// before v0.1.0 wrote them, and v0.1.0 migrated them at its first start; a
+// version 1 record found now was put back by hand, or is left from a
+// development build that never ran a release: the cluster is added again.
+// Version 2 records are rewritten as version 3 by Migrate, which also writes
+// the marker "meta.integrity" (kept for older versions; nothing depends on it).
 //
 // Limit: an old valid record of the same cluster can be written back (a
 // rollback); the store has no version counter. See docs/security.md.
@@ -58,10 +61,6 @@ type Store struct {
 	b   store.Backend
 	key []byte
 	log *slog.Logger
-	// migrated: this Store has seen the marker, or written it. From then on a
-	// version 1 record is refused even if the marker disappears from the data
-	// (see legacyAllowed).
-	migrated atomic.Bool
 }
 
 const (
@@ -72,6 +71,9 @@ const (
 	migratedKey     = "meta.integrity"
 	maxStoreRetries = 10
 )
+
+// errLegacyRecord is the reason a version 1 record is skipped.
+var errLegacyRecord = errors.New("an unsigned (version 1) record, which this k9w no longer reads; add the cluster again")
 
 // NewStore returns the store on b, sealing under key (store.KeySize bytes).
 func NewStore(b store.Backend, key []byte, log *slog.Logger) (*Store, error) {
@@ -103,11 +105,6 @@ type record struct {
 	UpdatedAt   time.Time     `json:"updatedAt"`
 	// Sealed is the Credentials as JSON, sealed.
 	Sealed []byte `json:"sealed"`
-}
-
-// aadLegacy is the additional data of version 1 records.
-func aadLegacy(id, server string, insecure bool) []byte {
-	return []byte("k9w/cluster/v1\x00" + id + "\x00" + server + "\x00" + fmt.Sprint(insecure))
 }
 
 // aadV2 is the additional data of version 2 records.
@@ -156,45 +153,10 @@ func (s *Store) encode(c Stored) ([]byte, error) {
 	return json.Marshal(r)
 }
 
-// legacyAllowed says whether version 1 records (sealed without the group list)
-// may be accepted: only in a store the migration has not run on. The marker is
-// kept in the data, so anyone who can write the data could delete it to
-// replay a version 1 record with edited groups. Three things keep a missing
-// marker from reopening them:
-//   - this Store has seen the marker, or written it (migrated), so a deletion
-//     while the process runs changes nothing;
-//   - a store with a version 3 record has been migrated, since that migration
-//     writes the marker together with the records, and a new store gets the
-//     marker at its first start, before it can hold a record;
-//   - Migrate writes the marker again when it is missing.
-//
-// What remains: someone who removes the marker and every version 3 record while
-// k9w is stopped.
-func (s *Store) legacyAllowed(data map[string][]byte) bool {
-	if len(data[migratedKey]) != 0 {
-		s.migrated.Store(true)
-		return false
-	}
-	if s.migrated.Load() {
-		return false
-	}
-	for name, raw := range data {
-		if !strings.HasPrefix(name, entryPrefix) {
-			continue
-		}
-		var v struct {
-			V int `json:"v"`
-		}
-		if json.Unmarshal(raw, &v) == nil && v.V >= recordVersion {
-			return false
-		}
-	}
-	return true
-}
-
-// decode opens one entry. legacyOK accepts a version 1 record (before Migrate
-// has run); the bool result says the record was one.
-func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, error) {
+// decode opens one entry; the bool result says the record is older than
+// version 3 (Migrate rewrites it). A version 1 record is refused
+// (errLegacyRecord).
+func (s *Store) decode(name string, raw []byte) (Stored, bool, error) {
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Stored{}, false, errors.New("not valid JSON")
@@ -202,29 +164,22 @@ func (s *Store) decode(name string, raw []byte, legacyOK bool) (Stored, bool, er
 	if (r.V != recordVersion && r.V != v2Version && r.V != legacyVersion) || name != entryPrefix+r.ID || ValidID(r.ID) != nil {
 		return Stored{}, false, errors.New("unexpected record")
 	}
-	legacy := r.V == legacyVersion
-	if legacy && !legacyOK {
-		return Stored{}, false, errors.New("an unsigned (version 1) record after the migration; it may have been put back by hand")
+	if r.V == legacyVersion {
+		return Stored{}, false, errLegacyRecord
 	}
 	ad := aad(r)
-	switch r.V {
-	case legacyVersion:
-		ad = aadLegacy(r.ID, r.Server, r.Insecure)
-	case v2Version:
+	if r.V == v2Version {
 		ad = aadV2(r)
 	}
 	plain, err := store.Open(s.key, ad, r.Sealed)
 	if err != nil {
-		if legacy {
-			return Stored{}, false, errors.New("credentials do not decrypt")
-		}
 		return Stored{}, false, errors.New("credentials do not decrypt, or the record was edited")
 	}
 	var c Credentials
 	if err := json.Unmarshal(plain, &c); err != nil {
 		return Stored{}, false, errors.New("credentials are unreadable")
 	}
-	if c.Server != r.Server || c.Insecure != r.Insecure || (!legacy && (c.AuthKind() != r.AuthKind || c.Fingerprint() != r.CAFingerprint)) {
+	if c.Server != r.Server || c.Insecure != r.Insecure || c.AuthKind() != r.AuthKind || c.Fingerprint() != r.CAFingerprint {
 		return Stored{}, false, errors.New("record and credentials disagree")
 	}
 	if err := c.validate(); err != nil {
@@ -252,12 +207,11 @@ func (s *Store) Load(ctx context.Context) ([]Stored, error) {
 // parse reads the clusters of one snapshot, as Load does.
 func (s *Store) parse(snap store.Snapshot) []Stored {
 	var out []Stored
-	legacyOK := s.legacyAllowed(snap.Data)
 	for name, raw := range snap.Data {
 		if !strings.HasPrefix(name, entryPrefix) {
 			continue
 		}
-		c, _, err := s.decode(name, raw, legacyOK)
+		c, _, err := s.decode(name, raw)
 		if err != nil {
 			s.log.Warn("clusters store: skipping an unusable entry", "entry", name, "reason", err.Error())
 			continue
@@ -291,20 +245,19 @@ func (s *Store) mutate(ctx context.Context, fn func(data map[string][]byte) erro
 
 // Migrate rewrites every record older than version 3 as version 3 (the whole record
 // bound to its credentials, with the access table made from its allowed groups)
-// and writes the marker that makes the store refuse version
-// 1 records from then on. It returns how many records it rewrote. Records that
-// do not open are left alone. Call it once at start, before Load.
+// and writes the marker "meta.integrity" if it is missing. It returns how many
+// records it rewrote. Records that do not open (version 1 among them) are left
+// alone. Call it once at start, before Load.
 func (s *Store) Migrate(ctx context.Context) (int, error) {
 	n := 0
 	err := s.mutate(ctx, func(data map[string][]byte) error {
 		n = 0
-		legacyOK := s.legacyAllowed(data)
 		for name, raw := range data {
 			if !strings.HasPrefix(name, entryPrefix) {
 				continue
 			}
-			c, legacy, err := s.decode(name, raw, legacyOK)
-			if err != nil || !legacy {
+			c, old, err := s.decode(name, raw)
+			if err != nil || !old {
 				continue
 			}
 			enc, err := s.encode(c)
@@ -319,9 +272,6 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 		}
 		return nil
 	})
-	if err == nil {
-		s.migrated.Store(true)
-	}
 	if n > 0 {
 		s.log.Info("clusters store: records bound to their credentials", "records", n)
 	}
@@ -371,7 +321,7 @@ func (s *Store) replaceIf(ctx context.Context, c Stored, unchanged func(Stored) 
 		if !ok {
 			return ErrUnknown
 		}
-		now, _, err := s.decode(entryPrefix+c.ID, cur, s.legacyAllowed(data))
+		now, _, err := s.decode(entryPrefix+c.ID, cur)
 		if err != nil || !unchanged(now) {
 			return store.ErrConflict
 		}

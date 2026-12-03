@@ -113,7 +113,7 @@ func (s *Service) SignInStatus(ctx context.Context) (SignInStatus, error) {
 	note(st.pairs, false)
 	note(st.devices, true)
 	for k, n := range st.names {
-		over := st.level(n, now) >= float64(st.cfg.NameCap)
+		over := st.overCap(st.level(n, now))
 		d := byKey[k]
 		if d == nil {
 			if over {

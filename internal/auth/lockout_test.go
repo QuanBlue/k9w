@@ -73,6 +73,9 @@ func TestNameCapOnlyStopsUnknownDevices(t *testing.T) {
 	// Five addresses, one failure each: no pair waits, the name reaches its cap.
 	for i := range 5 {
 		a := h.browser()
+		// The level drains meanwhile: the cap is still "reached" (a regression
+		// when the event waited for a level of exactly the cap).
+		h.clock.Advance(time.Second)
 		a.ip = "198.51.100." + itoa(i+1) + ":1"
 		expect(t, a.login("alice", wrongPassword), 401, "invalid_credentials")
 	}

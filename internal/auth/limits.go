@@ -132,6 +132,13 @@ func (s *loginState) capWait(nk string, inflight int, now time.Time) time.Durati
 	return max(time.Second, time.Duration(over/float64(s.cfg.NameCap)*float64(s.cfg.NameCapPer)))
 }
 
+// overCap says whether a name at level stops devices that are not known: the
+// next failure would pass the cap (capWait refuses that attempt). The level
+// drains continuously, so "reached the cap" must use the same test.
+func (s *loginState) overCap(level float64) bool {
+	return level+1 > float64(s.cfg.NameCap)
+}
+
 func (s *loginState) name(nk string) *nameRec {
 	n := s.names[nk]
 	if n == nil {
@@ -178,7 +185,7 @@ func (s *loginState) fail(f failure) failResult {
 	} else {
 		before := s.level(n, f.at)
 		n.Level, n.LevelAt = before+1, millis(f.at)
-		if n.Level >= float64(s.cfg.NameCap) && before < float64(s.cfg.NameCap) {
+		if s.overCap(n.Level) && !s.overCap(before) {
 			n.Capped = millis(f.at)
 			out.capped = true
 		}
@@ -248,7 +255,7 @@ func (s *loginState) prune(now time.Time) {
 		}
 	}
 	for k, n := range s.names {
-		if n.Capped != 0 && now.Sub(fromMillis(n.Capped)) > s.cfg.NameCapPer && s.level(n, now) < float64(s.cfg.NameCap) {
+		if n.Capped != 0 && now.Sub(fromMillis(n.Capped)) > s.cfg.NameCapPer && !s.overCap(s.level(n, now)) {
 			n.Capped = 0
 		}
 		if n.Since != 0 && now.Sub(fromMillis(n.Last)) > s.cfg.ForgetAfter {

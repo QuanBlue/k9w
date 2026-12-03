@@ -30,8 +30,12 @@ func Probe(ctx context.Context, prov Provider, m *ModelConfig) (*Response, error
 // includes the provider's own message or response body, which may quote the
 // key.
 func ProbeError(err error, timeout time.Duration) string {
+	// One answer for every failure before a server answered (ai-9 of assessment
+	// 1): refused, no answer, a name that does not resolve and a failed TLS
+	// handshake look the same, so a probe does not map open ports.
+	unreachable := fmt.Sprintf("network: cannot reach the provider: refused, no answer within %s, the name does not resolve, or it is not a TLS server", timeout)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Sprintf("timeout: no answer within %s", timeout)
+		return unreachable
 	}
 	var pe *ProviderError
 	if !errors.As(err, &pe) {
@@ -59,14 +63,10 @@ func ProbeError(err error, timeout time.Duration) string {
 		switch {
 		case strings.Contains(low, "ssrf protection"):
 			return "network: the address is refused by the network policy (SSRF protection); see --ai-allow-cidrs and --ai-deny-cidrs"
-		case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
-			return "dns: the provider's host name does not resolve"
-		case strings.Contains(low, "connection refused"):
-			return "network: connection refused"
-		case strings.Contains(low, "x509"), strings.Contains(low, "certificate"), strings.Contains(low, "tls"):
+		case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
 			return "tls: the provider's certificate is not trusted"
 		}
-		return "network: cannot reach the provider"
+		return unreachable
 	case "protocol":
 		return "protocol: the provider's answer was not understood"
 	}

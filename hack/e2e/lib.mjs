@@ -325,6 +325,13 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
   await expect(title(page)).toBeVisible();
   // Let the section settle (its data loads and takes the focus), then watch.
   await page.waitForTimeout(700);
+  // Users and Audit read their lists again every 5 s and rebuild the rows. On a slow machine the keys
+  // below take longer than that, so hold those reads until the watching is over.
+  const held = [];
+  const periodic = /\/api\/admin\/(audit|users|groups|lockouts)([/?]|$)/;
+  const hold = (route) => (route.request().method() === "GET" ? void held.push(route) : route.fallback());
+  await page.route(periodic, hold);
+  await page.waitForTimeout(300); // a read already on its way is shown before the watching starts
   await page.evaluate(() => {
     window.__tabWatch = { changes: 0, nav: 0, remounts: [] };
     // The section itself must not be rebuilt by a Tab either (a flicker): no node added to or removed from it.
@@ -354,6 +361,8 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
     expect(page.url()).toBe(url);
   }
   const w = await page.evaluate(() => window.__tabWatch);
+  await page.unroute(periodic, hold);
+  for (const route of held) await route.continue();
   expect(w, `the sidebar of ${id} changed or navigated while Tab was pressed`).toEqual({ changes: 0, nav: 0, remounts: [] });
 }
 

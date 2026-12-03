@@ -342,7 +342,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 
 	if target != nil {
 		var buf bytes.Buffer
-		res, err := backup.Export(ctx, w.env, &buf, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al}, recips...)
+		res, err := backup.Export(ctx, w.env, &buf, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al, RefuseLocked: true}, recips...)
 		if err == nil {
 			err = uploadBackup(ctx, target, res, buf.Bytes(), al)
 		}
@@ -369,7 +369,7 @@ func backupCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		}
 		dst = f
 	}
-	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al}, recips...)
+	res, err := backup.Export(ctx, w.env, dst, backup.ExportOptions{Conversations: *withConv, Version: version, Audit: al, RefuseLocked: true}, recips...)
 	if f != nil {
 		if cerr := f.Close(); err == nil {
 			err = cerr
@@ -725,7 +725,13 @@ func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 	fmt.Fprintln(tw, "\tBACKUP\tHERE NOW")
 	fmt.Fprintf(tw, "made by\tk9w %s, %s\tk9w %s\n", dash(bk.Version), bk.Created.UTC().Format(time.RFC3339), dash(cu.Version))
 	fmt.Fprintf(tw, "mode\t%s\t%s\n", where(bk), where(cu))
-	fmt.Fprintf(tw, "external URL\t%s\t%s\n", dash(bk.ExternalURL), dash(cu.ExternalURL))
+	// The CLI sees the environment and settings.json, not the flags a server
+	// was started with: say so rather than show "-" as if none were set.
+	here := cu.ExternalURL
+	if here == "" {
+		here = "not known"
+	}
+	fmt.Fprintf(tw, "external URL\t%s\t%s\n", dash(bk.ExternalURL), here)
 	fmt.Fprintf(tw, "users (admins)\t%d (%d)\t%d (%d)\n", bk.Users, bk.Admins, cu.Users, cu.Admins)
 	fmt.Fprintf(tw, "remote clusters\t%d\t%d\n", bk.Clusters, cu.Clusters)
 	if pv.NoConversations {
@@ -737,6 +743,9 @@ func writePreview(out io.Writer, label string, b *backup.Bundle, pv *backup.Prev
 	fmt.Fprintf(tw, "AI API keys\t%d\t%d\n", bk.AIKeys, cu.AIKeys)
 	fmt.Fprintf(tw, "settings.json\t%s\t%s\n", yes(bk.Settings), yes(cu.Settings))
 	_ = tw.Flush()
+	if bk.ExternalURL != "" && cu.ExternalURL == "" {
+		fmt.Fprintln(out, "\nThe address of this installation is not known here (set K9W_EXTERNAL_URL to compare). Passkeys work only at the address they were registered on.")
+	}
 	var acts []string
 	for _, p := range pv.Parts {
 		if p.Action != "replace" {

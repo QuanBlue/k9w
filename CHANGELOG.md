@@ -245,6 +245,35 @@ change flags, chart values or the API.
 - The permission to open a shell without asking again, given by a key press or a pick, now
   lasts 60 s: one that no shell view used no longer skips the question for a later visit to the
   same route.
+- `ai_policy_refused` audit lines carry a short reason code instead of `<invalid>`.
+- The assistant's token limits count a model call whose provider reports no usage, by an
+  estimate of its size.
+- Stored conversations created within the same second are evicted oldest first (millisecond
+  timestamps; conversations stored by an older version keep working).
+
+### Security
+
+- The assistant's proposal policy compares values instead of counting fields: re-pointing a
+  `hostPath` (for example to `/`), switching to another privileged container, adding
+  `nodeName`, a projected ServiceAccount token, `seLinuxOptions`, group 0, a control-plane
+  toleration, a cloud identity annotation or a Secret reference (`secretKeyRef`, `secretRef`, a
+  secret volume) is refused. A change of the image, command, env or mounts of a workload whose
+  ServiceAccount is named by a binding is refused too.
+- A server-side read guard for the assistant (owner decision D11): listing the Secrets of every
+  namespace is always refused, and cluster-wide reads of roles, bindings, ServiceAccounts or pods
+  are refused when the request reads as hunting for weaknesses; refused reads show "blocked by
+  policy" and are audited as `ai_policy_refused` with `action=read`.
+- The input guard refuses more escalation and vulnerability-hunting requests, in English and
+  Vietnamese, also when spelled letter by letter.
+- The assistant never sees the `last-applied-configuration` annotation of any kind, and more
+  secret-looking names are masked (pwd, dsn, connection strings, salts, signing and encryption
+  keys, names ending in `key`, JSON `name`/`value` env pairs).
+- The check that stops the assistant from quoting its instructions ignores case, spacing and
+  punctuation, finds the marker reversed, any long passage of the instructions, and base64.
+- Proposal cards are checked against protected namespaces and objects, so a card the write would
+  refuse says so at once. A card in a `kube-*` namespace or for a very large scale-up shows a
+  "caution" from k9w and needs the name typed; the assistant's reason, risk and undo are set
+  apart as its own words.
 
 ## [0.1.0] - 2026-12-01
 

@@ -729,15 +729,19 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		},
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
-		Audit:        al,
-		Stats:        sc,
-		Logger:       log,
-		Now:          now,
-		NewProvider:  d.AIProvider,
-		Net:          anp,
-		Usage:        ub,
-		UsageKind:    kind,
-		Replicas:     cfg.Replicas,
+		// A proposal card says up front what the write gate will refuse.
+		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
+			return protect.New(cfg.ProtectedNamespaces).Target(id, gvr, ns, name, true)
+		},
+		Audit:       al,
+		Stats:       sc,
+		Logger:      log,
+		Now:         now,
+		NewProvider: d.AIProvider,
+		Net:         anp,
+		Usage:       ub,
+		UsageKind:   kind,
+		Replicas:    cfg.Replicas,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assistant: %w", err)

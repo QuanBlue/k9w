@@ -110,8 +110,9 @@ func (t *turn) compact(manual bool) (res compactResult, before, after int) {
 		t.s.log.Warn("context compaction failed", "provider", t.pc.ID)
 		return compactFailed, before, before
 	}
-	t.usage.Add(resp.Usage)
-	t.noteUsage(resp.Usage)
+	u := callUsage(req, resp)
+	t.usage.Add(u)
+	t.noteUsage(u)
 	sum := strings.TrimSpace(resp.Message.Text)
 	if sum == "" || hasCanary(sum) {
 		t.compactFailed = true

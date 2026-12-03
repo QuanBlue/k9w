@@ -380,6 +380,8 @@ func TestApplyCardFlagsWorkloadChanges(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
+			// The ServiceAccount has no RoleBinding or ClusterRoleBinding.
+			e.rd.listTable = bindings()
 			e.put("apps/v1/deployments", "default", "web", dep(c.sa))
 			card, _ := e.proposal(actionJSON("apply", "apps/v1/deployments", "default", "web", `"yaml":`+jsonStr(c.yaml)))
 			if !card.Executable || card.Blocked != "" {

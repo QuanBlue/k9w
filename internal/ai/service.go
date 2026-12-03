@@ -36,7 +36,12 @@ type Options struct {
 	// the assistant today (Secrets are never proposed for apply) and is kept
 	// so the card can say why.
 	SecretReveal bool
-	Audit        audit.Auditor
+	// Protect is the protected-namespace check of the write gate for a write
+	// of id to one object (internal/protect Target): the message the write
+	// would be refused with, or "". A card whose write it refuses is shown as
+	// blocked. nil checks nothing.
+	Protect func(id kube.Identity, gvr kube.GVR, ns, name string) string
+	Audit   audit.Auditor
 	// Stats counts turns, tool calls and proposal decisions for the Statistics
 	// page; nil counts nothing.
 	Stats  *stats.Collector

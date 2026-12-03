@@ -141,6 +141,11 @@ type convMeta struct {
 	Key string `json:"k"`
 	// Last is when it was last used, Unix seconds.
 	Last int64 `json:"l"`
+	// LastMs is Last in Unix milliseconds, and Born when the conversation was
+	// started (Unix milliseconds): the order of eviction. Entries written
+	// before they existed have neither (see lastMs).
+	LastMs int64 `json:"lm,omitempty"`
+	Born   int64 `json:"bm,omitempty"`
 	// Seq counts the writes of the entry; a write names the one it is based on.
 	Seq uint64 `json:"q"`
 	// Rev is the revision the browser sees; it changes with each turn.
@@ -156,6 +161,27 @@ type convMeta struct {
 type convEntry struct {
 	meta convMeta
 	body []byte // sealed gzip of convRecord
+}
+
+// lastMs is when the conversation was last used, in Unix milliseconds; an
+// entry of an older version has seconds only.
+func (m convMeta) lastMs() int64 {
+	if m.LastMs != 0 {
+		return m.LastMs
+	}
+	return m.Last * 1000
+}
+
+// older reports whether entry a was used before entry b: by the last use in
+// milliseconds, then by when they were started, then by id (a stable order).
+func older(a convMeta, aid string, b convMeta, bid string) bool {
+	if x, y := a.lastMs(), b.lastMs(); x != y {
+		return x < y
+	}
+	if a.Born != b.Born {
+		return a.Born < b.Born
+	}
+	return aid < bid
 }
 
 func (e convEntry) encode() ([]byte, error) {
@@ -391,7 +417,10 @@ func (cs *ConvStore) seal(rec *convRecord, last time.Time, prop string) (convEnt
 	if err != nil {
 		return convEntry{}, err
 	}
-	m := convMeta{Owner: rec.User, Cluster: rec.Cluster, Key: keyHash(rec.Key), Last: last.Unix(), Rev: rec.Rev, Sum: sum}
+	m := convMeta{Owner: rec.User, Cluster: rec.Cluster, Key: keyHash(rec.Key), Last: last.Unix(), LastMs: last.UnixMilli(), Rev: rec.Rev, Sum: sum}
+	if !rec.Born.IsZero() {
+		m.Born = rec.Born.UnixMilli()
+	}
 	if prop != "" {
 		m.Prop = propHash(prop)
 	}
@@ -561,13 +590,13 @@ func entryBytes(id string, e convEntry) int {
 // lruOf is the least recently used entry of m other than keep; "" when none.
 func lruOf(m map[string]convEntry, keep string, match func(convEntry) bool) string {
 	var id string
-	var at int64
+	var at convMeta
 	for k, e := range m {
 		if k == keep || (match != nil && !match(e)) {
 			continue
 		}
-		if id == "" || e.meta.Last < at || (e.meta.Last == at && k < id) {
-			id, at = k, e.meta.Last
+		if id == "" || older(e.meta, k, at, id) {
+			id, at = k, e.meta
 		}
 	}
 	return id
@@ -720,8 +749,8 @@ func (cs *ConvStore) DeleteOwnerBefore(ctx context.Context, owner string, at tim
 	if at.IsZero() {
 		return cs.deleteWhere(ctx, owner, cs.now(), func(_ string, e convEntry) bool { return e.meta.Owner == owner })
 	}
-	cut := at.Unix()
-	return cs.deleteWhere(ctx, owner, at, func(_ string, e convEntry) bool { return e.meta.Owner == owner && e.meta.Last <= cut })
+	cut := at.UnixMilli()
+	return cs.deleteWhere(ctx, owner, at, func(_ string, e convEntry) bool { return e.meta.Owner == owner && e.meta.lastMs() <= cut })
 }
 
 // storedSummary is one stored conversation of a list.
@@ -822,7 +851,7 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 	cutoff := cs.now().Add(-convRetention).Unix()
 	type ref struct {
 		id   string
-		last int64
+		meta convMeta
 	}
 	byOwner := map[string][]ref{}
 	for i := range cs.shards {
@@ -832,7 +861,7 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 		}
 		for id, e := range m {
 			if e.meta.Last >= cutoff {
-				byOwner[e.meta.Owner] = append(byOwner[e.meta.Owner], ref{id, e.meta.Last})
+				byOwner[e.meta.Owner] = append(byOwner[e.meta.Owner], ref{id, e.meta})
 			}
 		}
 	}
@@ -843,14 +872,9 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 		if len(rs) <= maxStoredPerUser {
 			continue
 		}
-		sort.Slice(rs, func(i, j int) bool {
-			if rs[i].last != rs[j].last {
-				return rs[i].last > rs[j].last
-			}
-			return rs[i].id > rs[j].id
-		})
+		sort.Slice(rs, func(i, j int) bool { return older(rs[j].meta, rs[j].id, rs[i].meta, rs[i].id) })
 		for _, r := range rs[maxStoredPerUser:] {
-			extra[r.id] = r.last
+			extra[r.id] = r.meta.lastMs()
 		}
 	}
 	if testHookSweep != nil {
@@ -864,7 +888,7 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 			return true
 		}
 		last, over := extra[id]
-		return over && e.meta.Last <= last
+		return over && e.meta.lastMs() <= last
 	})
 }
 
@@ -873,7 +897,7 @@ func (cs *ConvStore) Sweep(ctx context.Context, keep func(id string) bool) (int,
 func (cs *ConvStore) trimOwner(ctx context.Context, owner, keep string) error {
 	type ref struct {
 		id   string
-		last int64
+		meta convMeta
 	}
 	var rs []ref
 	for i := range cs.shards {
@@ -883,26 +907,25 @@ func (cs *ConvStore) trimOwner(ctx context.Context, owner, keep string) error {
 		}
 		for id, e := range m {
 			if e.meta.Owner == owner {
-				rs = append(rs, ref{id, e.meta.Last})
+				rs = append(rs, ref{id, e.meta})
 			}
 		}
 	}
 	if len(rs) <= maxStoredPerUser {
 		return nil
 	}
+	// Newest first, keep before all; ties of the same millisecond keep the
+	// one started last.
 	sort.Slice(rs, func(i, j int) bool {
 		if (rs[i].id == keep) != (rs[j].id == keep) {
 			return rs[i].id == keep
 		}
-		if rs[i].last != rs[j].last {
-			return rs[i].last > rs[j].last
-		}
-		return rs[i].id > rs[j].id
+		return older(rs[j].meta, rs[j].id, rs[i].meta, rs[i].id)
 	})
 	var first error
 	for _, r := range rs[maxStoredPerUser:] {
-		last := r.last
-		if _, err := cs.remove(ctx, r.id, func(e convEntry) bool { return e.meta.Owner == owner && e.meta.Last <= last }); err != nil && first == nil {
+		last := r.meta.lastMs()
+		if _, err := cs.remove(ctx, r.id, func(e convEntry) bool { return e.meta.Owner == owner && e.meta.lastMs() <= last }); err != nil && first == nil {
 			first = err
 		}
 	}

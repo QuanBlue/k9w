@@ -56,6 +56,8 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
   const block = () => confirmBlock(c(), props.typed, props.now);
   const live = () => props.pending && !props.outcome;
   const expired = () => !props.outcome && left() <= 0;
+  // The server found a risk of its own: the model's "risk" is then only its guess.
+  const serverRisk = () => (c().warnings?.length ?? 0) > 0 || (c().impact ?? "").startsWith("high risk");
   return (
     <section class="ai-card" classList={{ "ai-card-done": !!props.outcome || expired(), "ai-card-blocked": !c().executable }} aria-label={`Proposal: ${ACTION_TITLES[c().kind]} ${targetOf(c())}`}>
       <div class="ai-card-title">
@@ -87,6 +89,14 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
         <Show when={c().impact}>
           <Fact k="impact">{visible(c().impact ?? "")}</Fact>
         </Show>
+        <For each={c().warnings ?? []}>
+          {(w) => (
+            <div class="ai-fact ai-warn" role="note">
+              <span class="ai-fk">caution</span>
+              <span class="ai-fv">{visible(w)}</span>
+            </div>
+          )}
+        </For>
         <Show when={c().kind === "apply"}>
           <Fact k="changes">
             <span class="dl-add">+{stat().added}</span> <span class="dl-del">−{stat().removed}</span> lines (all shown below; scroll)
@@ -109,13 +119,13 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
         </Show>
       </Show>
 
-      <div class="ai-words" aria-label="The assistant's words">
-        <div class="ai-words-h">the assistant says (not checked)</div>
+      <div class="ai-words" aria-label="The assistant's words, not checked by k9w">
+        <div class="ai-words-h">the assistant's own words, not checked by k9w</div>
         <Show when={c().reason}>
           <Fact k="reason">{visible(c().reason)}</Fact>
         </Show>
         <Show when={c().risk}>
-          <Fact k="risk">{visible(c().risk)}</Fact>
+          <Fact k={serverRisk() ? "its guess" : "risk"}>{visible(c().risk)}</Fact>
         </Show>
         <Show when={c().undo}>
           <Fact k="undo">{visible(c().undo)}</Fact>

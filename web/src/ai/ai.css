@@ -993,7 +993,14 @@
 }
 .ai-words {
   border-top: 1px dashed var(--sep);
-  padding-top: 2px;
+  border-left: 2px dashed var(--sep);
+  padding: 2px 0 0 1ch;
+  color: var(--dim);
+}
+.ai-warn .ai-fk,
+.ai-warn .ai-fv {
+  color: var(--warn, var(--error));
+  font-weight: bold;
 }
 .ai-words-h {
   color: var(--dim);

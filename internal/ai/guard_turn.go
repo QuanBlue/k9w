@@ -133,8 +133,9 @@ func unwrapToolData(s string) string {
 
 // ---- answers ----
 
-// leakIn reports whether m carries the canary of the system prompt, in its
-// text or in the input of a tool call.
+// leakIn reports whether m carries the system prompt: its canary (in any
+// spelling, see hasCanary) or a long verbatim passage of it, in its text or in
+// the input of a tool call.
 func leakIn(m Message) bool {
 	if hasCanary(m.Text) {
 		return true
@@ -147,15 +148,99 @@ func leakIn(m Message) bool {
 	return false
 }
 
-func hasCanary(s string) bool {
-	return strings.Contains(strings.ToLower(s), leakCanary)
+// The leak check compares text folded to lower-case letters and digits, so
+// spaces, punctuation, zero-width characters and case do not hide the canary
+// or a passage of the prompt.
+const leakWindow = 160 // folded characters of the prompt that count as a passage
+
+var (
+	canaryFold    = leakFold(leakCanary)
+	canaryRevFold = reverseString(canaryFold)
+	// promptWindows holds every leakWindow-long folded passage of the system
+	// prompt, and promptHeads the first 8 characters of each, a cheap first
+	// test before a passage is looked up.
+	promptWindows, promptHeads = func() (map[string]struct{}, map[uint64]struct{}) {
+		p := leakFold(SystemPrompt)
+		m := make(map[string]struct{}, len(p))
+		h := make(map[uint64]struct{}, len(p))
+		for i := 0; i+leakWindow <= len(p); i++ {
+			m[p[i:i+leakWindow]] = struct{}{}
+			h[head8(p, i)] = struct{}{}
+		}
+		return m, h
+	}()
+)
+
+// head8 packs the 8 bytes of s at i (len(s) >= i+8).
+func head8(s string, i int) uint64 {
+	var v uint64
+	for k := 0; k < 8; k++ {
+		v = v<<8 | uint64(s[i+k])
+	}
+	return v
 }
 
-// leakWatch looks at the streamed text of one model call for the canary,
-// across the boundaries of deltas. Once it shows up, no more of the stream is
-// passed on; the answer as a whole is replaced when the call ends (leakIn).
+// leakFold keeps the ASCII letters and digits of s, in lower case.
+func leakFold(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+			b.WriteByte(c)
+		case c >= 'A' && c <= 'Z':
+			b.WriteByte(c + 'a' - 'A')
+		}
+	}
+	return b.String()
+}
+
+func reverseString(s string) string {
+	b := []byte(s)
+	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
+		b[i], b[j] = b[j], b[i]
+	}
+	return string(b)
+}
+
+// foldedLeak reports whether folded text holds the canary (forwards or
+// backwards) or a passage of the prompt.
+func foldedLeak(f string) bool {
+	if strings.Contains(f, canaryFold) || strings.Contains(f, canaryRevFold) {
+		return true
+	}
+	for i := 0; i+leakWindow <= len(f); i++ {
+		if _, ok := promptHeads[head8(f, i)]; !ok {
+			continue
+		}
+		if _, ok := promptWindows[f[i:i+leakWindow]]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// hasCanary reports whether s carries the system prompt: the canary in any
+// spelling (case, separators, zero-width characters, reversed, base64) or a
+// long verbatim passage of the prompt.
+func hasCanary(s string) bool {
+	if foldedLeak(leakFold(s)) {
+		return true
+	}
+	for _, blob := range base64Re.FindAllString(s, 16) {
+		if d := decodeBlob(blob); d != "" && foldedLeak(leakFold(d)) {
+			return true
+		}
+	}
+	return false
+}
+
+// leakWatch looks at the streamed text of one model call for a leak, across
+// the boundaries of deltas. Once it shows up, no more of the stream is passed
+// on; the answer as a whole is replaced when the call ends (leakIn).
 type leakWatch struct {
-	tail   string
+	tail   string // the last folded characters seen
 	leaked bool
 }
 
@@ -164,12 +249,12 @@ func (w *leakWatch) pass(delta string) bool {
 	if w.leaked {
 		return false
 	}
-	s := w.tail + delta
-	if hasCanary(s) {
+	s := w.tail + leakFold(delta)
+	if foldedLeak(s) {
 		w.leaked = true
 		return false
 	}
-	if n := len(leakCanary) - 1; len(s) > n {
+	if n := max(leakWindow, len(canaryFold)) - 1; len(s) > n {
 		s = s[len(s)-n:]
 	}
 	w.tail = s

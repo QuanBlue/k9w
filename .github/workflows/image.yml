@@ -11,7 +11,8 @@ name: image
 # same commit: both run here and the publish job needs them.
 # Every push is signed by digest with cosign (keyless: the workflow's GitHub OIDC identity), and
 # each platform's SBOM is attested to it; verification: docs/security.md#verify-the-image.
-# Only the publish job holds packages: write and id-token: write; pull requests never run it.
+# Only publish holds packages: write, and only publish and release hold id-token: write; pull
+# requests run neither.
 on:
   push:
     branches: [main, master]

@@ -3,7 +3,7 @@
 // needs a step-up after a recovery-code login and then succeeds.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, enroll, expectClean, kubectl, kubectlApply, loaded, nextTotp, NS, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, enroll, expectClean, filter, kubectl, kubectlApply, loaded, nextTotp, NS, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -148,6 +148,31 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
 const OPS = "k9w-e2e-ops"; // fixtures.yaml
 const nodeName = () => kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
 const unschedulable = (node) => getJson("get", "node", node).spec.unschedulable === true;
+
+test("viewer: a bulk delete is refused row by row, each audited", async () => {
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await signIn(page, viewer);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(viewer.secret));
+  await loaded(page);
+  await filter(page, "lw-");
+  await expect(rows(page)).toHaveCount(2);
+  const denied = () => serverLog().split("\n").filter((l) => l.includes(`"user":"${viewer.name}"`) && l.includes('"action":"delete"') && l.includes('"outcome":"denied"')).length;
+  const before = denied();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+d");
+  await expect(dialog()).toContainText("Delete 2 configmaps");
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await expect(dialog()).toContainText("0 of 2 deleted, 2 failed");
+  await expect(dialog().locator("li.bulk-failed").first()).toContainText(/refused by Kubernetes \(403\)/);
+  await page.keyboard.press("Escape");
+  // The refused rows stay marked.
+  await expect(title(page)).toContainText("<2 marked>");
+  expect(denied() - before).toBe(2);
+  expect(kubectl("-n", NS, "get", "cm", "lw-delete", "lw-edit", "-o", "name")).toContain("configmap/lw-delete");
+  await signOut(page);
+});
 
 test("viewer: node, image, CronJob and rollback writes are refused by RBAC; the rollout history is readable", async () => {
   test.setTimeout(120_000);
@@ -321,6 +346,37 @@ const accessShot = async (p, name) => {
   }
   await p.evaluate(() => (document.documentElement.dataset.theme = "k9s"));
 };
+
+test("admin: a bulk delete asks for one step-up over its dialog, then writes every row", async () => {
+  test.setTimeout(120_000);
+  kubectlApply(["lw-bulk-1", "lw-bulk-2", "lw-bulk-3"].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ${n}, namespace: ${NS}}`).join("\n---\n"));
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await signIn(page, admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  // A recovery code is no step-up.
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.fill("#totp-recovery", admin.recovery[1]);
+  await page.press("#totp-recovery", "Enter");
+  await loaded(page);
+  await filter(page, "lw-bulk-");
+  await expect(rows(page)).toHaveCount(3);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+d");
+  await page.keyboard.type("3");
+  await page.keyboard.press("Enter");
+  const su = page.getByRole("dialog").filter({ hasText: "Verify it's you" });
+  await expect(su).toBeVisible();
+  await page.fill("#stepup-code", await nextTotp(admin.secret));
+  await page.press("#stepup-code", "Enter");
+  await expect(dialog()).toContainText("3 of 3 deleted");
+  await expect(su).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(rows(page)).toHaveCount(0);
+  for (const n of ["lw-bulk-1", "lw-bulk-2", "lw-bulk-3"]) {
+    expect(serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"delete"[^\\n]*"name":"${n}"[^\\n]*"outcome":"success"`));
+  }
+  await signOut(page);
+});
 
 test("access table: a viewer in one namespace sees and does only that, an editor writes there, a removed user is refused", async ({ browser }) => {
   test.setTimeout(300_000);

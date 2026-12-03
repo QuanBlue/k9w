@@ -20,7 +20,7 @@ export default defineConfig({
   projects: [
     { name: "dev-exec", testMatch: "dev-exec.spec.mjs" },
     { name: "dev-noexec", testMatch: ["dev-noexec.spec.mjs", "dev-diag.spec.mjs", "dev-chunks.spec.mjs", "dev-browse.spec.mjs"] },
-    { name: "dev-write", testMatch: ["dev-write.spec.mjs", "dev-helm.spec.mjs"] },
+    { name: "dev-write", testMatch: ["dev-write.spec.mjs", "dev-helm.spec.mjs", "dev-bulk.spec.mjs"] },
     { name: "local", testMatch: ["local.spec.mjs", "local-diag.spec.mjs"] },
     { name: "local-write", testMatch: "local-write.spec.mjs" },
     { name: "dev-pf", testMatch: "dev-pf.spec.mjs" },

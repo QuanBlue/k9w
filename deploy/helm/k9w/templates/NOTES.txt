@@ -82,8 +82,22 @@ Set it to your ingress controller or gateway pods (networkPolicy.strict=true mak
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
 
-WARNING: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API
-server ports. Set it to the API server endpoint IPs (networkPolicy.strict=true makes this an error).
+WARNING: the NetworkPolicy does NOT restrict egress. networkPolicy.apiServer.cidrs is empty, so the
+pod may send data to ANY address on TCP {{ join ", " .Values.networkPolicy.apiServer.ports }}: a compromised pod could send its token, keys
+and your cluster data anywhere. Set it to the API server endpoint IPs; "NetworkPolicy" in
+docs/deploy.md has a strict example (networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: networkPolicy.enabled is false: nothing restricts who reaches k9w or where it connects.
+{{- end }}
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.trustedProxies) }}
+
+WARNING: trustedProxies is empty, but an {{ if .Values.ingress.enabled }}Ingress{{ else }}HTTPRoute{{ end }} is in front of k9w. k9w then sees every
+request coming from the proxy: all users share one sign-in rate limit, and a single client can
+keep everyone from signing in. Set it to the addresses the proxy connects from (often the pod
+CIDR of the controller), e.g. --set 'trustedProxies={10.244.0.0/16}'. See "Trusted proxies" in
+docs/deploy.md.
 {{- end }}
 {{- if and .Values.networkPolicy.enabled .Values.ai.enabled .Values.networkPolicy.ai.enabled (not .Values.networkPolicy.ai.to) }}
 

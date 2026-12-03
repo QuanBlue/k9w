@@ -190,7 +190,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
 | `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/k9w/ai/keys/` |
 | `ai.env` | `[]` | Extra container environment variables: a key for `apiKeyEnv`, or `HTTPS_PROXY` |
-| `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
+| `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused. See [Trusted proxies](#trusted-proxies) |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
@@ -207,7 +207,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.enabled` | `true` | |
 | `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source (`helm install` prints a warning) |
 | `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` allows any address on those ports (warning) |
-| `networkPolicy.dns.enabled` / `to` | `true` / kube-dns in kube-system | DNS egress |
+| `networkPolicy.dns.enabled` / `to` / `ports` | `true` / kube-dns in kube-system / `[53]` | DNS egress; see [DNS elsewhere](#dns-elsewhere) |
 | `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. Empty `to`: any address on `ports` |
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
@@ -471,8 +471,35 @@ loopback host (port-forward for testing).
 - **Gateway API**: the Gateway's HTTPS listener holds the certificate; the HTTPRoute
   carries no TLS settings.
 
-Set `trustedProxies` to the addresses the proxy connects from (often the pod CIDR of
-the controller), so per-address rate limits use the real client address.
+### Trusted proxies
+
+**Set `trustedProxies` whenever an Ingress, a Gateway or another proxy is in front of k9w.**
+Left empty, k9w takes the address of the connection, which is the proxy's: every user shares
+one sign-in limit, and a single client that keeps trying can keep everyone from signing in.
+The install notes warn when the chart creates an Ingress or HTTPRoute and the value is empty.
+
+It lists the addresses the proxy *connects from*. k9w then reads the client address from
+`X-Forwarded-For` of those peers only. Take the pod addresses of the controller, or the pod
+CIDR they come from (or the node addresses, for a controller on the host network):
+
+```sh
+# ingress-nginx
+kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o wide
+# Envoy Gateway (the data plane)
+kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name -o wide
+# Traefik
+kubectl -n traefik get pods -l app.kubernetes.io/name=traefik -o wide
+```
+
+```yaml
+# Pod addresses change with every restart, so use the range they come from.
+trustedProxies: [10.244.0.0/16]
+```
+
+All three add `X-Forwarded-For` by default. A pod in a trusted range can claim any client
+address, so keep the range as narrow as your network allows and set
+`networkPolicy.ingressFrom` to the proxy as well. If the proxy itself sees only node or load
+balancer addresses, fix that first (`externalTrafficPolicy: Local`, or the PROXY protocol).
 
 ## Gateway API
 
@@ -514,6 +541,12 @@ interval. For new installs use Gateway API with a maintained implementation
 (`overlays/gateway-api`), or the chart's Ingress with another maintained controller.
 
 ## NetworkPolicy
+
+> **The default policy does not restrict egress.** It limits the ports, not the addresses: the
+> pod may connect to *any* address on TCP 443 and 6443, so a compromised pod could send its
+> token, k9w's keys and cluster data anywhere. Any pod of the cluster may also reach port 8080.
+> The chart cannot know your API server addresses or your proxy, so it cannot do better on its
+> own. Use [the strict values](#a-strict-policy) in production.
 
 The chart renders one NetworkPolicy for the k9w pod:
 
@@ -559,6 +592,65 @@ The chart renders one NetworkPolicy for the k9w pod:
   kind v0.30) does: in `hack/kind-install-e2e.sh` a pod in `default` cannot reach k9w,
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
   server endpoint (port 6443) and DNS.
+
+### A strict policy
+
+With `strict: true` the chart refuses to render while a rule that is in use is open. Change
+the three marked places, keep it in your values file:
+
+```yaml
+networkPolicy:
+  strict: true
+  ingressFrom:                       # CHANGE: your ingress controller or gateway pods
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: envoy-gateway-system
+  apiServer:
+    cidrs: [172.18.0.2/32]           # CHANGE: the API server endpoint addresses
+    ports: [6443]                    # CHANGE: and their port
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+```
+
+Each feature that connects elsewhere then needs its own `to` (or `cidrs`): `networkPolicy.ai`,
+`prometheus`, `audit`, `objectStorage` (and `stsTo`), `kubelet`, and one
+`egressToClusters` entry per remote cluster. `strict` does not check `dns.to`: keep it set,
+or DNS may go to any address.
+
+### DNS elsewhere
+
+The default `dns.to` selects the pods labelled `k8s-app: kube-dns` in `kube-system`. Where DNS
+is answered by something else, a policy that is enforced leaves k9w without name resolution.
+`to` is a list, so your value replaces the default.
+
+- **NodeLocal DNSCache** answers on a link-local address of the node. Add it beside the default:
+
+  ```yaml
+  networkPolicy:
+    dns:
+      to:
+        - ipBlock: {cidr: 169.254.20.10/32}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+  ```
+- **OpenShift** runs DNS in `openshift-dns`, on port 5353 of its pods:
+
+  ```yaml
+  networkPolicy:
+    dns:
+      ports: [5353]
+      to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+  ```
+
+Check which of these your cluster uses before relying on the example.
 
 ## Where k9w keeps its data
 

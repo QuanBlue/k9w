@@ -21,6 +21,13 @@ change flags, chart values or the API.
 - Re-installing under another release name in the same namespace after `helm uninstall` works.
   A second release beside a running one is still refused.
 
+### Changed (chart)
+
+- The install notes and docs now say plainly that the default NetworkPolicy does not restrict
+  egress, and give a strict example. They warn when an Ingress or HTTPRoute is used with an
+  empty `trustedProxies` (all users then share one sign-in limit), and about a plain-HTTP
+  `NodePort` or `LoadBalancer` Service and the memory limit on large clusters.
+
 ### Added
 
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live

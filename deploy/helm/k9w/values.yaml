@@ -253,6 +253,9 @@ httpRoute:
   # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
   parentRefs: []
 
+# By default the policy does NOT restrict egress: it limits the ports, not the addresses
+# (and any pod may reach the HTTP port). Set ingressFrom, apiServer.cidrs and strict for a
+# policy that contains a compromised pod; docs/deploy.md "NetworkPolicy" has an example.
 networkPolicy:
   enabled: true
   # Peers allowed to reach the HTTP port, e.g. the ingress controller or gateway pods:
@@ -269,8 +272,13 @@ networkPolicy:
     # Empty: egress to any address, but only on these ports.
     cidrs: []
     ports: [443, 6443]
+  # DNS egress. The default is the CoreDNS/kube-dns pods of kube-system. Elsewhere, change
+  # `to` and `ports`: NodeLocal DNSCache answers on a link-local address of the node
+  # (to: [{ipBlock: {cidr: 169.254.20.10/32}}, ...the default entry]); OpenShift's DNS pods
+  # listen on 5353 in openshift-dns. Empty `to`: any address on `ports`.
   dns:
     enabled: true
+    ports: [53]
     to:
       - namespaceSelector:
           matchLabels:

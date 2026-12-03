@@ -37,7 +37,7 @@ func (s *Server) handleXRay(w http.ResponseWriter, r *http.Request, id kube.Iden
 	}
 	tree, err := c.XRay(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tree)

@@ -15,6 +15,8 @@ import { scopeOf, useEnv } from "./env";
 import { focusGrid, openShell, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 5_000;
+/** A whole resource lists much more, so it is read less often. */
+const REFRESH_ALL_MS = 15_000;
 
 export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Element {
   const env = useEnv();
@@ -38,6 +40,10 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       const cursor = env.recallCursor(path());
       m.clear(false);
       setErr(null);
+      const later = () => {
+        // A hidden tab is not read for.
+        timer = setTimeout(() => (document.hidden ? later() : load(true)), name() ? REFRESH_MS : REFRESH_ALL_MS);
+      };
       const load = (background: boolean) => {
         getXRay(props.res, props.route.ns, name(), { background })
           .then((tree) => {
@@ -62,7 +68,7 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
             if (!shown) m.apply({ id: "", t: "rows", rows: [] });
           })
           .finally(() => {
-            if (alive) timer = setTimeout(() => load(true), REFRESH_MS);
+            if (alive) later();
           });
       };
       load(false);

@@ -93,6 +93,36 @@ func (o *podObject) reduce(r *Row) {
 	r.Pod = &pi
 }
 
+// PVsGVR is the PersistentVolume resource. Its table rows carry the namespace
+// of the claim (Row.ClaimNamespace), so the volumes of protected namespaces can
+// be hidden.
+var PVsGVR = GVR{Version: "v1", Resource: "persistentvolumes"}
+
+type pvObject struct {
+	Metadata ObjectMeta `json:"metadata"`
+	Spec     struct {
+		ClaimRef *struct {
+			Namespace string `json:"namespace"`
+		} `json:"claimRef"`
+	} `json:"spec"`
+}
+
+func (o *pvObject) reduce(r *Row) {
+	r.Object.Metadata = o.Metadata
+	if o.Spec.ClaimRef != nil {
+		r.ClaimNamespace = o.Spec.ClaimRef.Namespace
+	}
+}
+
+// ClaimNamespace is the namespace of the claim a PersistentVolume object is
+// bound to, "" when none.
+func ClaimNamespace(obj map[string]any) string {
+	spec, _ := obj["spec"].(map[string]any)
+	cr, _ := spec["claimRef"].(map[string]any)
+	ns, _ := cr["namespace"].(string)
+	return ns
+}
+
 func (o *nodeObject) reduce(r *Row) {
 	r.Object.Metadata = o.Metadata.ObjectMeta
 	ni := nodeInfo(o)

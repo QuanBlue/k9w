@@ -277,6 +277,10 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 		s.kubeError(w, r, err)
 		return
 	}
+	if s.protect.HiddenObject(id, gvr, obj) {
+		s.hiddenObject(w, id, r, gvr, name)
+		return
+	}
 	masked := kube.Sanitize(gvr, obj)
 	if format == "yaml" {
 		y, err := kube.ToYAML(obj)
@@ -299,6 +303,17 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	gvr, ns, name, ok := s.objectTarget(w, r, c)
 	if !ok {
 		return
+	}
+	if gvr == kube.PVsGVR && s.protect.HiddenNamespace(id) != nil {
+		obj, err := c.GetObject(r.Context(), gvr, ns, name)
+		if err != nil {
+			s.kubeError(w, err)
+			return
+		}
+		if s.protect.HiddenObject(id, gvr, obj) {
+			s.hiddenObject(w, id, r, gvr, name)
+			return
+		}
 	}
 	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {

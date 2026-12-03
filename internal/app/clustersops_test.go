@@ -116,7 +116,7 @@ func TestClusterRBACManifestAPI(t *testing.T) {
 
 func TestClusterSSRFThroughTheAPI(t *testing.T) {
 	e, root, _ := adminEnv(t)
-	for _, server := range []string{"https://169.254.169.254", "https://169.254.169.254:6443/latest", "https://[fe80::1]", "https://0.0.0.0:6443"} {
+	for _, server := range []string{"https://169.254.169.254", "https://169.254.169.254:6443", "https://[fe80::1]", "https://0.0.0.0:6443"} {
 		body := `{"id":"evil","server":"` + server + `","token":"` + clusterToken + `","force":true}`
 		r := root.post(clustersPath, body)
 		expect(t, r, 400, "invalid_cluster")

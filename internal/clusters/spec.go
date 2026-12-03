@@ -237,6 +237,14 @@ func resolve(spec Spec, base *Credentials) (Credentials, error) {
 	if err := c.validate(); err != nil {
 		return c, err
 	}
+	// A new or edited server URL has no path (assessment 1, authz notes): client-go
+	// joins its paths to it, so https://host:6443/api/v1/namespaces/x/secrets? was
+	// accepted and only harmless by luck, and behind a path-routing proxy a path
+	// sends the requests somewhere else than the admin sees. Records stored
+	// before keep loading (store.go validates without this rule).
+	if u, err := url.Parse(c.Server); err == nil && u.Path != "" && u.Path != "/" {
+		return c, invalid("server", "must not have a path: give only the scheme, host and port, like https://host:6443")
+	}
 	return c, nil
 }
 

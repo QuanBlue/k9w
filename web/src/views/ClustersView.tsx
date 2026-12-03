@@ -262,7 +262,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     const body = clusterBody(f, !!dlgCluster());
     delete body.id;
     const c = dlgCluster();
-    return c ? withStepUp(() => testStoredCluster(c.id, body)) : testNewCluster(body);
+    return withStepUp(() => (c ? testStoredCluster(c.id, body) : testNewCluster(body)));
   }
   const dlgCluster = (): AdminCluster | undefined => {
     const d = dlg();

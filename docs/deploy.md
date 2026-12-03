@@ -110,12 +110,13 @@ uninstall`. Back them up first.
 ## Create the first user
 
 There is no default account and no password in values or manifests. Create users with
-the CLI inside the pod; the password is read from stdin (asked twice on a terminal):
+the CLI inside the pod. `add` prints a one-time enrollment link: open it to choose the
+password and set up the second factor (72 hours, once).
 
 ```sh
-kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
-# non-interactive: one line on stdin
-printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
+# non-interactive, with a password you provide: one line on stdin
+printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer --password
 kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
@@ -124,7 +125,7 @@ The first login asks to enroll a second factor, an authenticator app (TOTP) or a
 (one is mandatory; `auth.totpIssuer` is the name an authenticator shows). Each CLI action
 writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
-Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
+The link uses `externalURL`. Other commands: `link` (a new link), `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
 (`k9w user -h`).
 
 ### Passkeys
@@ -135,14 +136,16 @@ There is nothing to configure. The relying party is the host of `externalURL`:
   name, passkeys are off; the pod's startup log and the UI say why.
 - A passkey belongs to that host name. **Changing the host name makes every passkey
   unusable**; people sign in with TOTP or a recovery code, or an admin resets their
-  two-factor sign-in.
-- Under a sub path, other applications on the same host can ask the browser for a k9w
+  two-factor sign-in. Plan it: before the change, make sure every account, an admin first,
+  has TOTP or recovery codes. After it, k9w's startup log and the Users section name the
+  accounts left with no second factor.
+- Registration and step-up need a passkey that verifies its user (PIN, fingerprint, face).
+- Give k9w a host name of its own: a passkey works for everything on that host. Under a sub path, other applications on the same host can ask the browser for a k9w
   passkey. See [Sub path and a shared origin](security.md#sub-path-and-a-shared-origin).
 - Passkeys are stored in `k9w-users`, sealed with the key in `k9w-keys`. A passkey usually
   adds under 1 KiB; a Secret holds 1 MiB for all accounts.
-- **Before going back to a release without passkeys**, run `k9w user reset-2fa` for every
-  account that has one (`k9w user list` shows the number). The older release disables such
-  accounts.
+- **Before going back to an older release**, see
+  [Going back to an older release](#going-back-to-an-older-release).
 
 Running `k9w user add` or `passwd` hashes the password with argon2id (64 MiB) in a
 second process in the pod. See [Memory](#memory).
@@ -199,7 +202,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
-| `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
+| `auth.sessionIdleTimeout` | `30m` | Go duration, never above the absolute timeout |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there). A proxy from `HTTPS_PROXY` is honoured and checked |
@@ -708,6 +711,20 @@ A pod does not start when one of those it needs cannot be read. Writes are small
 at most two statistics updates and six usage updates a minute from a pod that has something to
 count (more near a daily token limit), a write per sign-in attempt, per port forward made or
 ended and per passkey step, and about one per finished assistant turn (to the conversation's shard).
+
+## Going back to an older release
+
+Newer account records carry a newer schema number, and an older k9w disables an account it
+cannot read (it logs an integrity violation; **do not delete the account**, upgrade again and
+it works). Before a downgrade:
+
+- accounts with a **pending enrollment link**: have the owner use it, or set a password with
+  `k9w user passwd <name> --temporary`;
+- going back to a release **without passkeys**: run `k9w user reset-2fa` for every account
+  that has one (`k9w user list` shows the number).
+
+A backup made by this release cannot be restored by an older one. Restoring a backup brings
+back links that were pending when it was made, until they expire.
 
 ## Upgrade and uninstall
 

@@ -303,6 +303,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
 | `:logout` | Sign out of this session (with login: local or in-cluster mode) |
+| `:sessions` `:session` | My sessions (with login): `j`/`k` select, `d` or `ctrl-d` ends the selected one (not the current one), `Esc` closes |
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:passkeys` `:passkey` | My passkeys (with login): the keys are listed under [My passkeys](#my-passkeys) |
@@ -340,10 +341,10 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 
 | Key | Action |
 |---|---|
-| `a` | Add a user: name and groups; k9w shows a one-time password once |
+| `a` | Add a user: name and groups; k9w shows a one-time enrollment link once |
 | `e` `Enter` | Edit the groups (the user's sessions end) |
 | `s` | Disable (asks first; sessions end) or enable |
-| `p` | New one-time password (asks first; sessions end, two-factor stays) |
+| `p` | New enrollment link for a new password (asks first; sessions end, two-factor stays) |
 | `t` | Reset two-factor: the authenticator, the passkeys and the recovery codes go, the user sets up a new factor at the next sign-in |
 | `x` | End the user's sessions |
 | `Ctrl-d` | Delete (type the name to confirm) |
@@ -372,7 +373,8 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
-The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+
 
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.

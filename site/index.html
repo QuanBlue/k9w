@@ -205,7 +205,7 @@
       </div>
       <div class="panels">
         <div role="tabpanel" id="a-users" class="split">
-          <div><h3>Users and groups</h3><p>Add accounts with a one-time password, change groups, disable, reset two-factor or sign someone out. In local mode you can also create groups together with their Kubernetes role binding.</p><p class="keys"><kbd>:</kbd><code>users</code><kbd>Enter</kbd></p></div>
+          <div><h3>Users and groups</h3><p>Add accounts with a one-time setup link, change groups, disable, reset two-factor or sign someone out. In local mode you can also create groups together with their Kubernetes role binding.</p><p class="keys"><kbd>:</kbd><code>users</code><kbd>Enter</kbd></p></div>
           <figure><img src="img/admin-users.webp" width="1920" height="1140" loading="lazy" alt="Users section of the admin console: accounts grouped under the admin, editor and viewer groups, with two-factor state and status"></figure>
         </div>
         <div role="tabpanel" id="a-clusters" class="split">
@@ -286,9 +286,9 @@ cd k9w
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set externalURL=https://k9w.example.com
 
-<span class="c"># create the first user</span>
+<span class="c"># create the first user: prints a one-time link</span>
 kubectl -n k9w rollout status deploy/k9w
-kubectl -n k9w exec -it deploy/k9w -- \
+kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:admin</code></pre>
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
@@ -299,7 +299,7 @@ cd k9w
 <span class="c"># first edit the lines marked CHANGE, then apply</span>
 kubectl apply -k deploy/kustomize/overlays/gateway-api
 kubectl -n k9w rollout status deploy/k9w
-kubectl -n k9w exec -it deploy/k9w -- \
+kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:admin</code></pre>
 </div>
         <p>Needs Kubernetes 1.29+ and a Gateway API implementation with an HTTPS listener. Overlays are also included for read-only and ingress-nginx (retired upstream) setups.</p>

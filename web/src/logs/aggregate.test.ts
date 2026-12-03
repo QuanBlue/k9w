@@ -18,7 +18,7 @@ interface Opened {
   closed: boolean;
 }
 
-function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"] } = {}) {
+function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"]; onePod?: string; init?: string[] } = {}) {
   const opened: Opened[] = [];
   const subs: { gvr: string; ns: string; sel?: string; onFrame: (f: TableFrame) => void; off: boolean }[] = [];
   const got: string[] = [];
@@ -29,7 +29,7 @@ function setup(opts: { containers?: (pod: string) => string[]; cap?: number; que
   const agg = createAggregate({
     ws: {
       subscribe: (gvr, ns, onFrame, sel) => {
-        const s = { gvr, ns, sel: sel?.labelSelector, onFrame, off: false };
+        const s = { gvr, ns, sel: sel?.labelSelector ?? sel?.fieldSelector, onFrame, off: false };
         subs.push(s);
         return () => {
           s.off = true;
@@ -47,9 +47,10 @@ function setup(opts: { containers?: (pod: string) => string[]; cap?: number; que
     query: opts.query ?? (async () => ({ ns: "d", labelSelector: "app=web", label: "app=web" })),
     getPod: async (_, name) => {
       got.push(name);
-      return { spec: { containers: (opts.containers?.(name) ?? ["app"]).map((n) => ({ name: n })) } } as PodLike;
+      return { spec: { initContainers: (opts.init ?? []).map((n) => ({ name: n })), containers: (opts.containers?.(name) ?? ["app"]).map((n) => ({ name: n })) } } as PodLike;
     },
     cap: opts.cap ?? 1000,
+    onePod: opts.onePod,
     now: () => Date.now(),
   });
   const table = (f: Record<string, unknown>) => subs.at(-1)!.onFrame({ id: "1", ...f } as unknown as TableFrame);
@@ -251,5 +252,28 @@ describe("aggregated logs", () => {
     t.agg.dispose();
     expect(t.live()).toHaveLength(0);
     expect(t.subs[0]!.off).toBe(true);
+  });
+});
+
+describe("all containers of one pod", () => {
+  const query = async () => ({ ns: "d", fieldSelector: "metadata.name=web-a", label: "web-a" });
+
+  it("watches the pod by name, follows the init containers too and tags lines with the container", async () => {
+    const t = setup({ onePod: "web-a", query, init: ["setup"], containers: () => ["app", "side"] });
+    await t.start([row("web-a")]);
+    expect(t.subs[0]!.sel).toBe("metadata.name=web-a");
+    expect(t.live().map((o) => o.msg.container)).toEqual(["setup", "app", "side"]);
+    t.send(t.stream("web-a", "side"), { t: "log", lines: ["hello"] });
+    expect(t.text()).toBe("side hello\n");
+    expect(t.agg.info().extra).toBe("<3 containers>");
+  });
+
+  it("is capped like the logs of many pods, and says when the pod is gone", async () => {
+    const t = setup({ onePod: "web-a", query, containers: () => Array.from({ length: MAX_STREAMS + 2 }, (_, i) => `c${i}`) });
+    await t.start([row("web-a")]);
+    expect(t.live()).toHaveLength(MAX_STREAMS);
+    expect(t.agg.info().notice).toMatch(/not all containers/);
+    t.table({ t: "diff", del: ["web-a"] });
+    expect(t.agg.info().notice).toBe("Pod web-a is not there. It is picked up if it appears.");
   });
 });

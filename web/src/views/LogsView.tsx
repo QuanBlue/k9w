@@ -7,6 +7,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { errorText, getObjectJson, objectPath } from "../api";
 import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
+import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import type { Binding } from "../keys";
@@ -296,7 +297,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           buf.mark(previous() ? "── end of previous logs ──" : "── stream ended ──");
           setPhase("ended");
         } else if (f.t === "err") {
-          const msg = f.reason === "disconnected" ? "connection lost" : `${f.code ? f.code + " " : ""}${f.message}`;
+          const msg = f.reason === "disconnected" ? "connection lost" : streamErrorText(f.code, f.message);
           buf.mark(`── stream ended: ${msg} ──`);
           setErr(msg);
           setPhase("ended");

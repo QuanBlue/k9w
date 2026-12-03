@@ -5,6 +5,7 @@ import { errorText, getObjectJson, objectPath } from "../api";
 import { requestStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
+import { shellErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import { displayKey, keyName, SHELL_EXIT, type Binding } from "../keys";
@@ -83,7 +84,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
     if (/"\/bin\/sh".*(no such file or directory|executable file not found)/.test(f.message)) {
       return ended("no shell in this container: /bin/sh was not found");
     }
-    ended(`session ended: ${f.code ? f.code + " " : ""}${f.message}`);
+    ended(shellErrorText(f.code, f.message));
   }
 
   function open() {

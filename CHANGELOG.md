@@ -18,6 +18,11 @@ change flags, chart values or the API.
   are still server-side applied.
 - Schema and validation errors of the API server are shown as one readable line.
 - Describe, YAML and the editor show `[deleted]` when the object they show is deleted.
+- An account with the viewer role sees no write, shell or port-forward hints, and `[RO]` in the
+  header; `?` marks those keys. The keys still reach the server, which refuses them.
+- `?` lists every command, as far as the server and the account have it.
+- A status line message no longer follows you into another view.
+- Shell and log errors are plain words ("the container is not running"), without status numbers.
 
 ### Added
 

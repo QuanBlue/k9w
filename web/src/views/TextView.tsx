@@ -17,7 +17,7 @@ import { findMatches, nextMatch, segments, tokenizeYaml } from "../text/highligh
 import { posOf, sliceLines } from "../text/select";
 import { lineAt, prefixRows, readWrap, writeWrap } from "../text/wrap";
 import { ROW_H } from "../table/model";
-import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, takeReveal, writeErrorText } from "../writes";
+import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, isViewer, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { goneText, useGone } from "./gone";
 
@@ -360,7 +360,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
               <kbd>&lt;v&gt;</kbd> All values:<b classList={{ on: all() }}>{all() ? "On" : "Off"}</b>
             </Key>
           </Show>
-          <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit")}>
+          <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit") && !isViewer(env.me.access, ns())}>
             <Key k="e">
               <kbd>&lt;e&gt;</kbd> Edit
             </Key>

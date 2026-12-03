@@ -2,7 +2,7 @@
 // server allows, the error texts, the step-up retry, and the k9s "decode"
 // rendering of a Secret.
 
-import { ApiError, errorText, type Features } from "./api";
+import { ApiError, errorText, type Features, type MeAccess } from "./api";
 import { isHelmRes } from "./helm";
 import type { Action, KeyCtx } from "./keys";
 import type { ResourceInfo } from "./resources";
@@ -78,6 +78,21 @@ const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "
 /** Bound actions the server refuses: left out of the hints. */
 export function hiddenActions(r: Res, f: Features): Action[] {
   return WRITE_ACTIONS.filter((a) => disabledReason(a, r, f) !== null);
+}
+
+/** Whether the account only reads in ns ("" is all namespaces), as far as the
+ * access table says. The cluster's RBAC is what decides; this only shapes hints. */
+export function isViewer(access: MeAccess | undefined, ns: string): boolean {
+  if (!access) return false;
+  return access.role === "viewer" || (!access.all && ns !== "" && access.nsRoles?.[ns] === "viewer");
+}
+
+const NOT_FOR_VIEWERS: Action[] = [...WRITE_ACTIONS, "rollback", "values", "shell", "portForward"];
+
+/** Actions left out of the hints for a read-only role. The keys still work: the
+ * server refuses them, should the access table and the cluster disagree. */
+export function deniedActions(access: MeAccess | undefined, ns: string): Action[] {
+  return isViewer(access, ns) ? NOT_FOR_VIEWERS : [];
 }
 
 /** User-facing text for a failed write. */

@@ -24,6 +24,10 @@ A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts 
 
 Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
 
+## What your role shows
+
+With the viewer role (in the cluster's access table, or in the namespace you are in) the hints leave out every write, shell, port-forward and Secret key, the header shows `[RO]`, and `?` marks those keys "not allowed for your role". Pressing one still asks the server, which answers with its refusal. A status line message is dropped when you move to another view.
+
 ## Unsaved changes
 
 The YAML editor, the Security and Server sections of the admin console and its AI section hold your edits until you save them. Leaving one of them with unsaved edits, by any route (`Esc`, a command, another section, a breadcrumb, the browser's back and forward, switching cluster, signing out), opens an "Unsaved changes" dialog:

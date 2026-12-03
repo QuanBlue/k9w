@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -175,7 +176,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 		return fail("safety backup", err)
 	}
 
-	writes, skipped, err := prepare(b, cur, env)
+	writes, skipped, err := prepare(b, cur, env, opts.Now())
 	if err != nil {
 		return fail("prepare", err)
 	}
@@ -241,7 +242,7 @@ type partWrite struct {
 }
 
 // prepare computes what is written to every part, before anything is.
-func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
+func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []string, error) {
 	var out []partWrite
 	var skipped []string
 	for _, p := range parts() {
@@ -275,6 +276,13 @@ func prepare(b *Bundle, cur *Bundle, env *Env) ([]partWrite, []string, error) {
 				out[name] = data[name]
 			}
 			data = out
+		case PartAIUsage:
+			// What was used today stays used (state-4).
+			d, err := ai.KeepUsedToday(data, cur.Parts[PartAIUsage], now)
+			if err != nil {
+				return nil, nil, fmt.Errorf("assistant usage: %w", err)
+			}
+			data = d
 		case PartStats:
 			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				// A stats.json of local mode is plain JSON of any size; a

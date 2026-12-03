@@ -515,7 +515,7 @@ preview**. The passphrase is never logged, stored or answered.
   "dir": "/home/me/.k9w",              // local mode; "namespace": "k9w" in a cluster
   "externalURL": "https://k9w.example.com/",
   "confirm": "restore",                // what a restore asks to type: the namespace in a cluster
-  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,
+  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,   // a new file also needs 6 different characters
   "safetyOnDisk": true,                // local mode also keeps the safety backup in dir
   "restoreLock": {"by": "alice", "until": "2026-12-02T10:25:00Z"},  // only while a restore holds it
   "pending": {"token": "...", "expiresAt": "..."},                   // a checked backup of this account
@@ -551,7 +551,7 @@ preview**. The passphrase is never logged, stored or answered.
 }
 ```
 
-**Export.** `400 weak_passphrase` (fewer than 16 characters, or more than 1 KiB), `429 backup_busy`
+**Export.** `400 weak_passphrase` (fewer than 16 characters or 6 different ones, or more than 1 KiB; opening a file only needs the length), `429 backup_busy`
 (this process runs another backup step, or the state kept changing while it was read, three
 rounds; `Retry-After` in both cases), `429 rate_limited`, `500 backup_failed`, `503
 backup_unavailable` (also for `GET /api/admin/backup`: the state cannot be opened). The headers
@@ -561,8 +561,8 @@ connection is aborted, the file has no last chunk and never opens), not as compl
 **Preview.** The server reads the passphrase field (at most 4 KiB), then streams the file
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
-only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. One backup step at a time per process, an export, a decryption or a restore (shared with
+only, until it is restored, replaced by the same account's next upload (from any login), dropped, or 10 minutes
+pass. A restore replaces everything but today's AI token counts and running cooldowns, which keep the higher value, so it gives no budget back (statistics do go back). One backup step at a time per process, an export, a decryption or a restore (shared with
 the preview and restore from a bucket and the scheduled upload, Appendix J), and one
 checked backup per process, the one being decrypted included: the room is reserved before the
 upload is read (`429 backup_busy` for both; argon2 alone takes up to 128 MiB). 5 exports and

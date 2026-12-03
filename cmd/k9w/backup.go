@@ -226,6 +226,10 @@ func readPassphrase(file string, in *bufio.Reader, stdin io.Reader, stderr io.Wr
 		}
 		p = string(a)
 	}
+	// twice: a file is being made (backup), not opened.
+	if twice {
+		return backup.NewExportPassphrase(p)
+	}
 	return backup.NewPassphrase(p)
 }
 

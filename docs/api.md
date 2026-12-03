@@ -1188,7 +1188,7 @@ Prompts, answers and tool results are never logged.
 Conversations are stored, sealed with `conv-key` of `k9w-keys` and bound to their id, owner and
 cluster: in a cluster in the Secrets `k9w-conv-0` … `k9w-conv-15`, in local mode in the
 `conversations/` directory next to the users file, in dev mode in memory. A finished turn is
-saved about 2 seconds later (at once when it waits for an answer or a decision). A stored
+saved before its `done` event (a failed save is tried again), so any replica continues it. A stored
 conversation is at most 256 KiB after compression (a bigger one is stored compacted); an
 account keeps its 10 most recently used ones, and one unused for 7 days is deleted.
 

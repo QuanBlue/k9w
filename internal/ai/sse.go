@@ -187,12 +187,26 @@ func GuardedClient(p *netguard.Policy) *http.Client {
 	}
 	return noRedirects(&http.Client{Transport: &http.Transport{
 		Proxy:                 p.GuardProxy(http.ProxyFromEnvironment),
-		DialContext:           p.DialContext,
+		DialContext:           dialWithin(p.DialContext, aiDialTimeout),
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}})
+}
+
+// aiDialTimeout bounds connecting to a provider, all its addresses together. An
+// unreachable one fails the turn in about half a minute (three tries) instead
+// of leaving the person with a spinner. The wait for the answer stays long: a
+// local model server may take minutes to load a model.
+const aiDialTimeout = 10 * time.Second
+
+func dialWithin(dial func(context.Context, string, string) (net.Conn, error), d time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, d)
+		defer cancel()
+		return dial(ctx, network, addr)
+	}
 }
 
 // newStreamClient is the client used when the caller gives none.

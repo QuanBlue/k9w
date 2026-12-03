@@ -167,3 +167,53 @@ NetworkPolicy).
 {{- end -}}
 {{- toJson $r -}}
 {{- end -}}
+
+{{- /*
+Fails unless the argument is an age recipient with a good checksum (bech32, BIP 173): the
+schema's pattern cannot see a mistyped character, and k9w would only refuse it after the
+rollout, while the old pods go on encrypting to the old key. Takes the recipient. Sprig has
+no bit operators, so the XOR goes bit by bit.
+*/ -}}
+{{- define "k9w.checkRecipient" -}}
+{{- $bad := "backup.objectStorage.recipients: %s is not a valid age recipient (%s): copy the whole age1... public key again" -}}
+{{- $short := . | trunc 12 -}}
+{{- if not (regexMatch "^age1[02-9ac-hj-np-z]{51}[qs][02-9ac-hj-np-z]{6}$" .) -}}
+{{- fail (printf $bad $short "wrong form") -}}
+{{- end -}}
+{{- $values := dict -}}
+{{- range $i, $c := splitList "" "qpzry9x8gf2tvdw0s3jn54khce6mua7l" -}}
+{{- $_ := set $values $c $i -}}
+{{- end -}}
+{{- /* "age" expanded: the high bits of its letters, 0, their low bits. */ -}}
+{{- $data := list 3 3 3 0 1 7 5 -}}
+{{- range $c := splitList "" (trimPrefix "age1" .) -}}
+{{- $data = append $data (get $values $c) -}}
+{{- end -}}
+{{- $generator := list 996825010 642813549 513874426 1027748829 705979059 -}}
+{{- $chk := 1 -}}
+{{- range $v := $data -}}
+{{- $top := div $chk 33554432 -}}
+{{- $chk = add (mul (mod $chk 33554432) 32) $v -}}
+{{- range $g := $generator -}}
+{{- if eq (mod $top 2) 1 -}}
+{{- $a := $chk -}}
+{{- $b := $g -}}
+{{- $x := 0 -}}
+{{- $bit := 1 -}}
+{{- range until 30 -}}
+{{- if ne (mod $a 2) (mod $b 2) -}}
+{{- $x = add $x $bit -}}
+{{- end -}}
+{{- $a = div $a 2 -}}
+{{- $b = div $b 2 -}}
+{{- $bit = mul $bit 2 -}}
+{{- end -}}
+{{- $chk = $x -}}
+{{- end -}}
+{{- $top = div $top 2 -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (int $chk) 1 -}}
+{{- fail (printf $bad $short "bad checksum, a typo?") -}}
+{{- end -}}
+{{- end -}}

@@ -7,6 +7,37 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed (chart)
+
+- **`helm upgrade --force` and `helm rollback --force` no longer wipe k9w's state.** The chart
+  listed the 26 `k9w-*` Secrets, empty, in every release, so a forced operation replaced them:
+  every account, TOTP enrolment, key and cluster was gone. It now leaves existing Secrets out
+  of the release and creates missing ones in a hook, and an admission policy
+  (`stateGuard.enabled`, Kubernetes 1.30) refuses any other request that would empty or delete
+  one. Upgrading is safe: existing Secrets keep their data. Two things change: `helm rollback`
+  to an earlier chart version fails once with `no Secret with the name ... found` (run it again,
+  without `--force`), and deleting a state Secret by hand needs the annotation
+  `k9w.io/allow-wipe=true` or an uninstall first. Whoever deploys needs the right to create
+  the cluster-scoped `ValidatingAdmissionPolicy` and its binding (or set
+  `stateGuard.enabled=false`), and a Kustomize overlay for Kubernetes 1.29 must remove them
+  from the base (docs/deploy.md "What protects the state").
+- Re-installing under another release name in the same namespace after `helm uninstall` works.
+  A second release beside a running one is still refused.
+
+### Changed (chart)
+
+- The memory request is 96Mi instead of 32Mi (the limit stays 192Mi). If you lowered
+  `resources.limits.memory` below 96Mi, set `resources.requests.memory` too; with
+  `--reuse-values` the old request stays.
+- The install notes and docs now say plainly that the default NetworkPolicy does not restrict
+  egress, and give a strict example. They warn when an Ingress or HTTPRoute is used with an
+  empty `trustedProxies` (all users then share one sign-in limit), and about a plain-HTTP
+  `NodePort` or `LoadBalancer` Service and the memory limit on large clusters.
+- New values: `networkPolicy.dns.ports`, `podDisruptionBudget`, `strategy`,
+  `topologySpreadConstraints`, `startupProbe` (on by default) and `stateGuard`.
+- `securityContext.runAsUser: 0` is refused, and so is an age recipient with a bad checksum
+  (`backup.objectStorage.recipients`), which before passed the schema and crashed the rollout.
+
 ### Added
 
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live

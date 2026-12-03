@@ -1,5 +1,10 @@
-{{- if gt (int .Values.replicaCount) 1 }}
-# A drain keeps at least one pod serving.
+{{- /* Nil-safe, as with `--reuse-values` from a chart without podDisruptionBudget. */ -}}
+{{- $pdb := .Values.podDisruptionBudget | default dict }}
+{{- if and (gt (int .Values.replicaCount) 1) (ne (toString $pdb.enabled) "false") }}
+{{- $min := toString $pdb.minAvailable | replace "<nil>" "" }}
+{{- $max := toString $pdb.maxUnavailable | replace "<nil>" "" }}
+{{- if and $min $max }}{{ fail "podDisruptionBudget: set minAvailable or maxUnavailable, not both" }}{{ end }}
+# A drain keeps at least one pod serving (podDisruptionBudget).
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -8,7 +13,11 @@ metadata:
   labels:
     {{- include "k9w.labels" . | nindent 4 }}
 spec:
-  minAvailable: 1
+  {{- if $max }}
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $min | default "1" }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "k9w.selectorLabels" . | nindent 6 }}

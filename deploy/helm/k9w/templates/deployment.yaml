@@ -34,6 +34,17 @@
 {{- $obToken := and $obs.on $obs.webIdentity -}}
 {{- $obCA := and $obs.on (not (empty $ob.caConfigMap)) -}}
 {{- $obSTSCA := and $obToken (not (empty ($ob.webIdentity).stsCaConfigMap)) -}}
+{{- if $obs.on -}}
+{{- range $ob.recipients -}}
+{{- include "k9w.checkRecipient" . -}}
+{{- end -}}
+{{- end -}}
+{{- /* Nil-safe, as with `--reuse-values` from a chart without these keys. */ -}}
+{{- $strategy := .Values.strategy | default dict -}}
+{{- if and (not $ha) (eq (toString $strategy.type) "RollingUpdate") -}}
+{{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
+{{- end -}}
+{{- $startup := .Values.startupProbe | default dict -}}
 {{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -43,7 +54,12 @@ metadata:
   labels:
     {{- include "k9w.labels" . | nindent 4 }}
 spec:
-  {{- if $ha }}
+  {{- if $strategy }}
+  replicas: {{ $replicas }}
+  # The `strategy` value.
+  strategy:
+    {{- toYaml $strategy | nindent 4 }}
+  {{- else if $ha }}
   # The pods keep their state in Secrets (docs/deploy.md "Replicas"). Change
   # replicaCount in the chart, never with kubectl scale: K9W_REPLICAS must follow.
   replicas: {{ $replicas }}
@@ -268,6 +284,16 @@ spec:
               containerPort: 8080
               protocol: TCP
           # Answered at the root under any base path; no session, no data.
+          {{- if ne (toString $startup.enabled) "false" }}
+          # The other probes start once this one has succeeded.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ $startup.periodSeconds | default 2 }}
+            timeoutSeconds: {{ $startup.timeoutSeconds | default 3 }}
+            failureThreshold: {{ $startup.failureThreshold | default 60 }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -472,6 +498,17 @@ spec:
                 labelSelector:
                   matchLabels:
                     {{- include "k9w.selectorLabels" . | nindent 20 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $c := deepCopy . }}
+        {{- /* Without a selector of its own, a constraint is about the k9w pods. */}}
+        {{- if not (hasKey $c "labelSelector") }}
+        {{- $_ := set $c "labelSelector" (dict "matchLabels" (include "k9w.selectorLabels" $ | fromYaml)) }}
+        {{- end }}
+        {{- list $c | toYaml | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

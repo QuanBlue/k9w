@@ -253,6 +253,9 @@ httpRoute:
   # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
   parentRefs: []
 
+# By default the policy does NOT restrict egress: it limits the ports, not the addresses
+# (and any pod may reach the HTTP port). Set ingressFrom, apiServer.cidrs and strict for a
+# policy that contains a compromised pod; docs/deploy.md "NetworkPolicy" has an example.
 networkPolicy:
   enabled: true
   # Peers allowed to reach the HTTP port, e.g. the ingress controller or gateway pods:
@@ -269,8 +272,13 @@ networkPolicy:
     # Empty: egress to any address, but only on these ports.
     cidrs: []
     ports: [443, 6443]
+  # DNS egress. The default is the CoreDNS/kube-dns pods of kube-system. Elsewhere, change
+  # `to` and `ports`: NodeLocal DNSCache answers on a link-local address of the node
+  # (to: [{ipBlock: {cidr: 169.254.20.10/32}}, ...the default entry]); OpenShift's DNS pods
+  # listen on 5353 in openshift-dns. Empty `to`: any address on `ports`.
   dns:
     enabled: true
+    ports: [53]
     to:
       - namespaceSelector:
           matchLabels:
@@ -328,10 +336,14 @@ networkPolicy:
 
 # Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
 # in the server and a `k9w user add|passwd` hash in a second process at the same time.
+# The 96Mi request keeps k9w from being packed onto a full node and evicted first.
+# LARGE CLUSTERS: five users on 20,000 pods peak near 240 MiB, above this limit; set
+# limits.memory to 512Mi there (docs/deploy.md "Memory"). An OOM kill drops shells and
+# resets the per-address sign-in limit.
 resources:
   requests:
     cpu: 20m
-    memory: 32Mi
+    memory: 96Mi
   limits:
     memory: 192Mi
 
@@ -470,3 +482,37 @@ priorityClassName: ""
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# ---- State protection (docs/deploy.md "Upgrade and uninstall") -----------------------
+# A ValidatingAdmissionPolicy that refuses to empty (`--force`, `kubectl replace`, a GitOps
+# "replace" sync) or delete k9w's own state Secrets, for everyone but k9w. Needs Kubernetes
+# 1.30 (skipped on older clusters) and the right to create admission policies. To delete a
+# Secret on purpose: kubectl annotate secret NAME k9w.io/allow-wipe=true, or uninstall the
+# release first (the policy goes with it, the Secrets stay).
+stateGuard:
+  enabled: true
+
+# ---- Availability --------------------------------------------------------------------
+# With replicaCount above 1. enabled: false: no PodDisruptionBudget. Set minAvailable or
+# maxUnavailable (a number or "50%"), not both; both empty: minAvailable 1.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: ""
+  maxUnavailable: ""
+
+# Replaces the Deployment strategy. Empty: Recreate with one replica, otherwise RollingUpdate
+# with maxUnavailable 0 and maxSurge 1. RollingUpdate is refused with one replica.
+strategy: {}
+
+# Pod topologySpreadConstraints, in addition to the preferred anti-affinity. A constraint
+# without a labelSelector selects the k9w pods, e.g.
+#   - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway}
+topologySpreadConstraints: []
+
+# Gives a slow start (a slow API server) up to periodSeconds x failureThreshold before the
+# liveness probe counts. GET /healthz.
+startupProbe:
+  enabled: true
+  periodSeconds: 2
+  failureThreshold: 60
+  timeoutSeconds: 3

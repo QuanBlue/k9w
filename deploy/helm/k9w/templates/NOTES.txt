@@ -82,8 +82,32 @@ Set it to your ingress controller or gateway pods (networkPolicy.strict=true mak
 {{- end }}
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
 
-WARNING: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API
-server ports. Set it to the API server endpoint IPs (networkPolicy.strict=true makes this an error).
+WARNING: the NetworkPolicy does NOT restrict egress. networkPolicy.apiServer.cidrs is empty, so the
+pod may send data to ANY address on TCP {{ join ", " .Values.networkPolicy.apiServer.ports }}: a compromised pod could send its token, keys
+and your cluster data anywhere. Set it to the API server endpoint IPs; "NetworkPolicy" in
+docs/deploy.md has a strict example (networkPolicy.strict=true makes this an error).
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: networkPolicy.enabled is false: nothing restricts who reaches k9w or where it connects.
+{{- end }}
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.trustedProxies) }}
+
+WARNING: trustedProxies is empty, but an {{ if .Values.ingress.enabled }}Ingress{{ else }}HTTPRoute{{ end }} is in front of k9w. k9w then sees every
+request coming from the proxy: all users share one sign-in rate limit, and a single client can
+keep everyone from signing in. Set it to the addresses the proxy connects from (often the pod
+CIDR of the controller), e.g. --set 'trustedProxies={10.244.0.0/16}'. See "Trusted proxies" in
+docs/deploy.md.
+{{- end }}
+{{- if ne (toString .Values.service.type) "ClusterIP" }}
+
+WARNING: service.type={{ .Values.service.type }} exposes k9w's plain HTTP port. k9w serves no TLS itself: whatever
+reaches the Service directly sends passwords and sessions unencrypted. Put TLS in front of it.
+{{- end }}
+{{- if eq (toString ((.Values.resources).limits).memory) "192Mi" }}
+
+Memory: the limit is 192Mi. On a large cluster (thousands of pods, several users at once) set
+resources.limits.memory=512Mi: an OOM kill drops shells and resets the sign-in limits.
 {{- end }}
 {{- if and .Values.networkPolicy.enabled .Values.ai.enabled .Values.networkPolicy.ai.enabled (not .Values.networkPolicy.ai.to) }}
 
@@ -124,8 +148,14 @@ restoring one deletes the conversations stored at that time.
 
 k9w keeps its state (accounts, keys, sign-ins, statistics, assistant settings and conversations,
 remote clusters) in the Secrets k9w-* of this namespace. They are kept when the release is
-uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup);
-docs/deploy.md "Backup and restore".
+uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup), before
+upgrades, and turn on scheduled backups (backup.objectStorage); docs/deploy.md "Backup and restore".
+{{- if and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+An admission policy refuses to empty or delete these Secrets (stateGuard).
+{{- else }}
+WARNING: no admission policy protects these Secrets ({{ if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}stateGuard.enabled is false{{ else }}it needs Kubernetes 1.30{{ end }}):
+never replace or force-apply manifests that contain them, and never delete them.
+{{- end }}
 {{- $obs := include "k9w.objectStorage" . | fromJson }}
 {{- $ob := ((.Values.backup).objectStorage) | default dict }}
 {{- if $obs.on }}

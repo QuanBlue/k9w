@@ -49,10 +49,13 @@ spec:
       {{- end }}
     {{- if $np.dns.enabled }}
     - ports:
-        - port: 53
+        {{- /* --reuse-values from an older chart has no ports: 53, never an empty list (any port). */}}
+        {{- range ($np.dns.ports | default (list 53)) }}
+        - port: {{ . }}
           protocol: UDP
-        - port: 53
+        - port: {{ . }}
           protocol: TCP
+        {{- end }}
       {{- with $np.dns.to }}
       to:
         {{- toYaml . | nindent 8 }}

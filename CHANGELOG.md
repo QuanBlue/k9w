@@ -7,6 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Filter, sort and logs
+
+- `/` takes regular expressions in lists and logs (`/^(web|db)`, `/-[0-9]+$`, `/-r web.1`). Plain
+  text stays a substring match. A filter with `^ $ * + ? | ( ) [ ] { }` or `\` is now read as an
+  expression: escape them (`\(`) to search for the character. The engine never backtracks.
+- `Shift-c` and `Shift-m` sort pods and nodes by CPU and memory.
+- `Shift-l` on a pod follows the logs of all its containers, each line prefixed with the container
+  name. The logs container picker offers it too.
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

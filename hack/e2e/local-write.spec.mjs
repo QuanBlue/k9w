@@ -364,7 +364,7 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     const last = n; // rows are n-1 after the removal, the new one is the last: row n
     await expect(dlg().locator(".ac-name")).toHaveCount(n);
     // A new row has no namespace until some are given (assess-1 D3).
-    await expect(dlg().getByLabel(`row ${last} namespaces: none`)).toBeVisible();
+    await expect(dlg().getByLabel(`row ${last} scope: no namespace`)).toBeVisible();
     await dlg().getByLabel(`row ${last} name`).fill(scoped.name);
     await dlg().getByLabel(`row ${last} add namespace`).fill(NS);
     await page.keyboard.press("Enter");

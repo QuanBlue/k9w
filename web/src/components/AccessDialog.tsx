@@ -161,7 +161,7 @@ export function AccessDialog(props: {
                           type="button"
                           class="ac-all ac-scope"
                           classList={{ "ac-none": r().none }}
-                          aria-label={`row ${i + 1} namespaces: ${r().none ? "none" : "all"}`}
+                          aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
                           title={r().none ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some." : "All namespaces, kube-system included. Click for none."}
                           onClick={() => patch(i, { none: !r().none })}
                         >

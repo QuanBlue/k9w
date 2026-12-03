@@ -123,10 +123,24 @@ func KeepLastApplied(obj, live Object) {
 	}
 }
 
-// Delete deletes gvr/ns/name in the background. grace is nil for the
-// object's default grace period.
-func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *int64) error {
-	opts := map[string]any{"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Background"}
+// The propagation policies of a delete: what happens to the objects the
+// deleted one owns.
+const (
+	// PropagateBackground deletes the object at once and its dependents after.
+	PropagateBackground = "Background"
+	// PropagateForeground deletes the dependents first.
+	PropagateForeground = "Foreground"
+	// PropagateOrphan leaves the dependents running without an owner.
+	PropagateOrphan = "Orphan"
+)
+
+// Delete deletes gvr/ns/name. grace is nil for the object's default grace
+// period; propagation is one of the Propagate constants, "" for Background.
+func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *int64, propagation string) error {
+	if propagation == "" {
+		propagation = PropagateBackground
+	}
+	opts := map[string]any{"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": propagation}
 	if grace != nil {
 		opts["gracePeriodSeconds"] = *grace
 	}

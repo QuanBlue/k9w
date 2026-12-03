@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/protect"
 )
 
 type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
@@ -191,7 +192,19 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// allowlist come from the Helm chart values and the audit log is kept
 		// in memory (the admin console explains it).
 		InCluster bool `json:"inCluster,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster})
+		// ProtectedNamespaces is told to those who may write in them only (the
+		// others do not see them at all): a bulk confirm asks more for them.
+		ProtectedNamespaces []string `json:"protectedNamespaces,omitempty"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id)})
+}
+
+// protectedFor is the protected namespaces to name to id: an administrator on
+// the cluster they are namespaces of, else none.
+func (s *Server) protectedFor(id kube.Identity) []string {
+	if !protect.IsAdmin(id) || (id.Cluster != "" && id.Cluster != "default") {
+		return nil
+	}
+	return s.protect.Namespaces()
 }
 
 // accessInfo is the access of an account to a cluster, for the header and the

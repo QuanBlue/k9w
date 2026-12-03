@@ -603,9 +603,19 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	var body struct {
 		GracePeriodSeconds *int64 `json:"gracePeriodSeconds"`
 		Force              bool   `json:"force"`
+		// PropagationPolicy is Background (default), Foreground or Orphan.
+		PropagationPolicy string `json:"propagationPolicy"`
 	}
 	if err := decodeBody(r, &body, true); err != nil {
 		return err
+	}
+	switch body.PropagationPolicy {
+	case "", kube.PropagateBackground, kube.PropagateForeground, kube.PropagateOrphan:
+	default:
+		return badRequest("bad_request", "propagationPolicy must be Background, Foreground or Orphan")
+	}
+	if p := body.PropagationPolicy; p != "" && p != kube.PropagateBackground {
+		auditNote(r, "propagation="+p)
 	}
 	grace := body.GracePeriodSeconds
 	switch {
@@ -618,12 +628,12 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	case grace != nil && (*grace < 0 || *grace > maxGrace):
 		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
 	}
-	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds}); err != nil {
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds, PropagationPolicy: body.PropagationPolicy}); err != nil {
 		return err
 	}
 	ctx, cancel := mutationContext(r)
 	defer cancel()
-	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace); err != nil {
+	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace, body.PropagationPolicy); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})

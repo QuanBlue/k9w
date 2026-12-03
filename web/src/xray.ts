@@ -24,6 +24,10 @@ export interface XEntry {
   pod?: XNode;
 }
 
+// Non-breaking spaces: a table cell collapses ordinary ones, and the indentation with them.
+const GAP = "\u00a0\u00a0\u00a0";
+const PIPE = "│\u00a0\u00a0";
+
 export function xrayCols(withNs: boolean): Col[] {
   return ["NAME", "KIND", "STATUS", ...(withNs ? ["NAMESPACE"] : [])].map((name) => ({ name, priority: 0 }));
 }
@@ -51,7 +55,7 @@ export function xrayRows(tree: XTree, withNs: boolean): { rows: Row[]; entries: 
       rows.push({ uid, ns: "", name: seq, cells, sortText });
       const isPod = n.kind === "Pod";
       entries.set(uid, { node: n, ...(pod && !n.resource ? { pod } : {}) });
-      walk(n.children ?? [], uid, top ? "" : lead + (last ? "   " : "│  "), false, isPod ? n : undefined);
+      walk(n.children ?? [], uid, top ? "" : lead + (last ? GAP : PIPE), false, isPod ? n : undefined);
     });
   };
   walk(tree.nodes, "", "", true, undefined);

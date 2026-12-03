@@ -32,7 +32,7 @@ const tree = {
 describe("xrayRows", () => {
   it("draws tree lines and keeps the pod of a container", () => {
     const { rows, entries } = xrayRows(tree, false);
-    expect(rows.map((r) => r.cells[0])).toEqual(["web", "├─ web-1", "│  ├─ app", "│  └─ db", "└─ (2 earlier ReplicaSet(s) without pods)", "api"]);
+    expect(rows.map((r) => r.cells[0])).toEqual(["web", "├─ web-1", "│\u00a0\u00a0├─ app", "│\u00a0\u00a0└─ db", "└─ (2 earlier ReplicaSet(s) without pods)", "api"]);
     const container = entries.get(rows[2]!.uid)!;
     expect(container.pod?.name).toBe("web-1");
     expect(entries.get(rows[3]!.uid)!.pod).toBeUndefined();

@@ -2,6 +2,7 @@
 // with an incremental filter index so a fast stream costs O(new lines).
 
 import { matches, parseFilter, type ParsedFilter } from "../filter";
+import { FIELD_SEP } from "../regex";
 
 export interface LogLine {
   /** Sequence number since the buffer was created/cleared. */
@@ -98,8 +99,10 @@ export class LogBuffer {
 
   private test(l: LogLine): boolean {
     if (l.info === true) return true;
-    const tag = this.tags && l.tag ? `${l.tag.text} ` : "";
-    return matches((tag + l.ts + " " + l.text).toLowerCase(), this.filter);
+    // For an expression the prefix, the time and the line are fields: "^" anchors to each.
+    const sep = this.filter?.test ? FIELD_SEP : " ";
+    const tag = this.tags && l.tag ? l.tag.text + sep : "";
+    return matches((tag + l.ts + sep + l.text).toLowerCase(), this.filter);
   }
 
   private add(l: LogLine) {

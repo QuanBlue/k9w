@@ -70,6 +70,15 @@ change flags, chart values or the API.
   showing a sign-in that always answered "403 cross-origin request refused" (r2web-1).
 - **Sign-in rate limit per IPv6 /48:** next to the bucket per /64, every /48 has a bucket 8 times
   larger that its /64s share, so rotating /64s no longer escapes the per-address limit (r2web-4).
+### Filter, sort and logs
+
+- `/` takes regular expressions in lists and logs (`/^(web|db)`, `/-[0-9]+$`, `/-r web.1`). Plain
+  text stays a substring match. A filter with `^ $ * + ? | ( ) [ ] { }` or `\` is now read as an
+  expression: escape them (`\(`) to search for the character. The engine never backtracks.
+- `Shift-c` and `Shift-m` sort pods and nodes by CPU and memory.
+- `Shift-l` on a pod follows the logs of all its containers, each line prefixed with the container
+  name. The logs container picker offers it too.
+
 ### Security and UX (web)
 
 - Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,

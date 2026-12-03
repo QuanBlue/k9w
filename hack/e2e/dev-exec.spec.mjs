@@ -347,7 +347,7 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
   await selectRow(page, "multi");
   await page.keyboard.press("l");
   const picker = page.locator("[role=listbox] [role=option]");
-  await expect(picker).toHaveText([/app/, /sidecar/]);
+  await expect(picker).toHaveText([/app/, /sidecar/, /all containers/]);
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/pods\/multi\/logs\?c=sidecar$/);
@@ -713,7 +713,7 @@ test("container picker and help overlay: keys work even after a click elsewhere"
   await openPods();
   await selectRow(page, "multi");
   await page.keyboard.press("l");
-  await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(2);
+  await expect(page.locator("[role=listbox] [role=option]")).toHaveCount(3); // app, sidecar, all containers
   // The keys work after a click inside the picker (on its title), and a click outside it closes it.
   await page.locator(".menu-title").click();
   await page.keyboard.press("j");

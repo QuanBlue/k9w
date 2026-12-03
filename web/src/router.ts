@@ -43,6 +43,8 @@ export const DEFAULT_ROUTE: Route = { ns: "default", resource: "pods" };
 
 const OBJECT_NAME = /^[^\s/\\\u0000-\u001f\u007f]{1,253}$/;
 const CONTAINER = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+/** "?c=*": the logs of all containers of a pod. No container can have this name. */
+export const ALL_CONTAINERS = "*";
 const CONTROL = /[\u0000-\u001f\u007f]/;
 /** Longer than any selector the server takes ("-l " and 1024 characters). */
 export const MAX_FILTER = 1100;
@@ -95,10 +97,12 @@ export function parseRoute(pathname: string, search = ""): Route | null {
     const q = new URLSearchParams(search);
     const c = q.get("c");
     if (c) {
-      if (!CONTAINER.test(c) || c.length > 63) return null;
+      const all = c === ALL_CONTAINERS && r.view === "logs";
+      if (!all && (!CONTAINER.test(c) || c.length > 63)) return null;
       r.container = c;
     }
-    if (r.view === "logs" && q.get("prev") === "1") r.previous = true;
+    // All containers are followed live: there is no "previous" of them.
+    if (r.view === "logs" && r.container !== ALL_CONTAINERS && q.get("prev") === "1") r.previous = true;
   }
   if (r.view === "values") {
     const rev = new URLSearchParams(search).get("rev");

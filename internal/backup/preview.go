@@ -176,7 +176,7 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 		*w = append(*w, NoConversationsWarning)
 	}
 	if b.Manifest.Counts.Admins == 0 {
-		*w = append(*w, "The backup has no enabled account in "+auth.AdminGroup+": nobody can use the admin console afterwards (create one with 'k9w user add').")
+		*w = append(*w, "The backup has no enabled account in "+auth.AdminGroup+" or "+auth.AppAdminGroup+": nobody can use the admin console afterwards (create one with 'k9w user add').")
 	}
 	if _, pending := store.IntegrityKeyOf(b.Parts[PartKeys]); pending {
 		*w = append(*w, "The backup's records are not all signed yet (made before the integrity migration finished); the next start signs them.")
@@ -215,7 +215,7 @@ func summarize(p map[string]map[string][]byte) Summary {
 			continue
 		}
 		s.Users++
-		if !u.Disabled && slices.Contains(u.Groups, auth.AdminGroup) {
+		if !u.Disabled && (slices.Contains(u.Groups, auth.AdminGroup) || slices.Contains(u.Groups, auth.AppAdminGroup)) {
 			s.Admins++
 		}
 	}

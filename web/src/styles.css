@@ -3493,6 +3493,16 @@ button.link:hover {
 .ac-all {
   color: var(--dim);
 }
+.ac-scope {
+  padding: 0 0.5ch;
+  border: 1px dashed var(--dim);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.ac-scope.ac-none {
+  color: var(--pending);
+}
 .ac-nsin {
   flex: 1 1 10ch;
   height: 24px;

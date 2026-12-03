@@ -71,6 +71,7 @@ func newAILocalEnv(t *testing.T) (*env, string, *syncBuffer) {
 		t.Fatalf("the server does not start with --feature-ai and no --ai-config: %v", err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -104,7 +105,7 @@ func TestAIAdminConsole(t *testing.T) {
 	// No file, nothing on the web yet.
 	r := keep(root.do("GET", "/api/admin/ai", ""))
 	v := r.json()
-	if r.status != 200 || v["enabled"] != true || v["source"] != "none" || v["file"] != "" || v["writable"] != true || len(v["groups"].([]any)) != 3 {
+	if r.status != 200 || v["enabled"] != true || v["source"] != "none" || v["file"] != "" || v["writable"] != true || len(v["groups"].([]any)) != 4 {
 		t.Fatalf("view %d %s", r.status, r.body)
 	}
 	expect(t, keep(bob.do("GET", "/api/ai/config", "")), 200, "")
@@ -285,6 +286,7 @@ func TestAIStoreMissingDoesNotStopTheStart(t *testing.T) {
 		t.Fatalf("a missing Secret k9w-ai stopped the start: %v", err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)

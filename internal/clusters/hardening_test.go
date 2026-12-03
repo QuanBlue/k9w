@@ -235,7 +235,7 @@ func TestAStoredHomeClusterIsRefusedAfterItsCheck(t *testing.T) {
 func TestPrimaryUIDIsReadAsTheAdminThenWithOwnCredentials(t *testing.T) {
 	var as string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		as = req.Header.Get("Impersonate-User")
+		as = req.Header.Get("Impersonate-User") + "/" + req.Header.Get("Impersonate-Extra-K9w.io%2fuser")
 		if req.URL.Path != "/api/v1/namespaces/kube-system" {
 			w.WriteHeader(404)
 			return
@@ -255,7 +255,7 @@ func TestPrimaryUIDIsReadAsTheAdminThenWithOwnCredentials(t *testing.T) {
 	if got := r.primaryUID(ctx); got != "home-uid" {
 		t.Fatalf("uid %q", got)
 	}
-	if as != "k9w:root" {
+	if as != "k9w:install:local/root" {
 		t.Fatalf("read as %q", as)
 	}
 	// Once read it is kept.
@@ -412,17 +412,24 @@ func TestEmptyAllowedGroupsMeansAdministratorsOnly(t *testing.T) {
 	if _, err := r.FactoryFor(kube.Identity{Username: "root", Groups: []string{AdminGroup}, Cluster: "prod"}); err != nil {
 		t.Fatalf("an administrator: %v", err)
 	}
-	// The primary cluster stays open to everybody.
-	if _, err := r.FactoryFor(kube.Identity{Username: "u", Groups: groups}); err != nil {
+	// The primary cluster's migrated table gives viewers and editors no
+	// namespaces until an administrator assigns them (assess-1 D3).
+	if _, err := r.FactoryFor(kube.Identity{Username: "u", Groups: groups}); !errors.Is(err, ErrNoAccess) {
 		t.Fatal(err)
 	}
-	if got := r.Visible(kube.Identity{Username: "u", Groups: groups}); len(got) != 1 || got[0].ID != DefaultID {
+	if got := r.Visible(kube.Identity{Username: "u", Groups: groups}); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }
 
 func TestServerURLsAreHiddenFromUsers(t *testing.T) {
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
+	if _, err := r.SetAccess(context.Background(), DefaultID, []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{kube.AppAdminGroup, "k9w:viewer"}}); got[0].Server == "" {
+		t.Fatalf("an app admin does not see the primary server: %+v", got[0])
+	}
 	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}); got[0].Server != "" {
 		t.Fatalf("the primary server is shown to a viewer: %+v", got[0])
 	}

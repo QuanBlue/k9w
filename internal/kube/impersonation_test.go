@@ -150,14 +150,21 @@ func TestGuardFailsClosed(t *testing.T) {
 	g := &impersonationGuard{next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("guard let the request through")
 		return nil, nil
-	}), user: "k9w:alice"}
+	}), user: "k9w:install:x", account: "alice"}
+	extra := "Impersonate-Extra-K9w.io%2fuser"
 	for _, h := range []http.Header{
 		{},
-		{"Impersonate-User": {"k9w:bob"}},
-		{"Impersonate-User": {"k9w:alice", "k9w:alice"}},
-		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Group": {"system:masters"}},
-		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Uid": {"1"}},
-		{"Impersonate-User": {"k9w:alice"}, "Impersonate-Extra-Scopes": {"x"}},
+		{"Impersonate-User": {"k9w:install:y"}, extra: {"alice"}},
+		{"Impersonate-User": {"k9w:alice"}, extra: {"alice"}},
+		{"Impersonate-User": {"k9w:install:x", "k9w:install:x"}, extra: {"alice"}},
+		{"Impersonate-User": {"k9w:install:x"}, "Impersonate-Group": {"system:masters"}, extra: {"alice"}},
+		{"Impersonate-User": {"k9w:install:x"}, "Impersonate-Uid": {"1"}, extra: {"alice"}},
+		// The extra is required, once, with the account's name.
+		{"Impersonate-User": {"k9w:install:x"}},
+		{"Impersonate-User": {"k9w:install:x"}, extra: {"bob"}},
+		{"Impersonate-User": {"k9w:install:x"}, extra: {"alice", "bob"}},
+		{"Impersonate-User": {"k9w:install:x"}, extra: {"alice"}, "Impersonate-Extra-Scopes": {"x"}},
+		{"Impersonate-User": {"k9w:install:x"}, "Impersonate-Extra-Scopes": {"alice"}},
 	} {
 		req, _ := http.NewRequest("GET", "http://x/", nil)
 		req.Header = h
@@ -240,8 +247,11 @@ func TestImpersonationHeadersOnTheWire(t *testing.T) {
 	kinds := map[string]bool{}
 	for _, s := range seen {
 		h := s.header
-		if got := h.Values("Impersonate-User"); !slices.Equal(got, []string{"k9w:alice"}) {
+		if got := h.Values("Impersonate-User"); !slices.Equal(got, []string{"k9w:install:local"}) {
 			t.Errorf("%s %s: Impersonate-User %q", s.method, s.path, got)
+		}
+		if got := h.Values("Impersonate-Extra-K9w.io%2fuser"); !slices.Equal(got, []string{"alice"}) {
+			t.Errorf("%s %s: Impersonate-Extra k9w.io/user %q", s.method, s.path, got)
 		}
 		if got := h.Values("Impersonate-Group"); !slices.Equal(got, []string{"k9w:editor", "k9w:viewer"}) {
 			t.Errorf("%s %s: Impersonate-Group %q", s.method, s.path, got)

@@ -20,8 +20,13 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminGroup is the only group that may reach a protected namespace.
-const AdminGroup = "k9w:admin"
+// AdminGroup is kube.AdminGroup. The administrators of k9w (kube.IsAppAdmin:
+// k9w:admin and k9w:app-admin) are the only accounts that may reach a protected
+// namespace; what they may do there is their RBAC on the cluster.
+const AdminGroup = kube.AdminGroup
+
+// who names the accounts that pass, in the answers.
+const who = "k9w administrators (" + kube.AdminGroup + ", " + kube.AppAdminGroup + ") only"
 
 // rbacGroup holds the roles and bindings that could grant access.
 const rbacGroup = "rbac.authorization.k8s.io"
@@ -94,23 +99,23 @@ func (p *Policy) IsProtected(ns string) bool {
 // IsAdmin reports whether id may reach protected namespaces. The dev
 // identity (the local kubeconfig user, no accounts) counts as admin.
 func IsAdmin(id kube.Identity) bool {
-	return id.Dev || slices.Contains(id.AccountGroups(), AdminGroup)
+	return id.Dev || kube.IsAppAdmin(id.AccountGroups())
 }
 
 // Message is the answer to a request for protected namespace ns.
 func Message(ns string) string {
-	return "namespace " + ns + " is protected: " + AdminGroup + " only"
+	return "namespace " + ns + " is protected: " + who
 }
 
 // RBACMessage is the answer to a write on RBAC objects.
 func RBACMessage() string {
-	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + who
 }
 
 // AdmissionMessage is the answer to a write on webhook configurations and
 // admission policies.
 func AdmissionMessage() string {
-	return "webhook configurations and admission policies cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+	return "webhook configurations and admission policies cannot be changed through k9w while namespace protection is on: " + who
 }
 
 // home reports whether id is on the cluster k9w runs in: protected namespaces

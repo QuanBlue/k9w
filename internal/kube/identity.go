@@ -58,13 +58,59 @@ func (id Identity) Key() string {
 	return string(b)
 }
 
-// UserPrefix is put in front of every impersonated username. It is a
-// constant on purpose: Kubernetes cannot restrict impersonated usernames by
-// prefix, so this is the control that keeps users out of system:* names.
-const UserPrefix = "k9w:"
+// k9w impersonates one fixed user per install, never a name derived from the
+// account. Kubernetes cannot restrict impersonated user names by prefix, so
+// the credential k9w holds may impersonate exactly that user (resourceNames)
+// and no other, which keeps the built-in User subjects
+// (system:kube-controller-manager, system:kube-scheduler, kubernetes-admin, ...)
+// out of reach. Who the person is travels as the impersonation extra
+// UserExtraKey, so the API server's audit log still names them; RBAC grants
+// nothing to extras.
+const (
+	// InstallUserPrefix starts the impersonated user: k9w:install:<install name>.
+	InstallUserPrefix = "k9w:install:"
+	// DefaultInstallName names an install that was not given a name (local mode).
+	DefaultInstallName = "local"
+	// UserExtraKey is the impersonation extra that carries the k9w username.
+	UserExtraKey = "k9w.io/user"
+)
+
+// InstallUser is the user k9w impersonates for every account of the install name.
+func InstallUser(name string) string { return InstallUserPrefix + name }
+
+// CheckInstallName reports whether name can name an install: DNS-1123 labels
+// joined by dots, at most 63 characters in all.
+func CheckInstallName(name string) error {
+	if name == "" || len(name) > 63 {
+		return errors.New("an install name has 1 to 63 characters")
+	}
+	for _, part := range strings.Split(name, ".") {
+		if part == "" || !ValidNamespace(part) {
+			return errors.New("an install name is lowercase letters, digits, '-' and '.', and starts and ends with a letter or digit")
+		}
+	}
+	return nil
+}
+
+// Groups of k9w accounts with a fixed meaning.
+const (
+	// AdminGroup administers k9w (accounts, settings, clusters, backups). On a
+	// cluster it has what the cluster's access table gives the group k9w:admin:
+	// admin on all namespaces unless the table says otherwise (see
+	// internal/clusters), so an administrator can lower it per cluster.
+	AdminGroup = "k9w:admin"
+	// AppAdminGroup administers k9w and nothing more: its members' rights on a
+	// cluster come from the access table like everyone else's.
+	AppAdminGroup = "k9w:app-admin"
+)
+
+// IsAppAdmin reports whether an account with these (own) groups administers k9w.
+func IsAppAdmin(groups []string) bool {
+	return slices.Contains(groups, AdminGroup) || slices.Contains(groups, AppAdminGroup)
+}
 
 // DefaultGroups is the default group allowlist.
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
 
 // DefaultClientCacheSize bounds the per-identity client cache.
 const DefaultClientCacheSize = 128
@@ -107,6 +153,9 @@ type Factory struct {
 	devErr error
 
 	cache *clientCache
+
+	// user is the impersonated user (InstallUser).
+	user string
 
 	// probe uses the server's own credentials, only for /readyz and /version.
 	probeOnce sync.Once
@@ -205,7 +254,26 @@ func NewImpersonatingFactory(cfg *rest.Config, cluster string, groups []string, 
 	if cacheSize <= 0 {
 		cacheSize = DefaultClientCacheSize
 	}
-	return &Factory{base: cfg, cluster: cluster, allowed: allowed, cache: newClientCache(cacheSize)}, nil
+	return &Factory{base: cfg, cluster: cluster, allowed: allowed, cache: newClientCache(cacheSize), user: InstallUser(DefaultInstallName)}, nil
+}
+
+// SetInstall makes the factory impersonate the user of the install name
+// (InstallUser). Call it before the factory serves a request.
+func (f *Factory) SetInstall(name string) error {
+	if err := CheckInstallName(name); err != nil {
+		return fmt.Errorf("kube: %w", err)
+	}
+	f.user = InstallUser(name)
+	return nil
+}
+
+// ImpersonatedUser is the user this factory impersonates for every account
+// ("" in dev mode).
+func (f *Factory) ImpersonatedUser() string {
+	if f.dev {
+		return ""
+	}
+	return f.user
 }
 
 // GroupSource is a group allowlist that can change while the server runs.
@@ -249,7 +317,7 @@ func (f *Factory) For(id Identity) (*Client, error) {
 	if c, ok := f.cache.get(key); ok {
 		return c, nil
 	}
-	c, err := f.impersonated(user, groups)
+	c, err := f.impersonated(user, id.Username, groups)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +337,9 @@ func (f *Factory) check(id Identity) (string, []string, error) {
 	if err := checkUsername(id.Username); err != nil {
 		return "", nil, err
 	}
+	if !strings.HasPrefix(f.user, InstallUserPrefix) {
+		return "", nil, fmt.Errorf("%w: no install user", ErrInvalidIdentity)
+	}
 	groups := slices.Clone(id.Groups)
 	slices.Sort(groups)
 	groups = slices.Compact(groups)
@@ -282,7 +353,7 @@ func (f *Factory) check(id Identity) (string, []string, error) {
 			return "", nil, fmt.Errorf("%w: group %q is not in the allowlist", ErrInvalidIdentity, g)
 		}
 	}
-	return UserPrefix + id.Username, groups, nil
+	return f.user, groups, nil
 }
 
 func checkUsername(u string) error {
@@ -307,8 +378,9 @@ func checkGroupName(g string) error {
 	switch {
 	case g == "" || len(g) > 253 || !utf8.ValidString(g):
 		return fmt.Errorf("%w: invalid group name", ErrInvalidIdentity)
-	case strings.HasPrefix(strings.ToLower(g), "system:"):
-		// system:masters, system:authenticated, system:serviceaccounts:... and the rest.
+	case ReservedGroup(g):
+		// system:masters, system:authenticated, system:serviceaccounts:..., and
+		// kubeadm:cluster-admins (bound to cluster-admin by kubeadm 1.29 and later).
 		return fmt.Errorf("%w: group %q is reserved", ErrInvalidIdentity, g)
 	}
 	for _, r := range g {
@@ -319,9 +391,32 @@ func checkGroupName(g string) error {
 	return nil
 }
 
-func (f *Factory) impersonated(user string, groups []string) (*Client, error) {
+// reservedGroupPrefixes are the group name prefixes of Kubernetes and kubeadm
+// that k9w never impersonates or accepts (case-insensitive).
+var reservedGroupPrefixes = []string{"system:", "kubeadm:"}
+
+// ReservedGroup reports whether g starts with a prefix Kubernetes or kubeadm
+// reserves (system:, kubeadm:), ignoring case.
+func ReservedGroup(g string) bool {
+	l := strings.ToLower(g)
+	for _, p := range reservedGroupPrefixes {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Factory) impersonated(user, account string, groups []string) (*Client, error) {
+	return newClient(f.impersonatedConfig(user, account, groups))
+}
+
+// impersonatedConfig is the client configuration of every user client: the
+// install user, the account in the k9w.io/user extra, the groups, and the guard
+// that refuses a request without exactly these headers.
+func (f *Factory) impersonatedConfig(user, account string, groups []string) *rest.Config {
 	cfg := rest.CopyConfig(f.base)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: groups}
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: groups, Extra: map[string][]string{UserExtraKey: {account}}}
 	inner := cfg.WrapTransport
 	// WrapTransport is the innermost wrapper, so the guard sees each request
 	// after client-go's impersonation wrapper has set the headers. This
@@ -330,27 +425,41 @@ func (f *Factory) impersonated(user string, groups []string) (*Client, error) {
 		if inner != nil {
 			rt = inner(rt)
 		}
-		return &impersonationGuard{next: rt, user: user, groups: slices.Clone(groups)}
+		return &impersonationGuard{next: rt, user: user, account: account, groups: slices.Clone(groups)}
 	}
-	return newClient(cfg)
+	return cfg
 }
 
 // impersonationGuard refuses to send a request unless it carries exactly
 // the impersonation headers of its identity.
 type impersonationGuard struct {
-	next   http.RoundTripper
-	user   string
-	groups []string
+	next    http.RoundTripper
+	user    string
+	account string
+	groups  []string
 }
+
+// extraHeader is the header client-go sends for UserExtraKey (the key
+// percent-encoded the way client-go does it), canonicalised.
+var extraHeader = http.CanonicalHeaderKey("Impersonate-Extra-" + strings.ReplaceAll(UserExtraKey, "/", "%2F"))
 
 func (g *impersonationGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	h := req.Header
-	ok := g.user != "" && len(h.Values("Impersonate-User")) == 1 && h.Get("Impersonate-User") == g.user &&
+	ok := g.user != "" && g.account != "" && len(h.Values("Impersonate-User")) == 1 && h.Get("Impersonate-User") == g.user &&
 		slices.Equal(h.Values("Impersonate-Group"), g.groups) && h.Get("Impersonate-Uid") == ""
-	for k := range h {
-		if strings.HasPrefix(k, "Impersonate-Extra-") {
+	// Exactly one extra: the k9w username, once.
+	extras := 0
+	for k, v := range h {
+		if !strings.HasPrefix(http.CanonicalHeaderKey(k), "Impersonate-Extra-") {
+			continue
+		}
+		extras++
+		if !strings.EqualFold(k, extraHeader) || len(v) != 1 || v[0] != g.account {
 			ok = false
 		}
+	}
+	if extras != 1 {
+		ok = false
 	}
 	if !ok {
 		if req.Body != nil {

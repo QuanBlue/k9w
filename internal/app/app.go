@@ -549,6 +549,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
+		opts.WSRecheckOpen = ad.RecheckOpen
 	}
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {

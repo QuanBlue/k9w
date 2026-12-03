@@ -137,6 +137,10 @@ type Options struct {
 	// upgrade request and requires the same identity.
 	WSRecheck         func(*http.Request) error
 	WSRecheckInterval time.Duration
+	// WSRecheckOpen, when set, is the check of what is already open on a
+	// socket (shells, log follows, watches); WSRecheck then guards only what
+	// is new. Nil: WSRecheck guards both.
+	WSRecheckOpen func(*http.Request) error
 	// WSRecheckFresh is how long a passed check also covers new
 	// subscriptions and log streams (default 5 s).
 	WSRecheckFresh time.Duration
@@ -281,25 +285,27 @@ func New(o Options) (*Server, error) {
 	// fewer namespaces) changes the key, and the socket must not keep acting
 	// with the groups it had. A cluster that was removed, or that
 	// the user's groups may no longer see, also ends the socket at the next check.
-	base := o.WSRecheck
-	recheck := func(r *http.Request) error {
-		if base != nil {
-			if err := base(r); err != nil {
+	checkSocket := func(base func(*http.Request) error) func(*http.Request) error {
+		return func(r *http.Request) error {
+			if base != nil {
+				if err := base(r); err != nil {
+					return err
+				}
+			}
+			id, err := s.identifyScoped(r)
+			if err != nil {
 				return err
 			}
+			if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
+				return errors.New("identity changed")
+			}
+			if _, err := s.clusters.FactoryFor(id); err != nil {
+				return errors.New("cluster no longer available")
+			}
+			return nil
 		}
-		id, err := s.identifyScoped(r)
-		if err != nil {
-			return err
-		}
-		if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
-			return errors.New("identity changed")
-		}
-		if _, err := s.clusters.FactoryFor(id); err != nil {
-			return errors.New("cluster no longer available")
-		}
-		return nil
 	}
+	recheck := checkSocket(o.WSRecheck)
 	s.recheck = recheck
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
@@ -326,6 +332,10 @@ func New(o Options) (*Server, error) {
 		AI:              assistant,
 	}
 
+	if o.WSRecheckOpen != nil {
+		wsh.RecheckOpen = checkSocket(o.WSRecheckOpen)
+	}
+
 	if s.protect.Enabled() {
 		wsh.Protect = s.wsProtect
 		o.Hub.SetHidden(s.protect.Hidden)
@@ -348,10 +358,10 @@ func New(o Options) (*Server, error) {
 	s.aiRoutes(mux)
 	s.aiKeyRoutes(mux)
 	if o.AuthHandler != nil {
-		mux.Handle("/api/auth/", noStore(s.dropOnLogout(o.AuthHandler)))
+		mux.Handle("/api/auth/", noStore(s.recheckOwnSockets(s.dropOnLogout(o.AuthHandler))))
 	}
 	if o.AdminHandler != nil {
-		mux.Handle("/api/admin/", noStore(o.AdminHandler))
+		mux.Handle("/api/admin/", noStore(s.recheckAllSockets(o.AdminHandler)))
 	}
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))

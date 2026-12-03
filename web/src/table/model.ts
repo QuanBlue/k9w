@@ -5,6 +5,7 @@ import { batch, createMemo, createSelector, createSignal, type Accessor, type Si
 import { filterKeys, parseTableFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
+import { defaultCols } from "./columns";
 import { DEFAULT_SORT, toggleSort, type SortSpec } from "./sort";
 import { stateCols, type StateCols } from "./status";
 
@@ -102,10 +103,7 @@ export function createTableModel(): TableModel {
     { equals: false },
   );
 
-  const visibleCols = createMemo(() => {
-    const w = wide();
-    return cols().flatMap((c, i) => (w || c.priority === 0 ? [i] : []));
-  });
+  const visibleCols = createMemo(() => defaultCols(cols(), wide()));
 
   const selectedIndex = createMemo(() => {
     const ks = keys();

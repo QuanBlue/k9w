@@ -24,6 +24,10 @@ A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts 
 
 Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
 
+## Columns
+
+`w` shows every column of a list. Events are newest first (LAST SEEN) unless you sort by another column, and show COUNT. A frame narrower than 90 characters keeps NAME, STATUS and READY and the other columns that fit, instead of scrolling sideways.
+
 ## What your role shows
 
 With the viewer role (in the cluster's access table, or in the namespace you are in) the hints leave out every write, shell, port-forward and Secret key, the header shows `[RO]`, and `?` marks those keys "not allowed for your role". Pressing one still asks the server, which answers with its refusal. A status line message is dropped when you move to another view.

@@ -19,9 +19,9 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminGroup sees every cluster whatever its allowedGroups say: an admin can
-// change them anyway.
-const AdminGroup = "k9w:admin"
+// AdminGroup is kube.AdminGroup: its rights on a cluster are its row of the
+// cluster's access table (admin on all namespaces when the table has none).
+const AdminGroup = kube.AdminGroup
 
 // Health states.
 const (
@@ -47,9 +47,9 @@ type Info struct {
 }
 
 // hideServer blanks the API server URL of every cluster for a user who is not
-// an administrator: it is topology they do not need.
+// an administrator of k9w: it is topology they do not need.
 func hideServer(in Info, groups []string) Info {
-	if !slices.Contains(groups, AdminGroup) {
+	if !kube.IsAppAdmin(groups) {
 		in.Server = ""
 	}
 	return in
@@ -111,6 +111,10 @@ type Options struct {
 	// administrators have access. Changes read the store first and fail with
 	// store.ErrConflict when it changes under them.
 	MaxStale time.Duration
+	// Install is the install name (kube.InstallUser): the user every cluster's
+	// factory impersonates and the manifest lets the credential impersonate.
+	// "" is kube.DefaultInstallName.
+	Install string
 }
 
 type entry struct {
@@ -314,6 +318,17 @@ func newEntry(c Stored, f *kube.Factory) *entry {
 	return e
 }
 
+// install is the install name of Options.Install, or the default one.
+func (r *Registry) install() string {
+	if r.opt.Install != "" {
+		return r.opt.Install
+	}
+	return kube.DefaultInstallName
+}
+
+// InstallUser is the user k9w impersonates on every cluster.
+func (r *Registry) InstallUser() string { return kube.InstallUser(r.install()) }
+
 func (r *Registry) groupSource() kube.GroupSource {
 	if r.opt.Groups != nil && len(r.opt.Groups.Allowed()) > 0 {
 		return r.opt.Groups
@@ -328,6 +343,9 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 	src := r.groupSource()
 	f, err := kube.NewImpersonatingFactory(cfg, c.DisplayName, slices.Clone(src.Allowed()), 0)
 	if err != nil {
+		return nil, err
+	}
+	if err := f.SetInstall(r.install()); err != nil {
 		return nil, err
 	}
 	f.UseAllowlist(src)
@@ -380,7 +398,7 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	if member == nil {
 		member = id.Groups
 	}
-	if r.stale() && !slices.Contains(member, AdminGroup) {
+	if r.stale() && !kube.IsAppAdmin(member) {
 		// Access may have been taken away on another replica: refuse.
 		return Resolved{}, ErrNoAccess
 	}
@@ -501,7 +519,7 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 		a.LastError = homeRefused
 	}
 	st := r.accessOf(e)
-	a.Access = cloneAccess(st.entries)
+	a.Access = cloneAccess(Effective(st.entries))
 	a.AllowedGroups = groupNames(st.entries)
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
@@ -593,18 +611,7 @@ func (r *Registry) testPrimary(ctx context.Context) (TestResult, error) {
 	}
 	tctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	res.CanImpersonate = true
-	for _, resource := range []string{"users", "groups"} {
-		ok, err := canDo(tctx, cs, "impersonate", resource)
-		switch {
-		case err != nil:
-			res.Warnings = append(res.Warnings, "cannot check the permission to impersonate "+resource+": "+errorClass(err))
-			res.CanImpersonate = false
-		case !ok:
-			res.Warnings = append(res.Warnings, "k9w's own credentials may not impersonate "+resource+"; users get errors until they get the impersonate verb")
-			res.CanImpersonate = false
-		}
-	}
+	res.CanImpersonate, res.ImpersonatesAnyUser, res.Warnings = checkImpersonation(tctx, cs, e.factory.ImpersonatedUser(), "k9w's own credentials", res.Warnings)
 	return res, nil
 }
 
@@ -622,7 +629,7 @@ func (r *Registry) test(ctx context.Context, c Credentials) TestResult {
 	if r.opt.Test != nil {
 		return r.opt.Test(ctx, c)
 	}
-	return testCredentials(ctx, c, r.opt.UserAgent, r.opt.Net)
+	return testCredentials(ctx, c, r.opt.UserAgent, r.opt.Net, r.InstallUser())
 }
 
 // Add stores a new cluster. Unless force is set, the cluster must answer a

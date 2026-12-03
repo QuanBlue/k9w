@@ -1,4 +1,4 @@
-// :admin — the admin console for members of k9w:admin (local mode): a sidebar of sections
+// :admin — the admin console for members of k9w:admin or k9w:app-admin (local mode): a sidebar of sections
 // (Users, Audit log, Security, Server, AI, Clusters, Statistics, Backup) and the section on the right, inside the main frame.
 // 1-8 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
@@ -57,7 +57,7 @@ function Denied(): JSX.Element {
   env.setView({ ctxs: ["global", "ended"], helpTitle: "Admin", act: (b) => b.action === "escape" && env.back() });
   return (
     <Frame title={{ name: "Admin" }}>
-      <Banner level="err">{env.me.mode === "local" ? "the admin console is for members of k9w:admin" : "dev mode has no accounts, audit log or settings to manage"}</Banner>
+      <Banner level="err">{env.me.mode === "local" ? "the admin console is for members of k9w:admin or k9w:app-admin" : "dev mode has no accounts, audit log or settings to manage"}</Banner>
     </Frame>
   );
 }

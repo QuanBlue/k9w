@@ -1,15 +1,9 @@
 package ai
 
 import (
-	"slices"
-
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
-
-// adminGroup is the group whose members may use raw PromQL (internal/protect
-// has the same constant; it imports this package, so it cannot be shared).
-const adminGroup = "k9w:admin"
 
 // onHomeCluster reports whether id is on the cluster k9w runs in: the
 // configured Prometheus describes that cluster only.
@@ -30,7 +24,7 @@ func (s *Service) metricsFor(st *state, id kube.Identity) *MetricsSource {
 	return &MetricsSource{
 		client: cl,
 		Raw:    pc.AllowRawPromQL,
-		Admin:  id.Dev || slices.Contains(id.AccountGroups(), adminGroup),
+		Admin:  id.Dev || kube.IsAppAdmin(id.AccountGroups()),
 		Now:    s.now,
 	}
 }

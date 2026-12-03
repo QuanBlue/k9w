@@ -225,7 +225,7 @@ Run with `--feature-exec` only on clusters you are willing to give that power.
 
 ### Managing groups from the console
 
-The admin console can create and delete groups (`:users`, then `g`): k9w creates the `ClusterRoleBinding` or `RoleBinding`s of the group with the kubeconfig identity, and the allowlist changes without a restart (API: B.9 in [api.md](api.md)). So that identity also needs to create, delete and list `clusterrolebindings` and `rolebindings`, and `bind` on the `ClusterRole`s it hands out (`view`, `edit`, `admin`, `cluster-admin`). The usual kubeconfig (cluster-admin) has this. For a narrower one add:
+The admin console can create and delete groups (`:users`, then `g`): k9w creates the `ClusterRoleBinding` or `RoleBinding`s of the group with the kubeconfig identity, and the allowlist changes without a restart (API: B.9 in [api.md](api.md)). So that identity also needs to create, delete and list `clusterrolebindings` and `rolebindings`, and `bind` on the `ClusterRole`s it hands out (`view`, `k9w-edit`, `admin`, `cluster-admin`). The role "edit" of the form is the Secret-free `k9w-edit` (the one of the generated manifest), which k9w creates when it is missing, so that identity also needs `create` on `clusterroles` the first time (assess-1 authz-10). The usual kubeconfig (cluster-admin) has this. For a narrower one add:
 
 ```yaml
 - apiGroups: ["rbac.authorization.k8s.io"]
@@ -234,12 +234,15 @@ The admin console can create and delete groups (`:users`, then `g`): k9w creates
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["clusterroles"]
   verbs: ["bind"]
-  resourceNames: ["view", "edit", "admin", "cluster-admin"]
+  resourceNames: ["view", "k9w-edit", "admin", "cluster-admin"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  verbs: ["get", "create"]
 ```
 
 and `impersonate` on the new groups (the `groups` rule above lists only the default three). Without these rights the group list still works, and shows the reason as `rbacError`. Group management is not available in the Helm (in-cluster) mode, where the allowlist is a chart value.
 
-The admin who creates a group is checked first: k9w asks the API server, as that admin (`k9w:<name>` with their groups), whether they may `bind` the chosen ClusterRole, and refuses with `403 bind_forbidden` if not. k9w's own credential is usually broader than a k9w admin, and this keeps a group from being a way to grant more than the admin holds. A `k9w:admin` group bound to `cluster-admin` passes; a custom admin role needs the `bind` verb on the roles it may hand out (the rule above, for the identity of the admin group). The error text of Kubernetes is written to the server log, not returned.
+The admin who creates a group is checked first: k9w asks the API server, as that admin (the install user with the groups the primary cluster's access table gives them, the account in the extra `k9w.io/user`), whether they may `bind` the chosen ClusterRole, and refuses with `403 bind_forbidden` if not. k9w's own credential is usually broader than a k9w admin, and this keeps a group from being a way to grant more than the admin holds. A `k9w:admin` group bound to `cluster-admin` passes; a custom admin role needs the `bind` verb on the roles it may hand out (the rule above, for the identity of the admin group). The error text of Kubernetes is written to the server log, not returned.
 
 Settings: a `kubeconfig` or `context` set from the admin console (Clusters section, edit the primary cluster `default`) is refused (`400 kubeconfig_refused`) if the context it selects signs in with an `exec` plugin or an auth provider, because k9w would run that command to check the cluster before you confirm the change. Start k9w with `--kubeconfig` and `--context` for such a kubeconfig (EKS, GKE and similar), or give the page a kubeconfig that uses a certificate or token. The check runs again at every restart: if the file changes later to use an `exec` plugin or an auth provider, the restart refuses it, logs the reason and goes back to the previous settings.
 
@@ -297,7 +300,7 @@ metrics:
     auth: {type: bearer, secretFile: /path/to/token}   # or secretEnv: PROM_TOKEN; basic needs username
     # caFile: /path/to/ca.pem          # for an https url with a private CA
     # timeout: 10s                     # 1s to 60s
-    # allowRawPromQL: false            # members of k9w:admin only, audited; Kubernetes permissions do not apply
+    # allowRawPromQL: false            # members of k9w:admin and k9w:app-admin only, audited; Kubernetes permissions do not apply
 ```
 
 PromQL does not know Kubernetes permissions: k9w builds each query from a fixed template and first checks that the person may list the pods (or nodes) it names. Node metrics show the load of every namespace. See [security.md](security.md#metrics-from-a-prometheus). A secret typed in the console is stored sealed with the other AI keys and is write-only.

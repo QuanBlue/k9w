@@ -234,7 +234,7 @@ func TestClusterMonitorInTheListings(t *testing.T) {
 func TestRemovingAClusterEndsItsStreams(t *testing.T) {
 	_, root, bob := adminEnv(t)
 	remote := newFakeKube(t)
-	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, `,"allowedGroups":["k9w:editor"]`)); r.status != 201 {
+	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, `,"access":[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]`)); r.status != 201 {
 		t.Fatalf("add: %d %s", r.status, r.body)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -289,14 +289,15 @@ func TestClusterAccessAPI(t *testing.T) {
 
 	// Validation, strictly.
 	for _, body := range map[string]string{
-		"bad namespace":   `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":["Bad_NS"]}]}`,
-		"bad role":        `{"access":[{"subject":"user","name":"bob","role":"root","namespaces":[]}]}`,
-		"bad subject":     `{"access":[{"subject":"team","name":"bob","role":"viewer","namespaces":[]}]}`,
-		"system group":    `{"access":[{"subject":"group","name":"system:masters","role":"viewer","namespaces":[]}]}`,
-		"ns role group":   `{"access":[{"subject":"group","name":"k9w:ns:a:admin","role":"viewer","namespaces":[]}]}`,
-		"the admin group": `{"access":[{"subject":"group","name":"k9w:admin","role":"viewer","namespaces":[]}]}`,
-		"both forms":      `{"access":[],"allowedGroups":[]}`,
-		"unknown field":   `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":[],"x":1}]}`,
+		"bad namespace": `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":["Bad_NS"]}]}`,
+		"bad role":      `{"access":[{"subject":"user","name":"bob","role":"root","namespaces":[]}]}`,
+		"bad subject":   `{"access":[{"subject":"team","name":"bob","role":"viewer","namespaces":[]}]}`,
+		"system group":  `{"access":[{"subject":"group","name":"system:masters","role":"viewer","namespaces":[]}]}`,
+		"ns role group": `{"access":[{"subject":"group","name":"k9w:ns:a:admin","role":"viewer","namespaces":[]}]}`,
+		"kubeadm group": `{"access":[{"subject":"group","name":"kubeadm:cluster-admins","role":"viewer","namespaces":[]}]}`,
+		"none with ns":  `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":["a"],"none":true}]}`,
+		"both forms":    `{"access":[],"allowedGroups":[]}`,
+		"unknown field": `{"access":[{"subject":"user","name":"bob","role":"viewer","namespaces":[],"x":1}]}`,
 	} {
 		if r := root.do("PUT", clustersPath+"/prod", body); r.status != 400 {
 			t.Errorf("%s: %d %s", body, r.status, r.body)
@@ -313,7 +314,8 @@ func TestClusterAccessAPI(t *testing.T) {
 			t.Fatalf("%s: %d %s", id, r.status, r.body)
 		}
 		c := r.json()["cluster"].(map[string]any)
-		if c["rbacStale"] != true || len(c["access"].([]any)) != 2 {
+		// The k9w:admin row (admin on all namespaces, not stored) is shown first.
+		if c["rbacStale"] != true || len(c["access"].([]any)) != 3 || c["access"].([]any)[0].(map[string]any)["name"] != "k9w:admin" {
 			t.Fatalf("%s: %v", id, c)
 		}
 		// The manifest follows, and applying it is noted.
@@ -332,7 +334,7 @@ func TestClusterAccessAPI(t *testing.T) {
 
 	// Audited, with a summary and no secret.
 	log := e.audit.String()
-	if !strings.Contains(log, `"action":"cluster_access_update"`) || !strings.Contains(log, `"detail":"entries=2 roles=viewer:1,editor:1 ns=2 group:k9w:viewer=viewer/all user:bob=editor/team-a,team-b`) ||
+	if !strings.Contains(log, `"action":"cluster_access_update"`) || !strings.Contains(log, `"detail":"entries=3 roles=viewer:1,editor:1,admin:1 ns=2 group:k9w:admin=admin/all group:k9w:viewer=viewer/all user:bob=editor/team-a,team-b`) ||
 		!strings.Contains(log, `"action":"cluster_rbac_applied"`) {
 		t.Fatalf("not audited:\n%s", log)
 	}

@@ -37,7 +37,7 @@ func newDiagAPI(t *testing.T) *diagAPI {
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.paths = append(a.paths, r.URL.Path+"?"+r.URL.RawQuery)
-		a.users[r.Header.Get("Impersonate-User")] = true
+		a.users[sentAs(r)] = true
 		denied := a.nodesDenied
 		a.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")

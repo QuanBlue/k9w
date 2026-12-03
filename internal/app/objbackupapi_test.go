@@ -174,6 +174,7 @@ func newBucketEnvWith(t *testing.T, enabled bool, more []string, maxObject int64
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)

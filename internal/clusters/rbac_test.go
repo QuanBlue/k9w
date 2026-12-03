@@ -1,6 +1,7 @@
 package clusters
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ var wideTable = []AccessEntry{
 }
 
 func TestRBACManifest(t *testing.T) {
-	y := RBACManifest([]string{"k9w:viewer", "k9w:editor", "k9w:admin"}, "", wideTable)
+	y := RBACManifest("k9w:install:t", []string{"k9w:viewer", "k9w:editor", "k9w:admin"}, "", wideTable)
 	docs := parse(t, y)
 
 	role := find(docs, "ClusterRole", "k9w-impersonator")
@@ -57,7 +58,7 @@ func TestRBACManifest(t *testing.T) {
 		rule := r.(doc)
 		res := rule["resources"].([]any)
 		for _, v := range rule["verbs"].([]any) {
-			if res[0] == "users" || res[0] == "groups" {
+			if v == "impersonate" {
 				verbs = append(verbs, res[0].(string)+":"+v.(string))
 			}
 		}
@@ -66,8 +67,14 @@ func TestRBACManifest(t *testing.T) {
 				groupNames = append(groupNames, n.(string))
 			}
 		}
-		if res[0] == "users" && rule["resourceNames"] != nil {
-			t.Error("users cannot be limited by prefix: no resourceNames")
+		// assess-1 authz-1: one user, the install's; the extra carries the account.
+		if res[0] == "users" {
+			if names, _ := rule["resourceNames"].([]any); len(names) != 1 || names[0] != "k9w:install:t" {
+				t.Errorf("users are not limited to the install user: %v", rule["resourceNames"])
+			}
+		}
+		if res[0] == "userextras/k9w.io/user" && rule["apiGroups"].([]any)[0] != "authentication.k8s.io" {
+			t.Errorf("userextras rule: %v", rule)
 		}
 		if res[0] == "nodes" {
 			if rule["apiGroups"].([]any)[0] == "metrics.k8s.io" {
@@ -82,7 +89,7 @@ func TestRBACManifest(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(verbs, ",") != "users:impersonate,groups:impersonate" || !nodes || !metrics {
+	if strings.Join(verbs, ",") != "users:impersonate,userextras/k9w.io/user:impersonate,groups:impersonate" || !nodes || !metrics {
 		t.Errorf("rules: %v nodes=%v metrics=%v", verbs, nodes, metrics)
 	}
 	if strings.Join(groupNames, ",") != "k9w:admin,k9w:editor,k9w:viewer" {
@@ -139,11 +146,11 @@ func TestRBACManifest(t *testing.T) {
 
 func TestRBACManifestFollowsTheGroupAllowlist(t *testing.T) {
 	// Only the groups k9w may impersonate are named; custom groups have no binding.
-	y := RBACManifest([]string{"k9w:viewer", "ops", "ops"}, "prod", []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}})
+	y := RBACManifest("k9w:install:t", []string{"k9w:viewer", "ops", "ops"}, "prod", []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}})
 	docs := parse(t, y)
 	role := find(docs, "ClusterRole", "k9w-impersonator")
 	for _, r := range role["rules"].([]any) {
-		if names, ok := r.(doc)["resourceNames"].([]any); ok && len(names) != 2 {
+		if names, ok := r.(doc)["resourceNames"].([]any); ok && r.(doc)["resources"].([]any)[0] == "groups" && len(names) != 2 {
 			t.Errorf("resourceNames %v", names)
 		}
 	}
@@ -154,9 +161,9 @@ func TestRBACManifestFollowsTheGroupAllowlist(t *testing.T) {
 		t.Errorf("\n%s", y)
 	}
 	// An allowlist with nothing in it is still valid YAML.
-	parse(t, RBACManifest(nil, "", nil))
+	parse(t, RBACManifest("k9w:install:t", nil, "", nil))
 	// A hostile group name cannot break out of its string.
-	parse(t, RBACManifest([]string{"a\"b: c\n- x"}, "", nil))
+	parse(t, RBACManifest("k9w:install:t", []string{"a\"b: c\n- x"}, "", nil))
 }
 
 func TestRegistryRBACManifest(t *testing.T) {
@@ -175,7 +182,29 @@ func TestRegistryRBACManifest(t *testing.T) {
 	if y, err = r.RBACManifest("prod"); err != nil || !strings.Contains(y, "k9w cluster: prod") {
 		t.Fatalf("%v", err)
 	}
-	if y, err = r.RBACManifest(DefaultID); err != nil || !strings.Contains(y, "k9w-viewer") {
+	if y, err = r.RBACManifest(DefaultID); err != nil || !strings.Contains(y, "name: k9w-admin\n") || strings.Contains(y, "name: k9w-viewer\n") || !strings.Contains(y, `resourceNames: ["k9w:install:local"]`) {
 		t.Fatalf("the primary cluster has a manifest too: %v: %s", err, y)
+	}
+}
+
+// The k9w-edit the groups API creates is the one of the manifest.
+func TestEditRoleMatchesTheManifest(t *testing.T) {
+	docs := parse(t, RBACManifest("k9w:install:t", []string{"k9w:editor"}, "", wideTable))
+	edit := find(docs, "ClusterRole", EditRoleName)
+	if edit == nil {
+		t.Fatal("no k9w-edit")
+	}
+	want, err := json.Marshal(edit["rules"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []any
+	b, _ := json.Marshal(EditRole().Rules)
+	if err := json.Unmarshal(b, &rules); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(rules)
+	if string(got) != string(want) || EditRole().Name != EditRoleName {
+		t.Errorf("EditRole differs from the manifest:\n%s\n%s", got, want)
 	}
 }

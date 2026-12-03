@@ -119,6 +119,7 @@ func newSettingsEnvDeps(t *testing.T, withSup bool, check func(context.Context, 
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)

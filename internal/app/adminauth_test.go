@@ -131,7 +131,7 @@ func TestGroupsCreateRealFactoryAsksTheAPIServerAsTheAdmin(t *testing.T) {
 	}
 	want := "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews as k9w:root k9w:admin"
 	if !slices.Contains(e.kube.requests(), want) {
-		t.Fatalf("no review as the admin; requests: %v", e.kube.requests())
+		t.Fatalf("no review as the admin; requests: %v %s", e.kube.requests(), r.body)
 	}
 }
 

@@ -52,7 +52,7 @@ func TestProtectedNamespaceRefusesNonAdmin(t *testing.T) {
 			if w.Code != 403 || errorCode(t, w) != "namespace_protected" {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
-			if !strings.HasPrefix(tt.name, "rbac") && !strings.HasPrefix(tt.name, "webhook") && !strings.HasPrefix(tt.name, "policy") && !strings.Contains(w.Body.String(), "is protected: k9w:admin only") {
+			if !strings.HasPrefix(tt.name, "rbac") && !strings.HasPrefix(tt.name, "webhook") && !strings.HasPrefix(tt.name, "policy") && !strings.Contains(w.Body.String(), "is protected: k9w administrators (k9w:admin, k9w:app-admin) only") {
 				t.Fatalf("message: %s", w.Body)
 			}
 			if calls := e.api.calls(); len(calls) != 0 {

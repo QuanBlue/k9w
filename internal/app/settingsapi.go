@@ -325,11 +325,11 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	return nil
 }
 
-// checkGroups refuses an allowlist that drops the admin group, or a group a
+// checkGroups refuses an allowlist without an admin group, or without a group a
 // user still has: that user could no longer act in the cluster.
 func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
-	if !slices.Contains(groups, auth.AdminGroup) {
-		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup)
+	if !slices.Contains(groups, auth.AdminGroup) && !slices.Contains(groups, auth.AppAdminGroup) {
+		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup+" or "+auth.AppAdminGroup)
 	}
 	users, err := s.users.List(ctx)
 	if err != nil {

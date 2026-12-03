@@ -202,3 +202,41 @@ func TestCLIUsage(t *testing.T) {
 		t.Fatalf("%d %s", code, errb.String())
 	}
 }
+
+// `k9w cluster access` shows and replaces a table, checked as on the web (assess-1 D3).
+func TestCLIAccess(t *testing.T) {
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+	// No table yet: the migration of the allowlist, viewers and editors without namespaces.
+	r := runCLI(t, uf, "access", "default")
+	if r.code != 0 || !strings.Contains(r.stdout, "k9w:admin") || !strings.Contains(r.stdout, "k9w:viewer  viewer  none") {
+		t.Fatalf("show: %+v", r)
+	}
+	table := filepath.Join(dir, "access.json")
+	if err := os.WriteFile(table, []byte(`[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]},{"subject":"user","name":"bob","role":"editor","namespaces":["team-a"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = runCLI(t, uf, "access", "default", "--set", table)
+	if r.code != 0 || !strings.Contains(r.stdout, "k9w:viewer  viewer  all") || !strings.Contains(r.stdout, "bob         editor  team-a") ||
+		!strings.Contains(r.stderr, `"action":"cluster_access_update"`) || !strings.Contains(r.stderr, `"outcome":"success"`) {
+		t.Fatalf("set: %+v", r)
+	}
+	// Stored: a second run reads it back.
+	if r = runCLI(t, uf, "access", "default"); !strings.Contains(r.stdout, "bob         editor  team-a") {
+		t.Fatalf("read back: %+v", r)
+	}
+	for _, bad := range []string{`{}`, `[{"subject":"group","name":"system:masters","role":"viewer","namespaces":[]}]`, `[{"subject":"user","name":"bob","role":"viewer","namespaces":[],"x":1}]`} {
+		if err := os.WriteFile(table, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r = runCLI(t, uf, "access", "default", "--set", table); r.code != 1 || !strings.Contains(r.stderr, `"outcome":"failure"`) {
+			t.Errorf("%s: %+v", bad, r)
+		}
+	}
+	if r = runCLI(t, uf, "access", "nope"); r.code != 1 {
+		t.Errorf("unknown cluster: %+v", r)
+	}
+	if r = runCLI(t, uf, "access"); r.code != 2 {
+		t.Errorf("no id: %+v", r)
+	}
+}

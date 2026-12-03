@@ -343,7 +343,7 @@ func TestLocalModeServer(t *testing.T) {
 	var users []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		users = append(users, r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
+		users = append(users, r.URL.Path+" as "+sentAs(r)+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
 		mu.Unlock()
 		switch r.URL.Path {
 		case "/version":

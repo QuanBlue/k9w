@@ -214,3 +214,10 @@ reconnecting socket may reach another pod. A restore from the admin console need
 preview and its confirmation.
 Change the number with replicaCount only, never with kubectl scale or an autoscaler.
 {{- end }}
+
+k9w impersonates one user, {{ include "k9w.installUser" . }}, with each person's k9w groups; the
+account is in the user extra k9w.io/user of the API server's audit log. Do not bind that user to
+anything. Anyone who can create pods or read Secrets in {{ .Release.Namespace }} can act as k9w:
+treat this namespace as a cluster-admin boundary (docs/security.md "Impersonation").
+Viewers and editors of a new install have no namespace until an administrator assigns some
+(:admin clusters, x on "default"); k9w:admin is admin on all namespaces unless its row is lowered there.

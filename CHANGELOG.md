@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Assistant
+
+- A proposal card for a change your Kubernetes permissions do not allow says **not allowed** and
+  cannot be confirmed (it used to ask for a step-up and then answer `403`).
+
 ### Backups
 
 - The default STS endpoint of a web identity is `sts.<region>.amazonaws.com.cn` in the AWS China

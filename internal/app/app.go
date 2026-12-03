@@ -745,6 +745,18 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			// Namespace protection holds for the assistant too.
 			return protect.New(cfg.ProtectedNamespaces).GuardReader(id, c.ReadOnly()), nil
 		},
+		// A proposal card says up front what the person's own rights refuse.
+		Can: func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error) {
+			f, err := reg.FactoryFor(id)
+			if err != nil {
+				return false, err
+			}
+			c, err := f.For(id)
+			if err != nil {
+				return false, err
+			}
+			return c.Can(ctx, a)
+		},
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.

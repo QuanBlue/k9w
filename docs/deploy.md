@@ -709,6 +709,14 @@ at most two statistics updates and six usage updates a minute from a pod that ha
 count (more near a daily token limit), a write per sign-in attempt, per port forward made or
 ended and per passkey step, and about one per finished assistant turn (to the conversation's shard).
 
+**Capacity.** A Secret holds 1 MiB. In a cluster `k9w-users` takes roughly 2,000 to 2,800
+accounts (fewer with long names or passkeys) and `k9w-clusters` a few hundred clusters. When a
+Secret k9w has read or written is 80% full, administrators get a `StateAlmostFull` warning in
+the header diagnostic, and `GET /api/admin/backup` lists the usage. A write the API server
+refuses for size answers `507 state_full` and names the Secret; reads and sign-ins of enrolled
+users keep working. To make room delete unused accounts, passkeys or clusters. A cluster record
+is bounded: CA data 64 KiB, client certificate 32 KiB, key and token 16 KiB.
+
 ## Upgrade and uninstall
 
 ```sh

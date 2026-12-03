@@ -146,7 +146,31 @@ const (
 	maxKubeconfigBytes = 256 << 10
 	maxTokenBytes      = 16 << 10
 	maxDisplayName     = 64
+	// What one cluster record may add to the shared 1 MiB store.
+	maxCADataBytes     = 64 << 10
+	maxClientCertBytes = 32 << 10
+	maxClientKeyBytes  = 16 << 10
 )
+
+// checkSizes bounds the fields a request brings, from the request or from its
+// kubeconfig. Stored records are left as they are, so that one saved before the
+// limits still loads and can be edited.
+func checkSizes(spec Spec, c Credentials) error {
+	if spec.Kubeconfig == "" {
+		c = Credentials{CAData: spec.CAData, Token: spec.Token, ClientCert: spec.ClientCert, ClientKey: spec.ClientKey}
+	}
+	switch {
+	case len(c.CAData) > maxCADataBytes:
+		return invalid("caData", "larger than %d bytes", maxCADataBytes)
+	case len(c.Token) > maxTokenBytes:
+		return invalid("token", "larger than %d bytes", maxTokenBytes)
+	case len(c.ClientCert) > maxClientCertBytes:
+		return invalid("clientCert", "larger than %d bytes", maxClientCertBytes)
+	case len(c.ClientKey) > maxClientKeyBytes:
+		return invalid("clientKey", "larger than %d bytes", maxClientKeyBytes)
+	}
+	return nil
+}
 
 // resolve turns spec into credentials. base is the stored data of an update
 // (nil for an add).
@@ -203,6 +227,9 @@ func resolve(spec Spec, base *Credentials) (Credentials, error) {
 		}
 	}
 	c.Insecure = insecure
+	if err := checkSizes(spec, c); err != nil {
+		return c, err
+	}
 	if err := c.validate(); err != nil {
 		return c, err
 	}

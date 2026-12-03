@@ -210,6 +210,10 @@ func (b *backupAPI) info(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 			}
 		}
 	}
+	// How full the state Secrets are (empty in local mode: files).
+	if u := store.Usage(); len(u) > 0 {
+		out["usage"] = u
+	}
 	b.mu.Lock()
 	for tok, p := range b.pending {
 		if p.login == sess.LoginID() && b.now().Before(p.expires) {

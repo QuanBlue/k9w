@@ -311,7 +311,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   account has a group outside the allowlist; `/api/me` answers this too, and the client
   shows a message, not the login form), `403 totp_not_enrolled` (a code for an account
   without TOTP), `409 already_enrolled`,
-  `503 auth_unavailable`, `400 bad_request`, `413 body_too_large`,
+  `503 auth_unavailable`, `507 state_full` (a change that would grow `k9w-users` past 1 MiB; the
+  message says what to do), `400 bad_request`, `413 body_too_large`,
   `415 unsupported_media_type`. `429 rate_limited` is also returned when the
   password-hash queue is full.
 - **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`; maximum lifetime:
@@ -517,7 +518,8 @@ preview**. The passphrase is never logged, stored or answered.
   "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,
   "safetyOnDisk": true,                // local mode also keeps the safety backup in dir
   "restoreLock": {"by": "alice", "until": "2026-12-02T10:25:00Z"},  // only while a restore holds it
-  "pending": {"token": "...", "expiresAt": "..."}                    // a checked backup of this login
+  "pending": {"token": "...", "expiresAt": "..."},                   // a checked backup of this account
+  "usage": [{"secret": "k9w-users", "bytes": 912345, "limit": 1048576}]  // in a cluster: the state Secrets, fullest first
 }
 
 // PreviewAnswer
@@ -1605,7 +1607,8 @@ A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved
 its users get `403` from that cluster until the credentials are granted `impersonate`.
 
 Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
-unknown_cluster`, `409 store_conflict`, `429 rate_limited` (below), `501 clusters_unavailable`
+unknown_cluster`, `409 store_conflict`, `507 state_full` (the clusters Secret is at 1 MiB),
+`429 rate_limited` (below), `501 clusters_unavailable`
 (nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
 
 **Addresses that are refused (SSRF).** A server address is checked when the cluster is added or
@@ -1780,8 +1783,10 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   it does not keep a login alive).
 - **k9w** (`k9w`, members of `k9w:admin` only, absent otherwise and when there is nothing to say):
   problems of k9w itself, added to every report the admin is served (not shared with other
-  callers). Today one finding: `BackupFailed` (`warn`) when the last scheduled backup to object
-  storage failed, or none succeeded for two schedule periods plus the catch-up (Appendix J). It
+  callers). Findings: `BackupFailed` (`warn`) when the last scheduled backup to object
+  storage failed, could not remove old backups, or none succeeded for two schedule periods plus
+  the catch-up (Appendix J); `StateAlmostFull` (`warn`) when a state Secret is at least 80% of
+  its 1 MiB; and the sign-in warnings of appendix B. It
   counts in the top-level `severity`. As of the scheduler's last read of its state (at most 30 s old).
 
   ```jsonc

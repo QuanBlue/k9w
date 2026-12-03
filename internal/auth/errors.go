@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Error is an authentication error with its HTTP mapping. Compare with
@@ -82,6 +84,9 @@ var (
 	ErrBusy = &Error{Status: http.StatusServiceUnavailable, Code: "busy", Message: "the server is busy checking other sign-ins; try again in a moment"}
 	// 503: the user store cannot be read; requests fail closed.
 	ErrUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "auth_unavailable", Message: "authentication backend unavailable"}
+	// 507: the Secret holding the account records is at the size Kubernetes
+	// allows, so no record in it can grow.
+	ErrStateFull = &Error{Status: http.StatusInsufficientStorage, Code: "state_full", Message: "the account records are full (Secret k9w-users holds 1 MiB): nothing that grows a record can be saved; an administrator must delete unused accounts or passkeys"}
 
 	errBadRequest    = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "invalid request body"}
 	errBodyTooBig    = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: "request body too large"}
@@ -134,4 +139,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// storeError is the answer to a failed write of the account records.
+func storeError(err error) error {
+	if errors.Is(err, store.ErrFull) {
+		return ErrStateFull
+	}
+	return ErrUnavailable
 }

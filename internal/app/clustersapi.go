@@ -142,6 +142,8 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 			msg += ": " + c.problem
 		}
 		return &auth.Error{Status: http.StatusNotImplemented, Code: "clusters_unavailable", Message: msg}
+	case errors.Is(err, store.ErrFull):
+		return &auth.Error{Status: http.StatusInsufficientStorage, Code: "state_full", Message: "the clusters store is full (Secret k9w-clusters holds 1 MiB): remove clusters that are not used"}
 	case errors.Is(err, store.ErrConflict):
 		return &auth.Error{Status: http.StatusConflict, Code: "store_conflict", Message: "the clusters were changed at the same time; try again"}
 	}

@@ -33,8 +33,10 @@ func TestProtectedNamespaces(t *testing.T) {
 	}{
 		{"in-cluster defaults to its own namespace", base, with(map[string]string{"POD_NAMESPACE": "k9w"}), []string{"k9w"}, false},
 		{"no namespace known", base, with(nil), nil, false},
-		{"flag adds to nothing but replaces the default", append([]string{"--protected-namespaces", "a, b,a"}, base...), with(map[string]string{"POD_NAMESPACE": "k9w"}), []string{"a", "b"}, false},
-		{"env", base, with(map[string]string{"POD_NAMESPACE": "k9w", "K9W_PROTECTED_NAMESPACES": "x"}), []string{"x"}, false},
+		{"flag adds to its own namespace", append([]string{"--protected-namespaces", "a, b,a"}, base...), with(map[string]string{"POD_NAMESPACE": "k9w"}), []string{"k9w", "a", "b"}, false},
+		{"env adds to its own namespace (authz-9)", base, with(map[string]string{"POD_NAMESPACE": "k9w", "K9W_PROTECTED_NAMESPACES": "kube-system"}), []string{"k9w", "kube-system"}, false},
+		{"own namespace listed again", append([]string{"--protected-namespaces", "k9w,x"}, base...), with(map[string]string{"POD_NAMESPACE": "k9w"}), []string{"k9w", "x"}, false},
+		{"list without a known own namespace", append([]string{"--protected-namespaces", "x"}, base...), with(nil), []string{"x"}, false},
 		{"dash turns the default off", append([]string{"--protected-namespaces=-"}, base...), with(map[string]string{"POD_NAMESPACE": "k9w"}), nil, false},
 		{"invalid", append([]string{"--protected-namespaces=Bad_NS"}, base...), with(nil), nil, true},
 		{"local mode: none by default", []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}, env(map[string]string{"POD_NAMESPACE": "k9w"}), nil, false},

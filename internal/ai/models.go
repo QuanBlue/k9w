@@ -133,18 +133,19 @@ func modelsTransport(ctx context.Context, err error, key string) string {
 	case netguard.IsBlocked(err):
 		return "the address is refused by the network policy (SSRF protection); see --ai-allow-cidrs and --ai-deny-cidrs"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
-		return fmt.Sprintf("no answer within %s", ModelsTimeout)
-	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
-		return "the host name does not resolve"
-	case strings.Contains(low, "connection refused"):
-		return "cannot reach the server: connection refused"
+		return modelsUnreachable
 	case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
+		// A TLS server answered: the address was reached.
 		return "the server's certificate is not trusted"
-	case strings.Contains(low, "tls"), strings.Contains(low, "http: server gave http response"):
-		return "the TLS handshake failed; is it a plain http server? (that needs allow insecure)"
 	}
-	return "cannot reach the server"
+	return modelsUnreachable
 }
+
+// modelsUnreachable is the one answer for every failure before a server
+// answered (ai-9 of assessment 1): refused, no answer in time, a name that does
+// not resolve and a TLS handshake that failed look the same, so an admin cannot
+// use the probe to map which ports of the pod or service network are open.
+var modelsUnreachable = fmt.Sprintf("cannot reach the server: refused, no answer within %s, the name does not resolve, or it is not a TLS server (a plain http server needs allow insecure)", ModelsTimeout)
 
 // parseModelList understands the OpenAI/Anthropic shape {"data":[{"id"}]},
 // the {"models":[{"id"|"name"}]} variant, and a bare array.

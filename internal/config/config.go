@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // DevListenHost is the only host dev mode may bind.
@@ -312,11 +314,11 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
-		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
+		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
 		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
-		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses (env K9W_CLUSTER_DENY_CIDRS)")
+		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7 (env K9W_CLUSTER_DENY_CIDRS)")
 		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
-		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works (env K9W_AI_DENY_CIDRS)")
+		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works, the word private refuses them all (env K9W_AI_DENY_CIDRS)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
 		installName = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
 		dev         devKubeconfig
@@ -494,16 +496,16 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
 	}
-	if c.ClusterAllowCIDRs, err = ParseCIDRs(*allowCIDRs); err != nil {
+	if c.ClusterAllowCIDRs, err = ParseNetRanges(*allowCIDRs); err != nil {
 		return nil, fmt.Errorf("--cluster-allow-cidrs: %w", err)
 	}
-	if c.ClusterDenyCIDRs, err = ParseCIDRs(*denyCIDRs); err != nil {
+	if c.ClusterDenyCIDRs, err = ParseNetRanges(*denyCIDRs); err != nil {
 		return nil, fmt.Errorf("--cluster-deny-cidrs: %w", err)
 	}
-	if c.AIAllowCIDRs, err = ParseCIDRs(*aiAllow); err != nil {
+	if c.AIAllowCIDRs, err = ParseNetRanges(*aiAllow); err != nil {
 		return nil, fmt.Errorf("--ai-allow-cidrs: %w", err)
 	}
-	if c.AIDenyCIDRs, err = ParseCIDRs(*aiDeny); err != nil {
+	if c.AIDenyCIDRs, err = ParseNetRanges(*aiDeny); err != nil {
 		return nil, fmt.Errorf("--ai-deny-cidrs: %w", err)
 	}
 
@@ -795,6 +797,27 @@ func (f Features) Risky() []string {
 	return on
 }
 
+// ParseNetRanges parses the address lists of the network policy
+// (--cluster-allow-cidrs, --cluster-deny-cidrs, --ai-allow-cidrs,
+// --ai-deny-cidrs): ParseCIDRs, plus the word "private" for the private ranges
+// (netguard.Private).
+func ParseNetRanges(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	var rest []string
+	for part := range strings.SplitSeq(s, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), "private") {
+			out = append(out, netguard.Private...)
+			continue
+		}
+		rest = append(rest, part)
+	}
+	more, err := ParseCIDRs(strings.Join(rest, ","))
+	if err != nil {
+		return nil, err
+	}
+	return append(out, more...), nil
+}
+
 // ParseCIDRs parses a comma-separated list of CIDRs; a bare IP is a /32 or /128.
 func ParseCIDRs(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
@@ -930,24 +953,24 @@ func InstallName(v string, mode Mode, getenv func(string) string) (string, error
 	return v, nil
 }
 
-// ProtectedNamespaces parses the --protected-namespaces list. An empty value
-// in-cluster means k9w's own namespace; "-" means none.
+// ProtectedNamespaces parses the --protected-namespaces list. In a cluster,
+// k9w's own namespace is always protected and the list adds to it (authz-9 of
+// assessment 1: a list used to replace it, so K9W_PROTECTED_NAMESPACES=
+// kube-system meant to add protection took away the one of k9w's own Secrets).
+// "-" alone is the only way to protect nothing.
 func ProtectedNamespaces(list string, mode Mode, getenv func(string) string) ([]string, error) {
 	list = strings.TrimSpace(list)
 	if list == "-" {
 		return nil, nil
 	}
-	if list == "" {
-		if mode != ModeInCluster {
-			return nil, nil
-		}
-		if ns := OwnNamespace(getenv); ns != "" {
-			return []string{ns}, nil
-		}
-		return nil, nil
-	}
 	var out []string
 	seen := map[string]bool{}
+	if mode == ModeInCluster {
+		if ns := OwnNamespace(getenv); ns != "" {
+			out = append(out, ns)
+			seen[ns] = true
+		}
+	}
 	for _, ns := range strings.Split(list, ",") {
 		ns = strings.TrimSpace(ns)
 		if ns == "" {

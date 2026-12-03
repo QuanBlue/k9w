@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { loadBookmarks, saveBookmarks, setBookmarkOwner, storageKey } from "./bookmarks";
+import { claimUser, clearUserState } from "./userState";
+
+function mem() {
+  const m = new Map<string, string>();
+  return {
+    m,
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+  };
+}
+
+const mark = { id: "a", name: "pods", path: "/ns/default/pods" };
+
+describe("browser state of an account", () => {
+  it("drops the tab state at sign-out", () => {
+    const s = mem();
+    s.setItem("k9w.ai.conv", "c1");
+    s.setItem("k9w.pulse", "{}");
+    clearUserState(s);
+    expect([...s.m.keys()]).toEqual([]);
+  });
+
+  it("drops the tab state when another account signs in, not when the same one returns", () => {
+    const local = mem();
+    const session = mem();
+    claimUser("ann", local, session, "");
+    session.setItem("k9w.ai.conv", "c1");
+    claimUser("ann", local, session, "");
+    expect(session.getItem("k9w.ai.conv")).toBe("c1");
+    claimUser("bob", local, session, "");
+    expect(session.getItem("k9w.ai.conv")).toBeNull();
+    setBookmarkOwner("");
+  });
+
+  it("keeps bookmarks per account, and the first one to sign in takes over the old shared list", () => {
+    const s = mem();
+    saveBookmarks([mark], s, "");
+    setBookmarkOwner("ann");
+    expect(loadBookmarks(s, "")).toEqual([mark]);
+    expect(s.getItem(storageKey("", ""))).toBeNull();
+    setBookmarkOwner("bob");
+    expect(loadBookmarks(s, "")).toEqual([]);
+    setBookmarkOwner("ann");
+    expect(loadBookmarks(s, "")).toEqual([mark]);
+    setBookmarkOwner("");
+  });
+});

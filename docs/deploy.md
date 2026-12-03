@@ -50,6 +50,31 @@ are fixed in the binary. Cluster-scoped objects carry the namespace and release 
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.
 
+Everything k9w knows is in those Secrets. Set up [scheduled backups](#scheduled-backups-to-object-storage)
+(or export a [backup](#backup-and-restore) by hand) right after the install, and again before
+an upgrade: a deleted namespace or Secret is only recovered from a backup.
+
+**Pod Security.** The k9w pod meets the `restricted` Pod Security Standard, and the namespace
+it runs in deserves it: whoever can start a pod there can reach k9w's ServiceAccount and
+Secrets. The chart does not label the namespace; do it yourself:
+
+```sh
+kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/audit=restricted
+```
+
+`enforce` applies to every pod of the namespace, so check anything else you run there first.
+With Kustomize, add a patch for the Namespace of the base to your overlay:
+
+```yaml
+patches:
+  - target: {kind: Namespace, name: k9w}
+    patch: |-
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: restricted
+```
+
 ## Install with Kustomize
 
 The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`. To run `edge`
@@ -224,15 +249,20 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `backup.objectStorage.schedule` | `0 2 * * *` | Five-field cron line in UTC, or `@hourly`, `@daily`, `@weekly` |
 | `backup.objectStorage.keep` | `14` | How many scheduled backups stay, 1 to 1000. Older ones are deleted after a good upload |
 | `backup.objectStorage.catchup` | `6h` | A slot missed while k9w was down runs once after the start if it is less late than this (1 minute to 168 hours) |
-| `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16 |
+| `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16. The chart checks their checksum, so a mistyped key fails `helm upgrade` instead of the rollout |
 | `backup.objectStorage.includeConversations` | `false` | Include the stored assistant conversations ([ADR 0019](decisions/0019-backup-conversations-opt-in.md)) |
 | `backup.objectStorage.credentials.existingSecret` / `accessKeyIdKey` / `secretAccessKeyKey` | `""` / `access-key-id` / `secret-access-key` | A Secret with an access key, mounted as files and read for every request. Exclusive with `webIdentity.roleArn`; one of the two is required |
 | `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
 | `backup.objectStorage.webIdentity.stsCaConfigMap` | `""` | A ConfigMap with `ca.crt`, added to the system roots for the STS endpoint only (an STS with a private CA). `caConfigMap` is the storage's CA and does not apply to STS |
 | `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
-| `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
+| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | See [Memory](#memory); large clusters need a higher limit |
+| `stateGuard.enabled` | `true` | Admission policy that refuses to empty or delete k9w's Secrets (Kubernetes 1.30). See [What protects the state](#what-protects-the-state) |
+| `startupProbe.enabled` / `periodSeconds` / `failureThreshold` / `timeoutSeconds` | `true` / `2` / `60` / `3` | `GET /healthz`; liveness and readiness start once it has succeeded |
+| `podDisruptionBudget.enabled` / `minAvailable` / `maxUnavailable` | `true` / `""` / `""` | With `replicaCount` above 1. Both empty: `minAvailable: 1`; set at most one |
+| `strategy` | `{}` | Replaces the Deployment strategy (default: `Recreate` with one replica, else `RollingUpdate` with `maxUnavailable: 0`, `maxSurge: 1`). `RollingUpdate` is refused with one replica |
+| `topologySpreadConstraints` | `[]` | Added to the pod. A constraint without `labelSelector` selects the k9w pods |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
-| `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema |
+| `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema, and so is `runAsUser: 0` |
 | `podAnnotations`, `podLabels`, `priorityClassName`, `nodeSelector`, `tolerations`, `affinity` | empty | |
 
 `values.schema.json`
@@ -1198,8 +1228,9 @@ Above 1 the chart:
 
 - tells the pods how many they are (`K9W_REPLICAS`, `--replicas`) and their names (`POD_NAME`);
 - replaces `Recreate` with `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`), adds a
-  PodDisruptionBudget (`minAvailable: 1`) and, unless you set `affinity`, prefers different
-  nodes;
+  PodDisruptionBudget (`minAvailable: 1`; `podDisruptionBudget` changes or removes it) and,
+  unless you set `affinity`, prefers different nodes (`topologySpreadConstraints` spreads them
+  further, over zones for example);
 - sets `sessionAffinity: ClientIP` (3 hours) on the Service;
 - refuses `persistence.enabled` and `audit.persistence.enabled`.
 
@@ -1294,8 +1325,9 @@ overlapping logins got the container `OOMKilled` at a 128Mi limit, and not at 19
 
 On cgroup v2 the kubelet kills the whole container on an OOM, not just the CLI process,
 so the server restarts, its limit per client address starts over and the counts of the last
-seconds are lost. That reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
-at 32Mi: the request drives scheduling, the limit only caps the burst. Two `k9w user`
+seconds are lost. That reset is a security cost, so the chart sets the limit to **192Mi**. It requests
+**96Mi**, well above the idle use, so that k9w is not scheduled onto a full node and then
+evicted first under memory pressure, with the same reset. Two `k9w user`
 commands at the same time as a login can still exceed 192Mi; run CLI commands one at a
 time.
 

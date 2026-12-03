@@ -23,10 +23,17 @@ change flags, chart values or the API.
 
 ### Changed (chart)
 
+- The memory request is 96Mi instead of 32Mi (the limit stays 192Mi). If you lowered
+  `resources.limits.memory` below 96Mi, set `resources.requests.memory` too; with
+  `--reuse-values` the old request stays.
 - The install notes and docs now say plainly that the default NetworkPolicy does not restrict
   egress, and give a strict example. They warn when an Ingress or HTTPRoute is used with an
   empty `trustedProxies` (all users then share one sign-in limit), and about a plain-HTTP
   `NodePort` or `LoadBalancer` Service and the memory limit on large clusters.
+- New values: `networkPolicy.dns.ports`, `podDisruptionBudget`, `strategy`,
+  `topologySpreadConstraints`, `startupProbe` (on by default) and `stateGuard`.
+- `securityContext.runAsUser: 0` is refused, and so is an age recipient with a bad checksum
+  (`backup.objectStorage.recipients`), which before passed the schema and crashed the rollout.
 
 ### Added
 

@@ -336,10 +336,14 @@ networkPolicy:
 
 # Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
 # in the server and a `k9w user add|passwd` hash in a second process at the same time.
+# The 96Mi request keeps k9w from being packed onto a full node and evicted first.
+# LARGE CLUSTERS: five users on 20,000 pods peak near 240 MiB, above this limit; set
+# limits.memory to 512Mi there (docs/deploy.md "Memory"). An OOM kill drops shells and
+# resets the per-address sign-in limit.
 resources:
   requests:
     cpu: 20m
-    memory: 32Mi
+    memory: 96Mi
   limits:
     memory: 192Mi
 
@@ -487,3 +491,28 @@ affinity: {}
 # release first (the policy goes with it, the Secrets stay).
 stateGuard:
   enabled: true
+
+# ---- Availability --------------------------------------------------------------------
+# With replicaCount above 1. enabled: false: no PodDisruptionBudget. Set minAvailable or
+# maxUnavailable (a number or "50%"), not both; both empty: minAvailable 1.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: ""
+  maxUnavailable: ""
+
+# Replaces the Deployment strategy. Empty: Recreate with one replica, otherwise RollingUpdate
+# with maxUnavailable 0 and maxSurge 1. RollingUpdate is refused with one replica.
+strategy: {}
+
+# Pod topologySpreadConstraints, in addition to the preferred anti-affinity. A constraint
+# without a labelSelector selects the k9w pods, e.g.
+#   - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway}
+topologySpreadConstraints: []
+
+# Gives a slow start (a slow API server) up to periodSeconds x failureThreshold before the
+# liveness probe counts. GET /healthz.
+startupProbe:
+  enabled: true
+  periodSeconds: 2
+  failureThreshold: 60
+  timeoutSeconds: 3

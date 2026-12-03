@@ -99,6 +99,16 @@ keep everyone from signing in. Set it to the addresses the proxy connects from (
 CIDR of the controller), e.g. --set 'trustedProxies={10.244.0.0/16}'. See "Trusted proxies" in
 docs/deploy.md.
 {{- end }}
+{{- if ne (toString .Values.service.type) "ClusterIP" }}
+
+WARNING: service.type={{ .Values.service.type }} exposes k9w's plain HTTP port. k9w serves no TLS itself: whatever
+reaches the Service directly sends passwords and sessions unencrypted. Put TLS in front of it.
+{{- end }}
+{{- if eq (toString ((.Values.resources).limits).memory) "192Mi" }}
+
+Memory: the limit is 192Mi. On a large cluster (thousands of pods, several users at once) set
+resources.limits.memory=512Mi: an OOM kill drops shells and resets the sign-in limits.
+{{- end }}
 {{- if and .Values.networkPolicy.enabled .Values.ai.enabled .Values.networkPolicy.ai.enabled (not .Values.networkPolicy.ai.to) }}
 
 WARNING: networkPolicy.ai.to is empty, so egress to the model provider is open to any address

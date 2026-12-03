@@ -917,7 +917,7 @@ Body, every field optional:
 
 - Plan, per pod of the node: `skip` for static (mirror) pods and ignored DaemonSet pods; `refuse` for pods that need an option that is off; otherwise `evict`. Finished pods are always evicted.
 - `dryRun` answers `{"pods":[{"namespace","name","owner","action","reason"?}],"unschedulable":bool}`.
-- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout.
+- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout, and every refusal is reported (`attempt` counts them, `message` has the budget's reason and when the next try is). One drain of a node runs at a time: a second one is `409 drain_running` (per replica). A drain stops when the node is uncordoned by someone else.
 - If any pod of the node is in a protected namespace, a caller outside `k9w:admin` gets `403 namespace_protected`, dry run included.
 
 The answer of a drain that started is `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
@@ -929,7 +929,7 @@ The answer of a drain that started is `200`, `Content-Type: application/x-ndjson
 {"type":"done","ok":false,"message":"drain incomplete (timed out after 2m0s): 3 of 4 pods evicted; the node stays cordoned","results":[...]}
 ```
 
-`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s) or the timeout stops the drain; the node stays cordoned. The audit line is written when it ends: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
+`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s), an uncordon or the timeout stops the drain; the node stays cordoned (unless uncordoned, which `message` then says). A first audit line (`unknown`, `start pods=N`) is written before the first eviction, so a drain cut by a crash is on record; an ending that is not complete adds `reason=cancelled|timeout|session_end|shutdown|uncordoned` and `left=<namespace/name,...>` (cut to fit, `more=N`), and a `drain_blocked` refusal has `blocked=...`. The final line: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
 
 #### Rollout history and undo
 

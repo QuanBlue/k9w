@@ -196,6 +196,8 @@ type Server struct {
 
 	// recheck validates the session behind a long request, as for a socket.
 	recheck func(*http.Request) error
+	// drains holds "cluster/node" of the drains running in this replica.
+	drains sync.Map
 	// stopping ends when Shutdown starts, so a long request ends and is audited.
 	stopping context.Context
 	stop     context.CancelFunc

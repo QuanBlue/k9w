@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -433,7 +434,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if c.Replicas, err = strconv.Atoi(strings.TrimSpace(*replicas)); err != nil || c.Replicas < 1 {
 		return nil, fmt.Errorf("--replicas %q: need a number from 1 to %d", *replicas, MaxReplicas)
 	}
-	if c.TrustedProxies, err = ParseCIDRs(*proxies); err != nil {
+	if c.TrustedProxies, err = ParseCIDRs(*proxies); err == nil {
+		err = CheckTrustedProxies(c.TrustedProxies)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("--trusted-proxies: %w", err)
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
@@ -763,6 +767,39 @@ func ParseCIDRs(s string) ([]netip.Prefix, error) {
 		out = append(out, p.Masked())
 	}
 	return out, nil
+}
+
+// The widest proxy lists accepted (auth-9 of assessment 1): no prefix wider
+// than an IPv4 /8 or an IPv6 /7, and no more addresses in all than two IPv4
+// /8s (the private ranges together fit) or four IPv6 /7s (fc00::/7 fits).
+// Wider lists, such as 0.0.0.0/1 with 128.0.0.0/1, would let any client
+// write its own address.
+const (
+	minProxyBits4, maxProxyAddrs4 = 8, 1 << 25
+	minProxyBits6, maxProxyLog6   = 7, 123
+)
+
+// CheckTrustedProxies refuses trusted proxy lists that trust a large part of
+// the internet.
+func CheckTrustedProxies(ps []netip.Prefix) error {
+	var sum4, sum6 float64
+	for _, p := range ps {
+		if p.Addr().Is4() {
+			if p.Bits() < minProxyBits4 {
+				return fmt.Errorf("%s: wider than a /%d; list the addresses of your ingress or load balancer", p, minProxyBits4)
+			}
+			sum4 += math.Ldexp(1, 32-p.Bits())
+			continue
+		}
+		if p.Bits() < minProxyBits6 {
+			return fmt.Errorf("%s: wider than a /%d; list the addresses of your ingress or load balancer", p, minProxyBits6)
+		}
+		sum6 += math.Ldexp(1, 128-p.Bits())
+	}
+	if sum4 > maxProxyAddrs4 || sum6 > math.Ldexp(1, maxProxyLog6) {
+		return errors.New("the list trusts too many addresses together; list the addresses of your ingress or load balancer")
+	}
+	return nil
 }
 
 // ParseGroups parses the group allowlist. Reserved system: groups are

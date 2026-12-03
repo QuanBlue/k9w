@@ -12,6 +12,14 @@
 {{- printf "%s-%s" .Release.Namespace (include "k9w.fullname" .) | trunc 50 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/*
+The user k9w impersonates for every account (--install-name): one release per
+namespace, so the namespace names the install.
+*/}}
+{{- define "k9w.installUser" -}}
+{{- printf "k9w:install:%s" .Release.Namespace -}}
+{{- end -}}
+
 {{- define "k9w.selectorLabels" -}}
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -81,7 +89,7 @@ root). Fails with a clear message on bad input.
 {{/* Second line of defence after the schema: no system:* groups. */}}
 {{- define "k9w.checkGroups" -}}
 {{- range .Values.auth.groups -}}
-{{- if hasPrefix "system:" (lower .) -}}
+{{- if or (hasPrefix "system:" (lower .)) (hasPrefix "kubeadm:" (lower .)) -}}
 {{- fail (printf "auth.groups: %q is reserved by Kubernetes" .) -}}
 {{- end -}}
 {{- end -}}

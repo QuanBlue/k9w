@@ -3,13 +3,14 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"slices"
 	"strings"
 	"sync/atomic"
 )
 
 // DefaultGroups is the default allowlist (spec 9).
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
 
 // maxGroupLen bounds a group name.
 const maxGroupLen = 128
@@ -24,15 +25,14 @@ type GroupPolicy struct {
 	allowed atomic.Pointer[map[string]bool]
 }
 
-var errReservedGroup = errors.New("groups starting with \"system:\" can never be used")
+var errReservedGroup = errors.New("groups starting with \"system:\" or \"kubeadm:\" can never be used")
 
 // isReserved catches system:masters, system:authenticated,
 // system:serviceaccounts, system:serviceaccount:<ns>:<name> and every other
-// system: name. The match ignores case: Kubernetes compares case-sensitively,
-// so "System:masters" is harmless there, but nobody needs it either.
-func isReserved(g string) bool {
-	return len(g) >= 7 && strings.EqualFold(g[:7], "system:")
-}
+// system: name, and kubeadm:cluster-admins (cluster-admin on kubeadm 1.29 and
+// later) with the rest of kubeadm:. The match ignores case: Kubernetes compares
+// case-sensitively, so "System:masters" is harmless there, but nobody needs it.
+func isReserved(g string) bool { return kube.ReservedGroup(g) }
 
 func checkGroupName(g string) error {
 	if g == "" || len(g) > maxGroupLen {

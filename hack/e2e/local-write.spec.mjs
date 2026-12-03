@@ -335,7 +335,6 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return r.body.cluster;
   };
-  const accessRow = (i) => page.locator(".ac-row:not(.ac-head):not(.ac-fixed)").nth(i);
 
   try {
     // The admin opens the table of the primary cluster: what the old allowlist gave is there.
@@ -353,8 +352,11 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(rows(page).first().getByRole("button", { name: "access", exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(dlg()).toContainText("Access to default");
-    await expect(dlg().locator(".ac-fixed")).toContainText("k9w:admin");
-    await expect(dlg().locator(".ac-fixed")).toContainText("fixed");
+    // assess-1 D4: the k9w:admin row is the first, editable but not removable (without it k9w:admin is admin everywhere).
+    await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:admin");
+    await expect(dlg().getByRole("button", { name: "remove row 1", exact: true })).toHaveCount(0);
+    // assess-1 D3: a row on all namespaces is warned about.
+    await expect(dlg().locator(".cl-warn")).toContainText("k9w:editor (editor)");
 
     // k9w:viewer no longer grants anything: remove its row. Add the scoped user as a viewer of the e2e namespace only.
     const n = await dlg().locator(".ac-name").count();
@@ -365,6 +367,8 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await dlg().getByRole("button", { name: "<Add entry>" }).click();
     const last = n; // rows are n-1 after the removal, the new one is the last: row n
     await expect(dlg().locator(".ac-name")).toHaveCount(n);
+    // A new row has no namespace until some are given (assess-1 D3).
+    await expect(dlg().getByLabel(`row ${last} scope: no namespace`)).toBeVisible();
     await dlg().getByLabel(`row ${last} name`).fill(scoped.name);
     await dlg().getByLabel(`row ${last} add namespace`).fill(NS);
     await page.keyboard.press("Enter");

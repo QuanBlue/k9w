@@ -76,7 +76,7 @@ func TestClustersAdminAPI(t *testing.T) {
 	if r.json()["test"].(map[string]any)["ok"] != false {
 		t.Fatalf("no test result in %s", r.body)
 	}
-	r = keep(root.post(clustersPath, addBody("prod", remote.srv.URL, `,"allowedGroups":["k9w:editor"]`)))
+	r = keep(root.post(clustersPath, addBody("prod", remote.srv.URL, `,"access":[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]`)))
 	if r.status != 201 {
 		t.Fatalf("add %d %s", r.status, r.body)
 	}
@@ -106,7 +106,7 @@ func TestClustersAdminAPI(t *testing.T) {
 	if got := strings.Join(list(bob), ","); got != "default,prod" {
 		t.Fatalf("bob sees %s", got)
 	}
-	r = keep(root.do("PUT", clustersPath+"/down", `{"allowedGroups":["k9w:editor"]}`))
+	r = keep(root.do("PUT", clustersPath+"/down", `{"access":[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]}`))
 	if r.status != 200 {
 		t.Fatalf("update %d %s", r.status, r.body)
 	}

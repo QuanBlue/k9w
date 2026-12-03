@@ -2,7 +2,7 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
 import { lazyDialog, lazyView } from "./components/Lazy";
@@ -310,6 +310,9 @@ export function App(props: AppProps): JSX.Element {
       setReg(new Registry(FALLBACK));
       setFlash(`API discovery failed, only pods and namespaces are available: ${errorText(e)}`, "err");
     }
+    // Failed sign-ins since the last one: the owner should know.
+    const recent = takeRecentFailures();
+    if (recent) setFlash(recentFailuresText(recent), "warn");
     // A first visit gets one pointer to the guide.
     try {
       if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {

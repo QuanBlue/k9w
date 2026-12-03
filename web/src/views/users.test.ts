@@ -19,7 +19,7 @@ import {
 } from "../groups";
 import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
-import { userRows, userStatus } from "./UsersView";
+import { signInLine, userRows, userStatus } from "./UsersView";
 
 const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, passkeys: 0, recoveryCodes: 10, disabled: false, ...o });
 
@@ -39,6 +39,28 @@ describe("users view", () => {
       ["alice", ["alice", "k9w:viewer", "enrolled", 10, "Active"]],
       ["root", ["root(*)", "k9w:admin,k9w:viewer", "enrolled", 8, "Active"]],
     ]);
+  });
+
+  it("shows the sign-in waits in the status and the bar", () => {
+    expect(userRows([u({})], new Set(["alice"]))[0]!.cells[4]).toBe("Active, sign-in wait");
+    expect(signInLine(null)).toBe("");
+    const now = Date.parse("2026-12-03T10:00:00Z");
+    const line = signInLine(
+      {
+        delayed: [
+          { username: "alice", until: "2026-12-03T10:05:00Z", addresses: 2, devices: 0, overCap: false, failures: 4 },
+          { username: "bob", addresses: 0, devices: 1, overCap: true, capUntil: "2026-12-03T10:00:30Z", failures: 31 },
+        ],
+        unknownNames: 3,
+        cap: 30,
+        capPer: "1h0m0s",
+      },
+      now,
+    );
+    expect(line).toBe(
+      "Sign-in waits: alice (2 addresses, 5 min left); bob (1 known device, over 30 failures per hour: new devices wait 30 s); 3 names that are not accounts. u clears the waits of the account under the cursor.",
+    );
+    expect(signInLine({ delayed: [], unknownNames: 0, cap: 30, capPer: "1h0m0s" })).toBe("");
   });
 
   it("checks usernames like the server", () => {

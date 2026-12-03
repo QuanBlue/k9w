@@ -337,6 +337,21 @@ func TestLoad(t *testing.T) {
 			wantErr: "trusted-proxies",
 		},
 		{
+			name:    "two halves refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "0.0.0.0/1,128.0.0.0/1"},
+			wantErr: "trusted-proxies",
+		},
+		{
+			name:    "many /8s refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "10.0.0.0/8,11.0.0.0/8,12.0.0.0/8"},
+			wantErr: "too many",
+		},
+		{
+			name:    "wide IPv6 refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "::/1,8000::/1"},
+			wantErr: "trusted-proxies",
+		},
+		{
 			name:    "system group refused",
 			args:    []string{"--dev-kubeconfig", "--groups", "k9w:viewer,system:masters"},
 			wantErr: "reserved",
@@ -745,5 +760,31 @@ func TestVolumeStatsFlags(t *testing.T) {
 func TestParseGroupsRefusesNamespaceRoleGroups(t *testing.T) {
 	if _, err := ParseGroups("k9w:viewer,k9w:ns:a:admin"); err == nil {
 		t.Fatal("accepted")
+	}
+}
+
+func TestCheckTrustedProxies(t *testing.T) {
+	for _, ok := range []string{
+		"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+		"fc00::/7",
+		"10.0.0.0/8,fc00::/7,127.0.0.1",
+		"",
+	} {
+		ps, err := ParseCIDRs(ok)
+		if err == nil {
+			err = CheckTrustedProxies(ps)
+		}
+		if err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0/1,128.0.0.0/1", "8.0.0.0/7", "::/6", "10.0.0.0/8,11.0.0.0/8,12.0.0.0/8"} {
+		ps, err := ParseCIDRs(bad)
+		if err == nil {
+			err = CheckTrustedProxies(ps)
+		}
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

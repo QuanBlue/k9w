@@ -375,7 +375,7 @@ run_mode() {
       ;;
     local-passkey)
       add_users "$work/local-passkey/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8 --trusted-proxies 127.0.0.1
       ;;
     local-backup)
       # A restore replaces the whole state: its own server and data directory. The scheduled backups go

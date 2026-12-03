@@ -6,7 +6,7 @@
 import { createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import { chunkText, orElse } from "../components/ChunkFailed";
 import { DialogBox, Hints } from "../components/MenuBox";
-import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, type AuthMethods } from "../api";
+import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
@@ -60,16 +60,38 @@ function usePasskeyRequest() {
   };
 }
 
+/** The refusals that come with a wait (Retry-After): the form stays disabled until it ends. */
+export type LimitKind = "rate_limited" | "locked" | "busy";
+
+/** The line shown during a wait of kind, wait seconds left. */
+export function limitText(kind: LimitKind, wait: number): string {
+  const w = waitText(wait);
+  switch (kind) {
+    case "locked":
+      return `Too many failed sign-ins. Try again in ${w}, or ask an administrator to unlock the account.`;
+    case "busy":
+      return `The server is busy checking passwords. Try again in ${w}.`;
+    default:
+      return `Too many attempts from your address. Try again in ${w}.`;
+  }
+}
+
 export function useRateLimit() {
   const [until, setUntil] = createSignal(0);
+  const [kind, setKind] = createSignal<LimitKind>("rate_limited");
   const [now, setNow] = createSignal(Date.now());
   const t = setInterval(() => setNow(Date.now()), 500);
   onCleanup(() => clearInterval(t));
   const wait = () => Math.max(0, Math.ceil((until() - now()) / 1000));
   return {
     wait,
+    /** The text of the running wait, null when there is none. */
+    text: () => (wait() > 0 ? limitText(kind(), wait()) : null),
     note(e: unknown) {
-      if (e instanceof ApiError && e.code === "rate_limited") setUntil(Date.now() + (e.retryAfter ?? 30) * 1000);
+      if (e instanceof ApiError && (e.code === "rate_limited" || e.code === "locked" || e.code === "busy")) {
+        setKind(e.code);
+        setUntil(Date.now() + (e.retryAfter ?? (e.code === "busy" ? 2 : 30)) * 1000);
+      }
     },
   };
 }
@@ -141,12 +163,11 @@ function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; 
   );
 }
 
-export function ErrLine(props: { text: string | null; wait?: number }): JSX.Element {
+/** The error line of a form; limit (from useRateLimit) replaces the text while a wait runs. */
+export function ErrLine(props: { text: string | null; limit?: string | null }): JSX.Element {
   return (
     <div class="auth-err" role="alert" aria-live="assertive">
-      <Show when={props.wait && props.wait > 0} fallback={props.text ?? ""}>
-        Too many attempts. Try again in {props.wait} s.
-      </Show>
+      {props.limit || props.text || ""}
     </div>
   );
 }
@@ -229,7 +250,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
         <input ref={user} id="login-user" name="username" autocomplete="username" autocapitalize="off" spellcheck={false} required />
         <label for="login-pass">password:</label>
         <input ref={pass} id="login-pass" name="password" type="password" autocomplete="current-password" required />
-        <ErrLine text={err()} wait={rl.wait()} />
+        <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "Signing in…" : "<Sign in>"}
         </button>
@@ -352,7 +373,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
         <Switch>
           <Match when={mode() === "passkey"}>
             <p class="auth-help">Use your passkey: fingerprint, face, screen lock or security key.</p>
-            <ErrLine text={err()} wait={rl.wait()} />
+            <ErrLine text={err()} limit={rl.text()} />
             <button ref={passkeyButton} type="button" class="btn btn-primary" disabled={passkey.waiting() || rl.wait() > 0} onClick={() => void usePasskey()}>
               {passkey.waiting() ? "Waiting for the passkey…" : "<Use passkey>"}
             </button>
@@ -360,7 +381,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
           <Match when={mode() === "recovery"}>
             <label for="totp-recovery">Recovery code</label>
             <input ref={(el) => (input = el)} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
-            <ErrLine text={err()} wait={rl.wait()} />
+            <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
               {busy() ? "Verifying…" : "<Verify>"}
             </button>
@@ -380,7 +401,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
               invalid={!!err()}
               busy={busy()}
             />
-            <ErrLine text={err()} wait={rl.wait()} />
+            <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
               {busy() ? "Verifying…" : "<Verify>"}
             </button>
@@ -471,7 +492,7 @@ export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string 
         <input ref={next} id="newpw-new" name="new-password" type="password" autocomplete="new-password" required />
         <label for="newpw-again">again:</label>
         <input ref={again} id="newpw-again" name="new-password-again" type="password" autocomplete="new-password" required />
-        <ErrLine text={err()} wait={rl.wait()} />
+        <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "Saving…" : "<Save password>"}
         </button>
@@ -665,7 +686,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods
             <label for="enroll-pass">Your password</label>
             <input ref={pass} id="enroll-pass" name="password" type="password" autocomplete="current-password" required />
           </Show>
-          <ErrLine text={err()} wait={rl.wait()} />
+          <ErrLine text={err()} limit={rl.text()} />
           <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
             {busy() ? "Confirming…" : "<Confirm>"}
           </button>
@@ -884,7 +905,7 @@ export function StepUpDialog(): JSX.Element {
               busy={busy()}
             />
           </Show>
-          <ErrLine text={err()} wait={rl.wait()} />
+          <ErrLine text={err()} limit={rl.text()} />
           <div class="row">
             <Show when={hasCode()}>
               <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>

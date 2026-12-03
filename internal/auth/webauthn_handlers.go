@@ -92,11 +92,13 @@ func (s *Service) recordDetail(user string, ip netip.Addr, a audit.Action, o aud
 }
 
 // passkeyFailed is failed for a passkey attempt of an account that exists.
-func (s *Service) passkeyFailed(try loginTry, user string, ip netip.Addr, a audit.Action, o audit.Outcome, detail string, now time.Time) {
-	s.recordDetail(user, ip, a, o, detail)
-	if d := try.fail(true, now); d > 0 {
-		s.record(user, ip, audit.Lockout, audit.Denied)
+// It returns err, or ErrUnauthenticated when a session check failed too often
+// and ended the session.
+func (s *Service) passkeyFailed(try loginTry, user string, ip netip.Addr, a audit.Action, o audit.Outcome, detail string, now time.Time, err error) error {
+	if e := s.failedDetail(try, user, true, ip, a, o, detail, now); errors.Is(e, ErrUnauthenticated) {
+		return e
 	}
+	return err
 }
 
 // assertionError maps what verifyAssertion refused. note leads the audit detail.
@@ -110,15 +112,12 @@ func (s *Service) assertionError(w http.ResponseWriter, try loginTry, err error,
 	}
 	switch {
 	case errors.Is(err, errWrongCode):
-		s.passkeyFailed(try, user, ip, a, audit.Failure, detail("verification_failed"), now)
-		return ErrInvalidCredentials
+		return s.passkeyFailed(try, user, ip, a, audit.Failure, detail("verification_failed"), now, ErrInvalidCredentials)
 	case errors.Is(err, errNoSuchPasskey):
-		s.passkeyFailed(try, user, ip, a, audit.Failure, detail("unknown_credential"), now)
-		return ErrInvalidCredentials
+		return s.passkeyFailed(try, user, ip, a, audit.Failure, detail("unknown_credential"), now, ErrInvalidCredentials)
 	case errors.Is(err, errClonedPasskey):
 		s.log.Warn("auth: refused a passkey whose signature counter went backwards; it may have been copied", "user", user, "passkey", shortID(id))
-		s.passkeyFailed(try, user, ip, a, audit.Denied, detail("possible_clone"), now)
-		return ErrPasskeyCloned
+		return s.passkeyFailed(try, user, ip, a, audit.Denied, detail("possible_clone"), now, ErrPasskeyCloned)
 	case errors.Is(err, errStale):
 		s.clearCookie(w)
 		s.recordDetail(user, ip, a, audit.Denied, detail("account_changed"))
@@ -197,9 +196,6 @@ func (s *Service) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
@@ -207,11 +203,11 @@ func (s *Service) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	try, err := s.allowUser(p.User, now)
+	try, err := s.attempt(r, p.User, ip, audit.WebAuthnLogin, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	u, err := s.account(r.Context(), w, p)
 	if err != nil {
 		return err
@@ -233,9 +229,6 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
@@ -243,18 +236,17 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	try, err := s.allowUser(p.User, now)
+	try, err := s.attempt(r, p.User, ip, audit.WebAuthnLogin, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	c, ok, err := s.challenges.take(r.Context(), challengeKey{p.SID, ceremonyLogin}, p, now)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		s.passkeyFailed(try, p.User, ip, audit.WebAuthnLogin, audit.Failure, "reason=challenge_expired", now)
-		return ErrChallengeExpired
+		return s.passkeyFailed(try, p.User, ip, audit.WebAuthnLogin, audit.Failure, "reason=challenge_expired", now, ErrChallengeExpired)
 	}
 	u, id, err := s.verifyAssertion(r.Context(), p, c, req.Credential, now)
 	if err != nil {
@@ -273,9 +265,10 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 	if err := s.setCookie(w, np, now); err != nil {
 		return err
 	}
-	try.succeed()
+	out := map[string]any{"next": "done"}
+	s.signedIn(w, r, try, u, now, out)
 	s.recordDetail(u.Username, ip, audit.WebAuthnLogin, audit.Success, passkeyDetail("", id))
-	writeJSON(w, http.StatusOK, map[string]string{"next": "done"})
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -302,17 +295,12 @@ func (s *Service) handlePasskeyStepUpBegin(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
+	if err := s.allowIP(ip, now, s.forwardedUntrusted(r)); err != nil {
 		return err
 	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
-	try, err := s.allowUser(sess.Username, now)
-	if err != nil {
-		return err
-	}
-	defer try.release(true)
 	u, err := s.account(r.Context(), w, sess.p)
 	if err != nil {
 		return err
@@ -338,25 +326,18 @@ func (s *Service) handlePasskeyStepUpFinish(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
-	try, err := s.allowUser(sess.Username, now)
-	if err != nil {
-		return err
-	}
-	defer try.release(true)
+	// Its own budget per session, as for a TOTP step-up.
+	try := s.sessionAttempt(w, sess.p, ip)
 	const note = "method=passkey"
 	c, ok, err := s.challenges.take(r.Context(), challengeKey{sess.p.SID, ceremonyStepUp}, sess.p, now)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		s.passkeyFailed(try, sess.Username, ip, audit.StepUp, audit.Failure, note+" reason=challenge_expired", now)
-		return ErrChallengeExpired
+		return s.passkeyFailed(try, sess.Username, ip, audit.StepUp, audit.Failure, note+" reason=challenge_expired", now, ErrChallengeExpired)
 	}
 	_, id, err := s.verifyAssertion(r.Context(), sess.p, c, req.Credential, now)
 	if err != nil {
@@ -444,9 +425,6 @@ func (s *Service) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
@@ -457,11 +435,11 @@ func (s *Service) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 	if len(reg.user.Passkeys) >= MaxPasskeys {
 		return errTooManyPasskeys
 	}
-	try, err := s.allowUser(reg.p.User, now)
+	try, err := s.registerTry(w, r, reg, ip, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	opts, err := s.beginRegistration(r.Context(), reg.user, reg.p, now)
 	if err != nil {
 		return err
@@ -484,9 +462,6 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if err := s.passkeysReady(); err != nil {
 		return err
 	}
@@ -502,33 +477,30 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 	if len(req.Credential) == 0 || (reg.fromSession() && req.Password == nil) {
 		return errBadRequest
 	}
-	try, err := s.allowUser(name, now)
+	try, err := s.registerTry(w, r, reg, ip, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
+	defer try.release()
 	c, ok, err := s.challenges.take(r.Context(), challengeKey{p.SID, ceremonyRegister}, p, now)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=challenge_expired", now)
-		return ErrChallengeExpired
+		return s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=challenge_expired", now, ErrChallengeExpired)
 	}
 	if reg.fromSession() {
-		_, _, ok, err := s.checkPassword(r.Context(), name, *req.Password)
+		_, _, ok, err := s.checkPassword(r.Context(), name, *req.Password, try, ip, audit.WebAuthnRegister)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=wrong_password", now)
-			return ErrInvalidCredentials
+			return s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=wrong_password", now, ErrInvalidCredentials)
 		}
 	}
 	d, err := s.verifyRegistration(reg.user, c, req.Credential, label, now)
 	if err != nil {
-		s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=verification_failed", now)
-		return ErrInvalidCredentials
+		return s.passkeyFailed(try, name, ip, audit.WebAuthnRegister, audit.Failure, "reason=verification_failed", now, ErrInvalidCredentials)
 	}
 	sealed, err := sealPasskey(s.keys.TOTP, reg.user, d)
 	if err != nil {
@@ -605,7 +577,12 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		}
 		out["recoveryCodes"] = codes
 	}
-	try.succeed()
+	if reg.p.Stage == stageEnroll {
+		// The passkey completed a sign-in.
+		s.signedIn(w, r, try, u, now, out)
+	} else {
+		try.succeed(now)
+	}
 	s.recordDetail(u.Username, ip, audit.WebAuthnRegister, audit.Success, passkeyDetail("", sealed.ID))
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -697,7 +674,7 @@ func (s *Service) managePasskey(r *http.Request, req any) (Session, netip.Addr, 
 	if err != nil {
 		return none, ip, now, err
 	}
-	if err := s.allowIP(ip, now); err != nil {
+	if err := s.allowIP(ip, now, s.forwardedUntrusted(r)); err != nil {
 		return none, ip, now, err
 	}
 	return sess, ip, now, s.checkAdminStepUp(sess)

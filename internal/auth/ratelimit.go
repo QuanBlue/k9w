@@ -6,22 +6,43 @@ import (
 	"time"
 )
 
-// Brute-force protection (spec 8.4). The limiters here are in memory. Several
-// replicas share the per-username rules through one document (shared_logins.go)
-// and divide the limit per address between them (shared.go).
+// Brute-force protection (spec 8.4, docs/security.md "Rate limiting and
+// lockout"). Four limits apply to a sign-in attempt:
+//
+//   - per client address: a token bucket in memory, divided between the
+//     replicas (ipLimiter below);
+//   - per (name, client address) from a device that is not known: a wait that
+//     grows with the failures, never permanent (Schedule);
+//   - per name over every address: a cap on the failures per hour (NameCap);
+//     above it devices that are not known wait, known ones do not;
+//   - per known device (the signed device cookie, device.go): the same
+//     schedule, kept apart, instead of the two above.
+//
+// The last three are kept in loginState (limits.go), shared by the replicas
+// and written to the store in batches (guard.go).
 
 // RateLimits configures the limiters. Zero fields take the defaults.
 type RateLimits struct {
-	IPBurst      int           // attempts an address may make at once (default 20)
-	IPEvery      time.Duration // one more attempt per interval (default 3 s)
-	UserBurst    int           // attempts per username at once (default 10)
-	UserEvery    time.Duration // default 30 s
-	MaxEntries   int           // entries per map (default 10000)
-	LockoutAfter int           // failures before lockout starts (default 5)
-	LockoutBase  time.Duration // first lockout, doubled per further failure (default 1 m)
-	LockoutMax   time.Duration // cap (default 15 m)
-	ForgetAfter  time.Duration // failures are forgotten after this long without one (default 24 h)
+	IPBurst    int           // attempts an address may make at once (default 20)
+	IPEvery    time.Duration // one more attempt per interval (default 3 s)
+	MaxEntries int           // addresses kept in memory (default 10000)
+	// Schedule is the wait after each consecutive failure of a (name,
+	// address) pair or of a known device: Schedule[i] follows failure i+1, and
+	// the last entry every failure after. Default 0, 0, 1 m, 5 m, 30 m.
+	Schedule []time.Duration
+	// NameCap failures per NameCapPer on one name, from every address, make
+	// devices that are not known wait (default 30 per hour).
+	NameCap    int
+	NameCapPer time.Duration
+	// ForgetAfter: the failures of a pair or a device are forgotten after this
+	// long without one (default 24 h).
+	ForgetAfter time.Duration
+	// StepUpFailures wrong step-up answers end the session (default 5).
+	StepUpFailures int
 }
+
+// DefaultSchedule is the default RateLimits.Schedule.
+var DefaultSchedule = []time.Duration{0, 0, time.Minute, 5 * time.Minute, 30 * time.Minute}
 
 func (r RateLimits) withDefaults() RateLimits {
 	def := func(v *int, d int) {
@@ -36,15 +57,49 @@ func (r RateLimits) withDefaults() RateLimits {
 	}
 	def(&r.IPBurst, 20)
 	defd(&r.IPEvery, 3*time.Second)
-	def(&r.UserBurst, 10)
-	defd(&r.UserEvery, 30*time.Second)
 	def(&r.MaxEntries, 10000)
-	def(&r.LockoutAfter, 5)
-	defd(&r.LockoutBase, time.Minute)
-	defd(&r.LockoutMax, 15*time.Minute)
+	if len(r.Schedule) == 0 {
+		r.Schedule = DefaultSchedule
+	}
+	def(&r.NameCap, 30)
+	defd(&r.NameCapPer, time.Hour)
 	defd(&r.ForgetAfter, 24*time.Hour)
+	def(&r.StepUpFailures, 5)
 	return r
 }
+
+// waitAfter is the wait that follows the n-th consecutive failure.
+func (r RateLimits) waitAfter(n int) time.Duration {
+	if n <= 0 {
+		return 0
+	}
+	if n > len(r.Schedule) {
+		n = len(r.Schedule)
+	}
+	return r.Schedule[n-1]
+}
+
+// freeFailures is how many failures in a row cost no wait.
+func (r RateLimits) freeFailures() int {
+	n := 0
+	for n < len(r.Schedule) && r.Schedule[n] <= 0 {
+		n++
+	}
+	return n
+}
+
+// relaxed is the limit per address for a peer that forwards for others but is
+// not a trusted proxy: every client behind it shares its address, so the
+// normal limit would let one of them deny sign-in to all the others.
+func (r RateLimits) relaxed() RateLimits {
+	r.IPBurst *= untrustedProxyRelax
+	r.IPEvery /= untrustedProxyRelax
+	return r
+}
+
+// untrustedProxyRelax multiplies the burst and the rate per address of such a
+// peer. The limits per name and per device still apply to everyone behind it.
+const untrustedProxyRelax = 10
 
 // bucket is a token bucket.
 type bucket struct {
@@ -115,9 +170,8 @@ func (l *ipLimiter) allow(a netip.Addr, now time.Time) (time.Duration, bool) {
 
 // evict drops buckets that have refilled (forgetting them loses nothing),
 // then, if still full, the least recently used one. Evicting a partly used
-// bucket gives that address a fresh burst; the per-username lockout still
-// applies, so this only matters to an attacker who controls MaxEntries
-// addresses.
+// bucket gives that address a fresh burst; the limits per name still apply,
+// so this only matters to an attacker who controls MaxEntries addresses.
 func (l *ipLimiter) evict(now time.Time) {
 	var oldest netip.Prefix
 	var oldestT time.Time
@@ -135,36 +189,8 @@ func (l *ipLimiter) evict(now time.Time) {
 	}
 }
 
-// userLimiter combines a token bucket and progressive lockout per username.
-// Attempted names are limited alike whether or not the account exists, so the
-// answers do not reveal which names exist. Only the storage differs: state of
-// existing accounts is kept apart, where invented names can neither evict it
-// nor crowd it out.
-type userLimiter struct {
-	mu  sync.Mutex
-	cfg RateLimits
-	// m holds names not (yet) known to be accounts, at most MaxEntries.
-	m map[string]*userEntry
-	// known holds existing accounts, so their number bounds it.
-	known map[string]*userEntry
-	burst float64
-}
-
-type userEntry struct {
-	bucket
-	failures    int
-	lastFailure time.Time
-	lockedUntil time.Time
-	// inflight counts admitted attempts whose outcome is still open.
-	inflight int
-}
-
-func newUserLimiter(cfg RateLimits) *userLimiter {
-	return &userLimiter{cfg: cfg, m: map[string]*userEntry{}, known: map[string]*userEntry{}, burst: float64(cfg.UserBurst)}
-}
-
-// maxKeyLen bounds the memory one entry can take. Longer inputs are not
-// valid usernames and share one key.
+// maxKeyLen bounds what a typed name costs. Longer inputs are not valid
+// usernames and share one key.
 const maxKeyLen = 64
 
 func userKey(name string) string {
@@ -172,166 +198,4 @@ func userKey(name string) string {
 		return "\x00long"
 	}
 	return name
-}
-
-func (l *userLimiter) lookupLocked(k string) *userEntry {
-	if e := l.known[k]; e != nil {
-		return e
-	}
-	return l.m[k]
-}
-
-// promoteLocked moves an entry of an existing account out of the shared table.
-func (l *userLimiter) promoteLocked(k string, e *userEntry) {
-	if l.m[k] == e {
-		delete(l.m, k)
-	}
-	l.known[k] = e
-}
-
-// recentFailures is the number of failures that still count.
-func (l *userLimiter) recentFailures(e *userEntry, now time.Time) int {
-	if now.Sub(e.lastFailure) > l.cfg.ForgetAfter {
-		return 0
-	}
-	return e.failures
-}
-
-// check is called before an attempt. It refuses while locked out, while the
-// attempts in flight could already reach the lockout, or when the bucket is
-// empty. Otherwise it consumes a token, reserves the attempt and returns
-// release, which the caller must call once the outcome is recorded. exists
-// says that the name is a real account.
-func (l *userLimiter) check(name string, now time.Time) (release func(exists bool), wait time.Duration, ok bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	k := userKey(name)
-	e := l.lookupLocked(k)
-	if e == nil {
-		if len(l.m) >= l.cfg.MaxEntries && !l.evict(now) {
-			return nil, time.Second, false
-		}
-		e = &userEntry{bucket: bucket{tokens: l.burst, last: now}}
-		l.m[k] = e
-	}
-	if now.Before(e.lockedUntil) {
-		return nil, e.lockedUntil.Sub(now), false
-	}
-	// Past the threshold one attempt at a time is left per lockout period.
-	if e.inflight > 0 && l.recentFailures(e, now)+e.inflight >= l.cfg.LockoutAfter {
-		return nil, time.Second, false
-	}
-	if d, ok := e.take(now, l.burst, l.cfg.UserEvery); !ok {
-		return nil, d, false
-	}
-	e.inflight++
-	var once sync.Once
-	return func(exists bool) { once.Do(func() { l.release(k, e, exists) }) }, 0, true
-}
-
-func (l *userLimiter) release(k string, e *userEntry, exists bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	e.inflight--
-	if exists {
-		l.promoteLocked(k, e)
-	}
-	// Drop an entry with nothing left to remember, as after a success.
-	if e.inflight == 0 && e.failures == 0 && e.tokens >= l.burst {
-		if l.m[k] == e {
-			delete(l.m, k)
-		}
-		if l.known[k] == e {
-			delete(l.known, k)
-		}
-	}
-}
-
-// fail records a failed attempt and returns the lockout it started, if any.
-func (l *userLimiter) fail(name string, exists bool, now time.Time) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	k := userKey(name)
-	e := l.lookupLocked(k)
-	if e == nil {
-		e = &userEntry{bucket: bucket{tokens: l.burst, last: now}}
-		l.m[k] = e
-	}
-	if exists {
-		l.promoteLocked(k, e)
-	}
-	e.failures = l.recentFailures(e, now) + 1
-	e.lastFailure = now
-	if e.failures < l.cfg.LockoutAfter {
-		return 0
-	}
-	d := l.cfg.LockoutBase
-	for i := l.cfg.LockoutAfter; i < e.failures && d < l.cfg.LockoutMax; i++ {
-		d *= 2
-	}
-	d = min(d, l.cfg.LockoutMax)
-	e.lockedUntil = now.Add(d)
-	return d
-}
-
-// success forgets the name: failures, lockout and bucket. An entry with
-// attempts in flight stays until they are released.
-func (l *userLimiter) success(name string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	k := userKey(name)
-	e := l.lookupLocked(k)
-	if e == nil {
-		return
-	}
-	if e.inflight == 0 {
-		delete(l.m, k)
-		delete(l.known, k)
-		return
-	}
-	e.failures, e.lastFailure, e.lockedUntil, e.tokens = 0, time.Time{}, time.Time{}, l.burst
-}
-
-// evict makes room in the shared table, which never holds an existing
-// account's failures. It drops entries with nothing worth keeping, then one
-// entry: an unlocked one before a locked one, then the fewest failures and the
-// least recently used, or the lockout ending soonest. No number of failed
-// names can therefore make it refuse a new one. It reports false only when
-// every entry has an attempt in flight.
-func (l *userLimiter) evict(now time.Time) bool {
-	var victim string
-	var best *userEntry
-	less := func(a, b *userEntry) bool {
-		al, bl := now.Before(a.lockedUntil), now.Before(b.lockedUntil)
-		switch {
-		case al != bl:
-			return bl
-		case al:
-			return a.lockedUntil.Before(b.lockedUntil)
-		}
-		if af, bf := l.recentFailures(a, now), l.recentFailures(b, now); af != bf {
-			return af < bf
-		}
-		return a.last.Before(b.last)
-	}
-	for k, e := range l.m {
-		if e.inflight > 0 {
-			continue
-		}
-		if l.recentFailures(e, now) == 0 && e.full(now, l.burst, l.cfg.UserEvery) && !now.Before(e.lockedUntil) {
-			delete(l.m, k)
-			continue
-		}
-		if best == nil || less(e, best) {
-			victim, best = k, e
-		}
-	}
-	if len(l.m) < l.cfg.MaxEntries {
-		return true
-	}
-	if best == nil {
-		return false
-	}
-	delete(l.m, victim)
-	return true
 }

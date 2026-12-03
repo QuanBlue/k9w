@@ -72,8 +72,14 @@ var (
 	errPasskeyRoom     = &Error{Status: http.StatusConflict, Code: "passkey_storage_full", Message: "the accounts of this installation take almost all the room the store has; no more passkeys can be added until accounts or passkeys are deleted"}
 	errPasskeyNotFound = &Error{Status: http.StatusNotFound, Code: "passkey_not_found", Message: "no such passkey"}
 	errInvalidLabel    = &Error{Status: http.StatusBadRequest, Code: "invalid_label", Message: "give the passkey a name of 1 to " + strconv.Itoa(maxPasskeyLabel) + " characters"}
-	// 429 with Retry-After.
-	ErrRateLimited = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many attempts, try again later"}
+	// 429 with Retry-After: the limit per client address.
+	ErrRateLimited = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many attempts from your address, try again later"}
+	// 429 with Retry-After: failed sign-ins on this name from this device or
+	// address, or on this name overall, make the next attempt wait. Names that
+	// are not accounts get the same answer.
+	ErrLocked = &Error{Status: http.StatusTooManyRequests, Code: "locked", Message: "too many failed sign-ins for this account; try again later, or ask an administrator to unlock it"}
+	// 503 with Retry-After: the password checks are at capacity.
+	ErrBusy = &Error{Status: http.StatusServiceUnavailable, Code: "busy", Message: "the server is busy checking other sign-ins; try again in a moment"}
 	// 503: the user store cannot be read; requests fail closed.
 	ErrUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "auth_unavailable", Message: "authentication backend unavailable"}
 
@@ -86,8 +92,15 @@ var (
 	errInternal      = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error"}
 )
 
-func rateLimited(after time.Duration) *Error {
-	e := *ErrRateLimited
+func rateLimited(after time.Duration) *Error { return withRetry(ErrRateLimited, after) }
+
+func locked(after time.Duration) *Error { return withRetry(ErrLocked, after) }
+
+// busy is ErrBusy with a short Retry-After.
+func busy() *Error { return withRetry(ErrBusy, 2*time.Second) }
+
+func withRetry(base *Error, after time.Duration) *Error {
+	e := *base
 	e.RetryAfter = after
 	return &e
 }
@@ -103,7 +116,7 @@ func HTTPStatus(err error) (int, string) {
 }
 
 // WriteError writes err in the API error shape, with Retry-After for
-// rate_limited. Messages of non-*Error errors are not sent to the client.
+// rate_limited, locked and busy. Messages of non-*Error errors are not sent to the client.
 func WriteError(w http.ResponseWriter, err error) {
 	var e *Error
 	if !errors.As(err, &e) {

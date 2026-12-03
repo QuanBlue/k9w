@@ -2,7 +2,7 @@
 // navigator.credentials, what a failure says, and the calls of docs/api.md B.10. Imported
 // only when a passkey is used, so the first page stays small.
 
-import { ApiError, errorText, request, rotateSession } from "../api";
+import { ApiError, errorText, keepRecentFailures, request, rotateSession } from "../api";
 
 export function toBase64url(buf: ArrayBuffer | Uint8Array): string {
   let s = "";
@@ -118,7 +118,7 @@ const post = <T>(path: string, body: unknown) => request<T>(`${BASE}/${path}`, {
 export async function passkeyLogin(signal?: AbortSignal): Promise<void> {
   const o = await post<{ publicKey: RequestOptionsJSON }>("login/begin", {});
   const credential = await getAssertion(o.publicKey, signal);
-  await post<object>("login/finish", { credential });
+  keepRecentFailures(await post<object>("login/finish", { credential }));
 }
 
 /** A step-up: the server answers with a new session, as for a code. */
@@ -132,7 +132,7 @@ export const beginRegistration = () => post<{ publicKey: CreationOptionsJSON; pa
 
 /** recoveryCodes come with the first second factor of an account. */
 export const finishRegistration = (label: string, credential: object, password?: string) =>
-  post<{ id: string; recoveryCodes?: string[] }>("register/finish", { label, credential, password });
+  post<{ id: string; recoveryCodes?: string[] }>("register/finish", { label, credential, password }).then(keepRecentFailures);
 
 export interface Passkey {
   id: string;

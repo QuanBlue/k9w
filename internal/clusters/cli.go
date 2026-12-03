@@ -65,8 +65,8 @@ A running k9w reads the clusters when it starts: restart it to pick up a change 
 
 type cliArgs struct {
 	cmd, id, name, kubeconfig, context, usersFile, set string
-	groups                                        *[]string
-	insecure, force                               bool
+	groups                                             *[]string
+	insecure, force                                    bool
 }
 
 func parseArgs(args []string) (cliArgs, error) {

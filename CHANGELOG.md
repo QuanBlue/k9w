@@ -23,6 +23,9 @@ change flags, chart values or the API.
 - `?` lists every command, as far as the server and the account have it.
 - A status line message no longer follows you into another view.
 - Shell and log errors are plain words ("the container is not running"), without status numbers.
+- When the Kubernetes API stops answering, lists say `[stale 12s]` and keep trying, a new view
+  says it is still waiting, and the header recovers within seconds of the cluster. New `/ws`
+  frame `stale`.
 - Events are newest first by default and show a COUNT column.
 - On a narrow screen lists drop the less useful columns and keep NAME, STATUS and READY; `w`
   shows all of them.

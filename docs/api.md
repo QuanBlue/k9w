@@ -63,6 +63,7 @@ Server → client:
 {"id":"1","t":"cols","cols":[{"name":"NAME","priority":0}, ...]}
 {"id":"1","t":"rows","rows":[{"uid":"...","ns":"...","name":"...","cells":[...]}], "more":true}
 {"id":"1","t":"diff","add":[...],"upd":[...],"del":["uid", ...]}
+{"id":"1","t":"stale","code":502,"message":"..."}
 {"id":"1","t":"err","code":403,"message":"..."}
 {"id":"2","t":"log","lines":["...", "..."]}
 {"id":"3","t":"exit","code":0}
@@ -133,6 +134,10 @@ See `docs/decisions/0001-contract-clarifications.md`.
 - A change of many rows (a metrics poll of a big table) arrives as several `diff` frames
   in a row, each with at most 500 rows and about 512 KiB. A UID is in only one of them,
   so a client applies each frame as it comes.
+- A `stale` frame says the table is not being updated: the API server does not answer (or a
+  first page is more than 10 s late). The subscription stays, the server keeps trying (every
+  few seconds once it has listed, which it then never gives up), and the next `cols` frame
+  starts a fresh snapshot.
 - An `err` frame ends the stream for that `id`. The server has already released the
   subscription; the client may send a new `sub`.
 - A client message that cannot be parsed, or that has no `id`, gets

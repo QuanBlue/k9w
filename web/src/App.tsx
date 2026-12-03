@@ -282,6 +282,13 @@ export function App(props: AppProps): JSX.Element {
   /** The cluster this page shows. */
   const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
   const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());
+  // While it is unreachable, ask every few seconds, so the header recovers when it does.
+  createEffect(() => {
+    const status = clusterInfo()?.status;
+    if (!status || status === "ok" || status === "unknown") return;
+    const t = setInterval(() => void loadClusters(), 5_000);
+    onCleanup(() => clearInterval(t));
+  });
 
   /** Switches cluster: the URL changes, and the host rebuilds the app on the new one. */
   function switchCluster(id: string) {

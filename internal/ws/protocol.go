@@ -335,6 +335,17 @@ func errBody(code int, message string) []byte {
 	return b
 }
 
+// staleBody says that the table is not being updated: the watch goes on trying,
+// and a fresh snapshot ends it.
+func staleBody(code int, message string) []byte {
+	b, _ := json.Marshal(struct {
+		T       string `json:"t"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}{"stale", code, message})
+	return b
+}
+
 // errFrame is a complete err frame for id.
 func errFrame(id string, code int, message string) []byte {
 	return withID(id, errBody(code, message))

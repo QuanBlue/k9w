@@ -24,6 +24,10 @@ A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts 
 
 Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
 
+## When the cluster stops answering
+
+A list that stops updating is marked `[stale 12s]` in its title with the reason, keeps its rows and asks again every few seconds. It refreshes by itself when the API server answers.
+
 ## Columns
 
 `w` shows every column of a list. Events are newest first (LAST SEEN) unless you sort by another column, and show COUNT. A frame narrower than 90 characters keeps NAME, STATUS and READY and the other columns that fit, instead of scrolling sideways.

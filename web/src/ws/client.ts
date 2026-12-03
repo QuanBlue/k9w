@@ -349,7 +349,7 @@ export class WsClient {
           if (f.reason === "client_too_slow" && this.retrySub(f.id, sub, true)) return;
           this.subs.delete(f.id);
         } else sub.refused = 0;
-        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stats") sub.onFrame(f);
+        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stale" || f.t === "stats") sub.onFrame(f);
         return;
       }
       const st = this.streams.get(f.id);

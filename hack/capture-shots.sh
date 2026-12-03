@@ -124,7 +124,7 @@ EOF
     pw="demo-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
     local args=()
     for g in ${groups//,/ }; do args+=(--group "$g"); done
-    (cd "$work/local" && printf '%s\n' "$pw" | "$work/k9w" user add "$name" "${args[@]}" --users-file users.json >/dev/null)
+    (cd "$work/local" && printf '%s\n' "$pw" | "$work/k9w" user add "$name" "${args[@]}" --password --users-file users.json >/dev/null)
     echo "$name $pw" >>"$work/passwords"
   done
   start local "$work/local" "$work/k9w" serve --listen "127.0.0.1:$local_port" --external-url "http://127.0.0.1:$local_port" \

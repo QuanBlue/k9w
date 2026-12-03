@@ -207,7 +207,7 @@ reset_ns() { # ns
 }
 
 add_user() { # ns, name, group
-  printf '%s\n' "$password" | k -n "$1" exec -i deploy/k9w -- k9w user add "$2" --group "$3"
+  printf '%s\n' "$password" | k -n "$1" exec -i deploy/k9w -- k9w user add "$2" --group "$3" --password
 }
 
 # Checks on one client summary: ns label, file, expected login step.
@@ -334,7 +334,7 @@ phase_root() {
   memory_report "$ns" "after login"
 
   # A login hash and a CLI hash at the same moment (the memory limit case).
-  printf '%s\n' "$password" | k -n "$ns" exec -i deploy/k9w -- k9w user add e2e-mem --group k9w:viewer >/dev/null 2>&1 &
+  printf '%s\n' "$password" | k -n "$ns" exec -i deploy/k9w -- k9w user add e2e-mem --group k9w:viewer --password >/dev/null 2>&1 &
   local bg=$!
   client "$work/root-mem.json" -url "$url" -user e2e-viewer -totp-secret-file "$work/totp-root" || true
   wait "$bg" || true

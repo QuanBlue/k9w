@@ -321,9 +321,9 @@ add_users() { # users file
   export E2E_SCOPED=e2e-scoped
   E2E_SCOPED_PW="e2e-$(pw)"
   export E2E_VIEWER_PW E2E_ADMIN_PW E2E_SCOPED_PW
-  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --password --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --password --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --password --users-file "$1" >/dev/null
 }
 
 run_mode() {

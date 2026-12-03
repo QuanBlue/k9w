@@ -150,7 +150,9 @@ func verifyPassword(encoded, pw string) (bool, PasswordParams, error) {
 // collect frees an argon2 work area (memory KiB) and returns it to the OS at
 // once. Otherwise the next run's 64 MiB allocation can become resident
 // before the previous one is released: two are resident (about 150 MB
-// measured, GOMEMLIMIT or not), which a 128 MiB container does not survive.
+// measured, GOMEMLIMIT or not), which the chart's 192 MiB limit does not
+// survive next to the rest of the process. How many hashes may run at once
+// follows from the memory limit (hashSlots in hashqueue.go).
 func collect(memory uint32) {
 	if memory >= 8<<10 {
 		debug.FreeOSMemory()

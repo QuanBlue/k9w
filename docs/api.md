@@ -250,7 +250,8 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
 - Open watches, `logs` and `exec` get `err` 403 with reason `access_removed` when the cluster
   no longer allows them, or `access_unverified` when it gave no answer several times.
 - One stdin frame holds at most 32 KiB. A larger one is dropped, with an `err` of id `""` and
-  code 413; split a paste into several frames.
+  code 413; split a paste into several frames. A frame over the general limit (68 KiB) still
+  closes the socket.
 
 **Binary frames (terminal data).** Layout: one byte `N` (1–255), then `N` bytes of stream
 `id` (ASCII), then the payload. Client → server payload is stdin. Server → client payload

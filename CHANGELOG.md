@@ -22,8 +22,8 @@ change flags, chart values or the API.
   raise the flag (up to 24 h) if you need longer. The Helm chart has no values for these three
   flags yet, so a chart install runs with the defaults.
 - Resizing the window no longer restarts a shell's idle timeout; only input does.
-- A large paste is split into small frames; a stdin frame over 32 KiB is refused instead of
-  closing the socket.
+- A large paste into a shell is split into small frames instead of closing the socket. The
+  server refuses a stdin frame over 32 KiB.
 - Audit: shell records carry a session id, the end reason, the duration and the exit code
   (never what was typed or printed); reading a log is recorded as `logs`. A shell the cluster
   refused is now one `exec_start` record, without an `exec_end`.

@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -38,6 +39,10 @@ type TestResult struct {
 	// read it ("" when they may not). It tells whether the cluster is the one
 	// k9w runs in; it is not part of any answer.
 	ClusterUID string `json:"-"`
+	// ServerCerts are the certificates the server presented (leaf first), read
+	// without trusting them: they tell whether the cluster is the one k9w runs
+	// in (home.go).
+	ServerCerts []*x509.Certificate `json:"-"`
 }
 
 const testTimeout = 10 * time.Second
@@ -81,6 +86,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	if ns, err := cs.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{}); err == nil {
 		res.ClusterUID = string(ns.UID)
 	}
+	res.ServerCerts = serverChain(ctx, c.Server, c.TLSServerName, np.DialContext)
 	if c.Insecure {
 		res.Warnings = append(res.Warnings, "the connection is not verified (http or skipped TLS verification); credentials can be read or forged on the way")
 	}

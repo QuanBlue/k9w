@@ -263,7 +263,7 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:            o.AI,
 		aiKeys:        o.AIKeys,
-		protect:       protect.New(o.Config.ProtectedNamespaces),
+		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
 		hosts:         allowedHosts(o.Config),

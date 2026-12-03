@@ -743,13 +743,13 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 				return nil, err
 			}
 			// Namespace protection holds for the assistant too.
-			return protect.New(cfg.ProtectedNamespaces).GuardReader(id, c.ReadOnly()), nil
+			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).GuardReader(id, c.ReadOnly()), nil
 		},
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.
 		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
-			return protect.New(cfg.ProtectedNamespaces).Target(id, gvr, ns, name, true)
+			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)
 		},
 		Audit:       al,
 		Stats:       sc,

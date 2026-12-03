@@ -67,16 +67,18 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `:` | Open the command bar |
 | `?` | Help overlay |
 | `!` | Cluster diagnostic: the details behind the status line in the header (see [Cluster diagnostic](#cluster-diagnostic)) |
-| `/` | Filter rows: case-insensitive substring; a leading `!` inverts the match; `-l` filters by labels, `-f` fuzzy by name (see [Filters](#filters)) |
+| `/` | Filter rows: case-insensitive substring or regular expression; a leading `!` inverts the match; `-l` filters by labels, `-f` fuzzy by name (see [Filters](#filters)) |
 | `Esc` | Clear the filter if one is set, otherwise go back one level (see [What `Esc` does](#what-esc-does)) |
 | `Enter` | Drill down (see below) |
 | `w` | Toggle wide columns |
 | `N` `A` `S` `R` `T` | Sort by Name, Age, Status, Ready, Restarts. The same key again reverses the order. If the list has no such column, a message says so |
+| `Shift-c` `Shift-m` | Pods and nodes: sort by CPU or memory, biggest first; again reverses. Rows without a figure (`n/a`) stay last. Without metrics-server a message says there is nothing to sort by |
 | `d` | Describe (not in containers) |
 | `y` | YAML (not in containers) |
 | `0`-`9` | Namespace shortcuts (see below; top-level namespaced lists only) |
 | `l` | Logs (pods and containers); on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services the [logs of all pods](#logs-of-all-pods) |
 | `p` | Previous container logs (pods and containers) |
+| `Shift-l` | [Logs of all containers](#logs-of-all-containers) of a pod (pods and containers) |
 | `s` | Shell (pods and containers); needs the server flag, see below |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
@@ -88,9 +90,13 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 |---|---|
 | `web` | Rows whose text holds `web`, case ignored |
 | `!web` | Rows whose text does not hold `web` |
+| `^(web\|db)`, `-[0-9]+$` | Rows with a cell that matches the regular expression. `!` inverts it too |
+| `-r web.1` | The same, for an expression with no regex characters of its own (`.` alone does not count) |
 | `-l app=web,tier!=db` | Objects with these labels. The Kubernetes selector syntax: `k`, `!k`, `k=v`, `k==v`, `k!=v`, `k in (a,b)`, `k notin (a,b)`, `k>1`, `k<1`; a comma means "and" |
 | `-f wb7` | Names that hold these characters in this order (`web-5c8-7xk`); the matched characters are marked. Spaces are ignored |
 
+- A filter is a regular expression when it has one of `^ $ * + ? | ( ) [ ] { }` or `\`; otherwise it is plain text (so `10.0.1` and `v1.2` are literal). Write `\[error\]` to find brackets. `^` and `$` mean the start and end of a cell, and a match may span cells (`web.*Running`). Case is ignored.
+- Supported: `.`, classes, `\d \w \s \b`, groups, `|`, `* + ? {n,m}`. Not supported: back-references and lookaround. The expression is run by an engine that never backtracks, and is at most 200 characters. A wrong or unsupported one is explained above the table and matched as plain text.
 - `/-l` is applied by the cluster: the list is read again with the selector, so objects that do not match are never sent. It is applied when you finish the filter (`Enter`, or a click outside the box), not at every keystroke; a wrong selector shows what is wrong above the table and the rows are then not filtered by labels. In a drill-down (the pods of a deployment) a row must match the object's selector and yours. It works on lists of Kubernetes resources; Helm releases, containers, users and the other tables say so.
 - The filter stays in the title (`Pods(default)[3] </-l app=web>`) until `Esc` clears it.
 - The filter and the sort order are part of the address (`?filter=...&sort=-AGE`): a link, a reload, [a bookmark](#bookmarks-bm) and `Esc` back from an object bring them back.
@@ -175,7 +181,7 @@ Opened with `l` (follow) or `p` (previous container instance, not followed). If 
 | `t` | Toggle timestamps |
 | `w` | Toggle line wrap (off by default; long lines scroll sideways) |
 | `h` `l` `←` `→` | Scroll sideways |
-| `/` | Filter lines (substring; `!` inverts) |
+| `/` | Filter lines (substring or [regular expression](#filters); `!` inverts). `^` is the start of the line, the time or the prefix |
 | `Esc` | Leave full screen, else clear the filter if set, otherwise go back |
 | `a` | Assistant panel, when the server has it on |
 | `:` `?` | Command bar and help |
@@ -197,9 +203,13 @@ As in k9s, the header shows the range presets where the namespace shortcuts usua
 - Lines appear in the order they arrive; with timestamps on (`t`) they can be a little out of time order right after the view opens. Range `1` (head) shares the 5,000 lines between all containers.
 - Each container is a log stream of its own, with the same permission checks as the logs of one pod.
 
+### Logs of all containers
+
+`Shift-l` on a pod (in a pod list or its container list), or the last entry of the logs container picker, follows every container of the pod in one view, init containers included, each line behind a coloured container prefix. The title reads `Logs(ns/name:all containers)[tail] <3 containers>`. The keys, ranges, the 5,000-line buffer, `p` (prefix) and the limit of 20 streams are those of the [logs of all pods](#logs-of-all-pods). Each container is a log stream of its own: the same permission checks, limits and audit line as the logs of one container. There are no previous-instance logs of all containers; use `p` on the pod and pick a container.
+
 ## Container picker
 
-Shown for logs and shell when a pod has more than one container. The shell picker lists app containers only, not init containers.
+Shown for logs and shell when a pod has more than one container. The shell picker lists app containers only, not init containers. The logs picker (not the previous-logs one) ends with `all containers`.
 
 | Key | Action |
 |---|---|
@@ -374,7 +384,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
-The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
 
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.

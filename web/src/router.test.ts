@@ -225,3 +225,12 @@ describe("createRouter outside the base", () => {
     expect(g.calls).toEqual(["replace /a/k9w/ns/default/pods"]);
   });
 });
+
+describe("logs of all containers", () => {
+  it("takes c=* for logs only, never of a previous instance", () => {
+    expect(parseRoute("/ns/d/pods/p/logs", "?c=*")).toMatchObject({ view: "logs", container: "*" });
+    expect(parseRoute("/ns/d/pods/p/logs", "?c=*&prev=1")!.previous).toBeUndefined();
+    expect(parseRoute("/ns/d/pods/p/shell", "?c=*")).toBeNull();
+    expect(formatRoute({ ns: "d", resource: "pods", name: "p", view: "logs", container: "*" })).toBe("/ns/d/pods/p/logs?c=*");
+  });
+});

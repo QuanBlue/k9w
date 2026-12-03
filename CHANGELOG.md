@@ -27,6 +27,17 @@ change flags, chart values or the API.
   whole ids, and the header follows a rename.
 - Pages have a heading for screen readers, a "Skip to the view" link, and a layout that fits a
   phone.
+### Release and supply chain
+
+- Images and releases are published only after CI (tests, govulncheck, npm audit, chart
+  checks) and every e2e mode pass on the same commit. The release page appears after the
+  tag's image is pushed and signed. `edge` moves only if the commit is still the branch tip.
+- The Helm chart attached to a release is signed with cosign (keyless), and each platform
+  image now has its SLSA v1 build provenance attested. How to check both:
+  [docs/security.md](docs/security.md#verify-the-chart).
+- govulncheck and npm audit also run weekly. Renovate can update the Dockerfile base images
+  (now `tag@sha256`) and the tool versions pinned in the Makefile, workflows and scripts, and
+  waits 3 days after a release.
 
 ### Fixed (chart)
 

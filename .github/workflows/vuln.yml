@@ -1,0 +1,30 @@
+name: vuln
+
+# A vulnerability can be published long after the last push: scan the default branch weekly.
+# ci.yml runs the same `make vuln` on every pull request and before anything is published.
+on:
+  schedule:
+    - cron: "41 3 * * 1" # Mondays, 03:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: govulncheck and npm audit
+        run: make vuln

@@ -15,9 +15,10 @@ const el = (o: object) => o as unknown as EventTarget;
 /** The context sets the views register (App / views). */
 const VIEWS: Record<string, KeyCtx[]> = {
   list: ["global", "nav", "table", "res", "nsKeys"],
-  pods: ["global", "nav", "table", "res", "nsKeys", "pod"],
+  pods: ["global", "nav", "table", "res", "nsKeys", "pod", "alllogs", "usage"],
   drillPods: ["global", "nav", "table", "res", "pod"],
-  containers: ["global", "nav", "table", "pod"],
+  containers: ["global", "nav", "table", "pod", "alllogs"],
+  nodes: ["global", "nav", "table", "res", "usage", "node", "edit", "assist"],
   text: ["global", "nav", "text"],
   logs: ["global", "nav", "logs"],
   shellEnded: ["global", "ended"],

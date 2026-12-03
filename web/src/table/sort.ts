@@ -26,6 +26,11 @@ export function sortValue(col: string, text: string): string | number {
     const n = parseInt(text, 10);
     return Number.isNaN(n) ? -1 : n;
   }
+  // CPU, MEM and their percentages (pods, nodes, clusters). NaN: no figure.
+  if (/^%?(CPU|MEM)(\/[A-Z])?$/.test(col)) {
+    const n = parseFloat(text);
+    return Number.isNaN(n) ? Number.NaN : n;
+  }
   if (col === "READY") {
     const m = /^(\d+)\/(\d+)$/.exec(text);
     if (m) return Number(m[2]) === 0 ? 0 : Number(m[1]) / Number(m[2]);

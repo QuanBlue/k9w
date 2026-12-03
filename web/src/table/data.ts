@@ -2,6 +2,7 @@
 // (model.ts) uses the returned Change to touch only what changed.
 
 import { cellText, type Col, type Row, type TableFrame } from "../ws/protocol";
+import { FIELD_SEP } from "../regex";
 import { formatCell } from "./format";
 import { isEventTable } from "./columns";
 import { compareValues, DEFAULT_SORT, naturalCompare, sortValue, type SortSpec } from "./sort";
@@ -58,6 +59,21 @@ export class TableData {
   /** Index of a column by upper-cased name, -1 if absent. */
   colIndex(name: string): number {
     return this.cols.findIndex((c) => c.name.toUpperCase() === name);
+  }
+
+  /** The row's cells for a regular expression filter: lower case, each cell a field of its own. */
+  fields(uid: string): string {
+    const r = this.rows.get(uid);
+    if (!r) return "";
+    return [r.ns, ...r.cells.map((v, i) => formatCell(this.cols[i], v))].join(FIELD_SEP).toLowerCase();
+  }
+
+  /** Whether any row has a figure in a usage column (false without metrics-server). */
+  hasUsage(col: string): boolean {
+    const i = this.colIndex(col);
+    if (i < 0) return false;
+    for (const r of this.rows.values()) if (!Number.isNaN(sortValue(col, cellText(r.cells[i])) as number)) return true;
+    return false;
   }
 
   /** Returns false when the column does not exist. */
@@ -173,7 +189,12 @@ export class TableData {
 
   private compareFlat(a: string, b: string, ra: Row, rb: Row): number {
     if (this.sortIdx >= 0) {
-      let c = compareValues(this.sk.get(a)!, this.sk.get(b)!);
+      const va = this.sk.get(a)!;
+      const vb = this.sk.get(b)!;
+      // No figure ("n/a"): last, whichever the direction.
+      const na = Number.isNaN(va);
+      if (na !== Number.isNaN(vb)) return na ? 1 : -1;
+      let c = na ? 0 : compareValues(va, vb);
       if (this.sort.desc) c = -c;
       if (c !== 0) return c;
     }
@@ -195,7 +216,7 @@ export class TableData {
     this.text.set(r.uid, (r.ns + " " + r.cells.map((v, i) => formatCell(this.cols[i], v)).join(" ")).toLowerCase());
     ch.updated.push(r.uid);
     this.grow(r, ch);
-    return !prev || key(prev) !== key(r) || prevSk !== sk;
+    return !prev || key(prev) !== key(r) || !Object.is(prevSk, sk);
   }
 
   /** Drop a row, leaving the order to the caller. Returns false if unknown. */

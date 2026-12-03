@@ -25,7 +25,7 @@ import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
-import { ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
+import { ALL_CONTAINERS, ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
 import { parseTableFilter } from "./filter";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
@@ -429,7 +429,7 @@ export function App(props: AppProps): JSX.Element {
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
-        if (isPod) return { kind: "logs" };
+        if (isPod) return r.container === ALL_CONTAINERS ? { kind: "multilogs", res: hit } : { kind: "logs" };
         return aggregatesLogs(hit) ? { kind: "multilogs", res: hit } : { kind: "error", message: "logs exist only for pods, workloads and services" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };

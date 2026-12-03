@@ -32,6 +32,9 @@ export type Action =
   | "sortStatus"
   | "sortReady"
   | "sortRestarts"
+  | "sortCpu"
+  | "sortMem"
+  | "allLogs"
   | "nsFav"
   | "searchNext"
   | "searchPrev"
@@ -154,6 +157,8 @@ export type Action =
  * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - pod: logs / previous logs / shell (pods and containers)
+ * - alllogs: logs of all containers of a pod (pod and container lists)
+ * - usage: sort by CPU and MEM (pod and node lists)
  * - wlogs: logs of all the pods (workload and service lists)
  * - mlogs: the extra keys of that aggregated log view
  * - text: search, wrap and sideways scroll in describe/YAML
@@ -191,6 +196,8 @@ export type KeyCtx =
   | "bookmarks"
   | "nsKeys"
   | "pod"
+  | "alllogs"
+  | "usage"
   | "wlogs"
   | "mlogs"
   | "text"
@@ -260,7 +267,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
   { keys: ["!"], action: "diag", help: "Cluster diagnostic", ctx: "global", group: "general" },
   // tables
-  { keys: ["/"], action: "filter", help: "Filter (! inverts, -l labels, -f fuzzy)", ctx: "table", group: "general" },
+  { keys: ["/"], action: "filter", help: "Filter (regex; ! inverts, -r, -l labels, -f fuzzy)", ctx: "table", group: "general" },
   { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back / clear filter", ctx: "table", group: "general" },
   // k9s uses Ctrl-w, which browsers reserve for closing the tab.
@@ -270,6 +277,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["S"], action: "sortStatus", help: "Sort Status", ctx: "table", group: "resource" },
   { keys: ["R"], action: "sortReady", help: "Sort Ready", ctx: "table", group: "resource" },
   { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
+  { keys: ["C"], action: "sortCpu", help: "Sort CPU", ctx: "usage", group: "resource" },
+  { keys: ["M"], action: "sortMem", help: "Sort Memory", ctx: "usage", group: "resource" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
   { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
@@ -279,6 +288,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  // k9s has no key for this (its logs view switches containers); shift-l is free in lists.
+  { keys: ["L"], action: "allLogs", help: "Logs (all containers)", ctx: "alllogs", group: "resource", hint: true },
   { keys: ["l"], action: "logs", help: "Logs (all pods)", ctx: "wlogs", group: "resource", hint: true },
   // port forward (k9s shift-f), and its list (:pf, where ctrl-d stops one)
   { keys: ["F"], action: "portForward", help: "Port-Forward", ctx: "pf", group: "resource", hint: true },

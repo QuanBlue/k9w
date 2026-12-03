@@ -36,7 +36,9 @@ export interface TableModel {
   setWide(w: boolean): void;
   sort: Accessor<SortSpec>;
   /** Sort by a column (upper-case name); again reverses. Returns false if the column is absent. */
-  toggleSort(col: string): boolean;
+  toggleSort(col: string, descFirst?: boolean): boolean;
+  /** Whether any row has a figure in a CPU or MEM column. */
+  hasUsage(col: string): boolean;
   /** Sets the order, before or after the columns arrive (a link or a bookmark carries one). */
   setSort(s: SortSpec): void;
   visibleCols: Accessor<number[]>;
@@ -100,7 +102,13 @@ export function createTableModel(): TableModel {
     () => {
       orderVer();
       if (filterActive()) dataVer(); // cell edits can change matches
-      return filterKeys(data.order, data.text, filter(), (k) => data.rows.get(k)?.name ?? "");
+      return filterKeys(
+        data.order,
+        data.text,
+        filter(),
+        (k) => data.rows.get(k)?.name ?? "",
+        (k) => data.fields(k),
+      );
     },
     undefined,
     { equals: false },
@@ -209,8 +217,10 @@ export function createTableModel(): TableModel {
     highlight(key) {
       return hlSig(key)[0]();
     },
-    toggleSort(col) {
-      const next = toggleSort(sort(), col);
+    hasUsage: (col) => data.hasUsage(col),
+    toggleSort(col, descFirst = false) {
+      const cur = sort();
+      const next = descFirst && cur.col !== col ? { col, desc: true } : toggleSort(cur, col);
       if (!data.setSort(next)) return false;
       const k = selectedKey();
       batch(() => {

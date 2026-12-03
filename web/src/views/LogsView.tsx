@@ -10,11 +10,12 @@ import { Banner, Frame } from "../components/Frame";
 import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
+import { filterError } from "../filter";
 import type { Binding } from "../keys";
 import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
-import { formatRoute, type Route } from "../router";
+import { ALL_CONTAINERS, formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
 import { cuesFor, sameCues } from "../text/edges";
 import { visible } from "../text/visible";
@@ -342,7 +343,10 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
               start();
               return;
             }
-            setItems(refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined })));
+            const items: PickItem[] = refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined }));
+            // Last, so the numbers and Enter of the containers stay. Previous logs are one container's.
+            if (!previous()) items.push({ value: ALL_CONTAINERS, label: "all containers", note: "(L)" });
+            setItems(items);
             setPhase("pick");
           })
           .catch((e) => {
@@ -515,6 +519,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       </div>
       <Show when={err() ?? feed()?.problem}>
         <Banner level="err">{err() ?? feed()?.problem}</Banner>
+      </Show>
+      <Show when={filterError(filter())}>
+        <Banner level="err">{filterError(filter())}</Banner>
       </Show>
       <Show when={feed()?.notice}>
         <Banner level="info">{feed()?.notice}</Banner>

@@ -159,8 +159,10 @@ func TestPrimaryTableKeptWhenARereadFails(t *testing.T) {
 	}
 }
 
-// With no saved table and a read that worked, the allowlist still applies.
-func TestPrimaryTableAbsentUsesTheAllowlist(t *testing.T) {
+// With no saved table and a read that worked, the table of the migration is
+// saved: viewers and editors wait for their namespaces (assess-1 D3), k9w:admin
+// keeps admin on all namespaces (D4).
+func TestPrimaryTableAbsentUsesTheMigration(t *testing.T) {
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups(allowlist)})
 	if err := r.Load(context.Background()); err != nil {
 		t.Fatal(err)
@@ -168,7 +170,10 @@ func TestPrimaryTableAbsentUsesTheAllowlist(t *testing.T) {
 	if r.Unread() {
 		t.Fatal("a store that was read is unread")
 	}
-	if _, err := r.Resolve(unreadViewer); err != nil {
-		t.Fatalf("the allowlist does not apply: %v", err)
+	if _, err := r.Resolve(unreadViewer); !errors.Is(err, ErrNoAccess) {
+		t.Fatalf("a viewer got namespaces nobody assigned: %v", err)
+	}
+	if res, err := r.Resolve(kube.Identity{Username: "root", Groups: []string{AdminGroup}}); err != nil || res.Grant.Role != RoleAdmin || !res.Grant.All {
+		t.Fatalf("k9w:admin lost its access: %+v %v", res.Grant, err)
 	}
 }

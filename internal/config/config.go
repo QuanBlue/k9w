@@ -67,7 +67,7 @@ const (
 )
 
 // DefaultGroups is the default impersonation group allowlist.
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
 
 // Config is the validated server configuration.
 type Config struct {
@@ -131,6 +131,10 @@ type Config struct {
 	AIAllowCIDRs, AIDenyCIDRs []netip.Prefix
 	// Groups is the impersonation group allowlist.
 	Groups []string
+	// InstallName names this install (--install-name): k9w impersonates the one
+	// user k9w:install:<InstallName> for every account on every cluster. Default:
+	// the namespace in a cluster (one release per namespace), "local" otherwise.
+	InstallName string
 
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
@@ -299,6 +303,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
 		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works (env K9W_AI_DENY_CIDRS)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
+		installName = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
 		dev         devKubeconfig
 	)
 	ignoreSettings := fs.Bool("ignore-settings", false, "local mode: do not apply settings.json (the settings changed in the admin console) next to the users file; 'k9w settings reset' removes it")
@@ -443,6 +448,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		if c.PortForwardOrigin, err = ParsePortForwardOrigin(*pfOrigin); err != nil {
 			return nil, fmt.Errorf("--port-forward-origin: %w", err)
 		}
+	}
+	if c.InstallName, err = InstallName(*installName, c.Mode, getenv); err != nil {
+		return nil, fmt.Errorf("--install-name: %w", err)
 	}
 	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
@@ -775,7 +783,7 @@ func ParseGroups(s string) ([]string, error) {
 		if g == "" {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(g), "system:") {
+		if l := strings.ToLower(g); strings.HasPrefix(l, "system:") || strings.HasPrefix(l, "kubeadm:") {
 			return nil, fmt.Errorf("group %q is reserved by Kubernetes", g)
 		}
 		if strings.HasPrefix(g, "k9w:ns:") {
@@ -811,6 +819,32 @@ func OwnNamespace(getenv func(string) string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// InstallName is the --install-name value, or its default: k9w's namespace in
+// a cluster, "local" otherwise. A name is DNS-1123 labels joined by dots, at
+// most 63 characters.
+func InstallName(v string, mode Mode, getenv func(string) string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		v = "local"
+		if mode == ModeInCluster {
+			if ns := OwnNamespace(getenv); ns != "" {
+				v = ns
+			} else {
+				v = "in-cluster"
+			}
+		}
+	}
+	if len(v) > 63 {
+		return "", fmt.Errorf("%q: at most 63 characters", v)
+	}
+	for _, part := range strings.Split(v, ".") {
+		if !validDNSLabel(part) {
+			return "", fmt.Errorf("%q: lowercase letters, digits, '-' and '.', starting and ending with a letter or digit", v)
+		}
+	}
+	return v, nil
 }
 
 // ProtectedNamespaces parses the --protected-namespaces list. An empty value

@@ -129,6 +129,9 @@ spec:
               value: ":8080"
             - name: K9W_EXTERNAL_URL
               value: {{ .Values.externalURL | trim | quote }}
+            # The impersonated user is k9w:install:<this>; the ClusterRole allows only it.
+            - name: K9W_INSTALL_NAME
+              value: {{ .Release.Namespace | quote }}
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}

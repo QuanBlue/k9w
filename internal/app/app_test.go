@@ -91,7 +91,7 @@ func newFakeKube(t *testing.T) *fakeKube {
 	f := &fakeKube{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.as = append(f.as, r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
+		f.as = append(f.as, r.URL.Path+" as "+sentAs(r)+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -173,6 +173,7 @@ func newEnvDeps(t *testing.T, base string, change func(*Deps), extra ...string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)

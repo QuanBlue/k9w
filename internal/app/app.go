@@ -334,6 +334,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if factory, err = newFactory(cfg, d.Version); err != nil {
 			return nil, err
 		}
+		if !factory.Dev() {
+			if err := factory.SetInstall(cfg.InstallName); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
 	cnp := clusterNetPolicy(cfg, factory, os.Getenv)
@@ -347,7 +352,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Shared() {
 		maxStale = clustersMaxStale
 	}
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale})
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale, Install: cfg.InstallName})
 	a := &App{Factory: factory, Clusters: reg, log: log}
 	central, err := centralState(ctx, cfg, d)
 	if err != nil {
@@ -472,6 +477,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			}
 			(&groupsAPI{
 				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log,
+				resolve: func(id kube.Identity) (kube.Identity, error) {
+					res, err := reg.Resolve(id)
+					return res.Identity, err
+				},
 				grant: reg.GrantGroup, forget: reg.ForgetGroup,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {

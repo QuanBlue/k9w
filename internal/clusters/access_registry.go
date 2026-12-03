@@ -17,11 +17,15 @@ type accessState struct {
 
 // accessOf is the access table of e. The primary cluster has the table of the
 // migration (its group allowlist) only after a read of the store found no saved
-// table, or without a store; a store that could not be read gives
-// administrators only (see unreadLocked).
+// table; without a store, where no administrator can assign namespaces, the
+// allowlist keeps its roles on all namespaces (allowlistAccess). A store that
+// could not be read gives administrators only (see unreadLocked).
 func (r *Registry) accessOf(e *entry) *accessState {
 	if st := e.acc.Load(); st != nil {
 		return st
+	}
+	if r.store == nil {
+		return &accessState{entries: allowlistAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
 	}
 	return &accessState{entries: MigrateAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
 }

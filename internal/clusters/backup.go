@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -59,7 +60,7 @@ func CheckReachable(ctx context.Context, data map[string][]byte, key []byte, use
 	var out []Reach
 	for _, c := range s.parse(store.Snapshot{Data: data}) {
 		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		res := testCredentials(cctx, c.Creds, userAgent, np)
+		res := testCredentials(cctx, c.Creds, userAgent, np, kube.InstallUser(kube.DefaultInstallName))
 		cancel()
 		out = append(out, Reach{ID: c.ID, Name: c.DisplayName, OK: res.OK, Error: res.Error})
 	}

@@ -42,8 +42,11 @@ auth:
   sessionIdleTimeout: 12h
   sessionAbsoluteTimeout: 12h
   # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
-  # resourceNames of the impersonate ClusterRole. system:* groups are refused.
-  groups: [k9w:viewer, k9w:editor, k9w:admin]
+  # resourceNames of the impersonate ClusterRole. system:* and kubeadm:* groups are
+  # refused. k9w:admin and k9w:app-admin administer k9w (accounts, settings, clusters,
+  # backups); k9w:app-admin has no Kubernetes rights of its own (the access tables give
+  # them) and is never impersonated.
+  groups: [k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]
 
 # All default to the safe value. A disabled feature answers 403.
 features:

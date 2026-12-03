@@ -93,7 +93,7 @@ func newPFCluster(t *testing.T) *pfCluster {
 	const base = "/api/v1/namespaces/default/"
 	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
-		c.calls = append(c.calls, r.Method+" "+r.URL.Path+" as "+r.Header.Get("Impersonate-User"))
+		c.calls = append(c.calls, r.Method+" "+r.URL.Path+" as "+sentAs(r))
 		denyReview, denyStream, uid, phase, gone := c.denyReview, c.denyStream, c.uid, c.phase, c.gone
 		c.mu.Unlock()
 		reply := func(code int, v string) {

@@ -330,7 +330,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		users = append(users, r.Header.Get("Impersonate-User"))
+		users = append(users, r.Header.Get("Impersonate-User")+"/"+r.Header.Get("Impersonate-Extra-K9w.io%2fuser"))
 		mu.Unlock()
 		io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
 	}))
@@ -349,7 +349,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 		}
 	}
 	// Two requests (/api, /apis) per identity; the second alice call is cached.
-	if fmt.Sprint(users) != "[k9w:alice k9w:alice k9w:bob k9w:bob]" {
+	if fmt.Sprint(users) != "[k9w:install:local/alice k9w:install:local/alice k9w:install:local/bob k9w:install:local/bob]" {
 		t.Fatalf("requests by %v", users)
 	}
 }

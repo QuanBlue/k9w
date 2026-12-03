@@ -40,14 +40,23 @@ func (a Action) String() string {
 // Authentication and user-management actions are emitted by internal/auth;
 // the rest are for the server (exec, writes, Secret reveal).
 var (
-	Login            = Action{"login"}
-	TOTPVerify       = Action{"totp_verify"}
-	TOTPEnroll       = Action{"totp_enroll"}
-	RecoveryCode     = Action{"recovery_code"}
-	StepUp           = Action{"stepup"}
-	Logout           = Action{"logout"}
-	LogoutAll        = Action{"logout_all"}
-	Lockout          = Action{"lockout"}
+	Login        = Action{"login"}
+	TOTPVerify   = Action{"totp_verify"}
+	TOTPEnroll   = Action{"totp_enroll"}
+	RecoveryCode = Action{"recovery_code"}
+	StepUp       = Action{"stepup"}
+	Logout       = Action{"logout"}
+	LogoutAll    = Action{"logout_all"}
+	Lockout      = Action{"lockout"}
+	// LoginRefused is a sign-in attempt refused before its credentials were
+	// checked; Detail is "reason=locked|cap|rate_limited|busy" (and "scope=",
+	// "wait="), or "suppressed=N" for refusals not written one by one.
+	LoginRefused = Action{"login_refused"}
+	// LoginCap: a name reached its cap of failures per hour; devices that are
+	// not known now wait.
+	LoginCap = Action{"login_cap"}
+	// UserUnlock clears the sign-in waits of a name (CLI or admin console).
+	UserUnlock       = Action{"user_unlock"}
 	UserAdd          = Action{"user_add"}
 	UserList         = Action{"user_list"}
 	UserPasswd       = Action{"user_passwd"}
@@ -194,7 +203,7 @@ var (
 
 // Actions returns every predefined action name, in declaration order.
 func Actions() []string {
-	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout,
+	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,

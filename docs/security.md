@@ -61,7 +61,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 
 | Threat | Mitigation | Remaining risk |
 |---|---|---|
-| Password guessing | argon2id (64 MiB, 3 passes, 2 lanes), 12-character minimum, per-address and per-username rate limits, progressive lockout | Lockout is keyed by the typed username, so someone who knows a name can keep that account locked (denial of service) |
+| Password guessing | argon2id (64 MiB, 3 passes, 2 lanes), 12-character minimum, waits per (username, address) and per known device, a cap per username over all addresses, a limit per address ([Rate limiting](#rate-limiting-and-lockout)) | An attacker over many addresses who passes the cap per username makes new devices of that account wait (an hour at most); known devices still sign in. Someone behind the same address as the owner, without the owner's device cookie, can make that address wait |
 | Username enumeration | Same `401 invalid_credentials` for unknown and wrong; an argon2 verification runs for unknown names too | Response timing under load is not measured |
 | Stolen password | A second factor (TOTP or passkey) is required by default; recovery codes are single use | A user who loses every factor and the recovery codes needs an operator |
 | TOTP replay | The accepted time step is stored with the account; the same or an earlier step is refused | None known |
@@ -149,7 +149,7 @@ Accounts are local. Each has a username, a random id, an argon2id password hash,
 - **Login.** `POST /api/auth/login` with username and password. The answer says what comes next: `totp` (give the second factor), `enroll_totp` (enroll one) or `done`, and which factors can answer.
 - **Second factor.** A TOTP code, a [passkey](#passkeys) or a recovery code. TOTP and passkeys are equal: either one meets the requirement, signs in and is a step-up.
 - **TOTP.** 6 digits, 30-second step, SHA-1, one step of drift in either direction. The time step of an accepted code is stored in the account in the same atomic update that accepts it, so two parallel requests cannot both succeed with one code. The secret is encrypted with AES-256-GCM, with the username as additional data, so a ciphertext copied into another account does not decrypt.
-- **Enrollment.** The server makes a 160-bit secret and returns it with an `otpauth://` URL, which the browser turns into a QR code. The secret travels in the sealed session cookie until confirmed. Confirmation stores it and returns 10 recovery codes of 100 bits each. Someone who already has a full session (possible when the account has no second factor) must also give the current password, under the same rate limit and lockout as a login, and confirming ends the account's other sessions. TOTP enrollment is refused for an account that has any second factor, so an account that enrolled a passkey first cannot add TOTP later (an admin resets two-factor).
+- **Enrollment.** The server makes a 160-bit secret and returns it with an `otpauth://` URL, which the browser turns into a QR code. The secret travels in the sealed session cookie until confirmed. Confirmation stores it and returns 10 recovery codes of 100 bits each. Someone who already has a full session (possible when the account has no second factor) must also give the current password, under the counter of that session (five failures end it), and confirming ends the account's other sessions. TOTP enrollment is refused for an account that has any second factor, so an account that enrolled a passkey first cannot add TOTP later (an admin resets two-factor).
 - **Recovery codes.** Shown once. Stored as SHA-256 over the username and the code. A code is removed in an atomic update when used. A recovery-code login is not a step-up.
 - **A second factor is mandatory.** An account without one enrolls TOTP or a passkey at its first login; nothing else works until it does. `--require-2fa` (and `K9W_REQUIRE_2FA`, and the `require-2fa` setting) no longer exist: `--require-2fa=false` makes k9w refuse to start, and a `require-2fa` key left in `settings.json` is dropped with a logged warning. Dev mode has no login and is not affected. A recovery code logs in but is never a step-up.
 - **Issuer.** The name an authenticator shows for the account is `--totp-issuer` (`K9W_TOTP_ISSUER`, Helm `auth.totpIssuer`, default `k9w`; at most 64 characters, no `:` or control characters). It is percent-encoded in the `otpauth://` label and query. The enrollment screen shows the secret in blocks of 4 with a copy button.
@@ -186,7 +186,7 @@ Recommendation: serve k9w on a **dedicated host** (`https://k9w.example.com/`, n
 The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, no `Domain`. Under a base path (`--external-url https://admin.example.com/a/k9w`) it is `__Secure-k9w` with `Path=/a/k9w` and the same flags, because a `__Host-` cookie must have `Path=/`; logout clears the same name and path. Its content is sealed with XChaCha20-Poly1305, so the browser can neither read nor change it. Under a base path the sealing also binds the cookie name and path, so a cookie of one instance does not open in another that shares the keys. It holds the session id, username, account id, session epoch, issue time, last-seen time, last step-up time and, during enrollment, the pending TOTP secret.
 
 - **Stages.** A cookie issued after the password step authenticates only the next step (second factor or enrollment) and expires after 10 minutes. Only a cookie from a completed login authenticates API requests. A new session id is created at each stage and at each step-up.
-- **Timeouts.** Idle 12 hours and absolute 12 hours by default. The absolute timeout is capped at 12 hours (config and settings validator refuse more); the idle timeout is at least 1 minute and never above the absolute one (an idle value nobody set follows a lower absolute value). The cookie is re-issued with a fresh last-seen time at most once a minute. `/api/me` reports `expiresAt` and `idleExpiresAt`; the header shows "session ends HH:MM", a warning appears 10 minutes before the end, and at the end the page closes the WebSocket and shows sign-in, then returns to the page the user was on (`returnTo`, same-origin paths inside the base path only).
+- **Timeouts.** Idle 12 hours and absolute 12 hours by default. The absolute timeout is capped at 12 hours (config and settings validator refuse more); the idle timeout is at least 1 minute and never above the absolute one (an idle value nobody set follows a lower absolute value). The cookie is re-issued with a fresh last-seen time at most once a minute, or every half idle timeout when that is shorter (so an idle timeout of a minute or two works). `/api/me` reports `expiresAt` and `idleExpiresAt`; the header shows "session ends HH:MM", a warning appears 10 minutes before the end, and at the end the page closes the WebSocket and shows sign-in, then returns to the page the user was on (`returnTo`, same-origin paths inside the base path only).
 - **Account id.** Every account gets a random id when it is created, and a cookie matches only the account with that id. A cookie of a deleted account therefore stays useless after the name is created again. Accounts created by earlier versions have no id until they are re-created; if you add an account to the store by hand, give it a unique random `id`.
 - **Cacheable responses.** The cookie is set or cleared only on `/api/` responses (always `Cache-Control: no-store`) and the WebSocket upgrade, never on static files, so a shared cache cannot store a session. Loading static files therefore does not move the cookie's last-seen time.
 - **Epoch.** Every request compares the cookie's epoch with the account's. Disabling, deleting or changing the password, `reset-2fa` and logout-all end all sessions of the account; deleting a passkey ends the others. The account record is cached for 5 seconds (4 with [several replicas](#replicas)), so a change made by the CLI or on another replica takes effect within that window, and at once on the server it was made through. A restore raises every restored account's epoch above both its backed-up and its current one, which ends every session. An account deleted after the backup (or deleted and made again, with another id) has no current record to stay above, so its epoch jumps by at least 2^32 plus a random amount: a cookie issued between the backup and the deletion does not come back with the restore.
@@ -210,24 +210,36 @@ The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Stri
 
 ## Rate limiting and lockout
 
-In dev and local mode all of this state is in memory and starts over at a restart. In a cluster the limit per username and the lockout are kept in a Secret: they survive restarts, and [several replicas](#replicas) hold one count. The limit per client address stays in the memory of each replica, divided between them.
+Sign-in failures make the attempts that follow **wait**; nothing locks an account for good, and someone guessing a password from elsewhere cannot keep its owner out.
 
 | Control | Default |
 |---|---|
-| Per client address | 20 attempts at once, then one more every 3 seconds. IPv6 addresses share a bucket per /64 |
-| Per username | 10 attempts at once, then one more every 30 seconds |
-| Lockout | After 5 failures a name is locked for 1 minute; each further failure doubles it, up to 15 minutes |
-| Forgetting failures | After 24 hours without a failure |
-| Reset | A complete login (password and second factor) clears the name's failures. A password alone does not, so a stolen password does not give unlimited second-factor guesses |
-| Table size | 10,000 client addresses, and 10,000 names that are not accounts (1,000 in a cluster, see [Replicas](#replicas)). A full table never refuses a new name: it drops the unlocked entry with the fewest failures (least recently used first), or the lockout ending soonest |
-| Existing accounts | Their failures and lockouts are kept apart (one entry per account), so attempts on other names cannot remove them |
-| Parallel attempts | Attempts still being checked count toward the lockout: no more are admitted than the failures left before it, and one at a time after it |
+| Per (username, client address) | Failures 1 and 2 cost nothing; the 3rd starts a wait of 1 minute, the 4th 5 minutes, the 5th and later 30 minutes (the cap). A complete sign-in (password and second factor) from that address ends it. A day without a failure forgets the count |
+| Per username, all addresses | 30 failures an hour (a level that drains by 30 an hour). Above it every device that is not known waits until the level is below the cap again; known devices still sign in. It is audited (`login_cap`), logged, and shown to administrators (the Users section, `:diag`) |
+| Known device | A browser that signed in with a second factor gets a cookie (`__Host-k9w-device`, sealed with the session keys, 90 days) for that account. With it the attempt skips the limits per address and per username and has its own wait, on the same schedule, per device. It stops counting as known after a password change, a 2FA reset, "log out everywhere", a disable, or a new account of that name (all change the account's session epoch or ID). A sign-in with a password alone (2FA optional, no factor) makes no known device |
+| Signed-in checks | A step-up, a password change, a factor added from a session have a counter per login: 5 failures end the session (on every replica). They never make the account wait |
+| Per client address | 20 attempts at once, then one more every 3 seconds. IPv6 addresses share a bucket per /64. Known devices skip it |
+| Parallel attempts | Attempts still being checked count: while some are open, another is admitted only if all of them failing would start no wait |
+| Unlock | `k9w user unlock <name>`, `u` in the admin console's Users section (POST `/api/admin/users/{name}/unlock`); `k9w user passwd`, `reset-2fa` and the console's password and 2FA resets clear the waits too. Waits end by themselves (30 minutes at most, an hour for the cap) |
+| Table size | 1,000 names that are not accounts, 2,000 accounts, 2,000 (name, address) pairs and 1,000 known devices. A full table drops names that are not accounts first, then entries that make nobody wait, then those with the fewest failures |
 
-Wrong passwords, wrong TOTP codes, wrong recovery codes, wrong step-up codes and refused passkey answers all count. A passkey attempt takes two requests (begin and finish), so it uses two of the attempts above. Throttled requests get `429 rate_limited` with `Retry-After`. The same answer is used when too many logins wait for the hashing slot (one hash at a time, up to four waiting, five seconds).
+Wrong passwords, wrong TOTP codes, wrong recovery codes and refused passkey answers count; begin requests of a passkey sign-in are checked but count nothing. The answers are distinct and carry `Retry-After`:
 
-The client address is the socket peer, unless the peer is inside `--trusted-proxies`, in which case `X-Forwarded-For` is read from the right and the first untrusted address is used. Entries to the left of it are written by the client and ignored. A trusted range of `/0` is refused.
+| Answer | When |
+|---|---|
+| `429 locked` | A wait of the name, of its pair with this address, or of this device runs |
+| `429 rate_limited` | The limit per client address |
+| `503 busy` | Too many passwords wait to be hashed (`Retry-After: 2`) |
 
-Names that are not accounts are limited in the same way, so the answers do not say which names exist. The one limit of this: someone who can push 10,000 other names, each with at least as many failures, through the table could then see whether a name's failure count survived. At the per-address rate that takes many addresses.
+They are the same for names that are accounts and names that are not, and a name that is not an account costs a dummy hash like a real one. Every refused attempt is audited as `login_refused` (`action=<step> reason=<locked|cap|rate_limited|busy>`); beyond 100 at once and 20 a second the rest are counted into one line with `suppressed=N` (and a log line) within 10 seconds, so a flood cannot fill the audit log. After a sign-in the answer says how many failures there were on the account since the last one (`recentFailures`), and the web page shows it.
+
+**Password hashing.** argon2id takes 64 MiB per hash. The number of hashes at once follows from the memory limit (the chart's 192 MiB allows 1, 256 MiB 2, no limit 2). Waiting requests are served in a fair order: first those of a known device, a signed-in user or an administrator, which an anonymous flood cannot hold up, then the others in turn per client (an IPv4 address or an IPv6 /56). A client may have 2 requests waiting, the queue 8 per slot; beyond that, or after 5 seconds, the answer is `503 busy`, and a log line says so at most every 10 seconds.
+
+**The client address** is the socket peer, unless the peer is inside `--trusted-proxies`, in which case `X-Forwarded-For` is read from the right and the first untrusted address is used. Entries to the left of it are written by the client and ignored. The list may not trust a large part of the internet: no prefix wider than an IPv4 /8 or an IPv6 /7, and no more addresses than two IPv4 /8s or four IPv6 /7s in all (the private ranges and `fc00::/7` fit). **An untrusted proxy** — a peer that sends `X-Forwarded-For`, `Forwarded` or `X-Real-Ip` without being in the list — is logged (at most hourly), shown in the admin console and in `:diag` for a day, and its limit per address is ten times the normal one, since every client behind it shares its address. The limits per username and per device still apply. Set `trustedProxies` to the ingress's addresses to fix it.
+
+**Where the counts live.** Local mode keeps them in `logins.json` next to the users file (mode `0600`), so they survive a restart and `k9w user unlock` can clear them. Dev mode keeps them in memory. In a cluster they are in the Secret `k9w-logins`, shared by the [replicas](#replicas); the document names nobody, its keys are HMACs derived from the CSRF key. The limit per client address stays in the memory of each replica.
+
+Names that are not accounts are limited in the same way, so the answers do not say which names exist. The one limit of this: someone who can push 1,000 other names through the table could see whether a name's failures survived. At the per-address rate that takes many addresses.
 
 ## Step-up
 
@@ -651,7 +663,10 @@ Written today:
 |---|---|
 | `login`, `totp_verify`, `totp_enroll`, `recovery_code`, `stepup` | Each attempt, with outcome. A step-up with a passkey has the detail `method=passkey` |
 | `webauthn_register`, `webauthn_login`, `webauthn_rename`, `webauthn_delete` | Passkey actions. A refusal says why (`reason=verification_failed`, `challenge_expired`, `possible_clone`, `unknown_credential`, ...); the passkey is `cred=<first 8 characters of the hash of its ID>` |
-| `lockout` | A lockout starts |
+| `lockout` | A failure starts a wait; `detail` is `scope=<pair or device> wait=<seconds>s` |
+| `login_refused` | A sign-in step was refused before a password or code was checked; `detail` is `action=<step> reason=<locked, cap, rate_limited or busy>` (with `scope=` and `wait=` for a wait), or `suppressed=N` for refusals beyond the audit's own rate |
+| `login_cap` | A username passed its cap of failures per hour; `detail` is `cap=30 per=1h0m0s` |
+| `user_unlock` | An administrator cleared the sign-in waits of an account (console or `k9w user unlock`) |
 | `logout`, `logout_all` | Successful logout |
 | `exec_start`, `exec_end` | A shell opens and closes. The outcome of the end says why: `exited`, `closed`, `disconnected`, `idle_timeout`, `max_lifetime`, `access_removed`, `access_unverified`, `session_ended`, `cluster_removed`, `input_stalled` or `error`; a shell that never opened has one `exec_start` with `error` or `denied`. The detail holds the container, the program, a session id that pairs the two, and at the end the length in seconds and the exit code |
 | `logs` | The user reads the log of a container: whether previous or followed, never a line of it. The same read is recorded at most once a minute. A follow closed for removed access is recorded as `denied` |
@@ -811,7 +826,7 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 | Logout-all, disabling or deleting an account, a new password, `reset-2fa`, a change of groups | Within 4 seconds |
 | New log streams, subscriptions and shells after any of the above | Within 5 seconds. Sockets and streams already open are closed at once by the replica that handled the change, and by the others at their next check, within 60 seconds |
 | Step-up | At once (it is in the cookie). The old cookie stops working as after a logout, and two replicas cannot both replace one session |
-| Failed attempts, the limit per username, lockout | At once: one count for all replicas, also for attempts made in parallel. They survive restarts |
+| Sign-in failures and waits | Within about 2 seconds: each replica writes its changes at most once a second and reads the others' when its copy is a second old. Unlocks are written at once. They survive restarts |
 | Clusters and access tables changed in the console | Within about 5 seconds |
 | Assistant settings and API keys changed in the console | Within about 5 seconds |
 | Passkey challenges | Any replica finishes what another began, once |
@@ -825,7 +840,7 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 |---|---|
 | Revoked sessions (`k9w-keys`) | Its last copy is used for 10 seconds, then every signed-in request gets `503 auth_unavailable`. A revocation it has seen is not forgotten |
 | Account records (`k9w-users`) | `503` once the cached record expires, as with one replica |
-| Lockouts (`k9w-logins`) | No password or code is checked (`503`) |
+| Sign-in limits (`k9w-logins`) | Its last copy and its own failures are used for 30 seconds (failures are written later); then no password or code is checked (`503`) |
 | Session activity (`k9w-activity`) | Open sockets of a session that was active on another replica may be closed as idle |
 | Clusters (`k9w-clusters`) | After 15 seconds only `k9w:admin` gets into any cluster, until it can be read again |
 | Assistant settings (`k9w-ai`) | The configuration in effect stays |
@@ -840,9 +855,8 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 
 - The limit per client address is in the memory of each replica: each allows `20 / replicas` attempts at once (rounded up, at least 4) and refills that many times slower. An address whose attempts reach the replicas evenly gets about the same as with one replica, at most 40 at once with 10. One that stays on a single replica (the Service's `ClientIP` affinity does that) gets that replica's share: the burst divided, and a refill `replicas` times slower than with one.
 - Session activity is shared coarsely, and only when the idle timeout is shorter than the absolute one (by default they are equal and nothing is written). The cookie carries the time of the last request to every replica; an open socket on another replica may be closed up to 90 seconds before the idle timeout would end it, not later.
-- An attempt whose outcome could not be written counts as a failure after a minute.
-- The shared lockout table holds 2,000 accounts and 1,000 names that are not accounts (dev and local mode: 10,000 such names), so the limit described under [Rate limiting](#rate-limiting-and-lockout) on hiding which names exist takes fewer names to reach.
-- Each sign-in attempt writes to a Secret. Attempts that arrive together share a write (at most about 5 writes a second per replica); many at once can make some wait, or fail with `503` while writes keep conflicting.
+- The table of sign-in limits holds 2,000 accounts, 1,000 names that are not accounts, 2,000 (name, address) pairs and 1,000 known devices, in every mode.
+- Sign-in failures are written in batches, at most once a second per replica, whatever the rate of attempts: a flood costs about one Secret write a second per replica, not one per attempt. The price is a skew of about two seconds between replicas: a burst spread over n replicas can get up to n times the free failures (2) before every replica knows of the wait, and the wait then starts from the last failure. Attempts still being checked are counted per replica only.
 - Assistant conversations and waiting proposals are stored in `k9w-conv-*`, so any replica continues a conversation and confirms a proposal; a proposal is marked used in its stored record before the write runs, so it is used once across replicas. A turn that is still running lives only on its pod (its WebSocket needs affinity): a pod that dies in it loses that turn. A finished turn is saved after about 2 seconds; a pod killed without a shutdown in that time loses it.
 - A daily token limit can be passed by what turns running at the same time use in about 10 seconds. The limit of requests per minute is per replica: tabs on several replicas can each reach it.
 - Limits on connections, watches and shells (also the per-user limit), the requests and connections of one port forward, the password hashing slot and the limit on connection tests per admin are per replica.

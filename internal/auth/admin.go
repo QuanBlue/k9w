@@ -70,12 +70,15 @@ func adminUser(u store.User, self string) AdminUser {
 //	POST   /api/admin/users/{name}/reset-password  {password?} -> a one-time password if generated
 //	POST   /api/admin/users/{name}/reset-2fa
 //	POST   /api/admin/users/{name}/revoke-sessions
+//	POST   /api/admin/users/{name}/unlock           clear the sign-in waits of the name
+//	GET    /api/admin/signin                       accounts that wait to sign in, the untrusted-proxy warning
 //
 // An admin cannot change their own account here, which also means the caller,
 // an enabled admin, always remains: no change can leave the server without one.
 func (s *Service) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/admin/users", s.admin(false, s.adminList))
+	mux.Handle("GET /api/admin/signin", s.admin(false, s.adminSignIn))
 	mux.Handle("POST /api/admin/users", s.admin(true, s.adminCreate))
 	mux.Handle("PATCH /api/admin/users/{name}", s.admin(true, s.adminPatch))
 	mux.Handle("DELETE /api/admin/users/{name}", s.admin(true, s.adminDelete))
@@ -388,6 +391,7 @@ var adminOps = map[string]audit.Action{
 	"reset-password":  audit.UserPasswd,
 	"reset-2fa":       audit.UserReset2FA,
 	"revoke-sessions": audit.UserRevoke,
+	"unlock":          audit.UserUnlock,
 }
 
 func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -407,6 +411,18 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	}
 	var pw string
 	u, err := func() (store.User, error) {
+		if op == "unlock" {
+			// Allowed on the own account too: it changes nothing but waits.
+			if err := s.Unlock(r.Context(), name); err != nil {
+				s.log.Error("admin: clearing sign-in waits", "err", err)
+				return store.User{}, ErrUnavailable
+			}
+			u, err := s.users.Get(r.Context(), name)
+			if err != nil {
+				return store.User{}, errUserNotFound
+			}
+			return u, nil
+		}
 		if name == sess.Username {
 			return store.User{}, errSelfChange
 		}
@@ -437,6 +453,10 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	}
 	if op == "reset-2fa" || op == "revoke-sessions" {
 		s.accountEnded(r.Context(), name)
+	}
+	if op == "reset-2fa" || op == "reset-password" {
+		// A new password or new factors prove the owner again: the waits go.
+		s.clearDelays(r.Context(), name)
 	}
 	out := map[string]any{"user": adminUser(u, sess.Username)}
 	if op == "reset-password" {
@@ -501,9 +521,9 @@ func (s *Service) tempPassword(r *http.Request, typed string) (pw, hash string, 
 		}
 		pw = secret
 	}
-	release, err := s.hashes.acquire(r.Context())
+	release, err := s.hashes.acquire(r.Context(), hashClass{client: hashClient(s.ClientIP(r)), prio: true})
 	if err != nil {
-		return "", "", ErrUnavailable
+		return "", "", busy()
 	}
 	defer release()
 	if hash, err = HashPassword(secret, s.params); err != nil {

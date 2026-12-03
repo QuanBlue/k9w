@@ -37,9 +37,10 @@ type Shared struct {
 	// Challenges holds the passkey requests waiting for an answer (Secret
 	// k9w-challenges).
 	Challenges store.Backend
-	// LoginGap is the shortest time between two writes of the login state by
-	// this replica; attempts arriving meanwhile share one write. Zero means
-	// the default, negative none.
+	// LoginGap is the shortest time between two writes of the sign-in limits
+	// by this replica; changes made meanwhile share one write (guard.go). Zero
+	// means the default (1 s). Negative, for tests: every change is written before
+	// the answer and every decision reads the document first.
 	LoginGap time.Duration
 }
 
@@ -62,8 +63,6 @@ const (
 	// cannot be read. After it every signed-in request is refused (503).
 	revocationGrace = 10 * time.Second
 
-	// defaultLoginGap is the default of Shared.LoginGap.
-	defaultLoginGap = 200 * time.Millisecond
 	// minReplicaIPBurst keeps one address able to sign in (password, TOTP, a
 	// typo) on any single replica.
 	minReplicaIPBurst = 4
@@ -104,5 +103,8 @@ func (s *Service) integrityReset(resource, what string) func(error) {
 func (s *Service) Close() {
 	if s.activity != nil {
 		s.activity.close()
+	}
+	if s.guard != nil {
+		s.guard.close()
 	}
 }

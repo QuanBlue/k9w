@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,5 +257,51 @@ func TestCLIDeleteDropsAccessRows(t *testing.T) {
 	}
 	if _, err := users.Get(ctx, "ben"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the account was not deleted: %v", err)
+	}
+}
+
+func TestCLIUnlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.json")
+	ff := "--users-file=" + path
+	deps := CLIDeps{Auditor: &audit.Recorder{}, PasswordParams: testParams}
+	if r := runCLI(t, deps, testPassword+"\n", "add", "alice", "--group", "k9w:viewer", ff); r.code != 0 {
+		t.Fatalf("add: %+v", r)
+	}
+	if r := runCLI(t, deps, "", "unlock", "alice", ff); r.code != 0 || !strings.Contains(r.stdout, "no sign-in waits") {
+		t.Fatalf("unlock without waits: %+v", r)
+	}
+	// A server's failures, as it writes them next to the users file.
+	ctx := context.Background()
+	keys, err := store.LoadOrCreateKeys(ctx, store.NewFileBackend(store.DefaultKeysFile(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logins := store.NewFileBackend(store.DefaultLoginsFile(path))
+	g := newLoginGuard(logins, RateLimits{}.withDefaults(), keys.CSRF, -1, time.Now, slog.New(slog.DiscardHandler))
+	for range 3 {
+		a, ref, err := g.admit("alice", netip.MustParsePrefix("192.0.2.1/32"), "", time.Now())
+		if err != nil || ref != nil {
+			t.Fatalf("%v %v", ref, err)
+		}
+		a.fail(true, time.Now())
+		a.release()
+	}
+	if _, ref, _ := g.admit("alice", netip.MustParsePrefix("192.0.2.1/32"), "", time.Now()); ref == nil {
+		t.Fatal("no wait after three failures")
+	}
+	if r := runCLI(t, deps, "", "unlock", "alice", ff); r.code != 0 || !strings.Contains(r.stdout, "sign-in waits cleared") {
+		t.Fatalf("unlock: %+v", r)
+	}
+	// passwd clears them too.
+	for range 3 {
+		a, _, _ := g.admit("alice", netip.MustParsePrefix("192.0.2.2/32"), "", time.Now())
+		a.fail(true, time.Now())
+		a.release()
+	}
+	if r := runCLI(t, deps, "another-fake-password\n", "passwd", "alice", ff); r.code != 0 {
+		t.Fatalf("passwd: %+v", r)
+	}
+	if r := runCLI(t, deps, "", "unlock", "alice", ff); !strings.Contains(r.stdout, "no sign-in waits") {
+		t.Fatalf("passwd left waits: %+v", r)
 	}
 }

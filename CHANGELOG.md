@@ -106,6 +106,12 @@ change flags, chart values or the API.
 
 ### Added
 
+- Unlock: `k9w user unlock <name>`, the `u` key and an `unlock` button in the admin console's
+  Users section (with a line naming the accounts that wait), and `GET /api/admin/signin`.
+  `passwd` and `reset-2fa` clear the waits too. After signing in, the page says how many failed
+  sign-ins the account had since the last one.
+- A warning (log, admin console, `:diag`) when a peer sends `X-Forwarded-For` or `Forwarded`
+  without being in `--trusted-proxies`; its limit per address is relaxed meanwhile.
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live
   progress; a node that runs pods of a protected namespace is drained by `k9w:admin` only.
 - Rollout history (`h`) and undo for Deployments, StatefulSets and DaemonSets; set image (`i`);
@@ -183,6 +189,17 @@ change flags, chart values or the API.
 
 ### Changed
 
+- Sign-in limits (assessment 1, D2): failures make the next attempts from the same address
+  wait (none for the first two, then 1 minute, 5 minutes, and 30 minutes from the fifth), and a
+  sign-in from there ends the wait. An account is no longer locked for everyone: a cap of 30
+  failures an hour per name over all addresses makes only new devices wait, and a browser that
+  signed in with a second factor is remembered for 90 days and keeps signing in. Five failed
+  step-ups or password checks end that session instead of locking the account. Refusals answer
+  `429 locked`, `429 rate_limited` or `503 busy` with `Retry-After`, the same for names that
+  are not accounts, and each is audited (`login_refused`). Several replicas write the counts at
+  most once a second each, not once per attempt. **Upgrade:** lockouts recorded by an earlier
+  release are not read, so waits running at the upgrade end; the old record is removed at the
+  first write. Local mode now keeps the counts in `logins.json` next to the users file.
 - In a cluster the statistics, assistant usage counters, lockouts, session activity, port
   forwards and passkey challenges are kept in Secrets, with one replica too: they survive
   restarts and upgrades, and the admin console shows one set of totals. A port forward now goes
@@ -212,6 +229,18 @@ change flags, chart values or the API.
   run side by side, an old pod does not see a logout recorded by a new one.
 
 ### Fixed
+
+- Logging out ends a sign-in that is still at its second step: a copy of that cookie no longer
+  finishes it.
+- An idle timeout of 1 or 2 minutes works: the session cookie is refreshed every half idle
+  timeout when that is shorter than a minute, and the server accepts what the settings accept.
+- `--trusted-proxies` (Helm `trustedProxies`) refuses lists that trust a large part of the
+  internet, such as `0.0.0.0/1,128.0.0.0/1`: no prefix wider than an IPv4 /8 or an IPv6 /7, and
+  no more than two IPv4 /8s in all. A chart that set such a list fails to start with a message;
+  list the ingress's addresses instead.
+- Password checks no longer queue behind an anonymous flood: known devices, signed-in users and
+  administrators go first, the others take turns per client, the number of hashes at once
+  follows the memory limit, and a full queue answers `503 busy` with a log line.
 
 - A table page whose rows are larger in all than the WebSocket send queue (4 MiB) no longer
   ends the connection as too slow: pages and cached tables are split into frames of about

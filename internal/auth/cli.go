@@ -42,6 +42,13 @@ type CLIDeps struct {
 	// account created later under the same name does not inherit them. Its
 	// error is reported with what is left, not fatal.
 	AccountDeleted func(ctx context.Context, usersFile, username string) error
+	// Logins and LoginsKey, when Users is given, are the store of the sign-in
+	// limits and the CSRF key it is keyed with, for unlock, passwd and
+	// reset-2fa. Without Users they come from --users-file (logins.json next
+	// to it) or the Secret k9w-logins; with Users and no Logins those commands
+	// leave the waits alone.
+	Logins    store.Backend
+	LoginsKey []byte
 }
 
 const userUsage = `usage: k9w user <command> [--users-file PATH] ...
@@ -53,8 +60,10 @@ commands:
   disable <name>                               block login and end sessions
   enable <name>                                allow login again
   reset-2fa <name>                             remove TOTP, passkeys and recovery codes; end sessions
+  unlock <name>                                clear the sign-in waits of the name
   delete <name>                                delete the user
 
+passwd and reset-2fa also clear the sign-in waits of the name.
 With --temporary the user must choose a new password at the first login.
 The password is read from stdin: asked twice without echo on a terminal,
 read as one line otherwise. It is never accepted as a flag or variable.
@@ -159,7 +168,7 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return 2
 	}
 	switch a.cmd {
-	case "add", "list", "passwd", "disable", "enable", "reset-2fa", "delete":
+	case "add", "list", "passwd", "disable", "enable", "reset-2fa", "unlock", "delete":
 	default:
 		fmt.Fprintf(stderr, "k9w user: unknown command %q\n\n%s", a.cmd, userUsage)
 		return 2
@@ -172,10 +181,12 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	}
 	users := deps.Users
 	if users == nil {
-		if users, err = openUsers(a.usersFile); err != nil {
+		var o opened
+		if o, err = openUsers(a.usersFile); err != nil {
 			fmt.Fprintf(stderr, "k9w user: %v\n", err)
 			return 1
 		}
+		users, deps.Logins, deps.LoginsKey = o.users, o.logins, o.csrf
 	}
 	c := &cli{ctx: ctx, args: a, users: users, deps: deps, stdin: stdin, stdout: stdout, stderr: stderr}
 	if err := c.run(a); err != nil {
@@ -185,25 +196,41 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	return 0
 }
 
-func openUsers(usersFile string) (store.Users, error) {
-	var ub, kb store.Backend
+// opened is what openUsers found: the users, and the sign-in limits with the
+// key they are kept under.
+type opened struct {
+	users  store.Users
+	logins store.Backend
+	csrf   []byte
+}
+
+func openUsers(usersFile string) (opened, error) {
+	var ub, kb, lb store.Backend
 	if usersFile != "" {
 		ub, kb = store.NewFileBackend(usersFile), store.NewFileBackend(store.DefaultKeysFile(usersFile))
+		lb = store.NewFileBackend(store.DefaultLoginsFile(usersFile))
 	} else {
 		var err error
 		if ub, kb, err = store.InClusterBackends(""); err != nil {
-			return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+			return opened{}, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+		}
+		if lb, err = store.InClusterSecretBackend("", store.LoginsSecretName); err != nil {
+			return opened{}, err
 		}
 	}
 	// The records are signed with the integrity key, so the CLI needs the keys
 	// too; a record it wrote without a MAC would be refused by the server.
 	keys, err := store.LoadOrCreateKeys(context.Background(), kb)
 	if err != nil {
-		return nil, fmt.Errorf("reading the keys: %w", err)
+		return opened{}, fmt.Errorf("reading the keys: %w", err)
 	}
-	return store.NewUserStoreWithKeys(ub, keys, func(name string) {
+	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
 		fmt.Fprintf(os.Stderr, "k9w user: the record of %q fails its integrity check (changed outside k9w)\n", name)
 	})
+	if err != nil {
+		return opened{}, err
+	}
+	return opened{users: users, logins: lb, csrf: keys.CSRF}, nil
 }
 
 type cli struct {
@@ -219,7 +246,7 @@ type cli struct {
 var cliActions = map[string]audit.Action{
 	"add": audit.UserAdd, "list": audit.UserList, "passwd": audit.UserPasswd,
 	"disable": audit.UserDisable, "enable": audit.UserEnable,
-	"reset-2fa": audit.UserReset2FA, "delete": audit.UserDelete,
+	"reset-2fa": audit.UserReset2FA, "delete": audit.UserDelete, "unlock": audit.UserUnlock,
 }
 
 func (c *cli) run(a cliArgs) error {
@@ -265,11 +292,11 @@ func (c *cli) dispatch(a cliArgs) error {
 		if err != nil {
 			return err
 		}
-		return c.update(a.name, "password changed; existing sessions ended", func(u *store.User) {
+		return c.unlocked(c.update(a.name, "password changed; existing sessions ended", func(u *store.User) {
 			u.PasswordHash = h
 			u.MustChangePassword = a.temporary
 			u.SessionEpoch++
-		})
+		}))
 	case "disable":
 		return c.ended(c.update(a.name, "disabled; existing sessions ended", func(u *store.User) {
 			u.Disabled = true
@@ -278,10 +305,24 @@ func (c *cli) dispatch(a cliArgs) error {
 	case "enable":
 		return c.update(a.name, "enabled", func(u *store.User) { u.Disabled = false })
 	case "reset-2fa":
-		return c.ended(c.update(a.name, "TOTP, passkeys and recovery codes removed; existing sessions ended", func(u *store.User) {
+		return c.unlocked(c.ended(c.update(a.name, "TOTP, passkeys and recovery codes removed; existing sessions ended", func(u *store.User) {
 			removeSecondFactors(u)
 			u.SessionEpoch++
-		}))
+		})))
+	case "unlock":
+		if c.deps.Logins == nil {
+			return errors.New("no store of the sign-in limits here")
+		}
+		found, err := ClearSignInDelays(c.ctx, c.deps.Logins, c.deps.LoginsKey, a.name)
+		if err != nil {
+			return fmt.Errorf("clearing the sign-in waits: %w", err)
+		}
+		if found {
+			fmt.Fprintf(c.stdout, "user %s: sign-in waits cleared; a running server applies it within a few seconds\n", a.name)
+		} else {
+			fmt.Fprintf(c.stdout, "user %s: no sign-in waits\n", a.name)
+		}
+		return nil
 	case "delete":
 		if err := c.users.Delete(c.ctx, a.name); err != nil {
 			return notFound(err, a.name)
@@ -437,6 +478,19 @@ func (c *cli) droppedFromClusters() {
 		fmt.Fprintf(c.stderr, "k9w user: the rows of %s in the access tables of the clusters were not all removed: %v\n"+
 			"  An account created later under this name would inherit them. Remove them in the admin console (Clusters, Access), or delete the account there.\n", c.args.name, e)
 	}
+}
+
+// unlocked clears the sign-in waits of the account after a change that
+// succeeded (err nil) and returns err. A failure to clear them is reported,
+// not fatal: they end by themselves.
+func (c *cli) unlocked(err error) error {
+	if err != nil || c.deps.Logins == nil {
+		return err
+	}
+	if _, e := ClearSignInDelays(c.ctx, c.deps.Logins, c.deps.LoginsKey, c.args.name); e != nil {
+		fmt.Fprintf(c.stderr, "k9w user: the sign-in waits of %s could not be cleared: %v (they end by themselves, or run `k9w user unlock %s`)\n", c.args.name, e, c.args.name)
+	}
+	return nil
 }
 
 func (c *cli) ended(err error) error {

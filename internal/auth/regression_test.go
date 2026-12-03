@@ -62,11 +62,21 @@ func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 	}
 }
 
-// limited builds a harness whose shared name table holds four names and whose
-// address limit is out of the way.
+// limited builds a harness whose table of sign-in limits holds four names and
+// four pairs of each kind and whose address limit is out of the way.
 func limited(t *testing.T) *harness {
+	smallLoginBounds(t, 4)
 	return newHarness(t, func(o *Options) {
-		o.RateLimits = RateLimits{MaxEntries: 4, IPBurst: 100000}
+		o.RateLimits = RateLimits{IPBurst: 100000}
+	})
+}
+
+// smallLoginBounds sets every bound of the sign-in limits to n for the test.
+func smallLoginBounds(t *testing.T, n int) {
+	names, accts, pairs, devs := maxSharedNames, maxSharedAccounts, maxSharedPairs, maxSharedDevices
+	maxSharedNames, maxSharedAccounts, maxSharedPairs, maxSharedDevices = n, n, n, n
+	t.Cleanup(func() {
+		maxSharedNames, maxSharedAccounts, maxSharedPairs, maxSharedDevices = names, accts, pairs, devs
 	})
 }
 
@@ -101,17 +111,22 @@ func TestAccountLockoutStateSurvivesChurn(t *testing.T) {
 			h.clock.Advance(time.Millisecond)
 		}
 	}
-	failLogins(b, "alice", 3)
-	churn("a")
 	failLogins(b, "alice", 2)
+	churn("a")
+	failLogins(b, "alice", 1) // the third failure: a minute
 	churn("b")
-	expect(t, b.login("alice", testPassword), 429, "rate_limited")
-	// The escalation survives an expired lockout as well.
+	expect(t, b.login("alice", testPassword), 429, "locked")
+	// The schedule goes on after the wait ends: the fourth failure waits 5 min.
 	h.clock.Advance(time.Minute)
 	churn("c")
 	failLogins(b, "alice", 1)
 	h.clock.Advance(time.Minute)
-	expect(t, b.login("alice", testPassword), 429, "rate_limited")
+	churn("d")
+	expect(t, b.login("alice", testPassword), 429, "locked")
+	h.clock.Advance(4 * time.Minute)
+	if rr := b.login("alice", testPassword); rr.Code != 200 {
+		t.Fatalf("after the wait: %d %s", rr.Code, rr.Body)
+	}
 }
 
 // slowUsers delays writes, so that parallel verifications overlap.
@@ -141,8 +156,9 @@ func TestConcurrentCodesCannotExceedLockout(t *testing.T) {
 		}(*b)
 	}
 	wg.Wait()
-	if got[401] != 5 || got[429] != 5 {
-		t.Fatalf("statuses %v, want 5 evaluated and 5 refused", got)
+	// The third failure starts a wait: at most three codes are checked.
+	if n := (RateLimits{}).withDefaults().freeFailures() + 1; got[401] != n || got[429] != 10-n {
+		t.Fatalf("statuses %v, want %d evaluated and the rest refused", got, n)
 	}
 }
 
@@ -189,10 +205,15 @@ func TestEnrollPasswordIsRateLimited(t *testing.T) {
 	b.fullLogin("carol", "")
 	startEnroll(t, b)
 	body := `{"code":"000000","password":"` + wrongPassword + `"}`
-	for range 5 {
+	// From a session the wrong passwords count against the session, which
+	// ends after five of them; the account never waits.
+	for range 4 {
 		expect(t, b.post("/api/auth/totp/enroll", body), 401, "invalid_credentials")
 	}
-	expect(t, b.post("/api/auth/totp/enroll", body), 429, "rate_limited")
+	expect(t, b.post("/api/auth/totp/enroll", body), 401, "unauthenticated")
+	rr, _ := b.me()
+	expect(t, rr, 401, "unauthenticated")
+	b.fullLogin("carol", "")
 }
 
 // stepUpCopy logs in, lets the step-up expire, copies the cookie and steps up

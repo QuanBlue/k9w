@@ -256,8 +256,14 @@ func TestGroupsMembers(t *testing.T) {
 	if m := strs(g["members"]); len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	if epoch("bob") != before+1 {
+	// ops has a custom row, so its new members gained rights: sessions ended, and
+	// neither had a second factor, so each got an enrollment link.
+	added := epoch("bob")
+	if added <= before {
 		t.Fatal("epoch not bumped")
+	}
+	if p, _ := r.json()["promoted"].([]any); len(p) != 2 {
+		t.Fatalf("promoted: %s", r.body)
 	}
 	u, _ := e.users.Get(context.Background(), "bob")
 	if len(u.Groups) != 2 {
@@ -268,7 +274,7 @@ func TestGroupsMembers(t *testing.T) {
 	}
 	// Adding again changes nothing.
 	r = c.post(groupPath("ops", "/members"), `{"add":["bob"]}`)
-	if r.status != 200 || epoch("bob") != before+1 {
+	if r.status != 200 || epoch("bob") != added {
 		t.Fatalf("%d, epoch %d", r.status, epoch("bob"))
 	}
 

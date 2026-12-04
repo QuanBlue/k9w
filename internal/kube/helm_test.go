@@ -797,3 +797,34 @@ func TestHelmWatcher(t *testing.T) {
 		t.Fatal("EOF")
 	}
 }
+
+// What the assistant's card checks before it offers a rollback: the writes
+// HelmRollback makes to the objects of the two manifests.
+func TestRollbackAccess(t *testing.T) {
+	a, c := newFakeHelmAPI(t)
+	ask := func(cur, tgt string) []string {
+		t.Helper()
+		got, err := c.RollbackAccess(context.Background(), "default", cur, tgt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range got {
+			out = append(out, x.Verb+" "+x.Resource+" "+x.Namespace+" "+x.Name)
+		}
+		return out
+	}
+	// The objects of both are gone from the cluster here: they are created.
+	if got, want := ask(manifestV2, manifestV1), []string{"create configmaps default ", "create deployments default ", "delete services default web"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got, want := ask(manifestV1, manifestV2), []string{"create configmaps default ", "create deployments default ", "create services default "}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if _, err := c.RollbackAccess(context.Background(), "default", manifestV1, "apiVersion: x.io/v1\nkind: Widget\nmetadata: {name: w}\n"); err == nil {
+		t.Fatal("a kind the cluster does not serve")
+	}
+	if w := a.writes(); len(w) != 0 {
+		t.Fatalf("wrote %q", w)
+	}
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessEntry, AdminCluster } from "./api";
-import { accessCell, allNamespacesRow, cleanTable, effective, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
+import { accessCell, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
 
 const e = (subject: "user" | "group", name: string, role: AccessEntry["role"], namespaces: string[] = []): AccessEntry => ({ subject, name, role, namespaces });
 
@@ -109,5 +109,22 @@ describe("the signed-in user", () => {
     expect(roleLabel({ access: { role: "editor", all: false, namespaces: ["k9w-e2e"], nsRoles: { "k9w-e2e": "editor" } } })).toBe("editor in k9w-e2e");
     expect(roleLabel({ access: { role: "admin", all: true, namespaces: [] } })).toBe("");
     expect(roleLabel(null)).toBe("");
+  });
+});
+
+describe("rows only a k9w:admin may change", () => {
+  it("are every row but a viewer's and a \"none\" one", () => {
+    expect(grantsClusterAdmin(e("user", "amy", "viewer"))).toBe(false);
+    expect(grantsClusterAdmin(e("user", "amy", "viewer", ["kube-system"]))).toBe(false);
+    expect(grantsClusterAdmin({ ...e("user", "amy", "admin"), none: true })).toBe(false);
+    expect(grantsClusterAdmin(e("user", "amy", "editor", ["dev"]))).toBe(true);
+    expect(grantsClusterAdmin(e("user", "amy", "admin", ["dev"]))).toBe(true);
+    expect(grantsClusterAdmin(e("group", "ops", "custom"))).toBe(true);
+  });
+  it("compare tables by those rows alone", () => {
+    const kept = e("user", "amy", "editor", ["dev"]);
+    expect(adminRows([kept, e("user", "bob", "viewer")])).toBe(adminRows([kept]));
+    expect(adminRows([kept])).not.toBe(adminRows([]));
+    expect(adminRows([e("user", "amy", "editor", ["dev", "qa"])])).not.toBe(adminRows([kept]));
   });
 });

@@ -47,6 +47,12 @@ change flags, chart values or the API.
 - The chart refuses `resources.limits.memory` below `128Mi` (the default stays `192Mi`; no limit
   is still allowed), and k9w logs a warning when its cgroup limit is below that.
 - **Upgrade note:** an upgrade with a lower limit now fails; raise it, or remove it.
+- Admin > Users: `i` (or `ⓘ Roles`) shows what a group can and cannot do, its access per cluster,
+  what the STATUS and ACCESS warnings mean, the access-table roles and a comparison of the four
+  built-in groups. The user and add-members dialogs offer it beside each group.
+- Admin > Users: the "Add members" dialog of a group can make a new user (`<New user>`, or `a`).
+  The add-user dialog opens with the group ticked, the enrollment link is shown once, and the
+  members dialog then lists the new account as added.
 
 ### Fixed
 
@@ -73,8 +79,31 @@ change flags, chart values or the API.
   that opens the current section only, summaries with how-to steps and key tables, search (`/`, `n`,
   `N`), links between sections (`f`, `Enter`, `Backspace`), a position line and progress bar, a narrow
   layout, and `?` then `g` opens the section of the view you are in.
+### Security: only k9w:admin gives cluster rights
+
+- **Access tables:** a `k9w:app-admin` may now add, change or remove only `viewer` rows and rows
+  with no namespace. Every `editor`, `admin` or `custom` row, in any namespace, needs `k9w:admin`.
+  The same line decides which accounts and groups an app admin may no longer change.
+- **Cluster connections:** adding a cluster, changing its kubeconfig, server, credential or TLS
+  settings, and changing or confirming the primary cluster's `kubeconfig` and `context` settings
+  need `k9w:admin`. App admins keep display names, header labels and colours, and the tests.
+- **Enrollment links no longer survive a promotion:** when an account gains `editor`, `admin`,
+  `custom` or `k9w:admin` rights in the console, its pending link and temporary password stop
+  working and its sessions end. If it had not finished enrolling (or had one of those pending),
+  the administrator making the change gets a new link, shown once (`promoted` in the API).
+- The assistant's proposal card cannot be confirmed when its permission check fails ("could not
+  check permission, try again"). A Helm rollback card now checks every write the rollback makes,
+  not only the release Secret.
+- **Upgrade notes:** existing tables, accounts and settings keep working; nobody loses access.
+  App admins who added clusters or gave editor or admin rows in team namespaces need a member of
+  `k9w:admin` for that now (add one in Admin > Users, or on the host with `k9w user`). People are
+  signed out once when they are given such rights. An account that had already enrolled keeps its
+  password and second factor: if an app admin may have enrolled it for someone else, reset both
+  (Admin > Users, `p` and `t`) before giving it rights. `k9w cluster access --set` and a backup
+  restore do not replace links; use `k9w user link <name>`.
 
 ### Security: k9w:app-admin cannot take over a cluster administrator
+
 
 - A `k9w:app-admin` who is not in `k9w:admin` could make a user in `k9w:admin` and keep its
   enrollment link, add the group to a user, or reset the password and second factor of an
@@ -88,8 +117,7 @@ change flags, chart values or the API.
 - **Access tables:** a `k9w:app-admin` could give itself `admin` in a cluster's table. Only
   `k9w:admin` may now add, change or remove a row that grants cluster-admin rights, delete a
   cluster whose table has edited rows of that kind, create a group, delete a group with such a
-  row, or change the group allowlist. App admins keep viewer roles and editor or admin roles in
-  namespaces other than `kube-system`. `k9w cluster access` on the host is not limited.
+  row, or change the group allowlist. (The entry above narrows what app admins keep to viewer roles.) `k9w cluster access` on the host is not limited.
 - Fixed a data race in the `exec.start` audit record of a shell that ends as it opens.
 ### Advanced tools (assess-1 WP12)
 

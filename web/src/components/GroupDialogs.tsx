@@ -5,6 +5,7 @@ import type { AdminUser } from "../api";
 import { groupNameProblem, namespaceProblem, parseNamespaces, rbacPreview, ROLES, type GroupRole } from "../groups";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Hints } from "./MenuBox";
 
 export type Scope = "cluster" | "namespaces";
 
@@ -150,14 +151,34 @@ export function GroupDialog(props: {
 
 const FILTER_FROM = 8;
 
-/** Add members to a group: the users that are not in it yet, filterable when there are many. */
-export function MembersDialog(props: { group: string; candidates: readonly AdminUser[]; onSave: (names: string[]) => void; onCancel: () => void }): JSX.Element {
+const TYPING = 'input:not([type="checkbox"]), textarea, select';
+
+/** Add members to a group: the users that are not in it yet, filterable when there are many, or a new one. */
+export function MembersDialog(props: {
+  group: string;
+  candidates: readonly AdminUser[];
+  /** Accounts made from this dialog, already in the group. */
+  added?: readonly string[];
+  /** Opens the add-user dialog over this one (button and the a key). */
+  onNewUser?: () => void;
+  /** Why no user can be made for this group; empty: one can. */
+  newUserOff?: string;
+  /** Shows what the group can do (button and the i key). */
+  onInfo?: () => void;
+  onSave: (names: string[]) => void;
+  onCancel: () => void;
+}): JSX.Element {
   let filterInput: HTMLInputElement | undefined;
   let firstBox: HTMLInputElement | undefined;
+  let newButton: HTMLButtonElement | undefined;
   const [q, setQ] = createSignal("");
   const [picked, setPicked] = createSignal(new Set<string>());
-  const shown = createMemo(() => props.candidates.filter((u) => u.username.includes(q().trim().toLowerCase())));
-  onMount(() => (filterInput ?? firstBox)?.focus());
+  const added = () => props.added ?? [];
+  const others = createMemo(() => props.candidates.filter((u) => !added().includes(u.username)));
+  const shown = createMemo(() => others().filter((u) => u.username.includes(q().trim().toLowerCase())));
+  const canCreate = () => !!props.onNewUser && !props.newUserOff;
+  // With nobody to tick, the new user is what there is to do.
+  onMount(() => (filterInput ?? firstBox ?? (canCreate() ? newButton : undefined))?.focus());
   // The filter text is not data: only the ticked users count.
   const guard = useDiscardGuard(() => isDirty(new Set<string>(), picked()), () => props.onCancel());
   function toggle(n: string, on: boolean) {
@@ -168,23 +189,45 @@ export function MembersDialog(props: { group: string; candidates: readonly Admin
   }
   return (
     <>
-    <Modal title={`Add members to ${props.group}`} onCancel={guard.request}>
+    <Modal title={`Add members to ${props.group}`} onCancel={guard.request} foot={<Hints items={[["tab", "next"], ["a", "new user"], ["i", "group info"], ["esc", "cancel"]]} />}>
       <form
         class="auth-form acct-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (picked().size > 0) props.onSave(props.candidates.filter((u) => picked().has(u.username)).map((u) => u.username));
+          if (picked().size > 0) props.onSave(others().filter((u) => picked().has(u.username)).map((u) => u.username));
+        }}
+        onKeyDown={(e) => {
+          // "a" and "i" as in the users list; a text field keeps its letters.
+          if ((e.key !== "a" && e.key !== "i") || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).matches?.(TYPING)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "i") props.onInfo?.();
+          else if (canCreate()) props.onNewUser!();
         }}
       >
-        <Show when={props.candidates.length === 0}>
+        <Show when={props.onInfo}>
+          <button type="button" class="linklike acct-info" onClick={() => props.onInfo!()}>
+            ⓘ What {props.group} can do (i)
+          </button>
+        </Show>
+        <Show when={others().length === 0}>
           <p class="acct-hint">Every other user is a member already.</p>
         </Show>
-        <Show when={props.candidates.length >= FILTER_FROM}>
+        <Show when={others().length >= FILTER_FROM}>
           <label for="mem-filter">Filter</label>
           <input ref={filterInput} id="mem-filter" autocomplete="off" spellcheck={false} value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
         </Show>
         <fieldset class="acct-groups acct-members">
           <legend>Users ({picked().size} selected)</legend>
+          <For each={added()}>
+            {(n) => (
+              <label class="check">
+                <input type="checkbox" checked disabled />
+                <span class="acct-group">{n}</span>
+                <span class="acct-note">new, added to {props.group}</span>
+              </label>
+            )}
+          </For>
           <For each={shown()}>
             {(u, i) => (
               <label class="check">
@@ -196,12 +239,22 @@ export function MembersDialog(props: { group: string; candidates: readonly Admin
           </For>
         </fieldset>
         <p class="acct-hint">The users' sessions end: they sign in again with the new groups.</p>
+        <Show when={props.newUserOff}>
+          <p class="acct-hint" role="note">
+            New user: {props.newUserOff}
+          </p>
+        </Show>
         <div class="row">
           <button type="submit" class="btn" disabled={picked().size === 0}>
             {"<Add>"}
           </button>
+          <Show when={props.onNewUser}>
+            <button ref={newButton} type="button" class="btn" disabled={!!props.newUserOff} title={props.newUserOff || "New user in this group (a)"} onClick={() => props.onNewUser!()}>
+              {"<New user>"}
+            </button>
+          </Show>
           <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
-            &lt;Cancel&gt;
+            {added().length > 0 ? "<Close>" : "<Cancel>"}
           </button>
         </div>
       </form>

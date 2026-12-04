@@ -3471,8 +3471,14 @@ button.link:hover {
   gap: 10px 2ch;
   align-items: start;
 }
+/* The connection fields as one fieldset, so they can be turned off together; its children stay in the grid. */
+.cl-conn {
+  display: contents;
+}
 .cl-grid > label,
-.cl-grid > .cl-label {
+.cl-grid > .cl-label,
+.cl-conn > label,
+.cl-conn > .cl-label {
   margin-top: 0;
   padding-top: 4px;
   color: var(--info-label);
@@ -3811,4 +3817,87 @@ button.link:hover {
   border-color: var(--look);
   background: var(--look);
   color: var(--bg);
+}
+
+/* Role info (Users): the button in the bar, the ⓘ beside a group, and the dialog. */
+.role-hint {
+  flex: none;
+  text-align: right;
+}
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0 4px;
+  color: var(--info-label);
+  font: inherit;
+  cursor: pointer;
+}
+.linklike:hover,
+.linklike:focus-visible {
+  text-decoration: underline;
+}
+.acct-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.acct-row > .check {
+  flex: 1;
+  min-width: 0;
+}
+.acct-info {
+  flex: none;
+  align-self: flex-start;
+}
+.dialog-confirm.role-info {
+  width: min(900px, 96vw);
+  max-width: 96vw;
+}
+.role-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.role-tabs select {
+  margin-left: auto;
+}
+.role-body {
+  max-height: min(58vh, 560px);
+  overflow: auto;
+  text-align: left;
+}
+.role-body h4 {
+  margin: 8px 0 2px;
+  color: var(--info-label);
+}
+.role-body p,
+.role-body ul,
+.role-body dl {
+  margin: 2px 0;
+}
+.role-body ul {
+  list-style: none;
+  padding: 0;
+}
+.role-body dd {
+  margin: 0 0 4px 16px;
+}
+.role-now {
+  color: var(--title);
+  font-weight: bold;
+}
+.role-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.role-table th,
+.role-table td {
+  border: 1px solid var(--input-border);
+  padding: 2px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.role-compare td {
+  text-align: center;
 }

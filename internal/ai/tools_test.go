@@ -17,18 +17,19 @@ import (
 
 // fakeReader is a Reader whose behaviour each test sets with function fields.
 type fakeReader struct {
-	resources func(ctx context.Context) ([]kube.APIResource, error)
-	lookup    func(ctx context.Context, g kube.GVR) (kube.APIResource, bool, error)
-	listTable func(ctx context.Context, g kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error)
-	getObject func(ctx context.Context, g kube.GVR, ns, name string) (kube.Object, error)
-	describe  func(ctx context.Context, g kube.GVR, ns, name string) (string, error)
-	logs      func(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error)
-	podMet    func(ctx context.Context, ns string, sel kube.Selectors) (map[string]kube.Usage, error)
-	nodeMet   func(ctx context.Context, sel kube.Selectors) (map[string]kube.Usage, error)
-	helmList  func(ctx context.Context, ns string) ([]kube.HelmInfo, string, error)
-	helmHist  func(ctx context.Context, ns, name string) ([]kube.HelmInfo, error)
-	helmGet   func(ctx context.Context, ns, name string, rev int) (*kube.HelmRelease, error)
-	canList   func(ctx context.Context, g kube.GVR, ns string) error
+	resources      func(ctx context.Context) ([]kube.APIResource, error)
+	lookup         func(ctx context.Context, g kube.GVR) (kube.APIResource, bool, error)
+	listTable      func(ctx context.Context, g kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error)
+	getObject      func(ctx context.Context, g kube.GVR, ns, name string) (kube.Object, error)
+	describe       func(ctx context.Context, g kube.GVR, ns, name string) (string, error)
+	logs           func(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error)
+	podMet         func(ctx context.Context, ns string, sel kube.Selectors) (map[string]kube.Usage, error)
+	nodeMet        func(ctx context.Context, sel kube.Selectors) (map[string]kube.Usage, error)
+	helmList       func(ctx context.Context, ns string) ([]kube.HelmInfo, string, error)
+	helmHist       func(ctx context.Context, ns, name string) ([]kube.HelmInfo, error)
+	helmGet        func(ctx context.Context, ns, name string, rev int) (*kube.HelmRelease, error)
+	rollbackAccess func(ctx context.Context, ns, cur, tgt string) ([]kube.Access, error)
+	canList        func(ctx context.Context, g kube.GVR, ns string) error
 }
 
 func (f *fakeReader) CanList(ctx context.Context, g kube.GVR, ns string) error {
@@ -108,6 +109,13 @@ func (f *fakeReader) HelmHistory(ctx context.Context, ns, name string) ([]kube.H
 		return nil, errNoFake
 	}
 	return f.helmHist(ctx, ns, name)
+}
+
+func (f *fakeReader) RollbackAccess(ctx context.Context, ns, cur, tgt string) ([]kube.Access, error) {
+	if f.rollbackAccess == nil {
+		return nil, nil
+	}
+	return f.rollbackAccess(ctx, ns, cur, tgt)
 }
 
 func (f *fakeReader) HelmGet(ctx context.Context, ns, name string, rev int) (*kube.HelmRelease, error) {

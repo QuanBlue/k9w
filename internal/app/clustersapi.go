@@ -137,9 +137,14 @@ func (c *clustersAPI) decode(r *http.Request) (clusterBody, error) {
 	return b, decodeBody(r, &b)
 }
 
+// errClusterConnection: the server address and the credentials of a cluster
+// decide as what k9w acts there, and so what everyone it impersonates can be.
+var errClusterConnection = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can add a cluster or change its kubeconfig, server or credentials"}
+
 // errAdminRows answers clusters.ErrAdminRows.
 var errAdminRows = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
-	Message: "only members of " + auth.AdminGroup + " can add, change or remove an access row that grants cluster-admin rights (admin or editor on all namespaces or kube-system, or a custom group)"}
+	Message: "only members of " + auth.AdminGroup + " can add, change or remove an access row with the editor, admin or custom role"}
 
 // clusterError maps the errors of internal/clusters to API errors. Their
 // messages name a field and never carry a credential; anything else is
@@ -179,8 +184,9 @@ func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Ac
 		o = audit.Failure
 		detail = ""
 	}
-	if errors.Is(err, clusters.ErrAdminRows) {
-		o, detail = audit.Denied, "reason="+errAdminRows.Code
+	var ae *auth.Error
+	if errors.Is(err, clusters.ErrAdminRows) || errors.As(err, &ae) && ae.Code == auth.ErrClusterAdminRequired.Code {
+		o, detail = audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code
 	}
 	c.audit.Record(audit.Event{
 		Time: c.now(), User: sess.Username, SourceIP: c.svc.ClientIP(r), Action: action,
@@ -207,6 +213,11 @@ func detailOf(a clusters.AdminInfo, force bool) string {
 }
 
 func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if !auth.IsClusterAdmin(sess) {
+		b, _ := c.decode(r) // for the id in the audit line
+		c.record(r, sess, audit.ClusterAdd, auditID(b.ID), errClusterConnection, "")
+		return errClusterConnection
+	}
 	if err := c.throttle(sess); err != nil {
 		return err
 	}
@@ -217,16 +228,25 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		}
 		return err
 	}
-	spec := b.spec("")
-	spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
-	a, err := c.reg.Add(actor(r, sess), spec, b.Force)
+	secure := c.svc.WatchPromotions(r, sess)
+	a, err := c.reg.Add(actor(r, sess), b.spec(""), b.Force)
 	c.refund(sess, err)
 	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
 	if err != nil {
 		return c.fail(w, err)
 	}
-	writeSettingsJSON(w, http.StatusCreated, map[string]any{"cluster": a})
+	writeCluster(w, http.StatusCreated, a, secure())
 	return nil
+}
+
+// writeCluster answers a saved cluster, with the new links of the accounts the
+// change gave rights to.
+func writeCluster(w http.ResponseWriter, status int, a clusters.AdminInfo, promoted []auth.PromotedLink) {
+	out := map[string]any{"cluster": a}
+	if len(promoted) > 0 {
+		out["promoted"] = promoted
+	}
+	writeSettingsJSON(w, status, out)
 }
 
 func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
@@ -234,6 +254,10 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	b, err := c.decode(r)
 	if err != nil {
 		return err
+	}
+	if b.connects() && !auth.IsClusterAdmin(sess) {
+		c.record(r, sess, audit.ClusterUpdate, auditName(id), errClusterConnection, "")
+		return errClusterConnection
 	}
 	// Saving a cluster connects to it, except a change of the access table or of the
 	// label and colour alone.
@@ -246,6 +270,11 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
 	var a clusters.AdminInfo
+	// Only a change of the table can give rights, and only k9w:admin's gets through.
+	var secure func() []auth.PromotedLink
+	if (b.Access != nil || b.AllowedGroups != nil) && auth.IsClusterAdmin(sess) {
+		secure = c.svc.WatchPromotions(r, sess)
+	}
 	if b.lookOnly() {
 		a, err = c.reg.SetLook(actor(r, sess), id, b.spec(id))
 	} else {
@@ -270,7 +299,11 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if err != nil {
 		return c.fail(w, err)
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": a})
+	var promoted []auth.PromotedLink
+	if secure != nil {
+		promoted = secure()
+	}
+	writeCluster(w, http.StatusOK, a, promoted)
 	return nil
 }
 

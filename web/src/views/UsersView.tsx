@@ -9,6 +9,7 @@ import {
   ADMIN_GROUP,
   ApiError,
   CLUSTER_ADMIN_ONLY,
+  type PromotedLink,
   createGroup,
   createUser,
   deleteGroup,
@@ -32,10 +33,11 @@ import {
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
-import { EnrollLinkDialog, UserDialog } from "../components/AccountDialogs";
+import { EnrollLinkDialog, PromotedLinksDialog, UserDialog } from "../components/AccountDialogs";
 import { RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
+import { RoleInfoDialog } from "../components/RoleInfoDialog";
 import { accessClass, addableUsers, buildTree, CLOSED, groupUid, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
@@ -97,6 +99,7 @@ export function passkeyHostLine(s: SignInStatus | null): string {
 }
 
 type Dlg =
+  | { k: "promoted"; links: PromotedLink[] }
   | { k: "add"; initial: string[] }
   | { k: "groups"; u: AdminUser }
   | { k: "group" }
@@ -282,6 +285,43 @@ export function UsersView(): JSX.Element {
     load(false);
   }
 
+  /** change() for a change of groups: shows the new links of the accounts it gave rights to. */
+  async function changeGroups(what: string, fn: () => Promise<{ promoted?: PromotedLink[] }>, done: string) {
+    let links: PromotedLink[] | undefined;
+    await change(what, async () => (links = (await fn()).promoted), done);
+    if (links?.length) setDlg({ k: "promoted", links });
+  }
+
+  // The add-user dialog and its link, over the members dialog. They live outside
+  // it: closing that one while the account is made must not lose the link.
+  const [sub, setSub] = createSignal<{ k: "add"; group: string } | { k: "link"; user: string; link: EnrollLink } | null>(null);
+  const [added, setAdded] = createSignal<string[]>([]);
+  const [creating, setCreating] = createSignal(false);
+  /** The group whose rights are shown, over whatever dialog asked. */
+  const [about, setAbout] = createSignal<string | null>(null);
+
+  /** The group of the row under the cursor, else the first one. */
+  function showRoles() {
+    const c = cur();
+    const g = c?.group?.name ?? c?.user?.groups[0] ?? groups()[0];
+    if (g) setAbout(g);
+  }
+
+  async function createMember(group: string, name: string, gs: string[]) {
+    setSub(null);
+    setCreating(true);
+    try {
+      const r = await withStepUp(() => createUser(name, gs));
+      if (gs.includes(group)) setAdded((a) => [...a, name]);
+      else env.flash(`${name} created, not in ${group}`, "warn");
+      setSub({ k: "link", user: name, link: r.enroll });
+    } catch (e) {
+      env.flash(adminError("add user", e), "err");
+    }
+    setCreating(false);
+    load(false);
+  }
+
   /** The selected user, unless it is the caller's own account. */
   function target(what: string): AdminUser | undefined {
     const c = cur();
@@ -338,6 +378,8 @@ export function UsersView(): JSX.Element {
     let u: AdminUser | undefined;
     let g: AdminGroup | undefined;
     switch (b.action) {
+      case "roleInfo":
+        return showRoles();
       case "userAdd": {
         const here = cur()?.group?.name;
         const usable = (x: string) => groups().includes(x) && !lockedGroups().includes(x);
@@ -370,6 +412,7 @@ export function UsersView(): JSX.Element {
       case "groupMembers":
         if (!(g = groupHere("add members"))) return;
         if (lockedGroups().includes(g.name)) return env.flash(`add members: ${g.name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+        setAdded([]);
         return setDlg({ k: "members", g });
       case "memberRemove": {
         if (!tree()) return env.flash("remove from group: this is the flat list; press v for the groups tree", "warn");
@@ -539,6 +582,7 @@ export function UsersView(): JSX.Element {
     const g = t.group;
     const off = lockedGroups().includes(g.name);
     return [
+      { key: "i", label: "info", title: "What this group can do (i)", onClick: () => setAbout(g.name) },
       { key: "m", label: "add member", title: off ? CLUSTER_ADMIN_ONLY : "Add members to the group (m)", disabled: off, onClick: go("groupMembers") },
       {
         key: "D",
@@ -580,6 +624,11 @@ export function UsersView(): JSX.Element {
         bar={
           <>
             <p class="set-keyhint">? keys</p>
+            <div class="role-hint">
+              <button type="button" tabindex="-1" class="linklike" title="What each group and role can do (i)" onClick={showRoles}>
+                ⓘ Roles (i)
+              </button>
+            </div>
             <Show when={signin()?.untrustedProxy}>
               {(p) => (
                 <div class="us-warn" role="alert">
@@ -604,7 +653,7 @@ export function UsersView(): JSX.Element {
             </Show>
             <Show when={anyLocked()}>
               <div class="us-reach" role="note" aria-label="Cluster administrators">
-                <b>k9w:admin only:</b> accounts and groups with cluster-admin rights ({lockedGroups().join(", ")}) are read-only for you.
+                <b>k9w:admin only:</b> accounts and groups with editor, admin or custom rights on a cluster ({lockedGroups().join(", ")}) are read-only for you.
               </div>
             </Show>
             <Show when={reachLine()}>
@@ -623,6 +672,7 @@ export function UsersView(): JSX.Element {
         {(d) =>
           d.k === "add" ? (
             <UserDialog
+              onInfo={setAbout}
               groups={groups()}
               locked={lockedGroups()}
               initial={d.initial}
@@ -644,6 +694,7 @@ export function UsersView(): JSX.Element {
             />
           ) : d.k === "groups" ? (
             <UserDialog
+              onInfo={setAbout}
               name={d.u.username}
               groups={groups()}
               locked={lockedGroups()}
@@ -652,7 +703,7 @@ export function UsersView(): JSX.Element {
               onCancel={close}
               onSave={(name, gs) => {
                 close();
-                void change("edit groups", () => patchUser(name, { groups: gs }), `${name}: groups ${gs.join(", ")}; their sessions ended`);
+                void changeGroups("edit groups", () => patchUser(name, { groups: gs }), `${name}: groups ${gs.join(", ")}; their sessions ended`);
               }}
             />
           ) : d.k === "group" ? (
@@ -676,10 +727,15 @@ export function UsersView(): JSX.Element {
             <MembersDialog
               group={d.g.name}
               candidates={addableUsers(users(), d.g)}
+              added={added()}
+              onInfo={() => setAbout(d.g.name)}
+              newUserOff={lockedGroups().includes(d.g.name) ? CLUSTER_ADMIN_ONLY : ""}
+              // One at a time: the button stays on, so the focus comes back to it.
+              onNewUser={() => !creating() && setSub({ k: "add", group: d.g.name })}
               onCancel={close}
               onSave={(names) => {
                 close();
-                void change("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
+                void changeGroups("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
               }}
             />
           ) : d.k === "confirm" ? (
@@ -695,10 +751,43 @@ export function UsersView(): JSX.Element {
                 void d.run();
               }}
             />
+          ) : d.k === "promoted" ? (
+            <PromotedLinksDialog links={d.links} onClose={close} />
           ) : (
             <EnrollLinkDialog user={d.user} url={d.link.url} expiresAt={d.link.expiresAt} created={d.created} onClose={close} />
           )
         }
+      </Show>
+      <Show when={sub()} keyed>
+        {(s) =>
+          s.k === "add" ? (
+            <UserDialog
+              onInfo={setAbout}
+              groups={groups()}
+              locked={lockedGroups()}
+              initial={[s.group]}
+              existing={users().map((u) => u.username)}
+              onCancel={() => setSub(null)}
+              onSave={(name, gs) => void createMember(s.group, name, gs)}
+            />
+          ) : (
+            <EnrollLinkDialog user={s.user} url={s.link.url} expiresAt={s.link.expiresAt} created onClose={() => setSub(null)} />
+          )
+        }
+      </Show>
+      <Show when={about()} keyed>
+        {(g) => (
+          <RoleInfoDialog
+            group={g}
+            groups={groups()}
+            details={glist() ?? []}
+            clusters={clusters()}
+            onClose={() => {
+              setAbout(null);
+              if (!dlg() && !sub()) focusGrid();
+            }}
+          />
+        )}
       </Show>
     </>
   );

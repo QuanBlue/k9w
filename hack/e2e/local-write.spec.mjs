@@ -503,7 +503,11 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     expect(y2).toContain("name: k9w-ns-editor-edit");
     applyAccess(y2);
     expect((await api(page, "POST", "/api/admin/clusters/default/rbac-applied", {})).status).toBe(200);
+    // Gaining rights ended the user's session: signing in again shows them.
     await sp.reload();
+    await signIn(sp, scoped);
+    await expect(sp.locator(".auth-title")).toHaveText("Two-factor verification");
+    await sp.fill("#totp-code", await nextTotp(scoped.secret));
     await expect(sp.locator("dl.info")).toContainText(`editor in ${NS}`);
     await loaded(sp);
     await selectRow(sp, "lw-delete");

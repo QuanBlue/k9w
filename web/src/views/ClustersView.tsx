@@ -7,7 +7,7 @@
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { ADMIN_ROWS_ONLY, adminRows } from "../access";
+import { ADMIN_ROWS_ONLY, adminRows, CONNECTION_ADMIN_ONLY } from "../access";
 import {
   ADMIN_GROUP,
   addCluster,
@@ -25,10 +25,12 @@ import {
   type AccessEntry,
   type AdminCluster,
   type ClusterTest,
+  type PromotedLink,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
 import { AccessDialog } from "../components/AccessDialog";
+import { PromotedLinksDialog } from "../components/AccountDialogs";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
@@ -43,7 +45,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "look"; cluster: AdminCluster };
+type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -230,6 +232,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     let c: AdminCluster | undefined;
     switch (b.action) {
       case "clusterAdd":
+        if (restricted()) return void env.flash(`add cluster: ${CONNECTION_ADMIN_ONLY}`, "warn");
         if (canWrite("add cluster")) openForm();
         return;
       case "clusterEdit":
@@ -277,7 +280,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
 
   async function onSave(f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
     const edit = dlgCluster();
-    const body = clusterBody(f, !!edit, force, edit);
+    // Without k9w:admin only the name, label and colour go: anything of the connection is refused.
+    const full = clusterBody(f, !!edit, force, edit);
+    const body = edit && restricted() ? { displayName: f.displayName.trim() || undefined, label: full.label, color: full.color } : full;
     try {
       const r = await withStepUp(() => (edit ? updateCluster(edit.id, body) : addCluster(body)));
       close();
@@ -303,10 +308,12 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       const r = await withStepUp(() => putClusterAccess(c.cluster.id, access));
       close();
       load(false);
-      if (r.cluster.rbacStale) {
-        env.flash(`access to ${c.cluster.id} saved; its RBAC manifest is out of date: apply it on the cluster`, "warn");
-        setRbac(c.cluster.id);
-      } else env.flash(`access to ${c.cluster.id} saved`);
+      // The new links first, then the manifest to apply.
+      const manifest = r.cluster.rbacStale ? () => void setRbac(c.cluster.id) : undefined;
+      if (r.cluster.rbacStale) env.flash(`access to ${c.cluster.id} saved; its RBAC manifest is out of date: apply it on the cluster`, "warn");
+      else env.flash(`access to ${c.cluster.id} saved`);
+      if (r.promoted?.length) setDlg({ k: "promoted", links: r.promoted, then: manifest });
+      else manifest?.();
       return null;
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
@@ -386,8 +393,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     {
       key: "a",
       label: "add cluster",
-      title: writable() ? "Add a remote cluster (a)" : `Cannot add: ${problem() || "the clusters cannot be saved here"}`,
-      disabled: !writable(),
+      title: restricted() ? CONNECTION_ADMIN_ONLY : writable() ? "Add a remote cluster (a)" : `Cannot add: ${problem() || "the clusters cannot be saved here"}`,
+      disabled: restricted() || !writable(),
       onClick: () => act({ action: "clusterAdd" } as Binding),
     },
     {
@@ -456,13 +463,21 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       <Show when={dlg()} keyed>
         {(d) =>
           d.k === "primary" ? (
-            <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
+            <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} restricted={restricted()} onSave={savePrimary} onCancel={close} />
+          ) : d.k === "promoted" ? (
+            <PromotedLinksDialog
+              links={d.links}
+              onClose={() => {
+                close();
+                d.then?.();
+              }}
+            />
           ) : d.k === "access" ? (
             <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
           ) : d.k === "look" ? (
             <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
           ) : d.k === "form" ? (
-            <ClusterDialog cluster={d.cluster} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
+            <ClusterDialog cluster={d.cluster} restricted={restricted()} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (
             <ConfirmDialog
               title="Delete cluster"

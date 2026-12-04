@@ -26,9 +26,9 @@ func TestAdminGrant(t *testing.T) {
 		want   bool
 	}{
 		{"x", []string{"k9w:viewer"}, false},
-		{"x", []string{"k9w:editor"}, false},
+		{"x", []string{"k9w:editor"}, true},
 		{"x", []string{"k9w:app-admin"}, false},
-		{"nsadmin", nil, false},
+		{"nsadmin", nil, true},
 		{"look", nil, false},
 		{"x", []string{"ops"}, true},
 		{"x", []string{"k9w:admin"}, true},
@@ -78,6 +78,8 @@ func TestAdminRightsFailsClosed(t *testing.T) {
 func TestSameAdminRows(t *testing.T) {
 	viewer := ent(SubjectGroup, "k9w:viewer", RoleViewer)
 	dev := ent(SubjectUser, "amy", RoleAdmin, "dev")
+	devEdit := ent(SubjectUser, "amy", RoleEditor, "dev")
+	look := ent(SubjectUser, "amy", RoleViewer, "kube-system")
 	wide := ent(SubjectUser, "amy", RoleEditor)
 	system := ent(SubjectUser, "amy", RoleEditor, "kube-system")
 	custom := ent(SubjectGroup, "ops", RoleCustom)
@@ -91,7 +93,14 @@ func TestSameAdminRows(t *testing.T) {
 		same     bool
 	}{
 		{"nothing", nil, tb(), true},
-		{"viewer and namespace rows", nil, tb(viewer, dev, none), true},
+		{"viewer and none rows", nil, tb(viewer, look, none), true},
+		{"change and remove viewer rows", tb(viewer, look), tb(), true},
+		{"add a namespace admin", nil, tb(dev), false},
+		{"add a namespace editor", tb(viewer), tb(viewer, devEdit), false},
+		{"widen the namespaces of a row", tb(devEdit), tb(ent(SubjectUser, "amy", RoleEditor, "dev", "qa")), false},
+		{"remove a namespace editor", tb(devEdit), tb(), false},
+		{"turn a namespace row to none", tb(dev), tb(none), false},
+		{"keep a namespace row", tb(devEdit), tb(devEdit, viewer), true},
 		{"the implicit row written out", nil, tb(ent(SubjectGroup, AdminGroup, RoleAdmin)), true},
 		{"order", tb(wide, custom), tb(custom, viewer, wide), true},
 		{"add all namespaces", nil, tb(wide), false},

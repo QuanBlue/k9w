@@ -7,7 +7,9 @@
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { ADMIN_ROWS_ONLY, adminRows } from "../access";
 import {
+  ADMIN_GROUP,
   addCluster,
   ApiError,
   deleteCluster,
@@ -47,6 +49,9 @@ const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
 export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const env = useEnv();
+  const restricted = () => !env.me.groups.includes(ADMIN_GROUP);
+  /** Deleting a cluster drops its table: not for this caller when its rows that grant cluster-admin rights were edited. */
+  const keptRows = (c: AdminCluster) => restricted() && adminRows(c.access) !== adminRows([]);
   const st = props.store;
   const m = createTableModel();
   onCleanup(() => m.dispose());
@@ -248,6 +253,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
+        if (keptRows(c)) return void env.flash(`delete cluster: ${c.id}: ${ADMIN_ROWS_ONLY}`, "warn");
         return setDlg({ k: "confirm", id: c.id });
       }
       case "select":
@@ -372,7 +378,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      { key: "^d", label: "delete", title: "Delete the cluster (ctrl-d)", danger: true, disabled: !writable(), onClick: go("clusterDelete") },
+      { key: "^d", label: "delete", title: keptRows(c) ? ADMIN_ROWS_ONLY : "Delete the cluster (ctrl-d)", danger: true, disabled: !writable() || keptRows(c), onClick: go("clusterDelete") },
     ];
   }
 
@@ -452,7 +458,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
           d.k === "primary" ? (
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
           ) : d.k === "access" ? (
-            <AccessDialog cluster={d.cluster} onSave={onAccessSave} onCancel={close} />
+            <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
           ) : d.k === "look" ? (
             <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
           ) : d.k === "form" ? (

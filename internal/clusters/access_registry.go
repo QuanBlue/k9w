@@ -365,6 +365,9 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 	if err := r.freshLocked(ctx); err != nil {
 		return AdminInfo{}, err
 	}
+	if spec.KeepAdminRows && !sameAdminRows(r.accessOf(r.primary).entries, table) {
+		return AdminInfo{}, ErrAdminRows
+	}
 	return r.setAccessLocked(ctx, DefaultID, table, nil)
 }
 

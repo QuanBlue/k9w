@@ -55,13 +55,21 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 			s.log.Error("admin: reading user", "err", err)
 			return ErrUnavailable
 		}
+		after := slices.DeleteFunc(slices.Clone(u.Groups), func(g string) bool { return g == group })
+		if slices.Contains(add, n) {
+			after = append(after, group)
+		}
+		if err := s.guardAccount(r.Context(), sess, n, u.Groups, after); err != nil {
+			s.adminRecord(r, sess, audit.UserGroups, n, err)
+			return err
+		}
 		if slices.Contains(remove, n) && slices.Contains(u.Groups, group) && len(u.Groups) == 1 {
 			return errLastGroup
 		}
 	}
 	apply := func(name string, adding bool) error {
 		changed, last := false, false
-		_, err := s.update(r, name, func(u *store.User) {
+		_, err := s.guardedUpdate(r, sess, name, func(u *store.User) {
 			switch {
 			case adding && !slices.Contains(u.Groups, group):
 				u.Groups = append(slices.Clone(u.Groups), group)
@@ -103,15 +111,12 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 
 // RecordGroup writes a group_create or group_delete audit event.
 func (s *Service) RecordGroup(r *http.Request, sess Session, a audit.Action, group string, err error) {
-	o := audit.Success
-	if err != nil {
-		o = audit.Failure
-	}
+	o, detail := outcomeOf(err)
 	group = strings.Map(func(c rune) rune {
 		if c < ' ' || c == 0x7f {
 			return -1
 		}
 		return c
 	}, group)
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "groups", Name: group, Outcome: o})
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "groups", Name: group, Outcome: o, Detail: detail})
 }

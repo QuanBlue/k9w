@@ -361,6 +361,10 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP, passkeys and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 | POST | `/api/admin/users/{name}/unlock` | | `{user}`; clears the sign-in waits of the name (every address and device). Allowed on the caller's own account. Audited as `user_unlock` |
+
+**Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, cluster-admin rights, nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` lists the allowlisted groups that carry such rights (empty for `k9w:admin`). The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
+
+The same answer, from a caller outside `k9w:admin`, for: `POST` or `PUT /api/admin/clusters...` whose table adds, changes or removes a row that grants cluster-admin rights; `DELETE /api/admin/clusters/{id}` when the table's rows of that kind are not those of a new cluster; `POST /api/admin/groups`; `DELETE /api/admin/groups/{name}` of a group with such a row; and `PUT /api/admin/settings` that changes `groups`.
 | GET | `/api/admin/signin` | | `{delayed: [{username, until?, addresses, devices, overCap, capUntil?, failures}], unknownNames, cap, capPer, untrustedProxy?: {peer, first, last, count}}`: the accounts that wait now, how many names that are not accounts wait, and a peer that sent forwarding headers without being a trusted proxy (last 24 hours) |
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
@@ -514,7 +518,7 @@ the sessions of every replica.
 ### B.8b Backup
 
 The Backup section of the admin console ([ADR 0016](decisions/0016-backup-restore.md), "The
-admin console"). Local and in-cluster mode. Every route needs `k9w:admin` (`403 admin_required`).
+admin console"). Local and in-cluster mode. Every route needs `k9w:admin` or `k9w:app-admin` (`403 admin_required`); export, preview and restore (here and from the bucket, appendix J) need `k9w:admin` (`403 cluster_admin_required`).
 Export, preview and restore also need the `Origin` (when sent), `X-CSRF-Token` and a step-up
 within the last **5 minutes** (`401 stepup_required`); the restore needs one made **after its
 preview**. The passphrase is never logged, stored or answered.

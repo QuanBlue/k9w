@@ -93,6 +93,9 @@ type groupsAPI struct {
 	// decide what it may do); a group that is deleted leaves every table. Nil: none.
 	grant  func(ctx context.Context, group string) error
 	forget func(ctx context.Context, group string) error
+	// rights says whether a group has cluster-admin rights in an access table
+	// (clusters.Registry.AdminRights). Nil: every group does.
+	rights auth.ClusterRights
 	log    *slog.Logger
 }
 
@@ -384,7 +387,20 @@ func (g *groupsAPI) checkBind(ctx context.Context, sess auth.Session, role strin
 	return nil
 }
 
+// A new group gets a custom row on the primary cluster, and deleting a group
+// takes its rows away: only a k9w:admin may do either to a row that grants
+// cluster-admin rights.
+var (
+	errGroupCreateAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+		Message: "only members of " + auth.AdminGroup + " can create a group: it gets a custom access row, which can grant cluster-admin rights"}
+	errGroupDeleteAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+		Message: "only members of " + auth.AdminGroup + " can delete this group: an access row gives it cluster-admin rights"}
+)
+
 func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGroupRequest) error {
+	if !auth.IsClusterAdmin(sess) {
+		return errGroupCreateAdmin
+	}
 	if !reGroupName.MatchString(req.Name) {
 		return groupsErr(http.StatusBadRequest, "invalid_group", "a group name is lowercase letters, digits and : . _ -, starts and ends with a letter or digit, and has at most 64 characters")
 	}
@@ -517,7 +533,7 @@ func persistGroups(st *settings.Store, groups []string) error {
 
 func (g *groupsAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	name := r.PathValue("name")
-	err := g.doRemove(r, name)
+	err := g.doRemove(r, sess, name)
 	g.svc.RecordGroup(r, sess, audit.GroupDelete, name, err)
 	if err != nil {
 		return err
@@ -526,7 +542,7 @@ func (g *groupsAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	return nil
 }
 
-func (g *groupsAPI) doRemove(r *http.Request, name string) error {
+func (g *groupsAPI) doRemove(r *http.Request, sess auth.Session, name string) error {
 	if slices.Contains(builtinGroups, name) {
 		return groupsErr(http.StatusConflict, "group_builtin", "built-in groups cannot be deleted")
 	}
@@ -538,6 +554,9 @@ func (g *groupsAPI) doRemove(r *http.Request, name string) error {
 	cur := g.policy.Allowed()
 	if !slices.Contains(cur, name) {
 		return groupsErr(http.StatusNotFound, "group_not_found", "no such group")
+	}
+	if !auth.IsClusterAdmin(sess) && (g.rights == nil || g.rights(r.Context())("", []string{name})) {
+		return errGroupDeleteAdmin
 	}
 	sn, err := g.snapshot(r.Context())
 	if err != nil {

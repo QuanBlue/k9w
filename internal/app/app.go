@@ -501,7 +501,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 					res, err := reg.Resolve(id)
 					return res.Identity, err
 				},
-				grant: reg.GrantGroup, forget: reg.ForgetGroup,
+				grant: reg.GrantGroup, forget: reg.ForgetGroup, rights: reg.AdminRights,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil
@@ -522,6 +522,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
+		// Who only a k9w:admin may change: the access tables say.
+		svc.SetClusterRights(reg.AdminRights)
 		(&clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),

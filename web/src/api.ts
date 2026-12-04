@@ -581,11 +581,15 @@ export interface AdminUser {
   suspectPasskeys?: number;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
+  /** Has cluster-admin rights and the caller is not in k9w:admin: the API refuses every change. */
+  locked?: boolean;
 }
 
 export const ADMIN_GROUP = "k9w:admin";
 /** Administers k9w without Kubernetes rights of its own (assess-1 D4): those come from the access tables. */
 export const APP_ADMIN_GROUP = "k9w:app-admin";
+/** Why a k9w:app-admin cannot change an account or a group with cluster-admin rights. */
+export const CLUSTER_ADMIN_ONLY = "it has cluster-admin rights: only members of k9w:admin can change it";
 export const isAdmin = (me: Me) => me.mode === "local" && (me.groups.includes(ADMIN_GROUP) || me.groups.includes(APP_ADMIN_GROUP));
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
@@ -635,7 +639,7 @@ export interface EnrollLink {
 export const signInStatus = (o: { background?: boolean } = {}) => request<SignInStatus>("/api/admin/signin", o);
 
 export const listUsers = (o: { background?: boolean } = {}) =>
-  request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
+  request<{ users: AdminUser[]; groups: string[]; adminGroup: string; lockedGroups?: string[] }>("/api/admin/users", o);
 /** The answer carries the only copy of the new user's enrollment link. */
 export const createUser = (username: string, groups: string[]) =>
   request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: { username, groups } });

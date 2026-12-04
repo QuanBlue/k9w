@@ -9,7 +9,7 @@
 
 import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { getNamespaces, listGroups, listUsers, type AccessEntry, type AccessRole, type AdminCluster } from "../api";
-import { ADMIN_GROUP, allNamespacesRow, cleanTable, effective, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
+import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 
@@ -40,6 +40,8 @@ const HINTS = [
 
 export function AccessDialog(props: {
   cluster: AdminCluster;
+  /** The caller is not in k9w:admin: rows that grant cluster-admin rights are read-only and none can be added. */
+  restricted?: boolean;
   /** Saves the table; resolves with an error text, or null when it is stored (the caller closes the dialog). */
   onSave: (access: AccessEntry[]) => Promise<string | null>;
   onCancel: () => void;
@@ -53,6 +55,9 @@ export function AccessDialog(props: {
   const initial = JSON.stringify(entries(rows()));
   const guard = useDiscardGuard(() => JSON.stringify(entries(rows())) !== initial, () => props.onCancel());
   let add!: HTMLButtonElement;
+  /** The rows that were there and are read-only for this caller. */
+  const fixed = new WeakSet<Row>(props.restricted ? rows().filter((r) => grantsClusterAdmin(entries([r])[0]!)) : []);
+  const refused = () => !!props.restricted && adminRows(entries(rows())) !== adminRows(props.cluster.access);
 
   onMount(() => {
     add.focus();
@@ -91,6 +96,7 @@ export function AccessDialog(props: {
     const all = entries(rows());
     const p = tableProblem(all);
     if (p) return setErr(p);
+    if (refused()) return setErr(ADMIN_ROWS_ONLY);
     setBusy(true);
     const msg = await props.onSave(all);
     setBusy(false);
@@ -129,7 +135,8 @@ export function AccessDialog(props: {
             </div>
             <Index each={rows()}>
               {(r, i) => (
-                <div class="ac-row" role="row">
+                // A fieldset disables every control of a read-only row at once.
+                <fieldset class="ac-row" role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : undefined}>
                   <select aria-label={`row ${i + 1} subject`} value={r().subject} disabled={r().role === "custom"} onChange={(e) => patch(i, { subject: e.currentTarget.value as Row["subject"] })}>
                     <option value="user">user</option>
                     <option value="group">group</option>
@@ -215,10 +222,15 @@ export function AccessDialog(props: {
                       &lt;x&gt;
                     </button>
                   </Show>
-                </div>
+                </fieldset>
               )}
             </Index>
           </div>
+          <Show when={props.restricted}>
+            <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:admin only">
+              {ADMIN_ROWS_ONLY}
+            </div>
+          </Show>
           <Show when={wide().length > 0}>
             <div class="cl-warn" role="note">
               On all namespaces, kube-system and the other system namespaces included: {wide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
@@ -233,7 +245,7 @@ export function AccessDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={busy()}>
+            <button type="submit" class="btn" disabled={busy() || refused()} title={refused() ? ADMIN_ROWS_ONLY : undefined}>
               &lt;{busy() ? "Saving…" : "Save"}&gt;
             </button>
             <button ref={add} type="button" class="btn" onClick={addRow}>

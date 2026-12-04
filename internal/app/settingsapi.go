@@ -136,6 +136,9 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	return rows
 }
 
+var errSettingsGroupsAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can change the group allowlist: a group in it can have an access row that grants cluster-admin rights"}
+
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
@@ -257,6 +260,12 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	if len(changed) == 0 {
 		return errNothingToChange
+	}
+	// A group added to the allowlist can bring back a custom access row, and
+	// one taken out loses its rows.
+	if slices.Contains(changed, "groups") && !auth.IsClusterAdmin(sess) {
+		s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Denied, Detail: "reason=" + errSettingsGroupsAdmin.Code})
+		return errSettingsGroupsAdmin
 	}
 	if err := s.preCheck(r.Context(), ncfg, changed, next); err != nil {
 		return err

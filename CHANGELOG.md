@@ -7,6 +7,23 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Security: k9w:app-admin cannot take over a cluster administrator
+
+- A `k9w:app-admin` who is not in `k9w:admin` could make a user in `k9w:admin` and keep its
+  enrollment link, add the group to a user, or reset the password and second factor of an
+  administrator. Now only `k9w:admin` may create, change, delete, reset, sign out or unlock an
+  account with cluster-admin rights (`k9w:admin`, or through an access table: `admin` or
+  `editor` on all namespaces or in `kube-system`, or a custom group). Others get
+  `403 cluster_admin_required` and the console shows those accounts read-only.
+- **Backup export, check and restore (file and bucket) now need `k9w:admin`:** a backup holds
+  every account and the signing keys. `k9w:app-admin` keeps the status and "run now". If only
+  app admins did backups, add one of them to `k9w:admin` (`k9w user` on the host has no limit).
+- **Access tables:** a `k9w:app-admin` could give itself `admin` in a cluster's table. Only
+  `k9w:admin` may now add, change or remove a row that grants cluster-admin rights, delete a
+  cluster whose table has edited rows of that kind, create a group, delete a group with such a
+  row, or change the group allowlist. App admins keep viewer roles and editor or admin roles in
+  namespaces other than `kube-system`. `k9w cluster access` on the host is not limited.
+- Fixed a data race in the `exec.start` audit record of a shell that ends as it opens.
 ### Advanced tools (assess-1 WP12)
 
 - TCP port forwarding: the port-forward dialog has a `Type` field, and a TCP forward is used with

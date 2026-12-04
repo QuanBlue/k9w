@@ -28,6 +28,8 @@ export function UserDialog(props: {
   /** Set when editing: the name is fixed. */
   name?: string;
   groups: readonly string[];
+  /** Groups the caller may not give (cluster-admin rights, k9w:admin only). */
+  locked?: readonly string[];
   initial: readonly string[];
   existing: readonly string[];
   onSave: (name: string, groups: string[]) => void;
@@ -82,14 +84,15 @@ export function UserDialog(props: {
             {(g, i) => (
               <label class="check">
                 <input
-                  ref={(el) => i() === 0 && (firstBox = el)}
+                  ref={(el) => i() === props.groups.findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
                   type="checkbox"
                   checked={picked().has(g)}
+                  disabled={props.locked?.includes(g)}
                   onChange={(e) => toggle(g, e.currentTarget.checked)}
                 />
                 <span class="acct-group">{g}</span>
-                <Show when={GROUP_NOTES[g]}>
-                  <span class="acct-note">{GROUP_NOTES[g]}</span>
+                <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
+                  <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:admin can give it" : GROUP_NOTES[g]}</span>
                 </Show>
               </label>
             )}

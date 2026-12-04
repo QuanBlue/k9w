@@ -137,6 +137,10 @@ func (c *clustersAPI) decode(r *http.Request) (clusterBody, error) {
 	return b, decodeBody(r, &b)
 }
 
+// errAdminRows answers clusters.ErrAdminRows.
+var errAdminRows = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can add, change or remove an access row that grants cluster-admin rights (admin or editor on all namespaces or kube-system, or a custom group)"}
+
 // clusterError maps the errors of internal/clusters to API errors. Their
 // messages name a field and never carry a credential; anything else is
 // logged and answered without detail.
@@ -144,6 +148,8 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 	var inv *clusters.InvalidError
 	var unr *clusters.UnreachableError
 	switch {
+	case errors.Is(err, clusters.ErrAdminRows):
+		return errAdminRows
 	case errors.As(err, &inv):
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: inv.Error()}
 	case errors.As(err, &unr):
@@ -172,6 +178,9 @@ func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Ac
 	if err != nil {
 		o = audit.Failure
 		detail = ""
+	}
+	if errors.Is(err, clusters.ErrAdminRows) {
+		o, detail = audit.Denied, "reason="+errAdminRows.Code
 	}
 	c.audit.Record(audit.Event{
 		Time: c.now(), User: sess.Username, SourceIP: c.svc.ClientIP(r), Action: action,
@@ -208,7 +217,9 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		}
 		return err
 	}
-	a, err := c.reg.Add(actor(r, sess), b.spec(""), b.Force)
+	spec := b.spec("")
+	spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
+	a, err := c.reg.Add(actor(r, sess), spec, b.Force)
 	c.refund(sess, err)
 	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
 	if err != nil {
@@ -238,7 +249,9 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if b.lookOnly() {
 		a, err = c.reg.SetLook(actor(r, sess), id, b.spec(id))
 	} else {
-		a, err = c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
+		spec := b.spec(id)
+		spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
+		a, err = c.reg.Update(actor(r, sess), id, spec, b.Force)
 		if !b.accessOnly() {
 			c.refund(sess, err)
 		}
@@ -263,7 +276,11 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 
 func (c *clustersAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	id := r.PathValue("id")
-	err := c.reg.Remove(r.Context(), id)
+	remove := c.reg.Remove
+	if !auth.IsClusterAdmin(sess) {
+		remove = c.reg.RemoveKeepingAdminRows
+	}
+	err := remove(r.Context(), id)
 	c.record(r, sess, audit.ClusterRemove, auditID(id), err, "")
 	if err != nil {
 		return c.clusterError(err)

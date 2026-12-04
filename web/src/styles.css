@@ -3502,6 +3502,11 @@ button.link:hover {
   overflow: auto;
 }
 .ac-row {
+  /* A read-only entry is a disabled fieldset: no frame of its own. */
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 9ch minmax(14ch, 1fr) 11ch minmax(18ch, 1.4fr) 6ch;
   gap: 6px 1.5ch;

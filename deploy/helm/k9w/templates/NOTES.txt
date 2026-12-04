@@ -153,8 +153,14 @@ restoring one deletes the conversations stored at that time.
 {{- end }}
 
 k9w keeps its state (accounts, keys, sign-ins, statistics, assistant settings and conversations,
-remote clusters) in the Secrets k9w-* of this namespace. They are kept when the release is
-uninstalled. Back the whole state up with `k9w backup`, or in the admin console (Backup), before
+remote clusters) in the Secrets k9w-* of this namespace.
+{{- if eq (toString ((.Values.uninstall | default dict).keepData)) "true" }}
+`helm uninstall` KEEPS them and the volumes (uninstall.keepData).
+{{- else }}
+`helm uninstall` DELETES them, with the volumes this chart created: set uninstall.keepData=true
+(helm upgrade) before it to keep them (docs/deploy.md "Uninstall").
+{{- end }}
+Back the whole state up with `k9w backup`, or in the admin console (Backup), before
 upgrades, and turn on scheduled backups (backup.objectStorage); docs/deploy.md "Backup and restore".
 {{- if and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
 An admission policy refuses to empty or delete these Secrets (stateGuard).

@@ -65,6 +65,23 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- end -}}
 
 {{/*
+Refuses a memory limit below the least k9w runs with (docs/deploy.md "Memory"): one
+password hash alone takes 64 MiB. No limit is allowed. Takes the limit, a quantity.
+*/}}
+{{- define "k9w.checkMemory" -}}
+{{- $q := . -}}
+{{- if not (kindIs "invalid" $q) -}}
+{{- $s := toString $q -}}
+{{- $units := dict "" 1.0 "m" 0.001 "k" 1000.0 "M" 1000000.0 "G" 1000000000.0 "T" 1000000000000.0 "P" 1000000000000000.0 "E" 1000000000000000000.0 "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "Pi" 1125899906842624.0 "Ei" 1152921504606846976.0 -}}
+{{- $unit := regexFind "(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)$" $s -}}
+{{- $bytes := mulf (float64 (trimSuffix $unit $s)) (get $units $unit) -}}
+{{- if lt (float64 $bytes) 134217728.0 -}}
+{{- fail (printf "resources.limits.memory %q is below 128Mi, the least k9w runs with: it would be OOM-killed at a sign-in. Use 192Mi (the default) or more, or remove the limit (docs/deploy.md \"Memory\")" $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Parsed external URL as a dict: scheme, host (no port), path (base path, "" at the
 root). Fails with a clear message on bad input.
 */}}
@@ -187,7 +204,7 @@ NetworkPolicy).
 {{- if eq $u.scheme "http" }}{{ $port = 80 }}{{ end -}}
 {{- with regexFind ":[0-9]+$" $u.host }}{{ $port = trimPrefix ":" . | atoi }}{{ end -}}
 {{- if $role -}}
-{{- include "k9w.checkAudience" (($ob.webIdentity).audience | default "sts.amazonaws.com") -}}
+{{- include "k9w.checkAudience" (dict "audience" (($ob.webIdentity).audience | default "sts.amazonaws.com") "api" (($ob.webIdentity).apiAudiences | default list)) -}}
 {{- end -}}
 {{- $_ := set $r "on" true -}}
 {{- $_ := set $r "webIdentity" (not (empty $role)) -}}
@@ -205,13 +222,16 @@ NetworkPolicy).
 {{- /*
 Fails for an audience of the web identity token that an API server accepts: the token goes
 to the STS endpoint, and with such an audience it would work there as k9w's ServiceAccount.
-These are the default audiences of common distributions; a cluster with its own
---api-audiences cannot be recognised here. Takes the audience.
+Known are the default audiences of common distributions, and those the operator names in
+webIdentity.apiAudiences; k9w itself also compares the token with its own at start.
+Takes a dict: audience, api (a list).
 */ -}}
 {{- define "k9w.checkAudience" -}}
-{{- $a := . | toString | trim | lower -}}
-{{- if or (not $a) (has $a (list "api" "kubernetes" "k3s" "rke2")) (regexMatch "^(https?://)?kubernetes(\\.default(\\.svc(\\.[a-z0-9.-]+)?)?)?\\.?(:[0-9]+)?(/.*)?$" $a) (hasPrefix "https://container.googleapis.com/" $a) -}}
-{{- fail (printf "backup.objectStorage.webIdentity.audience %q is an audience of the Kubernetes API server (or empty): whoever receives the token at the STS endpoint could use it against the cluster as k9w. Use the audience of the identity provider registered with your cloud (sts.amazonaws.com on AWS)" .) -}}
+{{- $a := .audience | toString | trim | lower -}}
+{{- $declared := false -}}
+{{- range .api }}{{ if eq (. | toString | trim | lower | trimSuffix "/") (trimSuffix "/" $a) }}{{ $declared = true }}{{ end }}{{ end -}}
+{{- if or (not $a) $declared (has $a (list "api" "kubernetes" "k3s" "rke2")) (regexMatch "^(https?://)?kubernetes(\\.default(\\.svc(\\.[a-z0-9.-]+)?)?)?\\.?(:[0-9]+)?(/.*)?$" $a) (hasPrefix "https://container.googleapis.com/" $a) -}}
+{{- fail (printf "backup.objectStorage.webIdentity.audience %q is an audience of the Kubernetes API server (or empty): whoever receives the token at the STS endpoint could use it against the cluster as k9w. Use the audience of the identity provider registered with your cloud (sts.amazonaws.com on AWS)" .audience) -}}
 {{- end -}}
 {{- end -}}
 

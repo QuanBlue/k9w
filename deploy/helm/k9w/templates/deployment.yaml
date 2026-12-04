@@ -23,6 +23,7 @@
 {{- $replicas := int .Values.replicaCount -}}
 {{- $ha := gt $replicas 1 -}}
 {{- include "k9w.checkReplicas" . -}}
+{{- include "k9w.checkMemory" ((.Values.resources).limits).memory -}}
 {{- $psc := deepCopy .Values.podSecurityContext -}}
 {{- if and (or $persist $auditPersist) (not (hasKey $psc "fsGroup")) -}}
 {{- $_ := set $psc "fsGroup" (default 65532 $psc.runAsGroup) -}}
@@ -251,6 +252,10 @@ spec:
             - name: K9W_BACKUP_S3_CREDENTIALS_DIR
               value: /etc/k9w/backup/s3
             {{- else }}
+            {{- with $ob.webIdentity.apiAudiences }}
+            - name: K9W_API_AUDIENCES
+              value: {{ join "," . | quote }}
+            {{- end }}
             - name: K9W_BACKUP_S3_ROLE_ARN
               value: {{ $ob.webIdentity.roleArn | quote }}
             - name: K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE

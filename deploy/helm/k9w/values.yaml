@@ -378,7 +378,8 @@ extraVolumeMounts: []
 # (`--set resources.limits=null`; without a memory limit k9w sets no Go memory limit and
 # the node is the only bound). The 192Mi limit covers a login hash (64 MiB argon2id)
 # in the server and a `k9w user add|passwd` hash in a second process at the same time.
-# The 96Mi request keeps k9w from being packed onto a full node and evicted first.
+# The 96Mi request keeps k9w from being packed onto a full node and evicted first. The chart
+# refuses a memory limit below 128Mi, the least k9w can run with.
 # LARGE CLUSTERS: five users on 20,000 pods peak near 240 MiB, above this limit; set
 # limits.memory to 512Mi there (docs/deploy.md "Memory"). An OOM kill drops shells and
 # resets the per-address sign-in limit.
@@ -512,6 +513,9 @@ backup:
       # Use the audience of the identity provider you registered with the cloud
       # (sts.amazonaws.com on AWS).
       audience: sts.amazonaws.com
+      # The audiences your API server accepts, if you set its --api-audiences: k9w and the
+      # chart refuse them as the audience above. The common defaults are known already.
+      apiAudiences: []
       # Default https://sts.<region>.amazonaws.com (.amazonaws.com.cn for cn-* regions). Must be https.
       stsEndpoint: ""
       # An existing ConfigMap with the key ca.crt: certificates ADDED to the system roots for the STS
@@ -534,6 +538,18 @@ affinity: {}
 # release first (the policy goes with it, the Secrets stay).
 stateGuard:
   enabled: true
+
+# ---- Uninstall (docs/deploy.md "Uninstall") ------------------------------------------
+# `helm uninstall` deletes everything k9w stored in the cluster: accounts, keys, saved
+# clusters, assistant settings and conversations, statistics (the Secrets k9w-*) and the
+# volumes this chart created. A pre-delete Job does it; upgrades and rollbacks never delete
+# anything. keepData: true keeps them all, for a later install in the same namespace. The
+# value of the last install or upgrade counts, so set it before you uninstall. Back up first
+# with `k9w backup` if in doubt. `helm uninstall --no-hooks` keeps the data too.
+# Careful: Helm also uninstalls (and so deletes) when `helm install --atomic` fails, and Flux
+# does with an install remediation: set keepData when installing over data you want to keep.
+uninstall:
+  keepData: false
 
 # ---- Availability --------------------------------------------------------------------
 # With replicaCount above 1. enabled: false: no PodDisruptionBudget. Set minAvailable or

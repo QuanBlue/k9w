@@ -1,0 +1,187 @@
+{{- /*
+Removes k9w's data when the release is uninstalled (docs/deploy.md "Uninstall").
+The state Secrets and the volumes carry helm.sh/resource-policy=keep, so that an
+upgrade or a rollback can never delete them; this pre-delete hook, which only
+`helm uninstall` starts, deletes them. uninstall.keepData=true leaves it out.
+
+Only with a cluster to look into: where the manifests are rendered and applied by
+something else (`helm template`, the Kustomize base), the Job would run at once and
+wipe a running install.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $online := not (empty (lookup "v1" "Secret" $ns "")) -}}
+{{- if and $online (ne (toString ((.Values.uninstall | default dict).keepData)) "true") -}}
+{{- $fullname := include "k9w.fullname" . -}}
+{{- $name := printf "%s-cleanup" ($fullname | trunc 55 | trimSuffix "-") -}}
+{{- if eq (include "k9w.serviceAccountName" .) $name -}}
+{{- fail "serviceAccount.name: that is the ServiceAccount of the uninstall cleanup" -}}
+{{- end -}}
+{{- /* Its own name label: the Service and the NetworkPolicy of k9w must not select the pod. */ -}}
+{{- $selector := dict "app.kubernetes.io/name" (printf "%s-cleanup" .Chart.Name) "app.kubernetes.io/instance" .Release.Name -}}
+{{- $secrets := splitList " " (include "k9w.secretNames" .) -}}
+{{- $claims := list -}}
+{{- range $suffix, $v := dict "data" .Values.persistence "audit" ((.Values.audit).persistence | default dict) -}}
+{{- $claim := printf "%s-%s" $fullname $suffix -}}
+{{- /* A claim named in existingClaim is yours, whatever its name. */ -}}
+{{- if ne (toString ($v | default dict).existingClaim) $claim -}}
+{{- $claims = append $claims $claim -}}
+{{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+automountServiceAccountToken: false
+---
+# By name only. It reads no Secret: patch (to allow the delete) and delete.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ join ", " $secrets }}]
+    verbs: [patch, delete]
+  {{- if $claims }}
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    resourceNames: [{{ join ", " $claims }}]
+    verbs: [get, delete]
+  {{- end }}
+  # To leave the state alone when another k9w runs here.
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# The API server only (for a namespace that denies egress by default).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports:
+        {{- range .Values.networkPolicy.apiServer.ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+      {{- with .Values.networkPolicy.apiServer.cidrs }}
+      to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      {{- end }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "0"
+    # A failed Job stays for its log and stops the uninstall; run it again, or
+    # `helm uninstall --no-hooks` to keep the data.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        {{- toYaml $selector | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: cleanup
+          image: {{ include "k9w.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - uninstall-cleanup
+            - --release={{ .Release.Name }}
+            - --secrets={{ join "," $secrets }}
+            - --claims={{ join "," $claims }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+{{- end }}

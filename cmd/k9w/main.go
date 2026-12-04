@@ -71,6 +71,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return restoreCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
 	case "port-forward":
 		return portForwardCommand(args[1:], stdin, stdout, stderr, os.Getenv)
+	// Run by the pre-delete hook of the chart; not listed in the usage.
+	case "uninstall-cleanup":
+		return uninstallCommand(args[1:], stdout, stderr, os.Getenv)
 	case "version":
 		fmt.Fprintf(stdout, "k9w %s (commit %s, built %s)\n", version, commit, date)
 		return 0

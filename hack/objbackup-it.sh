@@ -91,7 +91,7 @@ state | grep -q 'NoSuchBucket' && ok "status: the error" || bad "status: the err
 
 echo "== k9w backup --to, an age-keygen key"
 # renovate: datasource=go depName=filippo.io/age
-if (cd /tmp && GOFLAGS=-mod=mod go run filippo.io/age/cmd/age-keygen@v1.2.1 -o "$w/age-id.txt") >/dev/null 2>&1; then
+if (cd /tmp && GOFLAGS=-mod=mod go run filippo.io/age/cmd/age-keygen@v1.4.0 -o "$w/age-id.txt") >/dev/null 2>&1; then
   apub=$(sed -n 's/^# public key: //p' "$w/age-id.txt")
   "$k" backup --users-file "$w/src/users.json" --to s3://backups/manual/ --recipient "$apub" >/dev/null 2>&1 && ok "backup --to" || bad "backup --to"
   mkey=$("$k" backup list s3://backups/manual/ | awk 'NR==2{print $1}')

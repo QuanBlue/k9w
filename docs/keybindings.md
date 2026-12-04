@@ -285,6 +285,16 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 
 `Shift-f` on a pod, a container or a service opens a dialog like the one of k9s: choose a declared port, or type another (for a service, one of its ports; k9w picks a ready pod behind it). With login on it needs a TOTP code from the last 15 minutes. The result shows the link, with `<Open>` (a new tab), `<Copy>` and `<Close>`.
 
+The dialog's `Type` field chooses between `HTTP` (that link) and `TCP`, for databases and other protocols a browser cannot speak. A TCP forward shows a command and the link; run the command on your own computer and paste the link at its prompt:
+
+```
+k9w port-forward --local-port 5432
+```
+
+It listens on `127.0.0.1` only (`--address ::1` for IPv6), carries every local connection to the pod port through k9w, and exits when the forward ends. `K9W_PF_LINK` or `--link-file` give the link without a prompt, `--ca-file` trusts a private certificate authority. The link is never taken as an argument, which other users of the machine could read.
+
+The command is the `k9w` program itself. Releases ship no binaries yet, so build it on your computer, from a checkout of the repository (`go build ./cmd/k9w`) or with `go install github.com/QuanBlue/k9w/cmd/k9w@<version>` for a version that has it.
+
 | Key | In the dialog |
 |---|---|
 | `Tab` `Shift-Tab` | Next or previous field or button |
@@ -292,7 +302,7 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 | `←` `→` | Move between the buttons of the result |
 | `Esc`, a click outside | Close |
 
-`:pf` lists your active forwards of every cluster with pod, port, service, idle time, bytes in and out, and age.
+`:pf` lists your active forwards of every cluster with pod, port, service, type (`http` or `tcp`), idle time, bytes in and out, and age.
 
 | Key | In `:pf` |
 |---|---|
@@ -346,6 +356,9 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
 | `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |
 | `:rbac <namespace>/<role>` | The rules of a namespaced Role |
+| `:can-i` `[namespace]` (`:cani`) | What you may do in a namespace: the resource and verb table of [RBAC rules](#rbac-rules), cluster-wide grants included. `:ns` and the number keys of namespaces switch it |
+| `:can-i <verb> <resource> [name]` | One check, answered `yes` or `no` in the status line, e.g. `:can-i delete deploy -n team`; `-n all` asks about all namespaces |
+| `:can-i ... --as <user>` | The same about another k9w account (members of `k9w:admin` or `k9w:app-admin`) |
 | `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
 | `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |

@@ -120,6 +120,8 @@ type portForwardRequest struct {
 	Service string `json:"service,omitempty"`
 	// Port is a port of the pod, or of the Service.
 	Port int `json:"port"`
+	// TCP asks for a raw TCP tunnel (k9w port-forward) instead of the HTTP link.
+	TCP bool `json:"tcp,omitempty"`
 }
 
 func (q portForwardRequest) check() error {
@@ -148,6 +150,7 @@ type forwardView struct {
 	Pod          string    `json:"pod"`
 	Port         int       `json:"port"`
 	Service      string    `json:"service,omitempty"`
+	TCP          bool      `json:"tcp,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	LastActiveAt time.Time `json:"lastActiveAt"`
@@ -161,7 +164,7 @@ func viewForward(i portforward.Info) forwardView {
 		cluster = clusters.DefaultID
 	}
 	return forwardView{
-		ID: i.ID, Cluster: cluster, Namespace: i.Target.Namespace, Pod: i.Target.Pod, Port: i.Target.Port, Service: i.Target.Service,
+		ID: i.ID, Cluster: cluster, Namespace: i.Target.Namespace, Pod: i.Target.Pod, Port: i.Target.Port, Service: i.Target.Service, TCP: i.Target.TCP,
 		CreatedAt: i.Created.UTC(), ExpiresAt: i.Expires.UTC(), LastActiveAt: i.LastActive.UTC(), BytesIn: i.BytesIn, BytesOut: i.BytesOut,
 	}
 }
@@ -187,12 +190,20 @@ func (s *Server) createPortForward(w http.ResponseWriter, r *http.Request) {
 		if q.Service != "" {
 			a.ev.Resource, a.ev.Name = "v1/services", q.Service
 		}
-		a.ev.Detail = fmt.Sprintf("op=start port=%d", q.Port)
+		a.ev.Detail = fmt.Sprintf("op=start port=%d%s", q.Port, protoDetail(q.TCP))
 	}
 	a.run = func(r *http.Request, c *kube.Client, ev *audit.Event) error {
 		return s.startPortForward(w, r, c, q, ev)
 	}
 	s.gate(w, r, a)
+}
+
+// protoDetail marks the audit lines of a TCP tunnel.
+func protoDetail(tcp bool) string {
+	if tcp {
+		return " proto=tcp"
+	}
+	return ""
 }
 
 func (s *Server) startPortForward(w http.ResponseWriter, r *http.Request, c *kube.Client, q portForwardRequest, ev *audit.Event) error {
@@ -201,7 +212,7 @@ func (s *Server) startPortForward(w http.ResponseWriter, r *http.Request, c *kub
 	if err := s.pf.Room(ctx, user); err != nil {
 		return limitRefusal(err)
 	}
-	target := portforward.Target{Cluster: sc.id.Cluster, Namespace: q.Namespace, Pod: q.Pod, Port: q.Port}
+	target := portforward.Target{Cluster: sc.id.Cluster, Namespace: q.Namespace, Pod: q.Pod, Port: q.Port, TCP: q.TCP}
 	var aliases []string
 	if q.Service != "" {
 		pod, port, err := c.ServiceBackend(ctx, q.Namespace, q.Service, q.Port)
@@ -263,7 +274,7 @@ func (s *Server) startPortForward(w http.ResponseWriter, r *http.Request, c *kub
 	if err != nil {
 		return limitRefusal(err)
 	}
-	detail := fmt.Sprintf("op=start id=%s port=%d", info.ID, target.Port)
+	detail := fmt.Sprintf("op=start id=%s port=%d%s", info.ID, target.Port, protoDetail(target.TCP))
 	if target.Service != "" {
 		detail += " service=" + target.Service
 	}
@@ -389,8 +400,8 @@ func (s *Server) checkForward(account kube.Identity, key string, factory *kube.F
 
 // portForwardStopped writes the audit line of a forward's end.
 func (s *Server) portForwardStopped(i portforward.Info, reason string) {
-	detail := fmt.Sprintf("op=stop id=%s end=%s in=%d out=%d seconds=%d",
-		i.ID, reason, i.BytesIn, i.BytesOut, int64(time.Since(i.Created).Round(time.Second)/time.Second))
+	detail := fmt.Sprintf("op=stop id=%s end=%s in=%d out=%d seconds=%d%s",
+		i.ID, reason, i.BytesIn, i.BytesOut, int64(time.Since(i.Created).Round(time.Second)/time.Second), protoDetail(i.Target.TCP))
 	s.record(audit.Event{
 		User: i.User, Action: audit.PortForward, Outcome: audit.Success,
 		Resource: "v1/pods", Namespace: i.Target.Namespace, Name: i.Target.Pod,

@@ -153,6 +153,25 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
 });
 
+test(":can-i: the viewer's own rights, one check, and no other account's", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "can-i");
+  await expect(title(page)).toContainText(`CanI(${NS})`);
+  await expect(page).toHaveURL(`${BASE}/ns/${NS}/can-i`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name} in namespace ${NS}`);
+  await expect(page.locator(".cani-note")).toContainText("This server is read-only");
+  expect(await names(page)).toContain("pods");
+  await command(page, "can-i get pods");
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get pods in ${NS}`);
+  await command(page, "can-i delete pods");
+  await expect(page.locator(".flash").first()).toContainText(`no - you: delete pods in ${NS}`);
+  const other = await api(page, "GET", `/api/cani?namespace=${NS}&user=${admin.name}`);
+  expect(other.status).toBe(403);
+  expect(other.body.error.code).toBe("admin_required");
+});
+
 test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {
   await page.goto(`${BASE}/ns/${NS}/configmaps`);
   await loaded(page);
@@ -228,6 +247,26 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+  await signOut();
+});
+
+test("admin: :can-i --as shows what the viewer's account may do", async () => {
+  await totpLogin(admin);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, `can-i ${NS} --as ${viewer.name}`);
+  await expect(title(page)).toContainText(`CanI(${viewer.name}@${NS})`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name}`);
+  await command(page, `can-i get secrets -n ${NS} --as ${viewer.name}`);
+  await expect(page.locator(".flash").first()).toContainText(`no - ${viewer.name}: get secrets`);
+  await command(page, `can-i get secrets -n ${NS}`);
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get secrets`);
+  await command(page, `can-i --as nobody-here`);
+  await expect(page.locator(".frame .banner.err")).toContainText("no such account");
+  // The next sign-in returns to the page left; leave the pods list.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
   await signOut();
 });
 

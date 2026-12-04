@@ -69,6 +69,7 @@ export const FORWARD_COLS: Col[] = [
   { name: "POD", priority: 0 },
   { name: "PORT", priority: 0 },
   { name: "SERVICE", priority: 0 },
+  { name: "TYPE", priority: 0 },
   { name: "CLUSTER", priority: 0 },
   { name: "IDLE", priority: 0 },
   { name: "IN", priority: 0 },
@@ -85,9 +86,14 @@ export function forwardRows(list: readonly PortForward[], now = Date.now()): Row
     uid: f.id,
     ns: f.namespace,
     name: f.pod,
-    cells: [f.pod, String(f.port), f.service ?? "", f.cluster, since(f.lastActiveAt), humanBytes(f.bytesIn), humanBytes(f.bytesOut), since(f.createdAt)],
+    cells: [f.pod, String(f.port), f.service ?? "", f.tcp ? "tcp" : "http", f.cluster, since(f.lastActiveAt), humanBytes(f.bytesIn), humanBytes(f.bytesOut), since(f.createdAt)],
   }));
 }
+
+/** The local port suggested for k9w port-forward: ports below 1024 need rights on most systems. */
+export const localPortFor = (port: number): number => (port >= 1024 ? port : port + 8000);
+
+export const tunnelCommand = (port: number): string => `k9w port-forward --local-port ${localPortFor(port)}`;
 
 // The server shows a forward's link once, when it makes it: the link is a key.
 // It is kept in memory only, until the page is left or the person signs out.

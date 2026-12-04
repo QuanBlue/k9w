@@ -60,6 +60,8 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- `:can-i`: what you, or for administrators another account, may do in a namespace
+- Raw TCP port forwarding with `k9w port-forward`, for databases and other protocols
 - Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox ([details](docs/security.md#port-forwarding)).
 - The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.

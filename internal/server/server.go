@@ -150,6 +150,9 @@ type Options struct {
 	// AIKeys stores personal API keys for the assistant; nil makes their
 	// routes answer 501 (dev mode, no store).
 	AIKeys AIKeys
+	// Accounts reads a stored account, for can-i about another account
+	// (ErrNoAccount when there is none). Nil: only one's own rights.
+	Accounts func(ctx context.Context, name string) (Account, error)
 	// PortForwards, when set, keeps the port forwards where every replica reads
 	// them, so that any of them serves them. Auth must then be a SessionSharer.
 	PortForwards *portforward.Records
@@ -172,6 +175,7 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	protect   *protect.Policy
+	accounts  func(ctx context.Context, name string) (Account, error)
 	diag      *diag.Cache
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
@@ -265,6 +269,7 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:            o.AI,
 		aiKeys:        o.AIKeys,
+		accounts:      o.Accounts,
 		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
@@ -350,6 +355,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/diag", s.api(s.handleDiag))
+	mux.Handle("/api/cani", s.api(s.handleCanI))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))

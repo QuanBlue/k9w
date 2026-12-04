@@ -1,6 +1,7 @@
 // Parser and autocomplete for the ":" command bar.
 
 import { SECTIONS, parseSection, type AdminSection } from "./admin";
+import { CANI_WORDS, parseCanI, type CanIArgs } from "./cani";
 import { isClusterId } from "./cluster";
 import { isNamespace } from "./names";
 import { xrayable } from "./nav";
@@ -20,6 +21,8 @@ export type Command =
   | { kind: "xray"; res: ResourceInfo; ns?: string }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
   | { kind: "rbac"; name?: string; ns?: string }
+  /** What an account may do (can-i): rules of a namespace, or one check. */
+  | ({ kind: "cani" } & CanIArgs)
   | { kind: "guide" }
   | { kind: "about" }
   | { kind: "quit" }
@@ -46,7 +49,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray"];
+export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
@@ -94,6 +97,10 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     const name = arg.slice(slash + 1);
     if (!name || name.includes("/")) return usage;
     return isNamespace(ns) ? { kind: "rbac", ns, name } : { kind: "error", message: `invalid namespace name: ${ns}` };
+  }
+  if (CANI_WORDS.includes(cmd)) {
+    const a = parseCanI(args);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "cani", ...a };
   }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
   if (cmd === "pulses" || cmd === "pulse" || cmd === "pu") {
@@ -207,7 +214,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
-  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu";
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || CANI_WORDS.includes(head);
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);

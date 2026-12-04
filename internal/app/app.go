@@ -447,6 +447,24 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
+		opts.Accounts = func(ctx context.Context, name string) (server.Account, error) {
+			u, err := a.users.Get(ctx, name)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				return server.Account{}, server.ErrNoAccount
+			case err != nil:
+				return server.Account{}, err
+			}
+			out := server.Account{Groups: u.Groups}
+			// As a sign-in would answer.
+			switch {
+			case u.Disabled:
+				out.Refused = "the account is disabled"
+			case factory.CheckIdentity(kube.Identity{Username: u.Username, Groups: u.Groups}) != nil:
+				out.Refused = "the account has groups that are not allowed"
+			}
+			return out, nil
+		}
 		if central.forwards != nil {
 			// Any replica serves a port forward (ADR 0015).
 			opts.PortForwards = portforward.NewRecords(central.forwards, log)

@@ -92,6 +92,9 @@ type Target struct {
 	Pod       string
 	Port      int
 	Service   string // the Service the user named, "" for a pod
+	// TCP: the forward is served only as a raw TCP tunnel (tunnel.go), not
+	// by the HTTP proxy. omitempty keeps the records of HTTP forwards as before.
+	TCP bool `json:",omitempty"`
 }
 
 // Spec describes a new forward.
@@ -333,9 +336,14 @@ func (m *Manager) Create(ctx context.Context, s Spec) (Info, string, error) {
 
 func (m *Manager) newForward(id string, token [sha256.Size]byte, s Spec, created time.Time) *forward {
 	now := m.o.Now()
+	// A tunnel holds a pod connection of its own for as long as it lives.
+	slots := m.o.MaxRequests
+	if s.Target.TCP {
+		slots = m.o.MaxConns
+	}
 	f := &forward{
 		id: id, token: token, spec: s, created: created, verified: now, now: m.o.Now,
-		slots: make(chan struct{}, m.o.MaxRequests), conns: map[*podConn]struct{}{},
+		slots: make(chan struct{}, slots), conns: map[*podConn]struct{}{},
 	}
 	f.last.Store(now.UnixNano())
 	f.pushedLast = now.UnixNano()

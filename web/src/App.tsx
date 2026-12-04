@@ -2,10 +2,11 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
 import { lazyDialog, lazyView } from "./components/Lazy";
+import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
 import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
@@ -104,6 +105,7 @@ const KeysDialog = lazy(
     (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
   ),
 );
+const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
 const PortForwardsView = lazy(orElse(() => import("./views/PortForwardsView"), PortForwardsMissing));
 function PortForwardsMissing(): JSX.Element {
@@ -157,6 +159,7 @@ type ViewSpec =
   | { kind: "pulses" }
   | { kind: "bookmarks" }
   | { kind: "portforwards" }
+  | { kind: "cani" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
   | { kind: "shell" };
@@ -385,6 +388,16 @@ export function App(props: AppProps): JSX.Element {
       if (!res || !xrayable(res) || r.ns === CLUSTER_NS) return { kind: "error", message: "open an xray with :xray <resource> [namespace]" };
       return { kind: "xray", res };
     }
+    // Nor is can-i: /ns/<namespace>/can-i[/<account>].
+    if (r.resource === CANI_RES) {
+      if (r.view) return { kind: "error", message: "can-i has no object views; open it with :can-i" };
+      if (r.ns === CLUSTER_NS || r.ns === ALL_NS) {
+        const ns = untrack(lastNs);
+        queueMicrotask(() => router.navigate({ ...r, ns: ns === ALL_NS ? "default" : ns }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "cani" };
+    }
     // Nor are the person's port forwards: /ns/_/portforwards.
     if (r.resource === PF_RES && forwardsOn()) {
       return r.name === undefined ? { kind: "portforwards" } : { kind: "error", message: "port forwards have no object views; open the list with :pf" };
@@ -558,8 +571,34 @@ export function App(props: AppProps): JSX.Element {
     props.onLoggedOut();
   }
 
+  /** ":can-i": the rules view, or the answer to one question in the status line. */
+  async function canI(c: CanIArgs, rg: NonNullable<ReturnType<typeof reg>>) {
+    const current = lastNs() === ALL_NS ? "default" : lastNs();
+    if (!c.check) {
+      router.navigate({ ns: c.ns ?? current, resource: CANI_RES, ...(c.as ? { name: c.as } : {}) });
+      return;
+    }
+    const target = checkTarget(c.check.resource, (n) => {
+      const x = rg.resolve(n);
+      return x && "ok" in x ? x.ok : undefined;
+    });
+    const ns = c.ns ?? current;
+    const what = `${c.as ?? "you"}: ${c.check.verb} ${c.check.resource}${c.check.name ? ` ${c.check.name}` : ""} ${ns ? `in ${ns}` : "in all namespaces"}`;
+    try {
+      const a = await getCanI({ namespace: ns, verb: c.check.verb, ...target, name: c.check.name, user: c.as });
+      setFlash(`${a.allowed ? "yes" : "no"} - ${what}${a.reason ? ` (${a.reason})` : ""}`, a.allowed ? undefined : "warn");
+    } catch (e) {
+      setFlash(`cannot check ${what}: ${errorText(e)}`, "err");
+    }
+  }
+
   function switchNs(ns: string) {
     const r = route();
+    if (r.resource === CANI_RES) {
+      if (ns === "") return setFlash("rules are listed for one namespace", "warn");
+      router.navigate({ ns, resource: CANI_RES, ...(r.name ? { name: r.name } : {}) });
+      return;
+    }
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
     const target = r.resource === PULSES_RES ? PULSES_RES : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
@@ -627,6 +666,9 @@ export function App(props: AppProps): JSX.Element {
       }
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
+        return;
+      case "cani":
+        void canI(c, rg);
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
@@ -936,6 +978,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <RulesView route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "cani"}>
+                <CanIView route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <Suspense

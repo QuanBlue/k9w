@@ -265,9 +265,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   // ---- dialogs ----
 
   async function onTest(f: ClusterForm): Promise<ClusterTest> {
-    const body = clusterBody(f, !!dlgCluster());
-    delete body.id;
     const c = dlgCluster();
+    const body = clusterBody(f, !!c, false, c);
+    delete body.id;
     return withStepUp(() => (c ? testStoredCluster(c.id, body) : testNewCluster(body)));
   }
   const dlgCluster = (): AdminCluster | undefined => {
@@ -277,7 +277,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
 
   async function onSave(f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
     const edit = dlgCluster();
-    const body = clusterBody(f, !!edit, force);
+    const body = clusterBody(f, !!edit, force, edit);
     try {
       const r = await withStepUp(() => (edit ? updateCluster(edit.id, body) : addCluster(body)));
       close();

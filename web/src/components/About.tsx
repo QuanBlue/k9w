@@ -1,8 +1,9 @@
 // ":about": what k9w is, which build is running, where the code lives, and a nudge to
 // star it. Rendered as terminal output inside the shared Modal; s, c and Esc work.
 
-import { For, onCleanup, onMount, type JSX } from "solid-js";
-import type { Me } from "../api";
+import { For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import type { ClusterInfo, Me } from "../api";
+import { ClusterMark } from "./ClusterMark";
 import { Modal } from "./Dialogs";
 import { Hint } from "./MenuBox";
 import { LOGO } from "./Logo";
@@ -35,7 +36,7 @@ export function aboutRows(me: Pick<Me, "version" | "k8sVersion" | "cluster" | "m
   return rows;
 }
 
-export function About(props: { me: Me; onClose: () => void; onFlash?: (text: string) => void }): JSX.Element {
+export function About(props: { me: Me; cluster?: ClusterInfo; onClose: () => void; onFlash?: (text: string) => void }): JSX.Element {
   let el!: HTMLDivElement;
   onMount(() => {
     // Opened from the command bar, which hands the focus back to the view as it
@@ -114,6 +115,10 @@ export function About(props: { me: Me; onClose: () => void; onFlash?: (text: str
                   ) : (
                     r.value
                   )}
+                  <Show when={r.key === "cluster"}>
+                    {" "}
+                    <ClusterMark cluster={props.cluster} />
+                  </Show>
                 </dd>
               </div>
             )}

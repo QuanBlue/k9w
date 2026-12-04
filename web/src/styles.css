@@ -3640,14 +3640,14 @@ button.link:hover {
   }
 }
 
-/* The mark an administrator gives a cluster (Admin > Clusters, m): a stripe over the header and
-   the label, in the theme's own colours. */
-.header.look-red { --look: var(--term-red); }
-.header.look-orange { --look: var(--pending); }
-.header.look-yellow { --look: var(--term-yellow); }
-.header.look-green { --look: var(--term-green); }
-.header.look-blue { --look: var(--term-blue); }
-.header.look-magenta { --look: var(--term-magenta); }
+/* The mark an administrator gives a cluster (Admin > Clusters, m): the label wherever the cluster
+   is named, and a stripe over the header, in the theme's own colours. */
+.look-red { --look: var(--term-red); }
+.look-orange { --look: var(--pending); }
+.look-yellow { --look: var(--term-yellow); }
+.look-green { --look: var(--term-green); }
+.look-blue { --look: var(--term-blue); }
+.look-magenta { --look: var(--term-magenta); }
 .header[class*="look-"] {
   box-shadow: inset 0 3px 0 var(--look);
 }
@@ -3657,7 +3657,7 @@ button.link:hover {
   font-weight: bold;
   white-space: pre;
 }
-.header[class*="look-"] .cl-mark {
+.cl-mark[class*="look-"] {
   border-color: var(--look);
   background: var(--look);
   color: var(--bg);

@@ -76,7 +76,7 @@ const errText = (root: Node) => textOf(findAll(root, "div").find((n) => n.props.
 const key = (k: string) => ({ key: k, preventDefault() {}, stopPropagation() {}, target: {} });
 
 let view: ViewHandle | null = null;
-const env = { flash() {}, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
+const env = { me: { groups: ["k9w:admin"] }, flash() {}, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
 
 function mount(c: (p: any) => unknown, props: Record<string, unknown> = {}): Node {
   const root = createNode("root");
@@ -360,6 +360,21 @@ describe("preview and confirmation", () => {
 });
 
 describe("the section", () => {
+  it("offers neither export nor import to k9w:app-admin alone, and says why", async () => {
+    const me = env.me;
+    env.me = { groups: ["k9w:app-admin"] } as Env["me"];
+    try {
+      const root = mount(BackupSection);
+      await flush();
+      expect(textOf(root)).toContain("Only members of k9w:admin");
+      for (const action of ["backupExport", "backupImport"]) view!.act({ action } as Binding, {} as KeyboardEvent);
+      expect(textOf(root)).not.toContain("Export backup");
+      expect(findAll(root, "div").filter((n) => n.props.class === "auth-err")).toHaveLength(0);
+    } finally {
+      env.me = me;
+    }
+  });
+
   it("opens export with e and import with i, and Esc goes back", async () => {
     const root = mount(BackupSection);
     await flush();

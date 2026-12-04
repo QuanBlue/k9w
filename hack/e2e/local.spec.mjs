@@ -421,7 +421,7 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
 test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused", async () => {
   const app = { name: "e2e-appadmin", pw: `cedar-lantern-${Date.now()}`, secret: "", recovery: [] };
   const cli = (args, input) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { input, stdio: "pipe" });
-  cli(["add", app.name, "--group", "k9w:app-admin", "--password"], `${app.pw}\n`);
+  cli(["add", app.name, "--group", "k9w:app-admin", "--group", "k9w:viewer", "--password"], `${app.pw}\n`);
   try {
     await page.goto(`${BASE}/ns/_/admin/users`);
     await signIn(app);

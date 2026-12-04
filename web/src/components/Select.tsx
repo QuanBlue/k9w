@@ -133,6 +133,8 @@ export function Select(props: SelectProps): JSX.Element {
     const i = all().findIndex((o) => o.value === own.value && !o.disabled);
     setActive(i >= 0 ? i : moveTo(all(), -1, "first"));
     setOpen(true);
+    // The list closes when the focus leaves the control, so the control must have it.
+    if (document.activeElement !== btn) btn?.focus({ preventScroll: true });
   };
   const close = (refocus: boolean) => {
     setOpen(false);
@@ -203,7 +205,12 @@ export function Select(props: SelectProps): JSX.Element {
           onKey(e, false);
           if (!e.defaultPrevented && typeof own.onKeyDown === "function") (own.onKeyDown as (e: KeyboardEvent) => void)(e);
         }}
-        onClick={() => (open() ? close(false) : show())}
+        onClick={(e) => {
+          // A click on a <label> of the control (detail 0) focuses it, as with a <select>; it does not open it.
+          if (e.detail === 0) return btn?.focus({ preventScroll: true });
+          if (open()) close(false);
+          else show();
+        }}
         onFocusOut={leaves}
       >
         <span class="k-sel-text">{current()?.label ?? own.value}</span>
@@ -318,7 +325,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         value={own.value}
         on:keydown={onKey}
         onInput={(e) => {
-          setOpen(true);
+          // Emptied: no list over the form (↓ or a click shows them all).
+          setOpen(e.currentTarget.value !== "");
           setActive(-1);
           own.onInput(e.currentTarget.value);
         }}

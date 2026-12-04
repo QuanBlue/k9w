@@ -229,6 +229,8 @@ export async function choose(trigger, value) {
 
 /** Checks the labels of a dropdown's options (Select.tsx): opens its list, reads it, closes it with Esc. */
 export async function expectOptions(trigger, labels) {
+  const page = trigger.page();
+  const before = await page.evaluateHandle(() => document.activeElement);
   await trigger.click();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   const list = trigger.page().locator(`#${await trigger.getAttribute("aria-controls")}`);
@@ -237,6 +239,8 @@ export async function expectOptions(trigger, labels) {
   await expect(list.getByRole("option")).toHaveText(labels.map((l) => new RegExp(`^\\*?\\s*${esc(l)}\\s*$`)));
   await trigger.press("Escape");
   await expect(list).toHaveCount(0);
+  // The focus goes back where it was (a field whose Enter the test presses next).
+  await before.evaluate((el) => el instanceof HTMLElement && el.focus());
 }
 
 export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-k9w-${name}.png` });

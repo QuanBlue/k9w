@@ -35,7 +35,7 @@ test("a Service forward is served on the separate origin", async () => {
   await page.keyboard.press("Shift+F");
   await expectOptions(dialog().locator("#pf-choice"), ["http: 80 → http"]);
   await expect(dialog().locator("#pf-port")).toHaveValue("80");
-  await page.keyboard.press("Enter");
+  await dialog().locator("#pf-port").press("Enter");
   // The pod behind the Service, and the port the Service port leads to.
   await expect(dialog()).toContainText(`Forwarding to ${PFNS}/pf-web, port 8080.`);
   link = await dialog().locator(".pf-url").inputValue();

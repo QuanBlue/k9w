@@ -188,6 +188,19 @@ describe("Select", () => {
     t.dispose();
   });
 
+  it("a click from its <label> (detail 0) focuses it without opening; a real click opens", () => {
+    const t = mountSelect(["a", "b"]);
+    const focus = vi.spyOn(t.btn(), "focus");
+    t.btn().props.onClick({ detail: 0 });
+    expect(focus).toHaveBeenCalled();
+    expect(t.list()).toBeUndefined();
+    t.btn().props.onClick({ detail: 1 });
+    expect(t.list()).toBeDefined();
+    t.btn().props.onClick({ detail: 1 });
+    expect(t.list()).toBeUndefined();
+    t.dispose();
+  });
+
   it("does not open when disabled", () => {
     const t = mountSelect(["a", "b"], "a", { disabled: true });
     press(t.btn(), "Enter");
@@ -238,6 +251,17 @@ describe("Combobox", () => {
     expect(t.opts().map((o) => o.props["data-value"])).toEqual(["kube-system", "k9w-e2e"]);
     t.type("zzz");
     expect(t.input().props["aria-expanded"]).toBe(false); // nothing to show
+    t.dispose();
+  });
+
+  it("an emptied field shows no list over the form; ↓ shows them all", () => {
+    const t = mountCombo(["default", "kube-system"]);
+    t.type("d");
+    expect(t.input().props["aria-expanded"]).toBe(true);
+    t.type("");
+    expect(t.input().props["aria-expanded"]).toBe(false);
+    press(t.input(), "ArrowDown");
+    expect(t.opts()).toHaveLength(2);
     t.dispose();
   });
 

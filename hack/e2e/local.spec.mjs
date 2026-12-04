@@ -451,7 +451,7 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
     expect(grab.status).toBe(403);
     expect(grab.body.error.code).toBe("cluster_admin_required");
     await page.goto(`${BASE}/ns/_/admin/clusters`);
-    await row(page, "default").click();
+    await row(page, "default (primary)").click();
     await page.keyboard.press("x");
     await expect(page.getByRole("note", { name: "Rows for k9w:admin only" })).toContainText("k9w:admin");
     await expect(page.getByRole("combobox", { name: "row 1 role" })).toBeDisabled();

@@ -523,6 +523,57 @@ func firstDeployed(cur *helmRev) string {
 	return helmTime(time.Now())
 }
 
+// RollbackAccess lists what HelmRollback asks of the API server for the objects
+// of a release (the revision Secrets aside), going from the manifest cur to the
+// manifest tgt, the same way applyRelease does: patch for an object both have
+// (create when it is gone from the cluster), create for one only tgt has, delete
+// for one only cur has and does not keep. It writes nothing. relNS is the
+// release's namespace.
+func (c *Client) RollbackAccess(ctx context.Context, relNS, cur, tgt string) ([]Access, error) {
+	olds, err := c.parseManifest(ctx, cur, relNS)
+	if err != nil {
+		return nil, err
+	}
+	news, err := c.parseManifest(ctx, tgt, relNS)
+	if err != nil {
+		return nil, err
+	}
+	old := map[string]bool{}
+	for _, o := range olds {
+		old[o.key()] = true
+	}
+	of := func(verb string, m manifestObj) Access {
+		return Access{Verb: verb, Group: m.gvr.Group, Version: m.gvr.Version, Resource: m.gvr.Resource, Namespace: m.ns, Name: m.name}
+	}
+	var out []Access
+	kept := map[string]bool{}
+	for _, n := range news {
+		kept[n.key()] = true
+		if !n.known {
+			return nil, opError(http.StatusUnprocessableEntity, "Invalid", "the cluster has no resource for %s", n.kind)
+		}
+		missing := !old[n.key()]
+		if !missing {
+			// A read that is refused or fails leaves it at patch.
+			_, err := c.GetObject(ctx, n.gvr, n.ns, n.name)
+			missing = isStatus(err, http.StatusNotFound)
+			if !missing {
+				out = append(out, of("patch", n))
+				continue
+			}
+		}
+		a := of("create", n)
+		a.Name = "" // a create is not limited by resourceNames
+		out = append(out, a)
+	}
+	for _, o := range olds {
+		if !kept[o.key()] && !o.keep() && o.known {
+			out = append(out, of("delete", o))
+		}
+	}
+	return out, nil
+}
+
 // applyRelease updates the cluster from the old manifest to the new one.
 func (c *Client) applyRelease(ctx context.Context, ns, oldManifest, newManifest string) error {
 	olds, err := c.parseManifest(ctx, oldManifest, ns)

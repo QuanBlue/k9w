@@ -63,9 +63,16 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 		Undo:      act.Undo,
 		Expires:   now.Add(proposalTTL).UTC().Format(time.RFC3339),
 	}
+	// The objects a rollback writes, and why they could not be listed.
+	var rollback []kube.Access
+	var rollbackErr error
 	if act.Kind == ActionHelmRollback {
 		card.GVR = kube.HelmGVR.String()
-		problem = s.helmCard(ctx, r, act, &card)
+		var manifests [2]string
+		manifests, problem = s.helmCard(ctx, r, act, &card)
+		if problem == "" && card.Blocked == "" && s.opt.Can != nil {
+			rollback, rollbackErr = r.RollbackAccess(ctx, act.Namespace, manifests[0], manifests[1])
+		}
 	} else {
 		problem = s.objectCard(ctx, r, act, &card)
 	}
@@ -84,8 +91,12 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 	if card.Blocked == "" && s.opt.ReadOnly {
 		card.Blocked = "this server is read-only; apply the change by hand"
 	}
+	if card.Blocked == "" && rollbackErr != nil {
+		s.log.Warn("assistant: could not list what a rollback writes", "err", rollbackErr)
+		card.Blocked = cannotCheck
+	}
 	if card.Blocked == "" {
-		card.Blocked = s.denied(ctx, id, card)
+		card.Blocked = s.denied(ctx, id, card, rollback)
 	}
 	if sys := systemTarget(card); sys != "" {
 		card.Warnings = append(card.Warnings, sys)
@@ -95,18 +106,46 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 	return card, ""
 }
 
-// denied says why the person's own rights refuse the write of a card, or "".
-// A question that gets no answer denies nothing: the API server judges the
-// write itself when it is made.
-func (s *Service) denied(ctx context.Context, id kube.Identity, c Card) string {
+// cannotCheck blocks a card whose permissions could not be checked: it is not
+// offered for confirmation, as it might only be refused after the step-up.
+const cannotCheck = "could not check permission, try again"
+
+// maxRollbackAccess bounds the access reviews of one rollback card.
+const maxRollbackAccess = 200
+
+// denied says why the card cannot be confirmed with the person's own rights: a
+// write they refuse, or a check that got no answer. "" when every write of
+// writeAccess and of the rollback's objects is allowed.
+func (s *Service) denied(ctx context.Context, id kube.Identity, c Card, rollback []kube.Access) string {
 	if s.opt.Can == nil {
 		return ""
 	}
-	for _, a := range writeAccess(c) {
-		ok, err := s.opt.Can(ctx, id, a)
+	if len(rollback) > maxRollbackAccess {
+		return "the release has too many objects to check your permissions; roll it back with helm"
+	}
+	// Answers for every object of a kind in a namespace, asked once each: only a
+	// refusal needs the question about the one object.
+	wide := map[kube.Access]bool{}
+	own := writeAccess(c)
+	for i, a := range append(own, rollback...) {
+		ok, err := false, error(nil)
+		if i >= len(own) {
+			all := a
+			all.Name = ""
+			var asked bool
+			if ok, asked = wide[all]; !asked {
+				ok, err = s.opt.Can(ctx, id, all)
+				wide[all] = ok
+			}
+			if err == nil && !ok && a.Name != "" {
+				ok, err = s.opt.Can(ctx, id, a)
+			}
+		} else {
+			ok, err = s.opt.Can(ctx, id, a)
+		}
 		if err != nil {
 			s.log.Warn("assistant: could not check the person's rights for a proposal", "err", err)
-			return ""
+			return cannotCheck
 		}
 		if ok {
 			continue
@@ -125,8 +164,9 @@ func (s *Service) denied(ctx context.Context, id kube.Identity, c Card) string {
 }
 
 // writeAccess is what the write endpoint of a card asks of the API server (the
-// verbs of internal/kube Scale, Restart, Apply, Delete and HelmRollback; a
-// rollback also writes the objects of the release, which it checks itself).
+// verbs of internal/kube Scale, Restart, Apply, Delete and HelmRollback; the
+// objects a rollback writes besides its revision Secrets come from
+// kube.Client.RollbackAccess).
 func writeAccess(c Card) []kube.Access {
 	if c.Kind == ActionHelmRollback {
 		return []kube.Access{
@@ -179,16 +219,17 @@ func readBlock(err error) string {
 	return "the object could not be read from the cluster"
 }
 
-func (s *Service) helmCard(ctx context.Context, r Reader, act Action, card *Card) string {
+// helmCard also answers the manifests of the current and the target revision.
+func (s *Service) helmCard(ctx context.Context, r Reader, act Action, card *Card) (manifests [2]string, problem string) {
 	card.TypeName = true
 	hist, err := r.HelmHistory(ctx, act.Namespace, act.Name)
 	if err != nil {
 		card.Blocked = strings.Replace(readBlock(err), "object", "release", 1)
-		return ""
+		return manifests, ""
 	}
 	if len(hist) == 0 {
 		card.Blocked = "the release does not exist"
-		return ""
+		return manifests, ""
 	}
 	cur, found := 0, false
 	for _, h := range hist {
@@ -199,21 +240,21 @@ func (s *Service) helmCard(ctx context.Context, r Reader, act Action, card *Card
 	}
 	switch {
 	case !found:
-		return fmt.Sprintf("revision %d does not exist; the release is at revision %d (use helm_history)", act.Revision, cur)
+		return manifests, fmt.Sprintf("revision %d does not exist; the release is at revision %d (use helm_history)", act.Revision, cur)
 	case act.Revision == cur:
-		return fmt.Sprintf("revision %d is already the current revision", cur)
+		return manifests, fmt.Sprintf("revision %d is already the current revision", cur)
 	}
 	curRel, err1 := r.HelmGet(ctx, act.Namespace, act.Name, cur)
 	tgtRel, err2 := r.HelmGet(ctx, act.Namespace, act.Name, act.Revision)
 	if err1 != nil || err2 != nil || curRel == nil || tgtRel == nil {
-		return "the manifests of the two revisions could not be read to check the rollback; try again"
+		return manifests, "the manifests of the two revisions could not be read to check the rollback; try again"
 	}
 	if why := policyHelmDelta(curRel.Manifest, tgtRel.Manifest); why != "" {
-		return refusal(why)
+		return manifests, refusal(why)
 	}
 	card.RevisionFrom, card.RevisionTo = cur, act.Revision
 	card.Impact = fmt.Sprintf("rolls the release back from revision %d to revision %d", cur, act.Revision)
-	return ""
+	return [2]string{curRel.Manifest, tgtRel.Manifest}, ""
 }
 
 func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Card) string {

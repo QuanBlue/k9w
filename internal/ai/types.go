@@ -154,6 +154,9 @@ type Reader interface {
 	HelmReleases(ctx context.Context, ns string) ([]kube.HelmInfo, string, error)
 	HelmHistory(ctx context.Context, ns, name string) ([]kube.HelmInfo, error)
 	HelmGet(ctx context.Context, ns, name string, revision int) (*kube.HelmRelease, error)
+	// RollbackAccess lists what a rollback between two manifests of a release
+	// asks of the API server (kube.Client.RollbackAccess). It writes nothing.
+	RollbackAccess(ctx context.Context, ns, cur, tgt string) ([]kube.Access, error)
 	// CanList asks the API server, as the person, whether they may list gvr in
 	// ns ("" for a cluster-scoped resource or all namespaces): nil when they
 	// may, the API error (a 403 *kube.StatusError) when not. It reads one

@@ -22,6 +22,7 @@ import { exportName, toMarkdown } from "./exportmd";
 import { rotate, starters } from "./suggest";
 import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
 import { deleteConversation, listConversations } from "./api";
+import { newestFirst } from "./recent";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
@@ -489,7 +490,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
     setHistOpen(true);
     try {
       const r = await listConversations();
-      const list = (r.conversations ?? []).slice().sort((a, b) => (a.updated < b.updated ? 1 : -1));
+      const list = newestFirst(r.conversations ?? []);
       setHist(list);
       const cur = list.findIndex((c) => c.id === s().conv);
       setHistAt(Math.max(0, cur));
@@ -503,7 +504,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   async function loadRecent() {
     try {
       const r = await listConversations();
-      const list = (r.conversations ?? []).filter((c) => c.id !== s().conv).sort((a, b) => (a.updated < b.updated ? 1 : -1));
+      const list = newestFirst((r.conversations ?? []).filter((c) => c.id !== s().conv));
       setRecent(list);
     } catch {
       setRecent([]);
@@ -580,7 +581,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   async function loadSide() {
     try {
       const r = await listConversations();
-      setSide((r.conversations ?? []).slice().sort((a, b) => (a.updated < b.updated ? 1 : -1)));
+      setSide(newestFirst(r.conversations ?? []));
     } catch {
       setSide([]);
     }

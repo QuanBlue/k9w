@@ -13,6 +13,9 @@ change flags, chart values or the API.
   forward and others, which are loaded on first use) acted on the list behind it: `3` Enter could
   switch namespace and open a row, and the dialog then came up empty. They are now held and typed
   into the dialog once it is there, and `Esc` cancels the opening.
+- The assistant's lists of conversations (welcome screen, `/history`, the full-screen sidebar)
+  could show two conversations of the same second in the wrong order, so the one just left was
+  not first.
 - A cluster health check that ended after a newer one could put its old result back: a cluster
   that was just found down could read as reachable again until the next check, and the other
   way round.

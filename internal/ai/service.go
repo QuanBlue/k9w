@@ -389,7 +389,7 @@ func (s *Service) Conversations(id kube.Identity) []Summary {
 		} else {
 			stored = true
 			for _, r := range list {
-				rows[r.ID] = row{r.Summary, time.Unix(r.last, 0)}
+				rows[r.ID] = row{r.Summary, time.UnixMilli(r.last)}
 			}
 		}
 	}
@@ -403,8 +403,8 @@ func (s *Service) Conversations(id kube.Identity) []Summary {
 		if _, ok := rows[c.id]; stored && !ok && !c.dirty && !c.running {
 			continue
 		}
-		// The store keeps the last use in seconds: a copy here that is as recent
-		// gives the exact time, so two conversations of the same second keep their order.
+		// The store keeps the last use in milliseconds: a copy here that is as
+		// recent wins, so what it has not saved yet is listed.
 		if r, ok := rows[c.id]; !ok || c.dirty || c.running || !c.last.Before(r.last) {
 			rows[c.id] = row{c.summary(), c.last}
 		}

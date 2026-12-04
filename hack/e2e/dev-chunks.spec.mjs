@@ -134,6 +134,8 @@ test("keys typed while a view's chunk loads never act on the list that was there
   expect(page.url()).toBe(list);
 
   release();
+  // The list reads its rows again after Esc: `h` needs the row under the cursor.
+  await loaded(page);
   await page.keyboard.press("h");
   await expect(title(page)).toContainText("Rollout history");
   await page.close();

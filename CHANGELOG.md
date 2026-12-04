@@ -7,8 +7,21 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- `k9w cluster look <id> [--label L] [--color C]` shows or sets the label and colour of a cluster
+  from a shell (`default` is k9w's own; `""` removes one), and `k9w cluster add` takes the same
+  flags.
+- The console's add and edit forms of a cluster have the label and colour, and both now show
+  wherever the cluster is named: the header, the `:ctx` picker (whose filter finds a label) and
+  `:about`.
+
 ### Fixed
 
+- Keys typed while a view was being loaded for the first time (rollout history, logs of all
+  pods, bookmarks, port forwards, the AI section of the admin console) acted on the view that
+  had been there: `d`, `ctrl-d` or `Enter` could hit the row under its old cursor. They are now
+  dropped; `Esc` goes back. While any view loads, `Enter` no longer goes back.
 - Keys typed right after opening a dialog for the first time (bulk delete, set image, drain, port
   forward and others, which are loaded on first use) acted on the list behind it: `3` Enter could
   switch namespace and open a row, and the dialog then came up empty. They are now held and typed

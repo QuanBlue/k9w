@@ -33,6 +33,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
+| GET | `/api/xray/{group}/{version}/{resource}/{ns}[/{name}]` | related-objects tree of one object, or of every object of the resource in `ns` (`_all`: all namespaces). Resources: pods, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs (else `400`). `{"nodes":[{kind, group?, version?, resource?, ns?, name, status?, children?}], "truncated"?}`; referenced ConfigMaps, Secrets, claims and accounts are names from the pod spec and are not read; a related list the user may not read is a node of kind `Note`; protected namespaces are refused in the path and left out of `_all` |
 | PUT | `/api/object/...` | replace the object with the edited YAML (field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
@@ -127,6 +128,8 @@ See `docs/decisions/0001-contract-clarifications.md`.
   may carry `type`. Clients ignore fields they do not know.
 - `rows[].cells` are the Table API cell values, unchanged, in the same order as `cols`.
   `ns` is `""` for cluster-scoped objects.
+- Rows of `batch/v1/jobs` carry `ctl`, the UID of their controlling owner, when they have one (the
+  Jobs of a CronJob).
 - `rows.more` is `true` while further pages of the initial list follow. It is `false` or
   absent on the last page. A list with no objects still sends one `rows` frame with
   `"rows":[]`.

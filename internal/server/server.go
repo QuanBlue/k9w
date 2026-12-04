@@ -358,6 +358,8 @@ func New(o Options) (*Server, error) {
 	s.helmRoutes(mux)
 	s.portForwardRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
+	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}", s.api(s.handleXRay))
+	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleXRay))
 	s.aiRoutes(mux)
 	s.aiKeyRoutes(mux)
 	if o.AuthHandler != nil {

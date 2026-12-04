@@ -15,6 +15,7 @@ const COMMANDS: Row[] = [
   [":ns [name]", "Namespaces / switch namespace"],
   [":helm [ns]", "Helm releases (also :chart, :charts)"],
   [":pulses [ns|all]", "Dashboard of the cluster's state (also :pulse, :pu)"],
+  [":xray <res> [ns]", "Tree of workloads down to containers and what they use (deploy, sts, ds, rs, job, cj, po, svc)"],
   [":rbac [role]", "Rules of a ClusterRole (:rbac <name>) or a Role (:rbac <ns>/<name>); no name lists ClusterRoles"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":pf", "Active port forwards (also :portforwards)", "portForward"],

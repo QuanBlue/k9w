@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { atList, ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -125,6 +126,19 @@ test("the viewer sees the RBAC 403 for Secrets inside the frame", async () => {
   await expect(title(page)).toContainText(`Secrets(${NS})`);
   await expect(page.locator(".frame .banner.err")).toContainText(/403.*forbidden|forbidden.*403/i);
   await expect(page.locator(".frame .banner.err")).toContainText("secrets");
+});
+
+test("the viewer's xray names the Secret a deployment uses, which it may not read", async () => {
+  applyNavFixtures();
+  await page.goto(`${BASE}/ns/${NAV}/deployments/nav-web/xray`);
+  await expect(title(page)).toContainText(`XRay(${NAV}/nav-web)`);
+  await expect(rows(page).filter({ hasText: "nav-secret" })).toContainText("Secret");
+  await expect(rows(page).filter({ hasText: "Container" })).toContainText("main");
+  const tree = await api(page, "GET", `/api/xray/apps/v1/deployments/${NAV}/nav-web`);
+  expect(tree.status).toBe(200);
+  expect(JSON.stringify(tree.body)).not.toContain(NAV_SECRET);
+  expect((await api(page, "GET", `/api/object/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(403);
+  expect((await api(page, "GET", `/api/xray/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(400);
 });
 
 test("the viewer's shell is refused by RBAC, clearly", async () => {

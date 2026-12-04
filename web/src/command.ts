@@ -3,6 +3,7 @@
 import { SECTIONS, parseSection, type AdminSection } from "./admin";
 import { isClusterId } from "./cluster";
 import { isNamespace } from "./names";
+import { xrayable } from "./nav";
 import type { Registry, ResourceInfo } from "./resources";
 import { THEMES, themeById, themeId } from "./themes";
 
@@ -15,6 +16,8 @@ export type Command =
   | { kind: "pulses"; ns?: string }
   /** The bookmarks of this browser (aliases bm, bookmark). */
   | { kind: "bookmarks" }
+  /** The xray of every object of a resource; ns as for a resource. */
+  | { kind: "xray"; res: ResourceInfo; ns?: string }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
   | { kind: "rbac"; name?: string; ns?: string }
   | { kind: "guide" }
@@ -43,7 +46,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
+export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray"];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
@@ -143,6 +146,17 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     return isClusterId(id) ? { kind: "ctx", id } : { kind: "error", message: `invalid cluster id: ${args[0]}` };
   }
 
+  if (cmd === "xray") {
+    const usage = { kind: "error", message: "usage: :xray <resource> [namespace | all], e.g. :xray deploy" } as const;
+    if (args.length === 0 || args.length > 2) return usage;
+    const hit = reg.resolve(args[0]!);
+    if (!hit || !("ok" in hit)) return { kind: "error", message: `unknown resource: ${args[0]}` };
+    if (!xrayable(hit.ok)) return { kind: "error", message: `no xray for ${hit.ok.resource}: pods, workloads, jobs, cronjobs and services have one` };
+    if (args.length === 1) return { kind: "xray", res: hit.ok };
+    const a = nsArg(args[1]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "xray", res: hit.ok, ns: a.ns };
+  }
+
   const r = reg.resolve(cmd);
   if (r && "ambiguous" in r) {
     const forms = r.ambiguous.map((x) => `${x.resource}.${x.group}`).join(", ");
@@ -177,6 +191,16 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   // Second word: namespaces for ":ns" and for namespaced resources.
   const head = body.slice(0, sp).toLowerCase();
   const rest = body.slice(sp).replace(/^\s+/, "");
+  if (head === "xray") {
+    const lastSp = rest.lastIndexOf(" ");
+    const word = rest.slice(lastSp + 1).toLowerCase();
+    const before = lead + body.slice(0, body.length - word.length);
+    const words =
+      lastSp < 0
+        ? reg.list.filter(xrayable).map((r) => r.urlName)
+        : ["all", ...namespaces];
+    return rest.trim().split(/\s+/).length > 2 ? [] : words.filter((n) => n.startsWith(word) && n !== word).map((n) => before + n);
+  }
   if (rest.includes(" ")) return [];
   const prefix = lead + body.slice(0, body.length - rest.length);
   const p = rest.toLowerCase();

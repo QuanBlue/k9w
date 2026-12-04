@@ -16,6 +16,7 @@ import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
+import { xrayable } from "./nav";
 import { favourites, setNamespaceLimit, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
 import { wireNs } from "./views/env";
@@ -36,7 +37,7 @@ import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
-import { PULSES_RES } from "./names";
+import { PULSES_RES, XRAY_RES } from "./names";
 import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
@@ -52,6 +53,7 @@ import { visible } from "./text/visible";
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
 const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");
 const HelmHistory = lazyView(() => import("./views/HelmHistory").then((m) => ({ default: m.HelmHistory })), "History", "the Helm release history");
+const XRayView = lazyView(() => import("./views/XRayView").then((m) => ({ default: m.XRayView })), "XRay", "the xray view");
 const RulesView = lazyView(() => import("./views/RulesView").then((m) => ({ default: m.RulesView })), "Rules", "the rules view");
 const ThemePicker = lazyDialog(
   () => import("./components/ThemePicker").then((m) => ({ default: m.ThemePicker })),
@@ -150,6 +152,7 @@ type ViewSpec =
   | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "rollout"; res: ResourceInfo }
   | { kind: "rules"; res: ResourceInfo }
+  | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
   | { kind: "bookmarks" }
@@ -376,6 +379,12 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "pulses" };
     }
+    // Nor is the xray of a whole resource: /ns/<namespace>/k9w-xray/<resource>.
+    if (r.resource === XRAY_RES) {
+      const res = r.name === undefined || r.view ? undefined : rg.byUrlName(r.name);
+      if (!res || !xrayable(res) || r.ns === CLUSTER_NS) return { kind: "error", message: "open an xray with :xray <resource> [namespace]" };
+      return { kind: "xray", res };
+    }
     // Nor are the person's port forwards: /ns/_/portforwards.
     if (r.resource === PF_RES && forwardsOn()) {
       return r.name === undefined ? { kind: "portforwards" } : { kind: "error", message: "port forwards have no object views; open the list with :pf" };
@@ -417,7 +426,7 @@ export function App(props: AppProps): JSX.Element {
     }
     if (!v) {
       const a = enterAction(hit);
-      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe" }, { replace: true }));
+      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" || a === "pods" || a === "rules" || a === "jobs" ? a : "describe" }, { replace: true }));
       return { kind: "loading" };
     }
     switch (v) {
@@ -426,6 +435,10 @@ export function App(props: AppProps): JSX.Element {
         return { kind: "text", res: hit, text: v };
       case "pods":
         return drillsToPods(hit) ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} do not drill down to pods` };
+      case "jobs":
+        return enterAction(hit) === "jobs" ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} have no jobs` };
+      case "xray":
+        return xrayable(hit) ? { kind: "xray", res: hit } : { kind: "error", message: `no xray for ${hit.resource}` };
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
@@ -550,6 +563,8 @@ export function App(props: AppProps): JSX.Element {
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
     const target = r.resource === PULSES_RES ? PULSES_RES : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    // The xray of a whole resource stays one, in the new namespace.
+    if (r.resource === XRAY_RES) return router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: XRAY_RES, name: r.name });
     router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
   }
 
@@ -604,6 +619,12 @@ export function App(props: AppProps): JSX.Element {
       case "bookmarks":
         router.navigate({ ns: CLUSTER_NS, resource: BOOKMARKS_RES });
         return;
+      case "xray": {
+        const ns = c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns;
+        if (!c.res.namespaced) return;
+        router.navigate({ ns, resource: XRAY_RES, name: c.res.urlName });
+        return;
+      }
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
         return;
@@ -909,6 +930,9 @@ export function App(props: AppProps): JSX.Element {
                     <RolloutHistory route={untrack(route)} res={res()} />
                   </Suspense>
                 )}
+              </Match>
+              <Match when={spec().kind === "xray" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <XRayView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <RulesView route={untrack(route)} res={res()} />}

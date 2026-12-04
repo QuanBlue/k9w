@@ -2,7 +2,7 @@
 
 import type { ResourceInfo } from "./resources";
 
-export type EnterAction = "containers" | "pods" | "switchNs" | "logs" | "describe" | "rules";
+export type EnterAction = "containers" | "pods" | "switchNs" | "logs" | "describe" | "rules" | "jobs" | "instances";
 
 const WORKLOADS = new Set(["apps/deployments", "apps/statefulsets", "apps/daemonsets", "apps/replicasets", "batch/jobs"]);
 
@@ -13,6 +13,9 @@ export function enterAction(r: Pick<ResourceInfo, "group" | "resource">): EnterA
   if (k === "/services" || k === "/nodes" || WORKLOADS.has(k)) return "pods";
   // Roles open their rules (k9s); d and y still describe and show the YAML.
   if (k === "rbac.authorization.k8s.io/roles" || k === "rbac.authorization.k8s.io/clusterroles") return "rules";
+  if (k === "batch/cronjobs") return "jobs";
+  // A CustomResourceDefinition opens the objects it defines.
+  if (k === "apiextensions.k8s.io/customresourcedefinitions") return "instances";
   return "describe";
 }
 

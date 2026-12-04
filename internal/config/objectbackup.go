@@ -39,6 +39,9 @@ type ObjectBackup struct {
 	// exchange only (an STS endpoint with a private CA). The storage's CAFile
 	// does not apply to STS.
 	STSCAFile string
+	// APIAudiences are the audiences of the cluster's API server beyond the
+	// known ones, comma-separated: a web identity token with one is never sent.
+	APIAudiences string
 	// IgnoredAWSRole: AWS_ROLE_ARN is set but CredentialsDir is used.
 	IgnoredAWSRole bool
 	// awsRoleARN and awsTokenFile are AWS_ROLE_ARN and
@@ -55,6 +58,20 @@ type ObjectBackup struct {
 	IncludeConversations bool
 	// Catchup is how late a missed slot may still run.
 	Catchup time.Duration
+}
+
+// APIAudienceList is APIAudiences, split.
+func (o ObjectBackup) APIAudienceList() []string { return SplitAudiences(o.APIAudiences) }
+
+// SplitAudiences splits a comma-separated list of audiences.
+func SplitAudiences(s string) []string {
+	var out []string
+	for _, a := range strings.Split(s, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Enabled reports whether scheduled backups are configured.
@@ -89,9 +106,10 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 		WebIdentityTokenFile: env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", ""),
 		awsRoleARN:           getenv("AWS_ROLE_ARN"), awsTokenFile: getenv("AWS_WEB_IDENTITY_TOKEN_FILE"),
 		STSEndpoint: env("K9W_BACKUP_S3_STS_ENDPOINT", ""), STSCAFile: env("K9W_BACKUP_S3_STS_CA_FILE", ""),
-		Schedule:   env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
-		Recipients: env("K9W_BACKUP_RECIPIENTS", ""),
-		Keep:       DefaultBackupKeep, Catchup: DefaultBackupCatchup,
+		Schedule:     env("K9W_BACKUP_SCHEDULE", DefaultBackupSchedule),
+		Recipients:   env("K9W_BACKUP_RECIPIENTS", ""),
+		APIAudiences: env("K9W_API_AUDIENCES", ""),
+		Keep:         DefaultBackupKeep, Catchup: DefaultBackupCatchup,
 	}
 	var err error
 	for _, b := range []struct {
@@ -124,6 +142,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	fs.StringVar(&o.CredentialsDir, "backup-s3-credentials-dir", o.CredentialsDir, "scheduled backups: directory with the files access-key-id and secret-access-key (a mounted Secret), read for every request (env K9W_BACKUP_S3_CREDENTIALS_DIR)")
 	fs.StringVar(&o.RoleARN, "backup-s3-role-arn", o.RoleARN, "scheduled backups: the role to assume with a web identity token (IRSA) instead of access keys (env K9W_BACKUP_S3_ROLE_ARN, else AWS_ROLE_ARN)")
 	fs.StringVar(&o.WebIdentityTokenFile, "backup-s3-web-identity-token-file", o.WebIdentityTokenFile, "scheduled backups: the projected ServiceAccount token exchanged with STS (env K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE, else AWS_WEB_IDENTITY_TOKEN_FILE)")
+	fs.StringVar(&o.APIAudiences, "api-audiences", o.APIAudiences, "the audiences of your API server (its --api-audiences), comma-separated: a web identity token with one of them is never sent to STS; the common defaults are always refused (env K9W_API_AUDIENCES)")
 	fs.StringVar(&o.STSEndpoint, "backup-s3-sts-endpoint", o.STSEndpoint, "scheduled backups: the STS URL (default https://sts.<region>.amazonaws.com, .com.cn for cn- regions) (env K9W_BACKUP_S3_STS_ENDPOINT)")
 	fs.StringVar(&o.STSCAFile, "backup-s3-sts-ca-file", o.STSCAFile, "scheduled backups: PEM certificates added to the system roots for the STS exchange only; --backup-s3-ca-file does not apply to STS (env K9W_BACKUP_S3_STS_CA_FILE)")
 	fs.StringVar(&o.Schedule, "backup-schedule", o.Schedule, "scheduled backups: when, as a five-field cron line in UTC (default daily at 02:00) (env K9W_BACKUP_SCHEDULE)")
@@ -184,6 +203,11 @@ func (o ObjectBackup) validate(mode Mode) error {
 	if o.RoleARN != "" && o.STSEndpoint != "" {
 		if objstore.CheckSTSEndpoint(o.STSEndpoint, false) != nil {
 			return errors.New("--backup-s3-sts-endpoint: need an https URL (the web identity token and the credentials go through it)")
+		}
+	}
+	if o.RoleARN != "" {
+		if err := objstore.CheckTokenFileAudience(o.WebIdentityTokenFile, "", o.APIAudienceList()); err != nil {
+			return fmt.Errorf("--backup-s3-web-identity-token-file: %w", err)
 		}
 	}
 	if o.STSCAFile != "" && o.RoleARN == "" {

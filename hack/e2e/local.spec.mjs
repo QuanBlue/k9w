@@ -1652,7 +1652,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
 // E2E_SECOND_KUBECONFIG, a kind cluster that run.sh gives the same fixtures. Without it only
 // the refusal is checked.
 test("admin: the primary cluster is refused under an alias; a second cluster (E2E_SECOND_KUBECONFIG) is added, tested, switched to with :ctx, back with the picker, and deleted", async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
   const id = "e2e-same";
@@ -1825,24 +1825,37 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.screenshot({ path: "/tmp/clusters-admin.png" });
   await page.screenshot({ path: "/tmp/clusters-monitor.png" });
 
-  // Access: k9w:viewer as a viewer on all namespaces; the row says so, and the manifest is out of date.
+  // Access: k9w:viewer as a viewer on all namespaces (row 2: row 1 is the implicit k9w:super-admin row); the row says so, and the manifest is out of date.
   await page.keyboard.press("x");
   await expect(dialog()).toContainText(`Access to ${id}`);
   await dialog().getByRole("button", { name: "<Add entry>" }).click();
-  await page.selectOption('[aria-label="row 1 subject"]', "group");
-  await page.fill('[aria-label="row 1 name"]', "k9w:viewer");
+  await page.selectOption('[aria-label="row 2 subject"]', "group");
+  await page.fill('[aria-label="row 2 name"]', "k9w:viewer");
+  await dialog().getByLabel("row 2 scope: no namespace").click();
+  await expect(dialog().getByLabel("row 2 scope: all namespaces")).toBeVisible();
   await dialog().getByRole("button", { name: "<Save>" }).click();
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText(`access to ${id} saved`);
+  // Members of k9w:viewer that have not enrolled gained a cluster: a new link each, shown once, before the manifest.
+  for (let i = 0; i < 10; i++) {
+    await expect(dialog().last()).toContainText(/RBAC manifest is out of date|New password link for/);
+    if (!/New password link for/.test(await dialog().last().innerText())) break;
+    await dialog().last().getByRole("button", { name: "<Done>" }).click();
+  }
   await expect(dialog()).toContainText("RBAC manifest is out of date"); // the manifest opens over the table
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
-  await expect(row(page, id)).toContainText("1 entry");
+  await page.keyboard.press("w"); // ACCESS is a wide column
+  await expect(row(page, id)).toContainText("2 entries"); // with the implicit k9w:super-admin row
+  await page.keyboard.press("w");
   await expect(row(page, id)).toContainText("out of date");
 
   // Test again from the table (the key), and an edit leaves the credentials empty.
-  await page.keyboard.press("t");
-  await expect(flash()).toContainText(`${id}: ok`);
+  // The test, the add and the alias above spent the 5 connection attempts a minute of an administrator: wait if needed.
+  await expect(async () => {
+    await page.keyboard.press("t");
+    await expect(flash()).toContainText(`${id}: ok`, { timeout: 5_000 });
+  }).toPass({ timeout: 90_000, intervals: [15_000] });
   await page.keyboard.press("e");
   await expect(dialog()).toContainText(`Edit cluster ${id}`);
   await expect(page.locator("#cl-id")).toBeDisabled();
@@ -1900,6 +1913,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("Enter"); // back to the list
   await page.keyboard.press("Enter"); // switch
   await expect(page).toHaveURL(`${BASE}/c/${id}/ns/default/pods`);
+  await expect(title(page)).toContainText("Pods(default)");
+  await loaded(page, 0); // no pods in default; the switch reloads the view: a key pressed meanwhile is lost
   await command(page, "ctx default");
   await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
   await command(page, "ctx nope");
@@ -2043,5 +2058,6 @@ test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
   // 404: the deep link to a deleted cluster (the clusters test) answers unknown_cluster.
   // 502: the cluster nothing answers for (the label test), before "Save anyway".
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|502)/]);
+  // 429: the clusters test waits out the limit of connection attempts a minute.
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|429|502)/]);
 });

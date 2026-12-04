@@ -124,7 +124,7 @@ test("admin: after a recovery-code login a confirmed proposal asks for the step-
   await expect(U.md.last()).toContainText("The result I was given: The person confirmed. The action was carried out");
   const log = serverLog();
   expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"scale"[^\\n]*"name":"scaler","outcome":"denied"`)); // stepup_required, before the code
-  expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"scale"[^\\n]*"name":"scaler","outcome":"success","detail":"via=ai proposal=[0-9a-f]{12}"`));
+  expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"scale"[^\\n]*"name":"scaler","outcome":"success","detail":"via=ai proposal=[0-9a-f]{12} cluster=default"`));
   expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"ai_proposal"[^\\n]*"outcome":"success"`));
   expect(log).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"ai_turn"`));
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");

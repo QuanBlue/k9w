@@ -33,7 +33,7 @@ let page;
 let w;
 
 test.beforeAll(async ({ browser }) => {
-  kubectl("-n", NS, "delete", "configmap", "lw-edit", "lw-delete", "--ignore-not-found");
+  kubectl("-n", NS, "delete", "configmap", "lw-edit", "lw-delete", "lw-bulk-1", "lw-bulk-2", "lw-bulk-3", "--ignore-not-found"); // lw-bulk-*: left by a failed run
   kubectlApply(OBJECTS);
   kubectl("-n", NS, "scale", "deploy/scaler", "--replicas=1");
   page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
@@ -362,6 +362,8 @@ test("admin: a bulk delete asks for one step-up over its dialog, then writes eve
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.press("Control+a");
   await page.keyboard.press("Control+d");
+  // The dialog is a chunk of its own, fetched now: keys typed before it is there go to the list.
+  await expect(page.locator("#bulk-confirm")).toBeFocused();
   await page.keyboard.type("3");
   await page.keyboard.press("Enter");
   const su = page.getByRole("dialog").filter({ hasText: "Verify it's you" });

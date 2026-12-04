@@ -25,6 +25,25 @@ func startEnroll(t *testing.T, b *browser) string {
 	return start.Secret
 }
 
+// Two tabs of one browser share the cookie: the second tab's start must not
+// replace the secret the user already scanned from the first.
+func TestEnrollStartAgainKeepsTheSecret(t *testing.T) {
+	h := newHarness(t, nil)
+	h.addUser("bob", []string{"k9w:viewer"}, false)
+	b := h.browser()
+	b.login("bob", testPassword)
+	scanned := startEnroll(t, b)
+	if again := startEnroll(t, b); again != scanned {
+		t.Fatalf("second start made a new secret %q, the app has %q", again, scanned)
+	}
+	if rr := b.post("/api/auth/totp/enroll", `{"code":"`+totpCode(t, scanned, h.clock.Now())+`"}`); rr.Code != 200 {
+		t.Fatalf("confirm with the scanned secret: %d %s", rr.Code, rr.Body)
+	}
+	if !h.user("bob").TOTP.Enabled {
+		t.Fatal("not enrolled")
+	}
+}
+
 func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 	h := newHarness(t, nil)
 	secret := h.addUser("alice", []string{"k9w:viewer"}, true)

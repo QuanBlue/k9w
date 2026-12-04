@@ -531,8 +531,14 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		try.release()
-		secret, url, err := newTOTPKey(s.issuer, p.User)
-		if err != nil {
+		// A start while one is pending shows the same secret again. Another tab
+		// of this browser, or the screen mounting twice, shares the cookie: a new
+		// secret there would replace the one already scanned, and every code
+		// from the app would then be refused.
+		secret, url := p.Pending, ""
+		if secret != "" {
+			url = otpauthURL(s.issuer, p.User, secret)
+		} else if secret, url, err = newTOTPKey(s.issuer, p.User); err != nil {
 			return err
 		}
 		p.Pending = secret

@@ -56,6 +56,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- Setting up an authenticator app no longer refuses every code when k9w is open in another tab of the same browser (for example an admin tab and a new user's enrollment link): starting again shows the secret already pending instead of making a new one.
+
 - Keys typed while a view was being loaded for the first time (rollout history, logs of all
   pods, bookmarks, port forwards, the AI section of the admin console) acted on the view that
   had been there: `d`, `ctrl-d` or `Enter` could hit the row under its old cursor. They are now

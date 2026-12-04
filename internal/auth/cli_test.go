@@ -42,9 +42,9 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		code  int
 		out   string
 	}{
-		{testPassword + "\n", []string{"add", "alice", "--group", "k9w:admin", ff}, 0, "user alice created"},
-		{testPassword + "\r\n", []string{"add", "bob", "--group", "k9w:viewer", "--group=k9w:editor", "--users-file", path}, 0, "user bob created"},
-		{testPassword + "\n", []string{"add", "alice", "--group", "k9w:admin", ff}, 1, ""},
+		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:admin", ff}, 0, "user alice created"},
+		{testPassword + "\r\n", []string{"add", "bob", "--password", "--group", "k9w:viewer", "--group=k9w:editor", "--users-file", path}, 0, "user bob created"},
+		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:admin", ff}, 1, ""},
 		{"", []string{"list", ff}, 0, "alice"},
 		{"another-fake-password\n", []string{"passwd", "alice", ff}, 0, "password changed"},
 		{"", []string{"disable", "alice", ff}, 0, "disabled"},
@@ -140,25 +140,25 @@ func TestCLIRejects(t *testing.T) {
 	}{
 		{"no command", "", nil, 2, "missing command"},
 		{"unknown command", "", []string{"frob", "x"}, 2, "unknown command"},
-		{"unknown flag", "", []string{"list", "--password=x"}, 2, "unknown flag"},
-		{"password flag", testPassword, []string{"add", "x", "--group", "k9w:viewer", "--password", testPassword}, 2, "unknown flag"},
-		{"flag without value", "", []string{"add", "x", "--group"}, 2, "needs a value"},
+		{"unknown flag", "", []string{"list", "--pw=x"}, 2, "unknown flag"},
+		{"password flag", testPassword, []string{"add", "x", "--password", "--group", "k9w:viewer", "--pw", testPassword}, 2, "unknown flag"},
+		{"flag without value", "", []string{"add", "x", "--password", "--group"}, 2, "needs a value"},
 		{"missing name", "", []string{"passwd"}, 2, "wrong number"},
 		{"extra args", "", []string{"list", "x"}, 2, "wrong number"},
 		{"group on passwd", "", []string{"passwd", "x", "--group", "k9w:admin"}, 2, "only valid with add"},
 		{"no group", testPassword, []string{"add", "carol"}, 1, "at least one --group"},
-		{"system:masters", testPassword, []string{"add", "carol", "--group", "system:masters"}, 1, "system:"},
-		{"system:authenticated", testPassword, []string{"add", "carol", "--group", "system:authenticated"}, 1, "system:"},
-		{"system:serviceaccounts", testPassword, []string{"add", "carol", "--group", "system:serviceaccounts"}, 1, "system:"},
-		{"serviceaccount", testPassword, []string{"add", "carol", "--group", "system:serviceaccount:ns:name"}, 1, "system:"},
-		{"unlisted group", testPassword, []string{"add", "carol", "--group", "k9w:root"}, 1, "allowlist"},
-		{"bad username", testPassword, []string{"add", "Carol", "--group", "k9w:viewer"}, 1, "invalid username"},
-		{"short password", "short-fake\n", []string{"add", "carol", "--group", "k9w:viewer"}, 1, "at least 12"},
-		{"long password", strings.Repeat("p", 400) + "\n", []string{"add", "carol", "--group", "k9w:viewer"}, 1, "at most"},
-		{"empty stdin", "", []string{"add", "carol", "--group", "k9w:viewer"}, 1, "no password"},
-		{"no newline needed", testPassword, []string{"add", "dave", "--group", "k9w:viewer"}, 0, ""},
+		{"system:masters", testPassword, []string{"add", "carol", "--password", "--group", "system:masters"}, 1, "system:"},
+		{"system:authenticated", testPassword, []string{"add", "carol", "--password", "--group", "system:authenticated"}, 1, "system:"},
+		{"system:serviceaccounts", testPassword, []string{"add", "carol", "--password", "--group", "system:serviceaccounts"}, 1, "system:"},
+		{"serviceaccount", testPassword, []string{"add", "carol", "--password", "--group", "system:serviceaccount:ns:name"}, 1, "system:"},
+		{"unlisted group", testPassword, []string{"add", "carol", "--password", "--group", "k9w:root"}, 1, "allowlist"},
+		{"bad username", testPassword, []string{"add", "Carol", "--password", "--group", "k9w:viewer"}, 1, "invalid username"},
+		{"short password", "short-fake\n", []string{"add", "carol", "--password", "--group", "k9w:viewer"}, 1, "at least 12"},
+		{"long password", strings.Repeat("p", 400) + "\n", []string{"add", "carol", "--password", "--group", "k9w:viewer"}, 1, "at most"},
+		{"empty stdin", "", []string{"add", "carol", "--password", "--group", "k9w:viewer"}, 1, "no password"},
+		{"no newline needed", testPassword, []string{"add", "dave", "--password", "--group", "k9w:viewer"}, 0, ""},
 		{"help", "", []string{"--help"}, 0, ""},
-		{"positional after --", testPassword, []string{"add", "--group", "k9w:viewer", "--", "erin"}, 0, ""},
+		{"positional after --", testPassword, []string{"add", "--password", "--group", "k9w:viewer", "--", "erin"}, 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,7 +189,7 @@ func TestCLIRejects(t *testing.T) {
 // Users created by the CLI can log in through the service.
 func TestCLIUserCanLogIn(t *testing.T) {
 	h := newOptionalHarness(t, nil)
-	r := runCLI(t, CLIDeps{Users: h.users, Auditor: audit.Nop{}, PasswordParams: testParams}, testPassword+"\n", "add", "frank", "--group", "k9w:viewer")
+	r := runCLI(t, CLIDeps{Users: h.users, Auditor: audit.Nop{}, PasswordParams: testParams}, testPassword+"\n", "add", "frank", "--password", "--group", "k9w:viewer")
 	if r.code != 0 {
 		t.Fatal(r.stderr)
 	}
@@ -213,7 +213,7 @@ func TestCLIAccountEndedHook(t *testing.T) {
 		}}
 	ff := "--users-file=" + path
 	for _, args := range [][]string{
-		{"add", "alice", "--group", "k9w:admin", ff}, {"passwd", "alice", ff}, {"disable", "alice", ff},
+		{"add", "alice", "--password", "--group", "k9w:admin", ff}, {"passwd", "alice", ff}, {"disable", "alice", ff},
 		{"enable", "alice", ff}, {"reset-2fa", "alice", ff}, {"delete", "alice", ff}, {"disable", "nobody", ff},
 	} {
 		runCLI(t, deps, testPassword+"\n", args...)
@@ -264,7 +264,7 @@ func TestCLIUnlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.json")
 	ff := "--users-file=" + path
 	deps := CLIDeps{Auditor: &audit.Recorder{}, PasswordParams: testParams}
-	if r := runCLI(t, deps, testPassword+"\n", "add", "alice", "--group", "k9w:viewer", ff); r.code != 0 {
+	if r := runCLI(t, deps, testPassword+"\n", "add", "alice", "--password", "--group", "k9w:viewer", ff); r.code != 0 {
 		t.Fatalf("add: %+v", r)
 	}
 	if r := runCLI(t, deps, "", "unlock", "alice", ff); r.code != 0 || !strings.Contains(r.stdout, "no sign-in waits") {

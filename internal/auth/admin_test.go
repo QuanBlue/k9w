@@ -41,8 +41,11 @@ type listBody struct {
 }
 
 type userBody struct {
-	User     AdminUser `json:"user"`
-	Password string    `json:"password"`
+	User   AdminUser `json:"user"`
+	Enroll struct {
+		URL       string    `json:"url"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	} `json:"enroll"`
 }
 
 func (b *browser) patch(path, body string) *httptest.ResponseRecorder {
@@ -122,7 +125,7 @@ func TestAdminChangesNeedARecentStepUp(t *testing.T) {
 	}
 }
 
-func TestAdminCreatesAUserWithAOneTimePassword(t *testing.T) {
+func TestAdminCreatesAUserWithAnEnrollmentLink(t *testing.T) {
 	h, b, _ := adminSetup(t)
 	rr := b.post("/api/admin/users", `{"username":"bob","groups":["k9w:editor"]}`)
 	if rr.Code != http.StatusCreated {
@@ -130,13 +133,11 @@ func TestAdminCreatesAUserWithAOneTimePassword(t *testing.T) {
 	}
 	var ub userBody
 	decodeBody(t, rr, &ub)
-	if ub.User.Username != "bob" || ub.User.TOTP || len(ub.Password) != 23 || CheckPasswordPolicy(ub.Password) != nil {
-		t.Fatalf("created: %+v %q", ub.User, ub.Password)
+	token := linkToken(t, ub.Enroll.URL)
+	if ub.User.Username != "bob" || ub.User.TOTP || ub.User.LinkExpiresAt == nil || !ub.Enroll.ExpiresAt.Equal(h.clock.Now().Add(EnrollLinkTTL).Truncate(time.Second)) {
+		t.Fatalf("created: %+v %+v", ub.User, ub.Enroll)
 	}
-	if rr := h.browser().login("bob", ub.Password); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "change_password") {
-		t.Fatalf("new user login: %d %s", rr.Code, rr.Body)
-	}
-	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"k9w:editor"}) || u.ID == "" || !u.MustChangePassword {
+	if u := h.user("bob"); !slices.Equal(u.Groups, []string{"k9w:editor"}) || u.ID == "" || u.PasswordHash != "" || u.Enroll == nil || strings.Contains(u.Enroll.Hash, token) {
 		t.Fatalf("stored: %+v", u)
 	}
 	expect(t, b.post("/api/admin/users", `{"username":"bob","groups":["k9w:viewer"]}`), http.StatusConflict, "user_exists")
@@ -190,11 +191,17 @@ func TestAdminResetsPasswordAndTwoFactor(t *testing.T) {
 	rr := b.post("/api/admin/users/"+testViewer+"/reset-password", "")
 	var ub userBody
 	decodeBody(t, rr, &ub)
-	if rr.Code != http.StatusOK || ub.Password == "" {
+	if rr.Code != http.StatusOK || ub.Enroll.URL == "" {
 		t.Fatalf("%d %+v", rr.Code, ub)
 	}
 	expect(t, h.browser().login(testViewer, testPassword), http.StatusUnauthorized, "invalid_credentials")
-	if rr := h.browser().login(testViewer, ub.Password); rr.Code != http.StatusOK {
+	// The account keeps its second factor: the link sets the password only.
+	n := h.browser()
+	rr = n.post("/api/auth/enroll-link", `{"token":"`+linkToken(t, ub.Enroll.URL)+`","password":"a-brand-new-password"}`)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"next":"totp"`) {
+		t.Fatalf("link: %d %s", rr.Code, rr.Body)
+	}
+	if rr := h.browser().login(testViewer, "a-brand-new-password"); rr.Code != http.StatusOK {
 		t.Fatalf("new password: %d %s", rr.Code, rr.Body)
 	}
 
@@ -239,20 +246,6 @@ func TestAdminDeletesAUser(t *testing.T) {
 	expect(t, b.do(http.MethodDelete, "/api/admin/users/"+testViewer, ""), http.StatusNotFound, "user_not_found")
 	if !slices.Contains(h.actions(), "user_delete:success") {
 		t.Fatalf("audit: %v", h.actions())
-	}
-}
-
-func TestTempPassword(t *testing.T) {
-	seen := map[string]bool{}
-	for range 50 {
-		pw, err := TempPassword()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pw) != 23 || strings.Count(pw, "-") != 3 || strings.ContainsAny(pw, "0O1lI") || seen[pw] {
-			t.Fatalf("bad password %q", pw)
-		}
-		seen[pw] = true
 	}
 }
 

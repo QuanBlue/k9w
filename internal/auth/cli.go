@@ -49,12 +49,21 @@ type CLIDeps struct {
 	// leave the waits alone.
 	Logins    store.Backend
 	LoginsKey []byte
+	// ExternalURL is where the server is reached (K9W_EXTERNAL_URL), for the
+	// enrollment links of add and link; --url overrides it, and without either
+	// it is http://localhost:8080.
+	ExternalURL string
 }
+
+// defaultLinkBase is where a local k9w listens when nothing says otherwise.
+const defaultLinkBase = "http://localhost:8080"
 
 const userUsage = `usage: k9w user <command> [--users-file PATH] ...
 
 commands:
-  add <name> --group GROUP [--group GROUP ...] [--temporary]   create a user; password from stdin
+  add <name> --group GROUP [--group GROUP ...] [--url URL]     create a user; prints a one-time enrollment link
+  add <name> --group GROUP --password [--temporary]            create a user; password from stdin instead
+  link <name> [--url URL]                      replace the password with a new one-time link; ends sessions
   list                                         list users
   passwd <name> [--temporary]                  set a new password; password from stdin
   disable <name>                               block login and end sessions
@@ -63,7 +72,11 @@ commands:
   unlock <name>                                clear the sign-in waits of the name
   delete <name>                                delete the user
 
-passwd and reset-2fa also clear the sign-in waits of the name.
+An enrollment link lets its owner choose a password and set up a second factor.
+It works once, for 72 hours. --url (default $K9W_EXTERNAL_URL, else
+http://localhost:8080) is the address of this k9w.
+
+link, passwd and reset-2fa also clear the sign-in waits of the name.
 With --temporary the user must choose a new password at the first login.
 The password is read from stdin: asked twice without echo on a terminal,
 read as one line otherwise. It is never accepted as a flag or variable.
@@ -77,6 +90,10 @@ type cliArgs struct {
 	usersFile string
 	// temporary: the user must change the password at the next login.
 	temporary bool
+	// password: add takes a password from stdin instead of making a link.
+	password bool
+	// url is the address the enrollment link points to.
+	url string
 }
 
 func parseUserArgs(args []string) (cliArgs, error) {
@@ -93,21 +110,26 @@ func parseUserArgs(args []string) (cliArgs, error) {
 			continue
 		}
 		key, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if key == "temporary" {
+		if key == "temporary" || key == "password" {
+			on := false
 			switch {
 			case !hasVal, val == "true":
-				a.temporary = true
+				on = true
 			case val == "false":
-				a.temporary = false
 			default:
-				return a, fmt.Errorf("flag --temporary: invalid value %q", val)
+				return a, fmt.Errorf("flag --%s: invalid value %q", key, val)
+			}
+			if key == "temporary" {
+				a.temporary = on
+			} else {
+				a.password = on
 			}
 			continue
 		}
 		switch key {
 		case "h", "help":
 			return a, errHelp
-		case "group", "users-file":
+		case "group", "users-file", "url":
 		default:
 			return a, fmt.Errorf("unknown flag %s", arg)
 		}
@@ -118,9 +140,15 @@ func parseUserArgs(args []string) (cliArgs, error) {
 			i++
 			val = args[i]
 		}
-		if key == "group" {
+		switch key {
+		case "group":
 			a.groups = append(a.groups, val)
-		} else {
+		case "url":
+			if !strings.HasPrefix(val, "https://") && !strings.HasPrefix(val, "http://") {
+				return a, errors.New("flag --url needs an http:// or https:// address")
+			}
+			a.url = val
+		default:
 			if val == "" {
 				// An empty path would select the in-cluster Secret although the
 				// flag asks for a file.
@@ -149,6 +177,12 @@ func parseUserArgs(args []string) (cliArgs, error) {
 	if a.temporary && a.cmd != "add" && a.cmd != "passwd" {
 		return a, errors.New("--temporary is only valid with add and passwd")
 	}
+	if a.password && a.cmd != "add" {
+		return a, errors.New("--password is only valid with add")
+	}
+	if a.url != "" && (a.cmd != "add" && a.cmd != "link" || a.password || a.temporary) {
+		return a, errors.New("--url is only valid with link, and with add when it makes a link")
+	}
 	return a, nil
 }
 
@@ -168,7 +202,7 @@ func RunUserCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return 2
 	}
 	switch a.cmd {
-	case "add", "list", "passwd", "disable", "enable", "reset-2fa", "unlock", "delete":
+	case "add", "link", "list", "passwd", "disable", "enable", "reset-2fa", "unlock", "delete":
 	default:
 		fmt.Fprintf(stderr, "k9w user: unknown command %q\n\n%s", a.cmd, userUsage)
 		return 2
@@ -260,7 +294,7 @@ type cli struct {
 }
 
 var cliActions = map[string]audit.Action{
-	"add": audit.UserAdd, "list": audit.UserList, "passwd": audit.UserPasswd,
+	"add": audit.UserAdd, "link": audit.UserLink, "list": audit.UserList, "passwd": audit.UserPasswd,
 	"disable": audit.UserDisable, "enable": audit.UserEnable,
 	"reset-2fa": audit.UserReset2FA, "delete": audit.UserDelete, "unlock": audit.UserUnlock,
 }
@@ -299,8 +333,10 @@ func (c *cli) dispatch(a cliArgs) error {
 		return c.add(a)
 	case "list":
 		return c.list()
+	case "link":
+		return c.link(a)
 	case "passwd":
-		pw, err := readNewPassword(c.stdin, c.stderr)
+		pw, err := readNewPassword(c.stdin, c.stderr, a.name)
 		if err != nil {
 			return err
 		}
@@ -310,6 +346,7 @@ func (c *cli) dispatch(a cliArgs) error {
 		}
 		return c.unlocked(c.update(a.name, "password changed; existing sessions ended", func(u *store.User) {
 			u.PasswordHash = h
+			u.Enroll = nil
 			u.MustChangePassword = a.temporary
 			u.SessionEpoch++
 		}))
@@ -361,20 +398,33 @@ func (c *cli) add(a cliArgs) error {
 	if err := gp.Validate(a.groups); err != nil {
 		return err
 	}
-	if _, err := c.users.Get(c.ctx, a.name); err == nil {
+	_, err = c.users.Get(c.ctx, a.name)
+	if err == nil {
 		return fmt.Errorf("user %q already exists", a.name)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	pw, err := readNewPassword(c.stdin, c.stderr)
-	if err != nil {
-		return err
+	// --temporary is about a password the operator chose, so it implies one.
+	u := store.User{Username: a.name, Groups: a.groups}
+	var token string
+	if a.password || a.temporary {
+		pw, err := readNewPassword(c.stdin, c.stderr, a.name)
+		if err != nil {
+			return err
+		}
+		if u.PasswordHash, err = HashPassword(pw, c.deps.PasswordParams); err != nil {
+			return err
+		}
+		u.MustChangePassword = a.temporary
+	} else {
+		if err := noPasswordOnStdin(c.stdin); err != nil {
+			return err
+		}
+		if token, u.Enroll, err = NewEnrollLink(a.name, c.deps.Now()); err != nil {
+			return err
+		}
 	}
-	h, err := HashPassword(pw, c.deps.PasswordParams)
-	if err != nil {
-		return err
-	}
-	err = c.users.Create(c.ctx, store.User{Username: a.name, PasswordHash: h, Groups: a.groups, MustChangePassword: a.temporary})
+	err = c.users.Create(c.ctx, u)
 	if errors.Is(err, store.ErrExists) {
 		return fmt.Errorf("user %q already exists", a.name)
 	}
@@ -382,7 +432,63 @@ func (c *cli) add(a cliArgs) error {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "user %s created with groups %s\n", a.name, strings.Join(a.groups, ","))
+	if token != "" {
+		c.printLink(a, token, u.Enroll)
+	}
 	return nil
+}
+
+// link gives an existing account a new enrollment link in place of its
+// password. The second factor, if any, stays.
+func (c *cli) link(a cliArgs) error {
+	token, link, err := NewEnrollLink(a.name, c.deps.Now())
+	if err != nil {
+		return err
+	}
+	if err := c.unlocked(c.update(a.name, "password replaced by an enrollment link; existing sessions ended", func(u *store.User) {
+		setEnrollLink(u, link)
+	})); err != nil {
+		return err
+	}
+	c.printLink(a, token, link)
+	return nil
+}
+
+// printLink writes the only copy of a link to stdout.
+func (c *cli) printLink(a cliArgs, token string, link *store.EnrollLink) {
+	base, note := a.url, ""
+	if base == "" {
+		base = c.deps.ExternalURL
+	}
+	if base == "" {
+		base, note = defaultLinkBase, " If k9w is reached at another address, replace "+defaultLinkBase+" with it."
+	}
+	fmt.Fprintf(c.stdout, "Enrollment link for %s (works once, until %s). Give it to them over a safe channel; it is not shown again.%s\n\n  %s\n\n",
+		a.name, link.Expires.Format(time.RFC3339), note, EnrollURL(base, token))
+}
+
+// noPasswordOnStdin refuses a password piped to a command that makes a link:
+// a script written for older releases must not be silently ignored.
+func noPasswordOnStdin(stdin io.Reader) error {
+	if stdin == nil {
+		return nil
+	}
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return nil
+	}
+	b := make([]byte, 1)
+	for {
+		n, err := stdin.Read(b)
+		if n > 0 && b[0] != '\n' && b[0] != '\r' {
+			return errors.New("there is input on stdin, but add now prints a one-time enrollment link and reads no password: pass --password to set the password from stdin")
+		}
+		if err != nil {
+			return nil
+		}
+		if n == 0 {
+			return nil
+		}
+	}
 }
 
 func (c *cli) update(name, msg string, fn func(*store.User)) error {
@@ -409,6 +515,12 @@ func (c *cli) list() error {
 		if u.TOTP.Enabled {
 			totp = "yes"
 		}
+		if u.Enroll != nil {
+			status = "link pending"
+			if !c.deps.Now().Before(u.Enroll.Expires) {
+				status = "link expired"
+			}
+		}
 		if u.Disabled {
 			status = "disabled"
 		}
@@ -419,7 +531,7 @@ func (c *cli) list() error {
 
 // readNewPassword reads a password from stdin: twice without echo when stdin
 // is a terminal, otherwise one line.
-func readNewPassword(stdin io.Reader, stderr io.Writer) (string, error) {
+func readNewPassword(stdin io.Reader, stderr io.Writer, username string) (string, error) {
 	var pw string
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		fd := int(f.Fd())
@@ -445,7 +557,7 @@ func readNewPassword(stdin io.Reader, stderr io.Writer) (string, error) {
 			return "", err
 		}
 	}
-	if err := CheckPasswordPolicy(pw); err != nil {
+	if err := CheckPasswordPolicy(username, pw); err != nil {
 		return "", err
 	}
 	return pw, nil

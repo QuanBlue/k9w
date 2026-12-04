@@ -19,6 +19,7 @@ import {
   listUsers,
   patchUser,
   signInStatus,
+  type EnrollLink,
   userOp,
   waitText,
   type AdminCluster,
@@ -29,7 +30,7 @@ import {
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
-import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
+import { EnrollLinkDialog, UserDialog } from "../components/AccountDialogs";
 import { RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
@@ -82,13 +83,22 @@ export function signInLine(s: SignInStatus | null, now = Date.now()): string {
   return parts.length ? `Sign-in waits: ${parts.join("; ")}. u clears the waits of the account under the cursor.` : "";
 }
 
+/** The line about passkeys that stopped working because k9w's host name changed; "" when none did. */
+export function passkeyHostLine(s: SignInStatus | null): string {
+  const p = s?.passkeys;
+  if (!p || p.orphaned === 0) return "";
+  const stranded = p.stranded ?? [];
+  const who = stranded.length ? ` No second factor left, reset two-factor (t): ${stranded.join(", ")}.` : "";
+  return `${p.orphaned} passkey${p.orphaned === 1 ? "" : "s"} made for another host name cannot be used at ${p.rpId || "this address"}.${who}`;
+}
+
 type Dlg =
   | { k: "add"; initial: string[] }
   | { k: "groups"; u: AdminUser }
   | { k: "group" }
   | { k: "members"; g: AdminGroup }
   | { k: "confirm"; title: string; message: JSX.Element; label: string; danger?: boolean; typeName?: string; run: () => Promise<void> }
-  | { k: "password"; user: string; password: string; created: boolean };
+  | { k: "link"; user: string; link: EnrollLink; created: boolean };
 
 /** The row under the cursor: a user (with its group in the tree) or a group. */
 interface Cur {
@@ -408,14 +418,15 @@ export function UsersView(): JSX.Element {
           label: "Reset",
           message: (
             <p>
-              Make a new one-time password for <b>{u.username}</b>? The old one stops working and their sessions end. Two-factor sign-in stays as it is.
+              Make a one-time link with which <b>{u.username}</b> chooses a new password? The old password stops working and their sessions end. Two-factor
+              sign-in stays as it is.
             </p>
           ),
           run: async () => {
             const name = u!.username;
             try {
               const r = await withStepUp(() => userOp(name, "reset-password"));
-              if (r.password) setDlg({ k: "password", user: name, password: r.password, created: false });
+              if (r.enroll) setDlg({ k: "link", user: name, link: r.enroll, created: false });
             } catch (e) {
               env.flash(adminError("reset password", e), "err");
             }
@@ -565,6 +576,13 @@ export function UsersView(): JSX.Element {
                 </div>
               )}
             </Show>
+            <Show when={passkeyHostLine(signin())}>
+              {(t) => (
+                <div class="us-warn" role="status" aria-label="Passkeys of another host name">
+                  {t()}
+                </div>
+              )}
+            </Show>
             <Show when={reachLine()}>
               {(t) => (
                 <div class="us-reach" role="status" aria-label="Clusters reached">
@@ -585,13 +603,12 @@ export function UsersView(): JSX.Element {
               initial={d.initial}
               existing={users().map((u) => u.username)}
               onCancel={close}
-              onSave={(name, gs, typed) => {
+              onSave={(name, gs) => {
                 setDlg(null);
                 void (async () => {
                   try {
-                    const r = await withStepUp(() => createUser(name, gs, typed));
-                    if (r.password) setDlg({ k: "password", user: name, password: r.password, created: true });
-                    else env.flash(`${name} created with the password you typed; they must change it at the first sign-in`);
+                    const r = await withStepUp(() => createUser(name, gs));
+                    setDlg({ k: "link", user: name, link: r.enroll, created: true });
                   } catch (e) {
                     env.flash(adminError("add user", e), "err");
                     focusGrid();
@@ -653,7 +670,7 @@ export function UsersView(): JSX.Element {
               }}
             />
           ) : (
-            <PasswordShownDialog user={d.user} password={d.password} created={d.created} onClose={close} />
+            <EnrollLinkDialog user={d.user} url={d.link.url} expiresAt={d.link.expiresAt} created={d.created} onClose={close} />
           )
         }
       </Show>

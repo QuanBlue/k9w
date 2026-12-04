@@ -56,6 +56,32 @@ change flags, chart values or the API.
   `networkPolicy.ai.enabled`. On the default values it is reachable on 443: the API server rule
   allows any address until `networkPolicy.apiServer.cidrs` is set.
 
+### Security: passwords, sessions and passkeys
+
+- **No more initial passwords.** `k9w user add` and the console's add and reset-password now
+  give a one-time enrollment link (72 hours); its owner chooses the password and sets up the
+  second factor. New: `k9w user link <name>`.
+  **Scripts that pipe a password to `k9w user add` must add `--password`** (without it the
+  command fails and says so). **API:** `POST /api/admin/users` and `.../reset-password` answer
+  `{user, enroll}` and refuse a `password` field. Existing accounts and temporary passwords keep
+  working as before.
+- Common or very simple passwords, and passwords containing the username, are refused when a
+  password is set. Stored passwords are not affected.
+- **The idle timeout is now 30 minutes by default** (was 12 hours); the absolute limit stays 12
+  hours. To keep the old behaviour set `session-idle-timeout` (console, flag, or chart
+  `auth.sessionIdleTimeout`) to `12h`. A value you set before is kept, and so is the old
+  chart value with `helm upgrade --reuse-values`.
+- New `:sessions`: see where you are signed in and end the other sessions.
+- **Passkeys:** user verification (PIN, fingerprint, face) is required to register one and to
+  step up with one. A passkey added earlier without it still signs in after the password but
+  cannot confirm actions. A passkey whose counter goes backwards is now disabled for every
+  holder and the account's sessions end (before, only the lagging device was refused).
+- k9w warns, at start and in the Users section, when a change of host name left passkeys
+  unusable, and before `external-url` is changed in the console. Passkeys work for the whole
+  host: give k9w a host name of its own.
+- **Downgrade limit:** an older k9w disables accounts with a passkey or a pending enrollment
+  link, and cannot restore backups made by this one
+  ([docs](docs/deploy.md#rolling-back-to-an-older-release)).
 ### Multi-cluster and network policy (assessment 1, WP6)
 
 - **The cluster k9w runs in is recognised by its certificate** (authz-2). Adding it again under

@@ -214,6 +214,17 @@ given or enrolled; the codes keep their older names.)
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
+- `POST /api/auth/enroll-link` with `{token}` answers `{username, expiresAt}` for a live
+  enrollment link and leaves it unused. With `{token, password}` it uses the link up, sets the
+  password and answers like a sign-in: `{next: "totp" | "enroll_totp", methods}` with the
+  limited cookie. No session or CSRF token; the `Origin` header must equal the external URL;
+  limited per address. A link that is unknown, used, replaced, expired or of a disabled account
+  is `403 invalid_link`; a password outside the policy is `400 weak_password` and keeps the link.
+- `GET /api/auth/sessions` → `{sessions: [{id, current, createdAt, lastSeenAt, expiresAt,
+  address, agent}], idleSeconds}`: the caller's logins, the current one first.
+  `POST /api/auth/sessions/revoke` with `{id}` (`X-CSRF-Token`) ends one of them:
+  `404 session_not_found`, `409 current_session` (use `logout`), `503 session_not_ended` when it
+  could not be recorded.
 - Login answers `next: "change_password"` for an account with a temporary password. The
   cookie is then a limited stage: only `POST /api/auth/password` works (Origin check, no CSRF
   token) and every other route answers `401 password_change_required`. It takes `{current,
@@ -342,11 +353,11 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many) |
-| POST | `/api/admin/users` | `{username, groups, password?}` | `201 {user, generated, password?}`: without `password` k9w generates one of 20 characters and returns it (`generated: true`), the only copy; a typed one must meet the policy (`400 weak_password`) and is not returned. Either way the user must change it at first login |
+| GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, linkExpiresAt?, suspectPasskeys?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many; `linkExpiresAt`: no password yet, an enrollment link is pending or expired; `suspectPasskeys`: disabled as possible copies) |
+| POST | `/api/admin/users` | `{username, groups}` | `201 {user, enroll: {url, expiresAt}}`: the account has no password; `url` is the only copy of its one-time enrollment link. A `password` field is `400 password_not_accepted` |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
-| POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
+| POST | `/api/admin/users/{name}/reset-password` | | `{user, enroll}` as for create; the old password stops working and sessions end; the second factor stays |
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP, passkeys and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 | POST | `/api/admin/users/{name}/unlock` | | `{user}`; clears the sign-in waits of the name (every address and device). Allowed on the caller's own account. Audited as `user_unlock` |

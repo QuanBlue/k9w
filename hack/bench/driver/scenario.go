@@ -85,7 +85,7 @@ func runScenario(ctx context.Context, o options, cl *cluster, p preset, n int) (
 		file := filepath.Join(dir, "users.json")
 		for i := range sc.Users {
 			u := fmt.Sprintf("bench%d", i+1)
-			cmd := exec.CommandContext(ctx, o.k9w, "user", "add", u, "--group", "k9w:viewer", "--users-file", file)
+			cmd := exec.CommandContext(ctx, o.k9w, "user", "add", u, "--group", "k9w:viewer", "--password", "--users-file", file)
 			cmd.Stdin = strings.NewReader(password + "\n")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return nil, fmt.Errorf("user add: %v: %s", err, out)

@@ -2,9 +2,9 @@
 k9w {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 URL: {{ .Values.externalURL }}
 
-There is no default account. Create the first one (the password is read from stdin):
+There is no default account. Create the first one; this prints a one-time link to set its password and two-factor:
 
-  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "k9w.fullname" . }} -- \
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "k9w.fullname" . }} -- \
     k9w user add <name> --group {{ first .Values.auth.groups }}
 {{- if $u.path }}
 

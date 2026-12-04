@@ -20,7 +20,7 @@ const pw = () => `e2e-${Math.random().toString(36).slice(2)}${Date.now()}`;
 const limited = { name: "e2e-diag-limited", group: "k9w:editor", pw: pw(), secret: "", recovery: [] };
 const reader = { name: "e2e-diag-reader", group: "k9w:viewer", pw: pw(), secret: "", recovery: [] };
 const accounts = [limited, reader];
-const addAccount = (u) => execFileSync(BIN, ["user", "add", u.name, "--group", u.group, "--users-file", USERS], { input: `${u.pw}\n`, stdio: ["pipe", "pipe", "pipe"] });
+const addAccount = (u) => execFileSync(BIN, ["user", "add", u.name, "--group", u.group, "--password", "--users-file", USERS], { input: `${u.pw}\n`, stdio: ["pipe", "pipe", "pipe"] });
 
 /** @type {import("@playwright/test").Page} */
 let page;

@@ -853,7 +853,7 @@ spec:
             - name: K9W_TOTP_ISSUER
               value: "k9w"
             - name: K9W_SESSION_IDLE_TIMEOUT
-              value: "12h"
+              value: "30m"
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT
               value: "12h"
             - name: K9W_READ_ONLY

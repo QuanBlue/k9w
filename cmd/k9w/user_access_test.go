@@ -30,7 +30,7 @@ func TestUserDeleteDropsAccessRows(t *testing.T) {
 		return code, out.String() + errb.String()
 	}
 	for _, n := range []string{"alice", "bob"} {
-		if code, out := run(fakePassword+"\n", "add", n, "--group", "team:ops"); code != 0 {
+		if code, out := run(fakePassword+"\n", "add", n, "--password", "--group", "team:ops"); code != 0 {
 			t.Fatalf("add %s: %d %s", n, code, out)
 		}
 	}
@@ -76,7 +76,7 @@ func TestUserDeleteWithoutClustersStore(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	noLog := func() (io.WriteCloser, error) { return nil, nil }
 	var out, errb bytes.Buffer
-	if code := userCommand([]string{"add", "carol", "--group", "team:ops"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 0 {
+	if code := userCommand([]string{"add", "carol", "--password", "--group", "team:ops"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 0 {
 		t.Fatalf("add: %d %s", code, errb.String())
 	}
 	errb.Reset()

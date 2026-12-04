@@ -58,6 +58,7 @@ func userDeps(args []string, stderr io.Writer, getenv func(string) string, conta
 		}
 	}
 	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations,
+		ExternalURL: getenv("K9W_EXTERNAL_URL"),
 		AccountDeleted: func(ctx context.Context, usersFile, username string) error {
 			return dropAccessRows(ctx, usersFile, username, groups)
 		}}

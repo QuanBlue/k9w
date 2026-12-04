@@ -126,7 +126,7 @@ function Intro(): JSX.Element {
 }
 
 /** The auth screens are one terminal window: a title bar, the logo, the screen, a key line. */
-function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; keys?: JSX.Element }): JSX.Element {
+export function AuthBox(props: { title: string; children: JSX.Element; wide?: boolean; keys?: JSX.Element }): JSX.Element {
   return (
     <div class="auth">
       <div class="auth-layout">

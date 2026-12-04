@@ -138,7 +138,7 @@ func (s *UserStore) decode(name string, raw []byte) (u User, bad bool, err error
 	}
 	sig := u.MAC
 	u.MAC = ""
-	if u.Schema > UserSchemaPasskeys {
+	if u.Schema > UserSchemaLatest {
 		if s.in != nil {
 			s.in.violation(name, "schema:"+sig)
 		}

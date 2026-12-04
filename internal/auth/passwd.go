@@ -32,7 +32,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	defer try.release()
-	if err := CheckPasswordPolicy(req.New); err != nil {
+	if err := CheckPasswordPolicy(p.User, req.New); err != nil {
 		return invalid("weak_password", err.Error())
 	}
 	u, _, ok, err := s.checkPassword(r.Context(), p.User, req.Current, try, ip, audit.PasswordChange)
@@ -114,7 +114,7 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := s.csrfMatches(r, sess.p.SID); err != nil {
 		return err
 	}
-	if err := CheckPasswordPolicy(req.New); err != nil {
+	if err := CheckPasswordPolicy(sess.Username, req.New); err != nil {
 		return invalid("weak_password", err.Error())
 	}
 	now, ip := s.now(), s.ClientIP(r)

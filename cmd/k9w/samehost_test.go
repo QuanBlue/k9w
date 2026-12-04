@@ -16,7 +16,7 @@ func TestListenAnotherHostSamePort(t *testing.T) {
 	_, port, _ := net.SplitHostPort(addr)
 	_ = l.Close()
 	h := startSup(t, nil, "--listen="+addr)
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	setValues(t, h.st, map[string]string{"listen": "0.0.0.0:" + port, "session-idle-timeout": "45m"}, nil)
 	h.sup.Restart("test")
 	// The new generation answers on the loopback address of the same port.

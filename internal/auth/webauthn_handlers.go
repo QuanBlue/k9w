@@ -115,8 +115,10 @@ func (s *Service) assertionError(w http.ResponseWriter, try loginTry, err error,
 		return s.passkeyFailed(try, user, ip, a, audit.Failure, detail("verification_failed"), now, ErrInvalidCredentials)
 	case errors.Is(err, errNoSuchPasskey):
 		return s.passkeyFailed(try, user, ip, a, audit.Failure, detail("unknown_credential"), now, ErrInvalidCredentials)
+	case errors.Is(err, errNotVerified):
+		return s.passkeyFailed(try, user, ip, a, audit.Denied, detail("user_not_verified"), now, ErrPasskeyUnverified)
 	case errors.Is(err, errClonedPasskey):
-		s.log.Warn("auth: refused a passkey whose signature counter went backwards; it may have been copied", "user", user, "passkey", shortID(id))
+		s.log.Warn("auth: refused a passkey whose signature counter went backwards; it may have been copied. The passkey is disabled; the user signs in another way and deletes it (or an admin resets their two-factor)", "user", user, "passkey", shortID(id))
 		return s.passkeyFailed(try, user, ip, a, audit.Denied, detail("possible_clone"), now, ErrPasskeyCloned)
 	case errors.Is(err, errStale):
 		s.clearCookie(w)
@@ -248,7 +250,7 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return s.passkeyFailed(try, p.User, ip, audit.WebAuthnLogin, audit.Failure, "reason=challenge_expired", now, ErrChallengeExpired)
 	}
-	u, id, err := s.verifyAssertion(r.Context(), p, c, req.Credential, now)
+	u, id, verified, err := s.verifyAssertion(r.Context(), p, c, req.Credential, ceremonyLogin, now)
 	if err != nil {
 		return s.assertionError(w, try, err, p.User, id, ip, audit.WebAuthnLogin, "", now)
 	}
@@ -260,8 +262,11 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	// A passkey at login counts as a step-up, as a TOTP code does.
-	np.StepUp = now.Unix()
+	// A passkey at login counts as a step-up, as a TOTP code does, if the
+	// authenticator verified the user.
+	if verified {
+		np.StepUp = now.Unix()
+	}
 	if err := s.setCookie(w, np, now); err != nil {
 		return err
 	}
@@ -339,7 +344,7 @@ func (s *Service) handlePasskeyStepUpFinish(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return s.passkeyFailed(try, sess.Username, ip, audit.StepUp, audit.Failure, note+" reason=challenge_expired", now, ErrChallengeExpired)
 	}
-	_, id, err := s.verifyAssertion(r.Context(), sess.p, c, req.Credential, now)
+	_, id, _, err := s.verifyAssertion(r.Context(), sess.p, c, req.Credential, ceremonyStepUp, now)
 	if err != nil {
 		return s.assertionError(w, try, err, sess.Username, id, ip, audit.StepUp, note, now)
 	}
@@ -618,8 +623,14 @@ type passkeyInfo struct {
 	LastUsedAt time.Time `json:"lastUsedAt,omitzero"`
 	Transports []string  `json:"transports,omitempty"`
 	AAGUID     string    `json:"aaguid,omitempty"`
-	// Usable: it opens with this server's keys and was made for its host name.
+	// Usable: it opens with this server's keys, was made for its host name
+	// and is not suspected to be copied.
 	Usable bool `json:"usable"`
+	// Suspect: its signature counter went backwards, so it is refused.
+	Suspect bool `json:"suspect,omitempty"`
+	// Unverified: it never verified its user (no PIN or biometrics): it signs
+	// in, but a step-up asks the authenticator to verify.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 func formatAAGUID(b []byte) string {
@@ -649,7 +660,8 @@ func (s *Service) handlePasskeyList(w http.ResponseWriter, r *http.Request) erro
 		}
 		list = append(list, passkeyInfo{
 			ID: p.ID, Label: k.Label, CreatedAt: k.Created, LastUsedAt: k.LastUsed, Transports: k.Transports,
-			AAGUID: formatAAGUID(k.AAGUID), Usable: s.rp.wa != nil && k.RPID == s.rp.id,
+			AAGUID: formatAAGUID(k.AAGUID), Usable: s.rp.wa != nil && k.RPID == s.rp.id && k.Suspect.IsZero(),
+			Suspect: !k.Suspect.IsZero(), Unverified: !k.verifiedUser(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

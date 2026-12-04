@@ -36,6 +36,7 @@ const COMMANDS: Row[] = [
   [":backup", "Backup and restore", "admin"],
   [":passwd", "Change your password (when you signed in)"],
   [":passkeys", "My passkeys: add, rename, delete (when you signed in)"],
+  [":sessions", "My sessions: where you are signed in, end the others (when you signed in)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":q", "How to leave: k9w runs in a browser tab (also :quit)"],

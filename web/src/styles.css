@@ -2582,6 +2582,12 @@ button.link:hover {
 .tr.sel .td.tree-user::before {
   color: inherit;
 }
+.acct-link.acct-password {
+  font-size: 0.95em;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .acct-password {
   display: block;
   margin: 6px 0 0;

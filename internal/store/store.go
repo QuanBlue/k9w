@@ -59,10 +59,13 @@ type User struct {
 	// Passkeys are the WebAuthn credentials of the account: second factors
 	// equal to TOTP.
 	Passkeys []Passkey `json:"passkeys,omitempty"`
+	// Enroll, when set, is a one-time enrollment link: the account has no
+	// password until its owner opens the link and chooses one.
+	Enroll *EnrollLink `json:"enroll,omitempty"`
 	// Schema is the version of the record's format, set by the store when it
-	// writes: absent (version 1), or UserSchemaPasskeys when the record holds
-	// passkeys. An account without passkeys therefore keeps the format older
-	// releases read. A record of a newer version than this build knows is
+	// writes: absent (version 1), UserSchemaPasskeys when the record holds
+	// passkeys, or UserSchemaLinks when it holds an enrollment link. An account
+	// without either therefore keeps the format older releases read. A record of a newer version than this build knows is
 	// refused like a tampered one (integrity.go).
 	Schema int `json:"schema,omitempty"`
 	// MAC is the HMAC-SHA256 of the record under the integrity key. It is set
@@ -90,8 +93,19 @@ type Passkey struct {
 	Data string `json:"data"`
 }
 
-// UserSchemaPasskeys is the newest record format this build reads and writes.
-const UserSchemaPasskeys = 2
+// Record formats. UserSchemaLatest is the newest this build reads and writes.
+const (
+	UserSchemaPasskeys = 2
+	UserSchemaLinks    = 3
+	UserSchemaLatest   = UserSchemaLinks
+)
+
+// EnrollLink is a pending one-time enrollment link. The link itself is never
+// stored: only the SHA-256 of its secret.
+type EnrollLink struct {
+	Hash    string    `json:"hash"`
+	Expires time.Time `json:"expires"`
+}
 
 // HasSecondFactor reports whether the account has TOTP or a passkey. It does
 // not say whether that factor can be used on this server.
@@ -102,6 +116,10 @@ func (u User) Clone() User {
 	u.Groups = slices.Clone(u.Groups)
 	u.RecoveryCodeHashes = slices.Clone(u.RecoveryCodeHashes)
 	u.Passkeys = slices.Clone(u.Passkeys)
+	if u.Enroll != nil {
+		e := *u.Enroll
+		u.Enroll = &e
+	}
 	return u
 }
 
@@ -208,6 +226,9 @@ func (s *UserStore) encodeUser(u User) ([]byte, error) {
 		u.Schema = UserSchemaPasskeys
 	} else {
 		u.Passkeys = nil
+	}
+	if u.Enroll != nil {
+		u.Schema = UserSchemaLinks
 	}
 	if err := s.signUser(&u); err != nil {
 		return nil, err

@@ -50,8 +50,8 @@ mkdir "$w/src" "$w/fresh"
 "$k" backup keygen --out "$w/id.txt" 2>"$w/pub"
 pub=$(sed 's/Public key: //' "$w/pub")
 pw=$(openssl rand -hex 16)
-printf '%s\n' "$pw" | "$k" user add alice --group k9w:admin --users-file "$w/src/users.json" >/dev/null 2>&1
-printf '%s\n' "$pw" | "$k" user add carol --group k9w:viewer --users-file "$w/src/users.json" >/dev/null 2>&1
+printf '%s\n' "$pw" | "$k" user add alice --group k9w:admin --password --users-file "$w/src/users.json" >/dev/null 2>&1
+printf '%s\n' "$pw" | "$k" user add carol --group k9w:viewer --password --users-file "$w/src/users.json" >/dev/null 2>&1
 
 # Local mode wants a kubeconfig; the backups do not need the cluster.
 cat >"$w/kubeconfig" <<KC

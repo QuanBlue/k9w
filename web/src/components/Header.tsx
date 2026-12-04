@@ -209,7 +209,7 @@ export function Header(props: HeaderProps): JSX.Element {
             <span
               class="sess-end"
               classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
-              title={`The login ends at ${clockText(end())} (or sooner if you stay idle); then you sign in again`}
+              title={`The session ends at ${clockText(end())} unless you are active before then (a login lasts at most 12 hours); then you sign in again`}
             >
               session ends in {countdownText(end(), now())}
             </span>

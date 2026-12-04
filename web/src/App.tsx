@@ -119,6 +119,13 @@ const PasskeysDialog = lazy(
     (p: { onClose: () => void }) => <ChunkFailedDialog what="the passkey dialog" onClose={p.onClose} />,
   ),
 );
+// "My sessions" (:sessions): its own chunk too.
+const SessionsDialog = lazy(
+  orElse(
+    () => import("./auth/sessions/SessionsDialog"),
+    (p: { onClose: () => void }) => <ChunkFailedDialog what="the session list" onClose={p.onClose} />,
+  ),
+);
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
 const MultiLogsView = lazy(
@@ -185,6 +192,7 @@ export function App(props: AppProps): JSX.Element {
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [passkeysOpen, setPasskeysOpen] = createSignal(false);
+  const [sessionsOpen, setSessionsOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The view being bookmarked (shift-b), as it was when the key was pressed.
@@ -708,6 +716,13 @@ export function App(props: AppProps): JSX.Element {
         }
         setPasskeysOpen(true);
         return;
+      case "sessions":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there are no sessions", "warn");
+          return;
+        }
+        setSessionsOpen(true);
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -1160,6 +1175,11 @@ export function App(props: AppProps): JSX.Element {
         <Show when={passkeysOpen()}>
           <Suspense>
             <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
+          </Suspense>
+        </Show>
+        <Show when={sessionsOpen()}>
+          <Suspense>
+            <SessionsDialog onClose={() => setSessionsOpen(false)} />
           </Suspense>
         </Show>
         <Show when={themeOpen()}>

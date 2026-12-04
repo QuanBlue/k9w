@@ -17,7 +17,7 @@ func TestCLIRefusesWhileARestoreHoldsTheLock(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "users.json")
 	deps := CLIDeps{PasswordParams: testParams}
 	args := func(cmd ...string) []string { return append(cmd, "--users-file", file) }
-	if r := runCLI(t, deps, "a-long-passphrase-1\n", args("add", "bob", "--group", "k9w:viewer")...); r.code != 0 {
+	if r := runCLI(t, deps, "a-long-passphrase-1\n", args("add", "bob", "--group", "k9w:viewer", "--password")...); r.code != 0 {
 		t.Fatalf("add: %d %s", r.code, r.stderr)
 	}
 	keys := store.NewFileBackend(store.DefaultKeysFile(file))
@@ -37,6 +37,10 @@ func TestCLIRefusesWhileARestoreHoldsTheLock(t *testing.T) {
 		}
 	}
 	lock(time.Now())
+	// A new enrollment link is a write like the others.
+	if r := runCLI(t, deps, "", args("link", "bob")...); r.code != 1 || !strings.Contains(r.stderr, "restore --unlock") {
+		t.Fatalf("link under the lock: %d %s", r.code, r.stderr)
+	}
 	r := runCLI(t, deps, "", args("disable", "bob")...)
 	if r.code != 1 || !strings.Contains(r.stderr, "restore --unlock") {
 		t.Fatalf("disable under a lock: %d %q", r.code, r.stderr)

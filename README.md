@@ -121,11 +121,11 @@ Local mode adds accounts, two-factor and impersonation. It is meant for developm
 ```sh
 mkdir -p ~/.config/k9w
 
-# Create the first account; the password (12+ characters) is read from the terminal.
+# Create the first account; this prints a one-time link to open once the server runs.
 docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
   ghcr.io/quanblue/k9w:0.1.0 \
-  user add admin --group k9w:admin --users-file /data/users.json
+  user add admin --group k9w:admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open http://localhost:8080
 docker run --rm --network host --user "$(id -u):$(id -g)" \
@@ -153,7 +153,8 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
 
-kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
+# prints a one-time link: open it to set your password and two-factor
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
 ```
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).

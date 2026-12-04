@@ -31,16 +31,18 @@ mkdir -p ~/.config/k9w
 k9w user add alice --group k9w:admin --users-file ~/.config/k9w/users.json
 ```
 
-The password is read from standard input and is never taken from a flag or an environment variable. On a terminal you are asked twice without echo. When stdin is a pipe, the first line is the password:
+This prints a one-time enrollment link for `http://localhost:8080` (change it with `--url` or `K9W_EXTERNAL_URL`). Open it once the server runs: you choose the password there, then set up the second factor. The link works once, for 72 hours; `k9w user link alice` makes a new one.
+
+For scripts, `--password` reads the password from standard input instead; it is never taken from a flag value or an environment variable. On a terminal you are asked twice without echo. When stdin is a pipe, the first line is the password:
 
 ```sh
-read -rs PW && printf '%s\n' "$PW" | k9w user add alice --group k9w:admin --users-file ~/.config/k9w/users.json
+read -rs PW && printf '%s\n' "$PW" | k9w user add alice --group k9w:admin --password --users-file ~/.config/k9w/users.json
 ```
 
 Rules:
 
 - Usernames are 1 to 64 characters of `a-z`, `0-9`, `-`, `_` and `.`, starting and ending with a letter or digit. Upper case is not accepted; login lower-cases what you type.
-- Passwords need at least 12 characters, at most 256 bytes, valid UTF-8, no control characters.
+- Passwords need at least 12 characters, at most 256 bytes, valid UTF-8, no control characters. Common or very simple passwords, and passwords containing the username, are refused.
 - `--group` is required and may be repeated. Each group must be in the allowlist, which is `k9w:viewer`, `k9w:editor` and `k9w:admin` unless you changed it with `--groups` (or `K9W_GROUPS`) on `serve`. If you change the allowlist, set the same `K9W_GROUPS` when you run `k9w user`, so both check the same list. Any group starting with `system:` is refused.
 - The directory of the users file must exist.
 
@@ -79,8 +81,8 @@ Then open `http://localhost:8080`.
 - Open k9w with exactly the host in `--external-url`. A request whose `Host` differs (for example `127.0.0.1` when the URL says `localhost`) is answered `421 invalid_host`. The login and WebSocket also require an `Origin` equal to the external URL.
 - `--context` picks a kubeconfig context; without it the current context is used. If the kubeconfig already impersonates someone (`as:`), k9w refuses to start.
 - A second factor is mandatory: TOTP or a passkey. `--require-2fa=false` (or `K9W_REQUIRE_2FA=false`) is refused at start. `--totp-issuer` (default `k9w`) is the name an authenticator shows.
-- **Passkeys need a host name.** Use `--external-url http://localhost:8080` (or an HTTPS host name) and open exactly that. With an IP address, such as the default `http://127.0.0.1:8080`, passkeys are off and the sign-in screen and `:passkeys` say why. A passkey belongs to the host name it was made for: after a change of host name it is listed as not usable and no longer counts.
-- Session timeouts: `--session-idle-timeout` (default 12 hours, never above the absolute one) and `--session-absolute-timeout` (default and maximum 12 hours).
+- **Passkeys need a host name.** Use `--external-url http://localhost:8080` (or an HTTPS host name) and open exactly that. With an IP address, such as the default `http://127.0.0.1:8080`, passkeys are off and the sign-in screen and `:passkeys` say why. A passkey belongs to the host name it was made for: after a change of host name it is listed as not usable and no longer counts; k9w warns at start and in the Users section.
+- Session timeouts: `--session-idle-timeout` (default 30 minutes, never above the absolute one) and `--session-absolute-timeout` (default and maximum 12 hours). `:sessions` lists where you are signed in.
 - At start, k9w reads the users file. If it holds no accounts it logs a warning telling you to create one.
 - Audit lines are written to standard output as JSON, and also to `audit.jsonl` next to the users file, which the admin console shows. Operational logs go to standard error.
 
@@ -90,8 +92,9 @@ k9w starts read-only: edit, delete, scale, restart and Helm rollback and uninsta
 
 ## First login
 
+0. A new account: open its enrollment link and choose a password. Then go on at step 3.
 1. Enter the username and password.
-2. If the password is a temporary one (set by an admin or with `k9w user add|passwd --temporary`), k9w asks for a new password first ("Choose a new password").
+2. If the password is a temporary one (`k9w user add --password --temporary` or `passwd --temporary`), k9w asks for a new password first ("Choose a new password").
 3. If the account has no second factor yet, k9w shows a QR code and the secret. Add it to an authenticator app (6 digits, 30-second step, SHA-1), then enter the current code. The QR code is generated in the browser; the secret is also printed so you can type it. Where passkeys work, "Use a passkey instead" offers one: name it, press `<Create passkey>` and follow the browser.
 4. k9w shows 10 recovery codes once, in the form `xxxxx-xxxxx-xxxxx-xxxxx`. Copy them somewhere safe, tick "I saved my recovery codes" and continue. They are stored only as hashes and cannot be shown again.
 5. You are in. Completing enrollment counts as a step-up.
@@ -113,7 +116,8 @@ All take `--users-file` (or `K9W_USERS_FILE`). A running server notices changes 
 | Command | Effect |
 |---|---|
 | `k9w user list` | Name, groups, TOTP yes/no, number of passkeys, number of recovery codes left, status |
-| `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions and clears the sign-in waits. `--temporary` (also on `user add`) makes the user choose a new password at the next login |
+| `k9w user link <name> [--url URL]` | Replaces the password with a new one-time enrollment link; ends the user's sessions and clears the sign-in waits |
+| `k9w user passwd <name> [--temporary]` | New password from stdin; ends the user's sessions and clears the sign-in waits. `--temporary` (also with `add --password`) makes the user choose a new password at the next login |
 | `k9w user disable <name>` | Blocks login and ends existing sessions |
 | `k9w user enable <name>` | Allows login again |
 | `k9w user unlock <name>` | Clears the sign-in waits of the name, from every address and device (also the `u` key in the admin console's Users section) |

@@ -460,6 +460,26 @@ export const getAuthMethods = () => request<AuthMethods>("/api/auth/methods", { 
 
 export const login = (username: string, password: string) =>
   request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true }).then(keepRecentFailures);
+/** What an enrollment link is for. The link stays unused. */
+export const enrollLinkInfo = (token: string) =>
+  request<{ username: string; expiresAt: string }>("/api/auth/enroll-link", { method: "POST", body: { token }, auth: true });
+/** Uses the link up: sets the password and goes on as a sign-in would. */
+export const redeemEnrollLink = (token: string, password: string) =>
+  request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/enroll-link", { method: "POST", body: { token, password }, auth: true });
+
+/** One login of the signed-in account (GET /api/auth/sessions). */
+export interface LoginSession {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  address: string;
+  agent: string;
+}
+export const listSessions = () => request<{ sessions: LoginSession[]; idleSeconds: number }>("/api/auth/sessions");
+export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
+
 /** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
 export const choosePassword = (current: string, next: string) =>
   request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
@@ -553,8 +573,12 @@ export interface AdminUser {
   passkeys?: number;
   recoveryCodes: number;
   disabled: boolean;
-  /** Still has the temporary password an admin set. */
+  /** Still has a temporary password. */
   mustChangePassword?: boolean;
+  /** Has an enrollment link and no password yet (RFC 3339; past: the link is dead). */
+  linkExpiresAt?: string;
+  /** Passkeys disabled because they may have been copied. */
+  suspectPasskeys?: number;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
 }
@@ -588,20 +612,39 @@ export interface SignInStatus {
   capPer: string;
   /** A peer that sends X-Forwarded-For or Forwarded without being a trusted proxy. */
   untrustedProxy?: { peer: string; first: string; last: string; count: number };
+  /** Passkeys by host name; absent when there are none. */
+  passkeys?: PasskeyHosts;
+}
+/** Passkeys work only at the host name (rpId) they were made for. */
+export interface PasskeyHosts {
+  rpId: string;
+  /** Passkeys that work at this address, their accounts, and those with no other second factor. */
+  here: number;
+  hereAccounts: number;
+  hereOnly: string[] | null;
+  /** Passkeys made for another host name, and the accounts they leave with no second factor. */
+  orphaned: number;
+  stranded: string[] | null;
+}
+
+/** A one-time link with which its owner chooses a password. */
+export interface EnrollLink {
+  url: string;
+  expiresAt: string;
 }
 export const signInStatus = (o: { background?: boolean } = {}) => request<SignInStatus>("/api/admin/signin", o);
 
 export const listUsers = (o: { background?: boolean } = {}) =>
   request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
-/** The answer carries the only copy of the new user's password. */
-export const createUser = (username: string, groups: string[], password?: string) =>
-  request<{ user: AdminUser; password?: string; generated: boolean }>("/api/admin/users", { method: "POST", body: password ? { username, groups, password } : { username, groups } });
+/** The answer carries the only copy of the new user's enrollment link. */
+export const createUser = (username: string, groups: string[]) =>
+  request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
   request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
-/** reset-password answers with the only copy of the new password. */
+/** reset-password answers with the only copy of the new enrollment link. */
 export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions" | "unlock") =>
-  request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
+  request<{ user: AdminUser; enroll?: EnrollLink }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
 
 // ---- group management (admin console, Users section) ----
 

@@ -69,7 +69,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 **Accounts and administration**
 
 - Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
-- Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:admin`, bound to Kubernetes RBAC.
+- Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:super-admin`, per-cluster access tables, and k9w cluster admins who manage the accounts of their own clusters.
 - Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters, Statistics and Backup (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
 - Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
 - In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume. In local mode the same state is files next to the users file ([local mode](docs/local-mode.md)).
@@ -125,7 +125,7 @@ mkdir -p ~/.config/k9w
 docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
   ghcr.io/quanblue/k9w:0.1.0 \
-  user add admin --group k9w:admin --users-file /data/users.json --url http://localhost:8080
+  user add admin --group k9w:super-admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open http://localhost:8080
 docker run --rm --network host --user "$(id -u):$(id -g)" \
@@ -154,7 +154,7 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set ingress.tls.secretName=k9w-tls
 
 # prints a one-time link: open it to set your password and two-factor
-kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 ```
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).

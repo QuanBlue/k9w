@@ -28,7 +28,7 @@ Dev mode acts with your own kubeconfig credentials, often a cluster admin. Anyon
 
 ```sh
 mkdir -p ~/.config/k9w
-k9w user add alice --group k9w:admin --users-file ~/.config/k9w/users.json
+k9w user add alice --group k9w:super-admin --users-file ~/.config/k9w/users.json
 ```
 
 This prints a one-time enrollment link for `http://localhost:8080` (change it with `--url` or `K9W_EXTERNAL_URL`). Open it once the server runs: you choose the password there, then set up the second factor. The link works once, for 72 hours; `k9w user link alice` makes a new one.
@@ -36,14 +36,14 @@ This prints a one-time enrollment link for `http://localhost:8080` (change it wi
 For scripts, `--password` reads the password from standard input instead; it is never taken from a flag value or an environment variable. On a terminal you are asked twice without echo. When stdin is a pipe, the first line is the password:
 
 ```sh
-read -rs PW && printf '%s\n' "$PW" | k9w user add alice --group k9w:admin --password --users-file ~/.config/k9w/users.json
+read -rs PW && printf '%s\n' "$PW" | k9w user add alice --group k9w:super-admin --password --users-file ~/.config/k9w/users.json
 ```
 
 Rules:
 
 - Usernames are 1 to 64 characters of `a-z`, `0-9`, `-`, `_` and `.`, starting and ending with a letter or digit. Upper case is not accepted; login lower-cases what you type.
 - Passwords need at least 12 characters, at most 256 bytes, valid UTF-8, no control characters. Common or very simple passwords, and passwords containing the username, are refused.
-- `--group` is required and may be repeated. Each group must be in the allowlist, which is `k9w:viewer`, `k9w:editor` and `k9w:admin` unless you changed it with `--groups` (or `K9W_GROUPS`) on `serve`. If you change the allowlist, set the same `K9W_GROUPS` when you run `k9w user`, so both check the same list. Any group starting with `system:` is refused.
+- `--group` is required and may be repeated. Each group must be in the allowlist, which is `k9w:viewer`, `k9w:editor` and `k9w:super-admin` (`k9w:admin` before; the old name is still accepted and stored as the new one, with a note, and `k9w:app-admin` is dropped) unless you changed it with `--groups` (or `K9W_GROUPS`) on `serve`. If you change the allowlist, set the same `K9W_GROUPS` when you run `k9w user`, so both check the same list. Any group starting with `system:` is refused.
 - The directory of the users file must exist.
 
 `K9W_USERS_FILE` can stand in for `--users-file` in `k9w user` commands.
@@ -142,7 +142,7 @@ rules:
 - apiGroups: [""]
   resources: ["groups"]
   verbs: ["impersonate"]
-  resourceNames: ["k9w:viewer", "k9w:editor", "k9w:admin"]
+  resourceNames: ["k9w:viewer", "k9w:editor", "k9w:admin", "k9w:cluster-admin"]
 ```
 
 With [access tables](#who-may-use-a-cluster) that name namespaces, the role groups `k9w:ns:<namespace>:<role>` must be in `resourceNames` too. The manifest the console generates for the primary cluster (`y` on the `default` row in Admin > Clusters) lists them; a cluster-admin kubeconfig needs nothing.
@@ -246,7 +246,7 @@ The admin console can create and delete groups (`:users`, then `g`): k9w creates
 
 and `impersonate` on the new groups (the `groups` rule above lists only the default three). Without these rights the group list still works, and shows the reason as `rbacError`. Group management is not available in the Helm (in-cluster) mode, where the allowlist is a chart value.
 
-The admin who creates a group is checked first: k9w asks the API server, as that admin (the install user with the groups the primary cluster's access table gives them, the account in the extra `k9w.io/user`), whether they may `bind` the chosen ClusterRole, and refuses with `403 bind_forbidden` if not. k9w's own credential is usually broader than a k9w admin, and this keeps a group from being a way to grant more than the admin holds. A `k9w:admin` group bound to `cluster-admin` passes; a custom admin role needs the `bind` verb on the roles it may hand out (the rule above, for the identity of the admin group). The error text of Kubernetes is written to the server log, not returned.
+The admin who creates a group is checked first: k9w asks the API server, as that admin (the install user with the groups the primary cluster's access table gives them, the account in the extra `k9w.io/user`), whether they may `bind` the chosen ClusterRole, and refuses with `403 bind_forbidden` if not. k9w's own credential is usually broader than a k9w admin, and this keeps a group from being a way to grant more than the admin holds. A `k9w:super-admin` group bound to `cluster-admin` passes; a custom admin role needs the `bind` verb on the roles it may hand out (the rule above, for the identity of the admin group). The error text of Kubernetes is written to the server log, not returned.
 
 Settings: a `kubeconfig` or `context` set from the admin console (Clusters section, edit the primary cluster `default`) is refused (`400 kubeconfig_refused`) if the context it selects signs in with an `exec` plugin or an auth provider, because k9w would run that command to check the cluster before you confirm the change. Start k9w with `--kubeconfig` and `--context` for such a kubeconfig (EKS, GKE and similar), or give the page a kubeconfig that uses a certificate or token. The check runs again at every restart: if the file changes later to use an `exec` plugin or an auth provider, the restart refuses it, logs the reason and goes back to the previous settings.
 
@@ -262,7 +262,7 @@ providers:
     models:
       - {id: claude-opus-5-5, label: Claude Opus 5.5}
       - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
-allowedGroups: [k9w:editor, k9w:admin]   # the default
+allowedGroups: [k9w:editor, k9w:super-admin]   # the default
 ```
 
 A self-hosted or other OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, Groq, ...). Use the type `openai-compatible`: `baseURL` is required and the key is optional. In the admin console (AI section), the models are loaded from the server as soon as the base URL (and key) are entered:
@@ -285,7 +285,7 @@ k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080
 
 Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
 
-Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a two-factor step-up. See [security.md](security.md#ai-assistant).
+Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:super-admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a two-factor step-up. See [security.md](security.md#ai-assistant).
 
 ### Settings and API keys on the web
 
@@ -304,16 +304,16 @@ metrics:
     auth: {type: bearer, secretFile: /path/to/token}   # or secretEnv: PROM_TOKEN; basic needs username
     # caFile: /path/to/ca.pem          # for an https url with a private CA
     # timeout: 10s                     # 1s to 60s
-    # allowRawPromQL: false            # members of k9w:admin and k9w:app-admin only, audited; Kubernetes permissions do not apply
+    # allowRawPromQL: false            # members of k9w:super-admin only, audited; Kubernetes permissions do not apply
 ```
 
 PromQL does not know Kubernetes permissions: k9w builds each query from a fixed template and first checks that the person may list the pods (or nodes) it names. Node metrics show the load of every namespace. See [security.md](security.md#metrics-from-a-prometheus). A secret typed in the console is stored sealed with the other AI keys and is write-only.
 
 ## Who may use a cluster
 
-Every cluster, `default` (your own kubeconfig) included, has an access table: which user or group may use it, with which role, in which namespaces. Open it in Admin > Clusters with `x` on a row (or its `access` button). Each entry is a user or a group, a role (`viewer`: read, not Secrets; `editor`: read and change workloads and config, not Secrets; `admin`: everything in those namespaces) and either all namespaces or a list. `k9w:admin` is the fixed first row: cluster admin on every cluster, not editable. An account that no entry names does not see the cluster; asking for it is refused with `403`.
+Every cluster, `default` (your own kubeconfig) included, has an access table: which user or group may use it, with which role, in which namespaces. Open it in Admin > Clusters with `x` on a row (or its `access` button). Each entry is a user or a group, a role (`viewer`: read, not Secrets; `editor`: read and change workloads and config, not Secrets; `admin`: everything in those namespaces) and either all namespaces or a list. `k9w:super-admin` is the fixed first row: cluster admin on every cluster, not editable. An account that no entry names does not see the cluster; asking for it is refused with `403`.
 
-k9w impersonates what the table gives (`k9w:viewer`, `k9w:editor`, `k9w:admin`, or `k9w:ns:<namespace>:<role>` for a namespace), and the cluster's RBAC enforces it. So the cluster needs the matching bindings: the console generates them (`y`, or `GET /api/admin/clusters/<id>/rbac.yaml`), and when a change to the table makes the manifest differ from the one applied it shows **RBAC manifest out of date**. Apply it (`kubectl apply -f`) and press Applied. A removed entry stops at once, a new or raised role works once its binding is applied. `kubectl apply` leaves the bindings of removed entries; they carry `app.kubernetes.io/managed-by: k9w-access` so you can delete them.
+k9w impersonates what the table gives (`k9w:viewer`, `k9w:editor`, `k9w:admin` for an admin row, `k9w:cluster-admin` for a k9w cluster admin, or `k9w:ns:<namespace>:<role>` for a namespace), and the cluster's RBAC enforces it. So the cluster needs the matching bindings: the console generates them (`y`, or `GET /api/admin/clusters/<id>/rbac.yaml`), and when a change to the table makes the manifest differ from the one applied it shows **RBAC manifest out of date**. Apply it (`kubectl apply -f`) and press Applied. A removed entry stops at once, a new or raised role works once its binding is applied. `kubectl apply` leaves the bindings of removed entries; they carry `app.kubernetes.io/managed-by: k9w-access` so you can delete them.
 
 A user whose roles are all in namespaces sees only those namespaces in the picker and the favourites, starts in the first of them, and the header shows the role (`alice (editor in team-a)`). That is only a convenience: the cluster refuses everything else.
 
@@ -337,7 +337,7 @@ In the browser an admin adds, tests, edits and deletes clusters in the admin con
 
 An admin can change some `serve` flags in the browser (`:admin`, sections Security and Server): the feature flags, the session timeouts, the group allowlist, and `listen`, `external-url`, `trusted-proxies` and `log-level` (Server section), and the primary cluster's `kubeconfig` and `context` (Clusters section: `e` on the `default` row, or its `edit` button). They are saved in `settings.json` next to the users file (mode 0600, written atomically). At start k9w appends them to the command line as `--key=value`, so they win over the flags and the environment you gave. Removing a value in the UI brings the flag, the environment or the default back. After a save, k9w restarts inside the process; sessions survive.
 
-The network keys (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`; the last two are edited in Admin > Clusters) can cut you off, so they are confirmed: after the restart you have 60 seconds to confirm in the UI. If you cannot reach the new address, or do nothing, k9w puts the previous values back and restarts. It also goes back by itself if it cannot start with the new values. An allowlist without `k9w:admin`, or without a group a user still has, is refused.
+The network keys (`listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context`; the last two are edited in Admin > Clusters) can cut you off, so they are confirmed: after the restart you have 60 seconds to confirm in the UI. If you cannot reach the new address, or do nothing, k9w puts the previous values back and restarts. It also goes back by itself if it cannot start with the new values. An allowlist without `k9w:super-admin`, or without a group a user still has, is refused.
 
 If a saved setting still locks you out (for example a wrong `external-url` that you confirmed), use the escape hatch on the machine:
 

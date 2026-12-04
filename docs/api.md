@@ -163,7 +163,7 @@ See `docs/decisions/0002-m1-m3-contract.md`.
 Refusals that are not about signing in keep their status.
 
 ```jsonc
-{"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
+{"username":"quan","groups":["k9w:super-admin"],"features":{...},"csrfToken":"...",
  "mode":"dev" | "local",          // dev = no login; local = login with local accounts (also in-cluster)
  "inCluster":true,                // only in-cluster: settings and groups are the Helm chart's (B.7, B.9)
  "cluster":"kind-k9w-dev",        // display name of the cluster the request is for: the kubeconfig context
@@ -342,8 +342,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
 
 ### B.6 Account administration
 
-Local and in-cluster mode (not dev mode). Every route needs a full session whose groups contain `k9w:admin`
-(else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
+Local and in-cluster mode (not dev mode). Every route needs a full session whose groups contain `k9w:super-admin`, or a k9w cluster admin
+(a `cluster-admin` row in some cluster's access table; see below) (else `403 admin_required`). Changes also need the `Origin` (when sent), `X-CSRF-Token`,
 `Content-Type: application/json` when there is a body, and a TOTP or passkey verification
 within the last **5 minutes** (`401 stepup_required` otherwise; the general window is 15). An admin
 cannot change their own account here (`409 self_change`), so the caller, an enabled admin,
@@ -354,7 +354,7 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, linkExpiresAt?, suspectPasskeys?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many; `linkExpiresAt`: no password yet, an enrollment link is pending or expired; `suspectPasskeys`: disabled as possible copies) |
-| POST | `/api/admin/users` | `{username, groups}` | `201 {user, enroll: {url, expiresAt}}`: the account has no password; `url` is the only copy of its one-time enrollment link. A `password` field is `400 password_not_accepted` |
+| POST | `/api/admin/users` | `{username, groups, access?}` (`access`: `{cluster, role, namespaces}` gives the new account a row on a cluster) | `201 {user, enroll: {url, expiresAt}}`: the account has no password; `url` is the only copy of its one-time enrollment link. A `password` field is `400 password_not_accepted` |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
 | POST | `/api/admin/users/{name}/reset-password` | | `{user, enroll}` as for create; the old password stops working and sessions end; the second factor stays |
@@ -362,11 +362,13 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
 | POST | `/api/admin/users/{name}/unlock` | | `{user}`; clears the sign-in waits of the name (every address and device). Allowed on the caller's own account. Audited as `user_unlock` |
 
-**Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, cluster-admin rights, nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` lists the allowlisted groups that carry such rights (empty for `k9w:admin`). The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
+**k9w cluster admins.** A caller that is not in `k9w:super-admin` but has a `cluster-admin` row on some clusters ([security.md](security.md#k9w-cluster-admin)) uses these routes within its clusters: `GET /api/admin/users` lists only the accounts with rights on them (no administrators) and `groups: []`, and `scope` says `{super:false, clusters:[...]}` (`{super:true}` for a super-admin); `POST` needs `access` with a `viewer` or `editor` role, listed namespaces and one of its clusters, and no `groups` (else `403 cluster_admin_required`, or `400 access_required` without `access`); the account is removed again if the row cannot be stored. Changing `groups` is refused. A name that does not exist answers `403 cluster_admin_required` like one it may not manage. The user audit line notes `cluster=<id>` for a create with `access`.
 
-The same answer, from a caller outside `k9w:admin`, for: `POST /api/admin/clusters`; `PUT /api/admin/clusters/{id}` with a kubeconfig, server, credential or TLS field, or whose table adds, changes or removes a row with the `editor`, `admin` or `custom` role; `DELETE /api/admin/clusters/{id}` when the table's rows of that kind are not those of a new cluster; `POST /api/admin/groups`; `DELETE /api/admin/groups/{name}` of a group with such a row; `PUT /api/admin/settings` that names `kubeconfig` or `context` (any value, `null` included) or changes `groups`; and `POST /api/admin/settings/confirm` of a pending change of `kubeconfig` or `context`.
+**Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:super-admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, rights it could not give itself (for a k9w cluster admin: anything but viewer or editor rows of a user on its clusters' listed namespaces), nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` is empty. The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
 
-**Accounts that gain rights.** `PATCH /api/admin/users/{name}`, `POST /api/admin/groups/{name}/members`, `POST /api/admin/clusters` and `PUT /api/admin/clusters/{id}` end the sessions of an account the change gives such rights, and drop its pending enrollment link or temporary password. For each account that had not finished enrolling, or had one of those pending, the answer carries `promoted: [{username, url, expiresAt}]` with a new one-time link (the only copy); `{username, failed: true}` means that could not be done and the password has to be reset. The field is left out when it is empty.
+The same answer, from a k9w cluster admin, for: `POST /api/admin/clusters`; `PUT /api/admin/clusters/{id}` of a cluster it does not administer, with a kubeconfig, server, credential or TLS field, or whose table adds, changes or removes anything but a `viewer` or `editor` row of an existing user in listed namespaces (never `kube-system` or a protected namespace); `DELETE /api/admin/clusters/{id}`; the groups routes; `PUT /api/admin/settings` that names `kubeconfig` or `context` (any value, `null` included) or changes `groups`; and `POST /api/admin/settings/confirm` of a pending change of `kubeconfig` or `context`.
+
+**Accounts that gain rights.** `PATCH /api/admin/users/{name}`, `POST /api/admin/groups/{name}/members`, `POST /api/admin/clusters` and `PUT /api/admin/clusters/{id}` end the sessions of an account the change gives a new cluster, the cluster admin role or a right only a super-admin gives, or takes out of the reach of a cluster admin who could manage it, and drop its pending enrollment link or temporary password. For each account that had not finished enrolling, or had one of those pending, the answer carries `promoted: [{username, url, expiresAt}]` with a new one-time link (the only copy; `{username, hidden: true}` when the caller may not manage the account afterwards: a super-admin resets it); `{username, failed: true}` means that could not be done and the password has to be reset. The field is left out when it is empty.
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
@@ -413,7 +415,7 @@ Editable keys (anything else is `400 unknown_setting`):
 - `null` removes the web value, so the flag, the environment or the default applies again.
 - PUT checks the new values with `config.Load(original arguments + overlay)`:
   `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
-  no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
+  no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:super-admin`;
   `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
   allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound (another host on the same port is allowed: the server closes its socket and opens the new one, going back if that fails);
   `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
@@ -519,7 +521,7 @@ the sessions of every replica.
 ### B.8b Backup
 
 The Backup section of the admin console ([ADR 0016](decisions/0016-backup-restore.md), "The
-admin console"). Local and in-cluster mode. Every route needs `k9w:admin` or `k9w:app-admin` (`403 admin_required`); export, preview and restore (here and from the bucket, appendix J) need `k9w:admin` (`403 cluster_admin_required`).
+admin console"). Local and in-cluster mode. Every route needs `k9w:super-admin` (`403 admin_required`).
 Export, preview and restore also need the `Origin` (when sent), `X-CSRF-Token` and a step-up
 within the last **5 minutes** (`401 stepup_required`); the restore needs one made **after its
 preview**. The passphrase is never logged, stored or answered.
@@ -667,14 +669,14 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
   `ClusterRole` (in each namespace of a `RoleBinding`); if not, `403 bind_forbidden` and
   nothing is created. An admin can therefore not hand out more than their own RBAC lets them.
   The admin is asked about as the groups the primary cluster's access table gives them; with no row
-  there (a `k9w:app-admin` only) the answer is `403 bind_forbidden`. The role `edit` binds the
+  there the answer is `403 bind_forbidden`. The role `edit` binds the
   Secret-free ClusterRole `k9w-edit`, created first when it does not exist; `view`, `admin` and
   `cluster-admin` are the built-in ones.
   Holding the role's rules is not enough: the admin needs the `bind` verb on the role, or `*`
   (cluster-admin has it).
   The Kubernetes error text is not returned (it is logged): `rbac_failed` carries a class
   such as "k9w's own account may not manage these RBAC objects", and so does `rbacError`.
-- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`), `409 group_in_use`
+- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`; the reserved `k9w:cluster-admin` and the old names cannot be created), `409 group_in_use`
   (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
   the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if
   that cannot be done, and nothing changes.
@@ -893,7 +895,7 @@ been applied.
   (`propagation=Orphan`). A delete that carries an assistant proposal must not set it.
 - **Bulk actions** have no endpoint: the browser sends one request above per marked row, one
   after the other, so each passes every gate and writes its own audit line.
-- `/api/me` has `protectedNamespaces` for members of `k9w:admin` or `k9w:app-admin` (and in
+- `/api/me` has `protectedNamespaces` for members of `k9w:super-admin` (and in
   dev mode) on the cluster k9w runs in, so the bulk confirm can ask more for them. Nobody else
   is told the names.
 - **Reveal** answers with `Cache-Control: no-store`, is never cached by the client beyond
@@ -958,7 +960,7 @@ Body, every field optional:
 - Plan, per pod of the node: `skip` for static (mirror) pods and ignored DaemonSet pods; `refuse` for pods that need an option that is off; otherwise `evict`. Finished pods are always evicted.
 - `dryRun` answers `{"pods":[{"namespace","name","owner","action","reason"?}],"unschedulable":bool}`.
 - Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout, and every refusal is reported (`attempt` counts them, `message` has the budget's reason and when the next try is). One drain of a node runs at a time: a second one is `409 drain_running` (per replica). A drain stops when the node is uncordoned by someone else.
-- If any pod of the node is in a protected namespace, a caller outside `k9w:admin` gets `403 namespace_protected`, dry run included.
+- If any pod of the node is in a protected namespace, a caller outside `k9w:super-admin` gets `403 namespace_protected`, dry run included.
 
 The answer of a drain that started is `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
 
@@ -1173,7 +1175,7 @@ feature is off or the account may not use it; `404 not_found` for an unknown con
 
 ### F.3 Who may use it
 
-The groups named in the AI configuration, from the web or the file (default `k9w:editor` and `k9w:admin`);
+The groups named in the AI configuration, from the web or the file (default `k9w:editor` and `k9w:super-admin`);
 dev mode is always allowed. Cluster data goes to the model provider of the chosen model;
 `GET /api/ai/config` lists the providers so the UI can say where.
 
@@ -1242,7 +1244,7 @@ disabling the account, resetting its second factors or revoking its sessions (al
 ### F.6 AI settings (admin)
 
 Local and in-cluster mode (there is no admin console in dev mode). Same guard as B.6: a
-full session in `k9w:admin` (else `403 admin_required`). Writes also need the `Origin` (when
+full session in `k9w:super-admin` (else `403 admin_required`). Writes also need the `Origin` (when
 sent), `X-CSRF-Token`, `Content-Type: application/json` when there is a body, and a two-factor
 verification within the last **5 minutes** (`401 stepup_required`). `check` needs the CSRF
 token but no step-up. A change applies at once, with no restart; a running turn finishes
@@ -1276,7 +1278,7 @@ fields are refused, and so is a body above 64 KiB:
      "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "effort": "medium", "maxTokens": 0, "contextTokens": 200000,
                  "priceIn": 5, "priceOut": 25}]}
   ],
-  "allowedGroups": ["k9w:editor", "k9w:admin"],
+  "allowedGroups": ["k9w:editor", "k9w:super-admin"],
   "limits": {"requestsPerMinute": 20, "tokensPerDay": 2000000, "toolCallsPerTurn": 25, "compactAt": 75, "keepToolResults": 6},
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
@@ -1312,7 +1314,7 @@ fields are refused, and so is a body above 64 KiB:
   (50 to 95, default 75) is the percent of it at which older turns are summarised, and
   `limits.keepToolResults` (1 to 50, default 6) is how many of the latest tool results go to the
   model in full. Both are global and left out of the document when unset.
-- `metrics.prometheus` is the metrics source, or `null`: `{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`. The secret is never part of the document: `PUT /api/admin/ai/metrics/secret` stores it (admin, CSRF, step-up; at most 512 printable characters), `GET /api/admin/ai` shows where it comes from as `metricsSecret` (`web`, `file`, `stale`, `none`, or `""` when `authType` is `none`), and the secret is deleted when a save changes the URL or the `authType` (audited as `ai_key_delete`, name `prometheus`, `scope=metrics`). The URL is validated as for a provider's `baseURL` (http or https, no credentials, query or fragment) and goes through the same address policy; no redirect is followed. `timeout` is 1s to 60s. The tool `query_metrics` is offered to the model only when this is set, and only for the home cluster; raw PromQL (`allowRawPromQL`) is for members of k9w:admin and audited as `ai_metrics_raw`.
+- `metrics.prometheus` is the metrics source, or `null`: `{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`. The secret is never part of the document: `PUT /api/admin/ai/metrics/secret` stores it (admin, CSRF, step-up; at most 512 printable characters), `GET /api/admin/ai` shows where it comes from as `metricsSecret` (`web`, `file`, `stale`, `none`, or `""` when `authType` is `none`), and the secret is deleted when a save changes the URL or the `authType` (audited as `ai_key_delete`, name `prometheus`, `scope=metrics`). The URL is validated as for a provider's `baseURL` (http or https, no credentials, query or fragment) and goes through the same address policy; no redirect is followed. `timeout` is 1s to 60s. The tool `query_metrics` is offered to the model only when this is set, and only for the home cluster; raw PromQL (`allowRawPromQL`) is for members of k9w:super-admin and audited as `ai_metrics_raw`.
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
   shows the effective value.
@@ -1368,7 +1370,7 @@ objects for such a request.
   "config": { /* the AIConfigDoc in effect, defaults filled in */ },
   "keys": {"claude": "web", "ollama": "none", "corp": "file"},  // where each provider's shared key comes from
   "userKeys": {"claude": 3},     // personal keys stored, per provider (providers with none are left out)
-  "groups": ["k9w:admin", "k9w:editor", "k9w:viewer"],          // the group allowlist
+  "groups": ["k9w:super-admin", "k9w:editor", "k9w:viewer"],          // the group allowlist
   "usage": [{"user": "alice", "requestsLastMinute": 1, "tokensToday": 18230, "ownKeyTokensToday": 0}],
   "usageSince": "2026-11-29T05:00:00Z",
   "file": "/etc/k9w/ai.yaml",    // the --ai-config path, "" when none
@@ -1406,7 +1408,7 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   provider's body.
 - **Models.** `POST /api/admin/ai/models` asks a provider that may not be saved yet for its model
   list, for the "load models" button and the model id field of the console. It needs the session in
-  `k9w:admin`, the `Origin`, `X-CSRF-Token` and a JSON body like the `check`; it changes nothing, so it
+  `k9w:super-admin`, the `Origin`, `X-CSRF-Token` and a JSON body like the `check`; it changes nothing, so it
   needs no step-up. Body: `type` (as above), `baseURL` (required for `openai-compatible`; empty means
   the default of `openai` and `anthropic`; checked as in the file), `allowInsecure`, `apiKey` (optional,
   a key typed and not saved yet) and `providerId` (optional). The key is `apiKey` if given; else the
@@ -1435,7 +1437,7 @@ body_too_large`, `503 unavailable` (the store cannot be read or written).
   never logged. `400 bad_request` for a wrong body, type, base URL, model id, effort or max tokens, or
   when the stored key is withheld as for `models`.
 - **Audit.** `ai_config_change` (resource `ai`, detail like
-  `providers=2 models=5 groups=k9w:admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
+  `providers=2 models=5 groups=k9w:super-admin,k9w:editor`), `ai_config_reset`, `ai_key_set` and
   `ai_key_delete` (name = the provider id, detail `scope=shared`). Never a key.
 - **Keys follow the server.** Saving (`PUT /api/admin/ai/config`) a provider id with another `type`,
   `baseURL` or `allowInsecure` than it had deletes that provider's stored shared key and all
@@ -1554,7 +1556,7 @@ of that cluster.
 
 Any signed-in user (in dev mode too, where only the primary cluster exists).
 The clusters the user may see: those whose access table (G.5) lists the user or one of its groups,
-the primary one included (members of `k9w:admin` see all). A user the table does not list does not see
+the primary one included (members of `k9w:super-admin` see all). A user the table does not list does not see
 the cluster at all, and its API and websocket answer `404 unknown_cluster`, as for a cluster that does
 not exist (the primary cluster answers `403 cluster_forbidden`). `role` is the user's
 highest role there, `all` says whether a role covers every namespace and `namespaces` lists those of the
@@ -1576,7 +1578,7 @@ auth detail is in it.
 
 ### G.3 Admin API
 
-`k9w:admin` only, the guard of Appendix B.6: `403 admin_required` for others. `POST`, `PUT` and
+`k9w:super-admin` only, the guard of Appendix B.6: `403 admin_required` for others. `POST`, `PUT` and
 `DELETE` need `X-CSRF-Token` and a two-factor step-up (`401 stepup_required`); the two `test` requests
 need the CSRF token but no step-up. Bodies are at most 512 KiB. **A credential goes in and never
 comes out**: no answer, no audit line and no log line carries a token, key, kubeconfig or CA.
@@ -1682,7 +1684,7 @@ binding to use another one), the `ClusterRole` `k9w-impersonator` (`impersonate`
 limited by `resourceNames` to the groups k9w may send: those the access table can produce, see G.5; plus
 `get`/`list` of `nodes` and `metrics.k8s.io` nodes for the monitor), its `ClusterRoleBinding`, and the bindings
 of the table: `ClusterRoleBinding`s for the cluster-wide roles (`k9w:viewer` to `view`, `k9w:editor` to `view` and a
-`k9w-edit` role without Secrets, `k9w:admin` to `cluster-admin`) and `RoleBinding`s in each listed namespace for the
+`k9w-edit` role without Secrets, `k9w:admin` to `cluster-admin`, `k9w:cluster-admin` to `admin` and `k9w-cluster-read`) and `RoleBinding`s in each listed namespace for the
 `k9w:ns:<namespace>:<role>` groups. All carry the label `app.kubernetes.io/managed-by: k9w-access`. A comment block says how to make a token and read the CA. It holds no credential.
 Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
 `RBAC YAML` in the Add dialog), with copy and download.
@@ -1745,15 +1747,20 @@ enforces it.
   cluster fields, so the page can say who is signed in and offer the other clusters.
 - **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
   are joined. The role on a cluster replaces the account's global role group there.
-- **`k9w:admin` is admin on all namespaces unless the table says otherwise.** A table without a `k9w:admin` row
-  behaves as if it had `{"subject":"group","name":"k9w:admin","role":"admin","namespaces":[]}`; the admin API
+- **`k9w:super-admin` is admin on all namespaces unless the table says otherwise.** A table without a `k9w:super-admin` row
+  behaves as if it had `{"subject":"group","name":"k9w:super-admin","role":"admin","namespaces":[]}`; the admin API
   shows that row first (`access` of `AdminCluster`), and a `PUT` with exactly that row stores the table without it.
-  Any other `k9w:admin` row replaces it on that cluster. `k9w:app-admin` administers k9w (the `/api/admin/...`
-  routes) and has no Kubernetes rights of its own; `custom` is refused for it.
+  Any other `k9w:super-admin` row replaces it on that cluster. Rows that name the old `k9w:admin` are read as
+  `k9w:super-admin`; rows that name the removed `k9w:app-admin` are dropped.
+- **`cluster-admin`** (a user or group, all namespaces, given by a super-admin only) makes the subject the k9w cluster
+  admin of the cluster ([security.md](security.md#k9w-cluster-admin)); it is impersonated as `k9w:cluster-admin`, which
+  the manifest binds to the ClusterRoles `admin` and `k9w-cluster-read`. `/api/me` gains `superAdmin` (bool) and
+  `adminClusters` (the clusters the account administers).
 - **`"none":true`** names an account or group without giving it anything. The migration makes viewer and editor
   rows like that.
 - **What is impersonated.** Only what the table gives, never the account's other groups: a role on all
-  namespaces gives `k9w:viewer`, `k9w:editor` or `k9w:admin`; a role in a namespace gives `k9w:ns:<namespace>:<role>`.
+  namespaces gives `k9w:viewer`, `k9w:editor`, `k9w:admin` (the group of an admin row, kept for the bindings already
+  applied) or `k9w:cluster-admin`; a role in a namespace gives `k9w:ns:<namespace>:<role>`.
   The prefix `k9w:ns:` is reserved (groups with it cannot be created or allowlisted). The manifest binds these groups.
 - **`/api/me`** gains `access`: `{"role":"editor","all":false,"namespaces":["team-a"],"nsRoles":{"team-a":"editor"}}`
   (`role` is the highest role, `all` whether a role covers every namespace). Its `groups` stay the account's own.
@@ -1768,8 +1775,8 @@ enforces it.
   at once: k9w no longer impersonates for it; a role added or raised has no effect until its binding exists).
 - **Migration.** A cluster with no stored table gets one from the old lists: the group allowlist (`groups`)
   seeds the primary's, each remote cluster's `allowedGroups` its own. `k9w:viewer` and `k9w:editor` become viewer
-  and editor rows with `"none":true` (assess-1 D3: no namespace until an administrator assigns some); `k9w:admin`
-  keeps its implicit row and `k9w:app-admin` gets none; any other allowlisted group becomes a `custom` entry,
+  and editor rows with `"none":true` (assess-1 D3: no namespace until an administrator assigns some); `k9w:super-admin`
+  keeps its implicit row; any other allowlisted group becomes a `custom` entry,
   impersonated as it is, so the cluster's bindings for it keep working. The old `allowedGroups` of a `PUT` or `POST`
   is still read and converted the same way. Without any clusters store the old roles on all namespaces stay.
   `k9w cluster access <id> [--set FILE|-]` shows and replaces a table from a shell.
@@ -1839,7 +1846,7 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   between all callers and tabs, at most 8 computations run at once, and at most 512 reports are kept;
   the browser asks every 30 s while the page is visible, as a background call (`X-K9w-Background`:
   it does not keep a login alive).
-- **k9w** (`k9w`, members of `k9w:admin` only, absent otherwise and when there is nothing to say):
+- **k9w** (`k9w`, members of `k9w:super-admin` only, absent otherwise and when there is nothing to say):
   problems of k9w itself, added to every report the admin is served (not shared with other
   callers). Findings: `BackupFailed` (`warn`) when the last scheduled backup to object
   storage failed, could not remove old backups, or none succeeded for two schedule periods plus
@@ -1920,7 +1927,7 @@ Errors are `text/plain`, before the upgrade: `404` unknown or ended forward; `40
 |---|---|
 | `namespace=<ns>` | `{user, namespace, cluster, resourceRules, nonResourceRules, incomplete?, readOnly?, noAccess?, reason?}`: a `SelfSubjectRulesReview` made with the account's impersonated identity. Cluster-wide grants are included |
 | `namespace=<ns>&verb=<v>&resource=<r>[/<sub>][&group=][&name=]` | `{user, namespace, cluster, allowed, reason?}`: a `SelfSubjectAccessReview`. An empty `namespace` asks about all namespaces |
-| `&user=<name>` | About another account (members of `k9w:admin` or `k9w:app-admin`; `403 admin_required` otherwise). k9w computes that account's groups from the cluster's access table and asks with them |
+| `&user=<name>` | About another account (members of `k9w:super-admin`; `403 admin_required` otherwise). k9w computes that account's groups from the cluster's access table and asks with them |
 
 `allowed` is `false`, with a `reason`, when Kubernetes allows what k9w itself refuses: a protected namespace, roles, bindings and admission objects under namespace protection, a change on a read-only server, the shell or port forwarding while off. The rules of the first form are Kubernetes' own; `readOnly`, `noAccess` and `reason` say what k9w adds. Errors: `400 bad_request`, `403 namespace_protected` (a namespace protected from the caller), `404 not_found` (no such account). Audit: only a question about another account, `access_check` (resource `users`, name the account, namespace).
 
@@ -1928,7 +1935,7 @@ Errors are `text/plain`, before the upgrade: `404` unknown or ended forward; `40
 
 Scheduled backups to S3-compatible storage ([ADR 0017](decisions/0017-object-storage-backups.md),
 [deploy.md](deploy.md#scheduled-backups-to-object-storage)). Every route needs a session of a
-member of `k9w:admin` (`403 admin_required` otherwise). The `POST`s are writes: `Origin`, the
+member of `k9w:super-admin` (`403 admin_required` otherwise). The `POST`s are writes: `Origin`, the
 CSRF header and a step-up within 5 minutes (`401 stepup_required`). Answers carry
 `Cache-Control: no-store`. When the feature is off, the status says so and the other routes
 answer `409 backup_bucket_off`.

@@ -7,6 +7,44 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: `k9w:super-admin` and per-cluster k9w cluster admins
+
+- **`k9w:admin` is renamed `k9w:super-admin`.** The upgrade migrates the name everywhere it is
+  stored: the users file or Secret (rewritten once at start, logged as `upgrade: members of
+  k9w:admin are now members of k9w:super-admin`), the group allowlist (`--groups`, `K9W_GROUPS`,
+  `auth.groups`), the access tables, the AI configuration (file, Helm values and the stored
+  document), and backups made by an older release. The old name is still accepted on read, and
+  `k9w user add --group k9w:admin` stores `k9w:super-admin` with a note on standard error.
+  The group impersonated for an admin row on all namespaces keeps the name `k9w:admin`, so the
+  bindings already applied (`rbac.defaultBindings`, generated manifests) keep working.
+- **`k9w:app-admin` is removed.** Its members keep their accounts and access rows but lose the
+  group; the upgrade logs a warning naming them (`upgrade: k9w:app-admin no longer exists`) and
+  records a `user_groups` audit line. Settings, AI, backups, adding clusters, cluster
+  credentials, the primary kubeconfig and the group allowlist are now for `k9w:super-admin`
+  only. To keep someone administering a cluster, give them the new `cluster-admin` row there.
+  `k9w user add` with `k9w:app-admin` as the only group fails; with other groups it is dropped.
+  An AI `allowedGroups` list that held nothing but the old names becomes `[k9w:super-admin]`,
+  never the wider defaults.
+- **New access role `cluster-admin`: the k9w cluster admin** (not the Kubernetes ClusterRole
+  `cluster-admin`). Only a super-admin gives it (a user or group row, all namespaces). On that
+  cluster only, the account:
+  - has the ClusterRole `admin` and `k9w-cluster-read` (nodes, namespaces, volumes read) through
+    the impersonated group `k9w:cluster-admin`; k9w refuses it `kube-system`, the protected
+    namespaces and every RBAC, admission or cluster-scoped write;
+  - creates accounts and gives `viewer` or `editor` rows in listed namespaces, and resets, locks,
+    signs out or deletes accounts whose every right is on its clusters;
+  - renames, labels, colours and tests the cluster, and sees its audit events and statistics,
+    filtered on the server. Other admin sections are hidden and refused.
+- Every Kubernetes action's audit line now notes `cluster=<id>`, the primary cluster too.
+- `/api/me` has `superAdmin` and `adminClusters`; `POST /api/admin/users` takes `access`.
+- **Upgrade note:** nothing to do for super-admins. Before upgrading, list the members of
+  `k9w:app-admin` (`k9w user list`) and decide which clusters each should administer. After the
+  upgrade, give them `cluster-admin` rows (Admin > Clusters, `x`) and apply the cluster's RBAC
+  manifest (`y`, the primary cluster too: the chart does not bind `k9w:cluster-admin`). Scripts
+  that check for the group name `k9w:admin` in `k9w user list` or `/api/me` must look for
+  `k9w:super-admin`. A downgrade to an older release does not know `k9w:super-admin`: restore a
+  backup made before the upgrade instead.
+
 ### Added
 
 - `k9w cluster look <id> [--label L] [--color C]` shows or sets the label and colour of a cluster

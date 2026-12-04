@@ -194,7 +194,7 @@
 <section class="block line" id="admin">
   <div class="wrap">
     <h2 class="center">Run it from the same tab</h2>
-    <p class="lede center">Members of <code>k9w:admin</code> open <code>:admin</code> to manage users, clusters, the assistant and, in local mode, server settings and the audit log.</p>
+    <p class="lede center">Members of <code>k9w:super-admin</code> open <code>:admin</code> to manage users, clusters, the assistant and, in local mode, server settings and the audit log.</p>
     <div data-tabs class="loop">
       <div class="tabs wide" role="tablist" aria-label="Accounts and administration">
         <button role="tab" aria-selected="true" aria-controls="a-users">Users</button>
@@ -289,7 +289,7 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 <span class="c"># create the first user: prints a one-time link</span>
 kubectl -n k9w rollout status deploy/k9w
 kubectl -n k9w exec deploy/k9w -- \
-  k9w user add alice --group k9w:admin</code></pre>
+  k9w user add alice --group k9w:super-admin</code></pre>
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
       <div role="tabpanel" id="i-kustomize">
@@ -300,7 +300,7 @@ cd k9w
 kubectl apply -k deploy/kustomize/overlays/gateway-api
 kubectl -n k9w rollout status deploy/k9w
 kubectl -n k9w exec deploy/k9w -- \
-  k9w user add alice --group k9w:admin</code></pre>
+  k9w user add alice --group k9w:super-admin</code></pre>
 </div>
         <p>Needs Kubernetes 1.29+ and a Gateway API implementation with an HTTPS listener. Overlays are also included for read-only and ingress-nginx (retired upstream) setups.</p>
       </div>
@@ -310,7 +310,7 @@ git clone https://github.com/QuanBlue/k9w
 cd k9w
 make build
 mkdir -p ~/.config/k9w
-./bin/k9w user add alice --group k9w:admin \
+./bin/k9w user add alice --group k9w:super-admin \
   --users-file ~/.config/k9w/users.json
 ./bin/k9w serve --kubeconfig ~/.kube/config \
   --users-file ~/.config/k9w/users.json \

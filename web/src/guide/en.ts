@@ -437,7 +437,7 @@ export const en: Section[] = [
               [":can-i <verb> <resource>", "One check, answered yes or no, e.g. `:can-i delete deploy -n team`"],
             ],
           },
-          { tip: "Members of `k9w:admin` and `k9w:app-admin` add `--as <user>` to check another account; the check is audited." },
+          { tip: "Members of `k9w:super-admin` add `--as <user>` to check another account; the check is audited." },
         ],
       },
     ],
@@ -666,7 +666,7 @@ export const en: Section[] = [
             list: [
               "A PodDisruptionBudget can hold a pod: k9w retries until the timeout and shows attempt and reason.",
               "`<Stop>`, `Esc` or an uncordon stops the drain. One drain per node at a time.",
-              "Only `k9w:admin` may drain a node with pods of a protected namespace.",
+              "Only `k9w:super-admin` may drain a node with pods of a protected namespace.",
               "Rolling back shows the image changes first, as `kubectl rollout undo` would apply them; `Enter` shows a revision.",
               "Set image has one field per container and init container.",
             ],
@@ -787,7 +787,7 @@ export const en: Section[] = [
   {
     id: "admin",
     title: "Admin console",
-    summary: "For members of `k9w:admin` and `k9w:app-admin`: `:admin` or the Admin button.",
+    summary: "For members of `k9w:super-admin`, and k9w cluster admins for their clusters: `:admin` or the Admin button.",
     blocks: [
       {
         keys: [
@@ -804,16 +804,16 @@ export const en: Section[] = [
           ["?", "Every key of the section"],
         ],
       },
-      { h: "The two admin groups" },
-      { text: "`k9w:app-admin` runs k9w and has no Kubernetes rights of its own (each cluster's access table gives those). `k9w:admin` can also do what could make someone a cluster administrator." },
-      { text: "A cluster administrator account is one in `k9w:admin`, or given `admin` or `editor` on all namespaces or `kube-system`, or a custom group. Only `k9w:admin` may:" },
+      { h: "Super-admins and k9w cluster admins" },
+      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`." },
+      { text: "On its cluster a k9w cluster admin has the ClusterRole `admin` everywhere but `kube-system` and the protected namespaces, and reads nodes, namespaces and volumes. In the console it may:" },
       {
         list: [
-          "Create, change, delete, disable, unlock, sign out or reset such an account.",
-          "Add, change or remove an access row with `editor`, `admin` or `custom` rights anywhere (app admins give `viewer` only), or delete a cluster with edited rows of that kind.",
-          "Add a cluster, change its connection or credentials, or change the primary kubeconfig and context.",
-          "Create a group, delete a group with such a row, or change the group allowlist.",
-          "Export, check and restore backups (status and run now stay for app admins).",
+          "Create accounts with `viewer` or `editor` in listed namespaces of its cluster.",
+          "Reset, lock, sign out or delete accounts whose every right is on its clusters.",
+          "Add, change or remove `viewer` and `editor` rows of users in listed namespaces.",
+          "Rename, label, colour and test its clusters; see their audit events and statistics.",
+          "Everything else (settings, AI, backups, groups, credentials, other rows) is for `k9w:super-admin` only.",
         ],
       },
       { tip: "Inside a cluster, Security and Server are read-only (they are Helm values) and group tools need local mode." },
@@ -856,7 +856,7 @@ export const en: Section[] = [
           { steps: ["Press `n`.", "Name it (e.g. `team-a:dev`), pick view, edit, admin or cluster-admin, and the scope.", "k9w creates the RBAC binding; add people with `m`."] },
           {
             list: [
-              "The built-in groups (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`) cannot be deleted, a user keeps at least one group, and you cannot change your own account here.",
+              "The built-in groups (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`) cannot be deleted, a user keeps at least one group, and you cannot change your own account here.",
               "A warning after a host name change: those users sign in with a code and add a passkey again.",
               "`k9w user` on the server's host does the same from a shell.",
               "Given more rights, an account is signed out; if it had not finished enrolling, a new link is made to send again.",
@@ -967,8 +967,8 @@ export const en: Section[] = [
           { h: "Access table" },
           {
             list: [
-              "Roles: `viewer`, `editor`, `admin`, on all namespaces or a list. A new row has `none` until you choose. Rows other than `viewer` need `k9w:admin`.",
-              "`k9w:admin` is admin everywhere unless its row is changed; `k9w:app-admin` has no Kubernetes rights of its own.",
+              "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
+              "`k9w:super-admin` is admin everywhere unless its row is changed; `cluster-admin` makes a k9w cluster admin of that cluster.",
               "People not named do not see the cluster. `out of date` means: apply the manifest again, then `Applied`.",
             ],
           },
@@ -979,7 +979,7 @@ export const en: Section[] = [
               "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
               "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
               "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
-              "Adding a cluster or changing its connection needs `k9w:admin`; app admins may rename, label and test.",
+              "Adding a cluster or changing its connection needs `k9w:super-admin`; a k9w cluster admin may rename, label and test its own.",
             ],
           },
         ],
@@ -1003,7 +1003,7 @@ export const en: Section[] = [
       {
         id: "backup",
         title: "Backup",
-        summary: "`:backup`: the whole state in one encrypted file. `k9w:admin` only.",
+        summary: "`:backup`: the whole state in one encrypted file. `k9w:super-admin` only.",
         blocks: [
           {
             keys: [

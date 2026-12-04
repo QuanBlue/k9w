@@ -362,7 +362,7 @@ test("admin: a bulk delete asks for one step-up over its dialog, then writes eve
   await expect(rows(page)).toHaveCount(3);
   await page.keyboard.press("Control+a");
   await page.keyboard.press("Control+d");
-  // The dialog is a chunk of its own, fetched now: keys typed before it is there go to the list.
+  // The dialog is a chunk of its own, fetched now (keys typed meanwhile are held for it).
   await expect(page.locator("#bulk-confirm")).toBeFocused();
   await page.keyboard.type("3");
   await page.keyboard.press("Enter");

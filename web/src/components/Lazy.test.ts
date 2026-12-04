@@ -12,9 +12,11 @@ type Props = { name: string; onClose: () => void };
 const Part = (p: Props) => `content of ${p.name}`;
 
 const keys = new Set<(e: unknown) => void>();
+/** The window listeners: the key hold of a loading dialog. */
+const held = new Set<(e: unknown) => void>();
 const press = (key: string) => {
-  const e = { key, defaultPrevented: false, preventDefault: vi.fn() };
-  [...keys].forEach((f) => f(e));
+  const e = { key, defaultPrevented: false, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() };
+  [...held, ...keys].forEach((f) => f(e));
   return e;
 };
 const find = (n: Node, pred: (n: Node) => boolean): Node | undefined => (pred(n) ? n : n.kids.map((k) => find(k, pred)).find(Boolean));
@@ -22,12 +24,18 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   keys.clear();
+  held.clear();
   vi.stubGlobal("document", {
     activeElement: null,
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: (t: string, f: (e: unknown) => void) => t === "keydown" && keys.add(f),
     removeEventListener: (t: string, f: (e: unknown) => void) => t === "keydown" && keys.delete(f),
+  });
+  // The key hold of a loading dialog listens on the window.
+  vi.stubGlobal("window", {
+    addEventListener: (t: string, f: (e: unknown) => void) => t === "keydown" && held.add(f),
+    removeEventListener: (t: string, f: (e: unknown) => void) => t === "keydown" && held.delete(f),
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -120,7 +128,7 @@ describe("lazyDialog", () => {
     expect(press("Escape").preventDefault).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
     t.dispose();
-    expect(keys.size).toBe(0);
+    expect(held.size).toBe(0);
   });
 
   it("closes on a click outside while loading", () => {
@@ -138,10 +146,11 @@ describe("lazyDialog", () => {
     const d = deferred();
     const onClose = vi.fn();
     const t = mount(dialog(d), { name: "themes", onClose });
+    expect(held.size).toBe(1);
     d.resolve();
-    await flush();
+    // The keys stay held until the dialog has the focus (here it never takes it).
+    await vi.waitFor(() => expect(held.size).toBe(0), { timeout: 3000 });
     expect(textOf(t.root)).toBe("content of themes");
-    expect(keys.size).toBe(0);
     expect(find(t.root, (n) => n.props["data-modal"] !== undefined)).toBeUndefined();
     t.dispose();
   });
@@ -152,6 +161,7 @@ describe("lazyDialog", () => {
     const t = mount(dialog(d), { name: "themes", onClose });
     d.reject();
     await flush();
+    expect(held.size).toBe(0);
     expect(textOf(t.root)).toContain(chunkText("the theme picker"));
     const close = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
     close.props.onClick();

@@ -5,7 +5,7 @@ import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, 
 import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
-import { lazyDialog, lazyView } from "./components/Lazy";
+import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
 import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
@@ -83,15 +83,22 @@ const DiagPanel = lazyDialog(
 );
 
 // The guide is text only a newcomer needs: its own chunk, fetched on first ":guide".
-const Guide = lazy(
-  orElse(
-    () => import("./guide/Guide"),
-    (p: { onHelp: () => void; onClose: () => void }) => <ChunkFailedDialog what="the user guide" onClose={p.onClose} />,
-  ),
+const Guide = lazyDialog(
+  () => import("./guide/Guide"),
+  "the user guide",
+  (p) => p.onClose(),
 );
 const GUIDE_SEEN = "k9w.guide.seen";
 // The assistant (panel and :ai view) is one chunk, fetched the first time it opens.
-const AiHost = lazy(() => import("./ai/Host"));
+const AiHost = lazyOverlay(
+  () => import("./ai/Host"),
+  (p) => p.onClose(),
+  () => (
+    <div class="ai-dock ai-dock-panel" role="status">
+      Loading the assistant…
+    </div>
+  ),
+);
 // The rollout history of a workload (h on its list) is a chunk of its own.
 const RolloutHistory = lazy(orElse(() => import("./views/RolloutHistory"), RolloutMissing));
 function RolloutMissing(_: { route: Route; res: ResourceInfo }) {
@@ -99,11 +106,10 @@ function RolloutMissing(_: { route: Route; res: ResourceInfo }) {
   return <ChunkFailedDialog what="the rollout history" onClose={env.back} />;
 }
 // "My API keys" (:aikeys) is another chunk: most people never open it.
-const KeysDialog = lazy(
-  orElse(
-    () => import("./ai/keys/KeysDialog"),
-    (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
-  ),
+const KeysDialog = lazyDialog(
+  () => import("./ai/keys/KeysDialog"),
+  "the API key dialog",
+  (p) => p.onClose(false),
 );
 const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
@@ -113,18 +119,16 @@ function PortForwardsMissing(): JSX.Element {
   return <ErrorView message={chunkText("the list of port forwards")} setView={env.setView} back={env.back} />;
 }
 // "My passkeys" (:passkeys): its own chunk too.
-const PasskeysDialog = lazy(
-  orElse(
-    () => import("./auth/passkeys/PasskeysDialog"),
-    (p: { onClose: () => void }) => <ChunkFailedDialog what="the passkey dialog" onClose={p.onClose} />,
-  ),
+const PasskeysDialog = lazyDialog(
+  () => import("./auth/passkeys/PasskeysDialog"),
+  "the passkey dialog",
+  (p) => p.onClose(),
 );
 // "My sessions" (:sessions): its own chunk too.
-const SessionsDialog = lazy(
-  orElse(
-    () => import("./auth/sessions/SessionsDialog"),
-    (p: { onClose: () => void }) => <ChunkFailedDialog what="the session list" onClose={p.onClose} />,
-  ),
+const SessionsDialog = lazyDialog(
+  () => import("./auth/sessions/SessionsDialog"),
+  "the session list",
+  (p) => p.onClose(),
 );
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
@@ -137,11 +141,10 @@ const MultiLogsView = lazy(
 // Bookmarks (the :bm list and the name dialog of shift-b) are one chunk.
 const bookmarksFailed = () => <ChunkFailedDialog what="the bookmarks" onClose={() => history.back()} />;
 const BookmarksView = lazy(orElse(() => import("./views/BookmarksView"), bookmarksFailed));
-const BookmarkDialog = lazy(
-  orElse<{ route: Route; onDone: (message?: string) => void }>(
-    () => import("./views/BookmarksView").then((m) => ({ default: m.BookmarkDialog })),
-    (p: { route: Route; onDone: (message?: string) => void }) => <ChunkFailedDialog what="the bookmarks" onClose={() => p.onDone()} />,
-  ),
+const BookmarkDialog = lazyDialog(
+  () => import("./views/BookmarksView").then((m) => ({ default: m.BookmarkDialog })),
+  "the bookmarks",
+  (p) => p.onDone(),
 );
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
 const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
@@ -1051,27 +1054,25 @@ export function App(props: AppProps): JSX.Element {
               </div>
             )}
           >
-          <Suspense fallback={<div class="ai-dock ai-dock-panel" role="status">Loading the assistant…</div>}>
-            <AiHost
-              ws={ws}
-              mode={aiMode() as "panel" | "full"}
-              context={aiContext}
-              reg={reg}
-              open={(r: Route) => router.navigate(r, { child: true })}
-              onClose={closeAi}
-              onToggleSize={() => setAiMode((m) => (m === "full" ? "panel" : "full"))}
-              onFocusView={(dir) => {
-                setAiFocused(false);
-                const p = view()?.panes;
-                if (p) p.go(enterView(p.count, dir));
-                else focusView();
-              }}
-              onFocusChange={setAiFocused}
-              onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
-              namespaces={nsNames}
-              ns={() => (route().ns === ALL_NS || route().ns === CLUSTER_NS ? "" : route().ns)}
-            />
-          </Suspense>
+          <AiHost
+            ws={ws}
+            mode={aiMode() as "panel" | "full"}
+            context={aiContext}
+            reg={reg}
+            open={(r: Route) => router.navigate(r, { child: true })}
+            onClose={closeAi}
+            onToggleSize={() => setAiMode((m) => (m === "full" ? "panel" : "full"))}
+            onFocusView={(dir) => {
+              setAiFocused(false);
+              const p = view()?.panes;
+              if (p) p.go(enterView(p.count, dir));
+              else focusView();
+            }}
+            onFocusChange={setAiFocused}
+            onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
+            namespaces={nsNames}
+            ns={() => (route().ns === ALL_NS || route().ns === CLUSTER_NS ? "" : route().ns)}
+          />
           </ErrorBoundary>
         </Show>
         </div>
@@ -1149,38 +1150,30 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={bookmarking()} keyed>
           {(r) => (
-            <Suspense>
-              <BookmarkDialog
-                route={r}
-                onDone={(message) => {
-                  setBookmarking(null);
-                  if (message) setFlash(message);
-                  focusView();
-                }}
-              />
-            </Suspense>
+            <BookmarkDialog
+              route={r}
+              onDone={(message) => {
+                setBookmarking(null);
+                if (message) setFlash(message);
+                focusView();
+              }}
+            />
           )}
         </Show>
         <Show when={keysOpen()}>
-          <Suspense>
-            <KeysDialog
-              onClose={(changed) => {
-                setKeysOpen(false);
-                // A key can make a model usable (or not): the model list reads it again.
-                if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
-              }}
-            />
-          </Suspense>
+          <KeysDialog
+            onClose={(changed) => {
+              setKeysOpen(false);
+              // A key can make a model usable (or not): the model list reads it again.
+              if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
+            }}
+          />
         </Show>
         <Show when={passkeysOpen()}>
-          <Suspense>
-            <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
-          </Suspense>
+          <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
         </Show>
         <Show when={sessionsOpen()}>
-          <Suspense>
-            <SessionsDialog onClose={() => setSessionsOpen(false)} />
-          </Suspense>
+          <SessionsDialog onClose={() => setSessionsOpen(false)} />
         </Show>
         <Show when={themeOpen()}>
           <ThemePicker
@@ -1258,21 +1251,19 @@ export function App(props: AppProps): JSX.Element {
           />
         </Show>
         <Show when={guideOpen()}>
-          <Suspense>
-            <Guide
-              onHelp={() => {
-                setGuideOpen(false);
-                setHelpOpen(true);
-              }}
-              onClose={() => {
-                setGuideOpen(false);
-                // Back to the terminal when a shell is open, else to the view.
-                const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
-                if (term) queueMicrotask(() => term.focus());
-                else focusView();
-              }}
-            />
-          </Suspense>
+          <Guide
+            onHelp={() => {
+              setGuideOpen(false);
+              setHelpOpen(true);
+            }}
+            onClose={() => {
+              setGuideOpen(false);
+              // Back to the terminal when a shell is open, else to the view.
+              const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
+              if (term) queueMicrotask(() => term.focus());
+              else focusView();
+            }}
+          />
         </Show>
       </div>
     </EnvCtx.Provider>

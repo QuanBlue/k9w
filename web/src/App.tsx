@@ -17,7 +17,7 @@ import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
 import { xrayable } from "./nav";
-import { favourites, setNamespaceLimit, useNamespace } from "./favs";
+import { favourites, setNamespaceLimit, setRecentCluster, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
 import { wireNs } from "./views/env";
 import { finishStepUp } from "./auth/stepup";
@@ -291,6 +291,7 @@ export function App(props: AppProps): JSX.Element {
   onCleanup(() => clearTimeout(recheck));
   /** The cluster this page shows. */
   const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
+  createComputed(() => setRecentCluster(clusterNow()));
   const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());
   // While it is unreachable, ask every few seconds, so the header recovers when it does.
   createEffect(() => {

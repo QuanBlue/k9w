@@ -56,6 +56,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- The namespace hotkeys `<2>`-`<9>` remember recent namespaces per cluster: another cluster no longer offers the primary cluster's namespaces. The colour stripe over the header is gone; the label in the header carries the colour.
+
 - Setting up an authenticator app no longer refuses every code when k9w is open in another tab of the same browser (for example an admin tab and a new user's enrollment link): starting again shows the secret already pending instead of making a new one.
 
 - Keys typed while a view was being loaded for the first time (rollout history, logs of all

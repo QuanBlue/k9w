@@ -74,8 +74,14 @@ func TestClusterAuditComesFromMemory(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatalf("no events: %s", r.body)
 	}
-	// What the memory holds is what stdout got, newest first.
-	first := events[0].(map[string]any)
+	// What the memory holds is what stdout got, newest first. Only root's own
+	// events are looked at: the checks of the clusters run in the background
+	// and may record cluster_down (the fake API has no /readyz) at any time.
+	mine, _ := c.do(http.MethodGet, "/api/admin/audit?user=root", "").json()["events"].([]any)
+	if len(mine) == 0 {
+		t.Fatalf("no events of root: %s", r.body)
+	}
+	first := mine[0].(map[string]any)
 	if first["user"] != "root" || !strings.Contains(e.audit.String(), `"action":"`+first["action"].(string)+`"`) {
 		t.Fatalf("first event %v", first)
 	}

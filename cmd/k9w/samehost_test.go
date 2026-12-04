@@ -25,8 +25,10 @@ func TestListenAnotherHostSamePort(t *testing.T) {
 	setValues(t, h.st, map[string]string{"listen": addr, "session-idle-timeout": "50m"}, nil)
 	h.sup.Restart("test")
 	h.waitFor(h.addr, "gen=3 idle=50m0s")
-	// A host that cannot be bound: the running server stays reachable.
+	// A host that cannot be bound (generation 4 is built and dropped): the
+	// settings fall back to the running ones, which start again as generation 5
+	// on the same address. Waiting for it, and not for 3, waits for the restart.
 	setValues(t, h.st, map[string]string{"listen": "192.0.2.1:" + port}, nil)
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=3 idle=50m0s")
+	h.waitFor(h.addr, "gen=5 idle=50m0s")
 }

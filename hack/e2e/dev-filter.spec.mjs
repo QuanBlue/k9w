@@ -29,7 +29,6 @@ const every = async (re) => {
 
 test("/ takes a regular expression, inverts it, and plain text stays a substring", async () => {
   await openPods();
-  const all = await rows(page).count();
   await filter(page, "^(multi|chatter-)");
   await expect.poll(() => every(/^(multi|chatter-)/)).toBe(true);
   expect(await rows(page).count()).toBe(3);
@@ -40,7 +39,10 @@ test("/ takes a regular expression, inverts it, and plain text stays a substring
   await filter(page, "ulti");
   await expect.poll(() => names(page)).toEqual(["multi"]);
   await page.keyboard.press("Escape");
-  await expect.poll(() => rows(page).count()).toBe(all);
+  // Other suites roll pods in this namespace, so compare with the pods that are there now,
+  // not with a count taken earlier: Esc must bring back every row, not just the filtered one.
+  await expect(title(page)).not.toContainText("</");
+  await expect.poll(async () => (await names(page)).filter((n) => /^(multi|noshell|crashy|restarted)$/.test(n)).length).toBe(4);
 });
 
 test("a wrong expression says why and is matched as plain text; a trap does not hang the page", async () => {

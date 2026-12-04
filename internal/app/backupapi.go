@@ -174,6 +174,21 @@ func (b *backupAPI) envName() string {
 	return "local"
 }
 
+// errBackupClusterAdmin: a backup holds every account (password hashes, second
+// factors) and the signing keys, and a restore replaces them, so either is a way
+// to take over a k9w:admin account.
+var errBackupClusterAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can export, check or restore a backup: it holds every account and the signing keys"}
+
+// clusterAdmin refuses, and records as act, a session outside k9w:admin.
+func (b *backupAPI) clusterAdmin(r *http.Request, sess auth.Session, act audit.Action) error {
+	if auth.IsClusterAdmin(sess) {
+		return nil
+	}
+	b.record(r, sess, act, audit.Denied, "reason="+errBackupClusterAdmin.Code)
+	return errBackupClusterAdmin
+}
+
 func backupErr(status int, code, msg string) *auth.Error {
 	return &auth.Error{Status: status, Code: code, Message: msg}
 }
@@ -284,6 +299,9 @@ func noStore(h http.Header) {
 // checked first (P3 holds it in memory), then the file is encrypted chunk by
 // chunk into the answer.
 func (b *backupAPI) export(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := b.clusterAdmin(r, sess, audit.BackupExport); err != nil {
+		return err
+	}
 	var body exportBody
 	if err := decodeBody(r, &body); err != nil {
 		return err
@@ -376,6 +394,9 @@ func openError(err error, limit int64) *auth.Error {
 // decrypts and checks it, and answers what a restore would change. Nothing
 // is written: the checked backup waits in memory for the confirmation.
 func (b *backupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := b.clusterAdmin(r, sess, audit.BackupPreview); err != nil {
+		return err
+	}
 	release, err := b.enter()
 	if err != nil {
 		return err
@@ -669,6 +690,9 @@ func (t *safetySink) Close() error {
 
 // restore replaces the whole state with the confirmed backup.
 func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := b.clusterAdmin(r, sess, audit.BackupRestore); err != nil {
+		return err
+	}
 	var body restoreBody
 	if err := decodeBody(r, &body); err != nil {
 		return err

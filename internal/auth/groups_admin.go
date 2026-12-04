@@ -55,13 +55,21 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 			s.log.Error("admin: reading user", "err", err)
 			return ErrUnavailable
 		}
+		after := slices.DeleteFunc(slices.Clone(u.Groups), func(g string) bool { return g == group })
+		if slices.Contains(add, n) {
+			after = append(after, group)
+		}
+		if err := s.guardAccount(r.Context(), sess, n, u.Groups, after); err != nil {
+			s.adminRecord(r, sess, audit.UserGroups, n, err)
+			return err
+		}
 		if slices.Contains(remove, n) && slices.Contains(u.Groups, group) && len(u.Groups) == 1 {
 			return errLastGroup
 		}
 	}
 	apply := func(name string, adding bool) error {
 		changed, last := false, false
-		_, err := s.update(r, name, func(u *store.User) {
+		_, err := s.guardedUpdate(r, sess, name, func(u *store.User) {
 			switch {
 			case adding && !slices.Contains(u.Groups, group):
 				u.Groups = append(slices.Clone(u.Groups), group)

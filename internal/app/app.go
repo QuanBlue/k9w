@@ -504,6 +504,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
+		// Who only a k9w:admin may change: the access tables say.
+		svc.SetClusterRights(reg.AdminRights)
 		(&clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),

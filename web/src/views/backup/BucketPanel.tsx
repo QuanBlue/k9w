@@ -144,7 +144,7 @@ function Facts(props: { s: BucketStatus; now: number }): JSX.Element {
 }
 
 /** The panel. Its keys (n, r, Enter, the cursor) are handled by the section through the model. */
-export function BucketPanel(props: { m: BucketModel; onRestore: () => void; onRun: () => void; onRefresh: () => void }): JSX.Element {
+export function BucketPanel(props: { m: BucketModel; /** No restore for this account. */ locked?: boolean; onRestore: () => void; onRun: () => void; onRefresh: () => void }): JSX.Element {
   const m = () => props.m;
   const st = () => m().status();
   const [now, setNow] = createSignal(Date.now());
@@ -187,7 +187,7 @@ export function BucketPanel(props: { m: BucketModel; onRestore: () => void; onRu
               <button type="button" class="btn" disabled={m().busy()} onClick={() => props.onRun()} title="Make a backup now and upload it (n)" data-act="run">
                 &lt;Run now&gt;
               </button>
-              <button type="button" class="btn" disabled={!restorable(sel())} onClick={() => props.onRestore()} title="Restore from the backup under the cursor (Enter)" data-act="restore">
+              <button type="button" class="btn" disabled={props.locked || !restorable(sel())} onClick={() => props.onRestore()} title="Restore from the backup under the cursor (Enter)" data-act="restore">
                 &lt;Restore…&gt;
               </button>
               <button type="button" class="btn btn-dim" onClick={() => props.onRefresh()} title="Read the status and the list again (r)" data-act="refresh">

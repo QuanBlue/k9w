@@ -161,6 +161,8 @@ type Service struct {
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
 	groupsMu sync.Mutex
+	// clusterRights is set by SetClusterRights, or nil.
+	clusterRights ClusterRights
 	// ended is Options.AccountEnded, or nil.
 	ended func(context.Context, string)
 }

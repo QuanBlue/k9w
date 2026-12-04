@@ -34,6 +34,9 @@ var (
 	errUserExists      = &Error{Status: http.StatusConflict, Code: "user_exists", Message: "a user with this name already exists"}
 	errSelfChange      = &Error{Status: http.StatusConflict, Code: "self_change", Message: "you cannot change your own account here; ask another admin"}
 	errNothingToChange = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "nothing to change"}
+	// ErrClusterAdminRequired refuses an account change that only a member of
+	// AdminGroup may make (see guardAccount).
+	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change an account that has, or would get, cluster-admin rights"}
 )
 
 func invalid(code, msg string) *Error {
@@ -58,6 +61,9 @@ type AdminUser struct {
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
 	Self bool `json:"self,omitempty"`
+	// Locked: the account has cluster-admin rights and the caller is not in
+	// AdminGroup, so every change of it is refused (only in the list).
+	Locked bool `json:"locked,omitempty"`
 }
 
 func adminUser(u store.User, self string) AdminUser {
@@ -89,6 +95,9 @@ func adminUser(u store.User, self string) AdminUser {
 //
 // An admin cannot change their own account here, which also means the caller,
 // an enabled admin, always remains: no change can leave the server without one.
+// An account with cluster-admin rights can be created or changed only by a
+// member of AdminGroup (guardAccount), so a k9w:app-admin can remove neither
+// those rights nor their last holder.
 func (s *Service) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/admin/users", s.admin(false, s.adminList))
@@ -222,11 +231,14 @@ func nameOrEmpty(name string) string {
 }
 
 func (s *Service) adminRecord(r *http.Request, sess Session, a audit.Action, name string, err error) {
-	o := audit.Success
-	if err != nil {
+	o, detail := audit.Success, ""
+	switch {
+	case errors.Is(err, ErrClusterAdminRequired):
+		o, detail = audit.Denied, "reason="+ErrClusterAdminRequired.Code
+	case err != nil:
 		o = audit.Failure
 	}
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o})
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o, Detail: detail})
 }
 
 func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -235,13 +247,27 @@ func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session
 		s.log.Error("admin: listing users", "err", err)
 		return ErrUnavailable
 	}
+	// What the caller may not touch, so that the console can say so: nothing
+	// for a member of AdminGroup.
+	locked := func(string, []string) bool { return false }
+	if !IsClusterAdmin(sess) {
+		locked = s.clusterRightsCheck(r.Context())
+	}
+	allowed := s.groups.Allowed()
+	lockedGroups := []string{}
+	for _, g := range allowed {
+		if locked("", []string{g}) {
+			lockedGroups = append(lockedGroups, g)
+		}
+	}
 	out := make([]AdminUser, 0, len(us))
 	for _, u := range us {
 		a := adminUser(u, sess.Username)
 		a.SuspectPasskeys = s.passkeyStats(u).suspect
+		a.Locked = locked(u.Username, u.Groups)
 		out = append(out, a)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": s.groups.Allowed(), "adminGroup": AdminGroup})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": allowed, "adminGroup": AdminGroup, "lockedGroups": lockedGroups})
 	return nil
 }
 
@@ -276,7 +302,7 @@ func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Sessi
 	if err := decode(r, &req, false); err != nil {
 		return err
 	}
-	u, link, err := s.create(r, req)
+	u, link, err := s.create(r, sess, req)
 	s.adminRecord(r, sess, audit.UserAdd, req.Username, err)
 	if err != nil {
 		return err
@@ -286,7 +312,7 @@ func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Sessi
 	return nil
 }
 
-func (s *Service) create(r *http.Request, req createRequest) (store.User, enrollLinkOut, error) {
+func (s *Service) create(r *http.Request, sess Session, req createRequest) (store.User, enrollLinkOut, error) {
 	var none enrollLinkOut
 	if err := store.ValidateUsername(req.Username); err != nil {
 		return store.User{}, none, invalid("invalid_username", strings.TrimPrefix(err.Error(), "store: invalid username: "))
@@ -307,6 +333,10 @@ func (s *Service) create(r *http.Request, req createRequest) (store.User, enroll
 	s.groupsMu.Lock()
 	defer s.groupsMu.Unlock()
 	if err := s.checkGroups(req.Groups); err != nil {
+		return store.User{}, none, err
+	}
+	// The name counts too: an access table may already name it.
+	if err := s.guardAccount(r.Context(), sess, req.Username, req.Groups); err != nil {
 		return store.User{}, none, err
 	}
 	switch err := s.users.Create(r.Context(), u); {
@@ -374,7 +404,7 @@ func (s *Service) patch(r *http.Request, sess Session, name string, req patchReq
 			return store.User{}, err
 		}
 	}
-	return s.update(r, name, func(u *store.User) {
+	return s.guardedUpdate(r, sess, name, func(u *store.User) {
 		end := false
 		if req.Groups != nil && !slices.Equal(u.Groups, req.Groups) {
 			// Watches are keyed by identity: a new set of groups needs a new session.
@@ -405,6 +435,13 @@ func (s *Service) adminDelete(w http.ResponseWriter, r *http.Request, sess Sessi
 func (s *Service) delete(r *http.Request, sess Session, name string) error {
 	if name == sess.Username {
 		return errSelfChange
+	}
+	// The store has no conditional delete: the check and the delete happen
+	// under the lock the other account writes of this process take.
+	s.groupsMu.Lock()
+	defer s.groupsMu.Unlock()
+	if err := s.guardExisting(r.Context(), sess, name); err != nil {
+		return err
 	}
 	err := s.users.Delete(r.Context(), name)
 	s.invalidate(name)
@@ -447,6 +484,11 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	u, err := func() (store.User, error) {
 		if op == "unlock" {
 			// Allowed on the own account too: it changes nothing but waits.
+			if name != sess.Username {
+				if err := s.guardExisting(r.Context(), sess, name); err != nil && !errors.Is(err, errUserNotFound) {
+					return store.User{}, err
+				}
+			}
 			if err := s.Unlock(r.Context(), name); err != nil {
 				s.log.Error("admin: clearing sign-in waits", "err", err)
 				return store.User{}, ErrUnavailable
@@ -466,19 +508,19 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 			if err != nil {
 				return store.User{}, err
 			}
-			u, err := s.update(r, name, func(u *store.User) { setEnrollLink(u, link) })
+			u, err := s.guardedUpdate(r, sess, name, func(u *store.User) { setEnrollLink(u, link) })
 			if err == nil {
 				out := s.linkOut(token, link)
 				linked = &out
 			}
 			return u, err
 		case "reset-2fa":
-			return s.update(r, name, func(u *store.User) {
+			return s.guardedUpdate(r, sess, name, func(u *store.User) {
 				removeSecondFactors(u)
 				u.SessionEpoch++
 			})
 		default:
-			return s.update(r, name, func(u *store.User) { u.SessionEpoch++ })
+			return s.guardedUpdate(r, sess, name, func(u *store.User) { u.SessionEpoch++ })
 		}
 	}()
 	s.adminRecord(r, sess, action, name, err)
@@ -500,12 +542,21 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	return nil
 }
 
-// update applies fn to a stored user and drops the cached copy, so that the
-// change (an epoch bump ends the user's sessions) applies at once here.
-func (s *Service) update(r *http.Request, name string, fn func(*store.User)) (store.User, error) {
-	u, err := s.users.Update(r.Context(), name, func(u *store.User) error { fn(u); return nil })
+// guardedUpdate applies fn to a stored user and drops the cached copy, so that
+// the change (an epoch bump ends the user's sessions) applies at once here.
+// The guard runs inside the write, on the record being replaced and on its
+// result: a refused change writes nothing.
+func (s *Service) guardedUpdate(r *http.Request, sess Session, name string, fn func(*store.User)) (store.User, error) {
+	u, err := s.users.Update(r.Context(), name, func(u *store.User) error {
+		before := slices.Clone(u.Groups)
+		fn(u)
+		return s.guardAccount(r.Context(), sess, name, before, u.Groups)
+	})
 	s.invalidate(name)
+	var refused *Error
 	switch {
+	case errors.As(err, &refused):
+		return store.User{}, refused
 	case errors.Is(err, store.ErrNotFound):
 		return store.User{}, errUserNotFound
 	case err != nil:

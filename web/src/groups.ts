@@ -174,5 +174,5 @@ export function accessClass(text: string): string | undefined {
 
 /** Users that can still be added to a group (not members of it yet). */
 export function addableUsers(users: readonly AdminUser[], group: Pick<AdminGroup, "members">): AdminUser[] {
-  return users.filter((u) => !group.members.includes(u.username) && !u.self);
+  return users.filter((u) => !group.members.includes(u.username) && !u.self && !u.locked);
 }

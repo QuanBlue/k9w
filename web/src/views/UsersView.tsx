@@ -7,6 +7,7 @@
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import {
   ApiError,
+  CLUSTER_ADMIN_ONLY,
   createGroup,
   createUser,
   deleteGroup,
@@ -132,6 +133,9 @@ export function UsersView(): JSX.Element {
   const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin or k9w:app-admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
+  /** Groups only a k9w:admin may give or change; empty for a k9w:admin. */
+  const [lockedGroups, setLockedGroups] = createSignal<string[]>([]);
+  const anyLocked = () => lockedGroups().length > 0 || users().some((u) => u.locked);
   /** The clusters with their access tables, for the read-only "reach" line; empty when they could not be read. */
   const [clusters, setClusters] = createSignal<AdminCluster[]>([]);
   /** The groups with members and bindings; null when they could not be read (then the flat list shows). */
@@ -229,6 +233,7 @@ export function UsersView(): JSX.Element {
         batch(() => {
           setUsers(r.users);
           setGroups(r.groups);
+          setLockedGroups(r.lockedGroups ?? []);
           setGlist("groups" in g ? g.groups : null);
         });
         rebuild();
@@ -286,6 +291,10 @@ export function UsersView(): JSX.Element {
       env.flash(`${what}: not on your own account (ask another admin; :passwd changes your password)`, "warn");
       return undefined;
     }
+    if (c.user.locked) {
+      env.flash(`${what}: ${c.user.username}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+      return undefined;
+    }
     return c.user;
   }
 
@@ -328,7 +337,8 @@ export function UsersView(): JSX.Element {
     switch (b.action) {
       case "userAdd": {
         const here = cur()?.group?.name;
-        const initial = here && groups().includes(here) ? [here] : ["k9w:viewer"].filter((x) => groups().includes(x));
+        const usable = (x: string) => groups().includes(x) && !lockedGroups().includes(x);
+        const initial = here && usable(here) ? [here] : ["k9w:viewer"].filter(usable);
         return setDlg({ k: "add", initial });
       }
       case "select": {
@@ -354,8 +364,9 @@ export function UsersView(): JSX.Element {
       case "groupAdd":
         return setDlg({ k: "group" });
       case "groupMembers":
-        if ((g = groupHere("add members"))) setDlg({ k: "members", g });
-        return;
+        if (!(g = groupHere("add members"))) return;
+        if (lockedGroups().includes(g.name)) return env.flash(`add members: ${g.name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+        return setDlg({ k: "members", g });
       case "memberRemove": {
         if (!tree()) return env.flash("remove from group: this is the flat list; press v for the groups tree", "warn");
         const c = cur();
@@ -506,7 +517,7 @@ export function UsersView(): JSX.Element {
     if (user) {
       // Nothing is allowed on your own account: the server refuses it, so no buttons.
       if (user.self) return [];
-      return [
+      const items: BarItem[] = [
         { key: "e", label: "groups", title: "Edit groups (e)", onClick: go("userGroups") },
         { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
         { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
@@ -516,11 +527,14 @@ export function UsersView(): JSX.Element {
         { key: "-", label: "remove", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
         { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
       ];
+      // Shown, but off, with the reason: the server refuses each of them.
+      return user.locked ? items.map((i) => ({ ...i, disabled: true, title: CLUSTER_ADMIN_ONLY })) : items;
     }
     if (!t || t.kind !== "group") return [];
     const g = t.group;
+    const off = lockedGroups().includes(g.name);
     return [
-      { key: "m", label: "add member", title: "Add members to the group (m)", onClick: go("groupMembers") },
+      { key: "m", label: "add member", title: off ? CLUSTER_ADMIN_ONLY : "Add members to the group (m)", disabled: off, onClick: go("groupMembers") },
       {
         key: "D",
         label: "delete",
@@ -583,6 +597,11 @@ export function UsersView(): JSX.Element {
                 </div>
               )}
             </Show>
+            <Show when={anyLocked()}>
+              <div class="us-reach" role="note" aria-label="Cluster administrators">
+                <b>k9w:admin only:</b> accounts and groups with cluster-admin rights ({lockedGroups().join(", ")}) are read-only for you.
+              </div>
+            </Show>
             <Show when={reachLine()}>
               {(t) => (
                 <div class="us-reach" role="status" aria-label="Clusters reached">
@@ -600,6 +619,7 @@ export function UsersView(): JSX.Element {
           d.k === "add" ? (
             <UserDialog
               groups={groups()}
+              locked={lockedGroups()}
               initial={d.initial}
               existing={users().map((u) => u.username)}
               onCancel={close}
@@ -621,6 +641,7 @@ export function UsersView(): JSX.Element {
             <UserDialog
               name={d.u.username}
               groups={groups()}
+              locked={lockedGroups()}
               initial={d.u.groups}
               existing={[]}
               onCancel={close}

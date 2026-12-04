@@ -9,7 +9,7 @@
 // bucket instead of the browser). See docs/decisions/0017-object-storage-backups.md.
 
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { ApiError, errorText, holdSessionLoss } from "../../api";
+import { ADMIN_GROUP, ApiError, errorText, holdSessionLoss } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import { withBase } from "../../base";
 import { Modal } from "../../components/Dialogs";
@@ -66,8 +66,13 @@ export function bucketShown(obj: BucketObject, a: BucketPreviewAnswer): Shown {
   return { file: { name: keyName(a.key), size: obj.size, sha256: a.sha256 }, preview: a.preview, safetyDir: a.safetyPrefix };
 }
 
+const BACKUP_ADMIN_ONLY = "Only members of k9w:admin can export or restore a backup: it holds every account and the signing keys.";
+
 export default function BackupSection(): JSX.Element {
   const env = useEnv();
+  // A backup holds every account and the signing keys: the server lets only k9w:admin take one out or put one back.
+  const locked = !env.me.groups.includes(ADMIN_GROUP);
+  const refuse = () => void env.flash(BACKUP_ADMIN_ONLY, "warn");
   const [info, setInfo] = createSignal<BackupInfo | null>(null);
   const [err, setErr] = createSignal("");
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
@@ -94,6 +99,7 @@ export default function BackupSection(): JSX.Element {
   function restoreFromBucket() {
     const o = bucket.selected();
     if (!bucket.status()?.enabled) return;
+    if (locked) return refuse();
     if (!restorable(o)) return void env.flash("no backup under the cursor", "warn");
     setDialog({ d: "bkey", obj: o });
   }
@@ -114,9 +120,9 @@ export default function BackupSection(): JSX.Element {
     const listed = bucket.objects().length > 0;
     switch (b.action) {
       case "backupExport":
-        return setDialog({ d: "export" });
+        return locked ? refuse() : setDialog({ d: "export" });
       case "backupImport":
-        return setDialog({ d: "import" });
+        return locked ? refuse() : setDialog({ d: "import" });
       case "backupRun":
         return runNow();
       case "backupRefresh":
@@ -153,10 +159,10 @@ export default function BackupSection(): JSX.Element {
   return (
     <Frame title={{ name: "Backup" }} class="bk-frame">
       <div class="bk-bar" role="group" aria-label="Backup actions">
-        <button type="button" class="tool" onClick={() => setDialog({ d: "export" })} title="Export a backup (e)">
+        <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "export" })} title={locked ? BACKUP_ADMIN_ONLY : "Export a backup (e)"}>
           export (e)
         </button>
-        <button type="button" class="tool" onClick={() => setDialog({ d: "import" })} title="Import a backup and restore it (i)">
+        <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "import" })} title={locked ? BACKUP_ADMIN_ONLY : "Import a backup and restore it (i)"}>
           import / restore (i)
         </button>
         <span class="bk-keys">e export · i import · n run now · Enter restore from the bucket · r refresh · Esc back</span>
@@ -174,6 +180,9 @@ export default function BackupSection(): JSX.Element {
       >
         <Show when={err()}>
           <Banner level="err">{err()}</Banner>
+        </Show>
+        <Show when={locked}>
+          <Banner level="info">{BACKUP_ADMIN_ONLY}</Banner>
         </Show>
         <Show when={i()?.restoreLock}>
           {(l) => (
@@ -210,7 +219,7 @@ export default function BackupSection(): JSX.Element {
         <Show when={!i() && !err()}>
           <Banner level="info">Loading…</Banner>
         </Show>
-        <BucketPanel m={bucket} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} />
+        <BucketPanel m={bucket} locked={locked} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} />
       </div>
       <Switch>
         <Match when={dialog()?.d === "export"}>

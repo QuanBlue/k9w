@@ -372,7 +372,7 @@ const en: Section[] = [
     id: "admin",
     title: "Admin console",
     blocks: [
-      { p: "Admins (groups k9w:admin and k9w:app-admin) have the admin console: `:admin` or the Admin button. A sidebar lists eight sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` and `:backup` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
+      { p: "Admins (groups k9w:admin and k9w:app-admin) have the admin console: `:admin` or the Admin button. A sidebar lists eight sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` and `:backup` open a section directly, `:admin clusters` the Clusters one. Only `k9w:admin` may change an account or a group with cluster-admin rights, or export and restore a backup: for `k9w:app-admin` alone they are read-only. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
       { p: "When k9w runs inside a cluster, Users, Audit log, AI, Clusters, Statistics and Backup work. Security and Server are read-only and the group tools need local mode: settings are Helm chart values, and groups are set in `auth.groups` and Kubernetes RBAC." },
     ],
     children: [
@@ -809,7 +809,7 @@ const vi: Section[] = [
     id: "admin",
     title: "Bảng quản trị",
     blocks: [
-      { p: "Admin (nhóm k9w:admin và k9w:app-admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có tám mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` và `:backup` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
+      { p: "Admin (nhóm k9w:admin và k9w:app-admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có tám mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` và `:backup` mở thẳng một mục, `:admin clusters` mở mục Clusters. Chỉ `k9w:admin` được thay đổi tài khoản hoặc nhóm có quyền cluster-admin, hoặc xuất và khôi phục bản sao lưu: với người chỉ có `k9w:app-admin`, các mục đó là chỉ đọc. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
       { p: "Khi k9w chạy bên trong cụm, các mục Users, Audit log, AI, Clusters, Statistics và Backup hoạt động. Security và Server chỉ để xem, còn các công cụ quản lý nhóm cần chế độ local: cài đặt là giá trị của Helm chart, còn nhóm được khai báo ở `auth.groups` và RBAC của Kubernetes." },
     ],
     children: [

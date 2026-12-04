@@ -418,6 +418,38 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
 });
 
 
+test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused", async () => {
+  const app = { name: "e2e-appadmin", pw: `cedar-lantern-${Date.now()}`, secret: "", recovery: [] };
+  const cli = (args, input) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { input, stdio: "pipe" });
+  cli(["add", app.name, "--group", "k9w:app-admin", "--password"], `${app.pw}\n`);
+  try {
+    await page.goto(`${BASE}/ns/_/admin/users`);
+    await signIn(app);
+    await enroll(app, false);
+    await expect(title(page)).toContainText("Users");
+    await expect(page.getByRole("note", { name: "Cluster administrators" })).toContainText("k9w:admin");
+    await row(page, admin.name).click();
+    await page.keyboard.press("p");
+    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row(page, admin.name).getByRole("button", { name: "passwd" })).toBeDisabled();
+    await shot(page, "users-app-admin");
+    // The server refuses it too, whatever the page offers.
+    for (const [method, path, body] of [
+      ["POST", `/api/admin/users/${admin.name}/reset-password`, {}],
+      ["PATCH", `/api/admin/users/${viewer.name}`, { groups: ["k9w:admin"] }],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", groups: ["k9w:admin"] }],
+    ]) {
+      const r = await api(page, method, path, body);
+      expect(r.status, path).toBe(403);
+      expect(r.body.error.code).toBe("cluster_admin_required");
+    }
+    await signOut();
+  } finally {
+    cli(["delete", app.name]);
+  }
+});
+
 // ---- admin console: navigation, audit log, settings ----
 
 /**

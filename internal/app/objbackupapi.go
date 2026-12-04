@@ -493,7 +493,19 @@ func (b *objBackupAPI) record(r *http.Request, sess auth.Session, act audit.Acti
 	b.audit.Record(audit.Event{Action: act, User: sess.Username, SourceIP: b.svc.ClientIP(r), Resource: "backup", Name: objbackup.AuditName(key), Outcome: out, Detail: detail})
 }
 
+// clusterAdmin is backupAPI.clusterAdmin for the routes on the bucket.
+func (b *objBackupAPI) clusterAdmin(r *http.Request, sess auth.Session, act audit.Action) error {
+	if auth.IsClusterAdmin(sess) {
+		return nil
+	}
+	b.record(r, sess, act, audit.Denied, "", "reason="+errBackupClusterAdmin.Code)
+	return errBackupClusterAdmin
+}
+
 func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := b.clusterAdmin(r, sess, audit.BackupBucketPreview); err != nil {
+		return err
+	}
 	if b.ob == nil {
 		return errBucketOff
 	}
@@ -538,6 +550,9 @@ func (b *objBackupAPI) preview(w http.ResponseWriter, r *http.Request, sess auth
 }
 
 func (b *objBackupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := b.clusterAdmin(r, sess, audit.BackupRestore); err != nil {
+		return err
+	}
 	if b.ob == nil {
 		return errBucketOff
 	}

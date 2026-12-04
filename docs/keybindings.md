@@ -415,6 +415,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `v` | Groups tree / flat list |
 | `h` `l` `←` `→` | Fold / unfold a group |
 | `n` | New group |
+| `i` | What a group can do: the group under the cursor (a user: their first group), with its limits, its rows per cluster and what the STATUS and ACCESS warnings mean; pages `1` `2` `3` add the access-table roles and a comparison of the built-in groups. Also `ⓘ Roles` above the table, `info` on a group row, `ⓘ` or `i` beside a group in the user dialogs and in the add-members dialog. `Esc` or a click outside closes |
 | `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added (`k9w:app-admin` only for groups it may change). `Esc` closes the topmost dialog |
 | `-` | Remove the user from the group |
 | `D` | Delete the group |

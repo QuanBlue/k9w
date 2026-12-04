@@ -592,6 +592,35 @@ Who may use a cluster, and with which permissions, is decided per cluster. Every
 
   The `k9w` command line runs on the server's host and is not limited.
 - **Gaining rights ends what was handed out before.** When an account gains such rights in the console (a group, or an access row), whoever held its enrollment link or temporary password could use them: k9w drops both, ends the account's sessions (not those of the administrator making the change), and, if the account had not finished enrolling or had a link or temporary password pending, makes a new one-time link that only the administrator doing the change is shown. Limits: an account that had already enrolled keeps its password and second factor, so if someone else may have enrolled it, reset both before giving it rights. `k9w cluster access` and a backup restore do not do this (use `k9w user link <name>`).
+- <a id="roles-at-a-glance"></a>**Roles at a glance.** The console shows the same facts (Admin > Users, `i`). Both tables come from `web/src/roles.ts`, and a test keeps them in step.
+
+| Capability | `k9w:admin` | `k9w:app-admin` | `k9w:editor` | `k9w:viewer` |
+|---|---|---|---|---|
+| Open the admin console | ✓ | ✓ | × | × |
+| Manage accounts and groups without cluster rights | ✓ | ✓ | × | × |
+| Change accounts and groups with editor, admin or custom rights | ✓ | × | × | × |
+| Give viewer access in the access tables | ✓ | ✓ | × | × |
+| Give editor, admin or custom access | ✓ | × | × | × |
+| Create a group | ✓ | × | × | × |
+| Add a cluster or change its kubeconfig, server or credentials | ✓ | × | × | × |
+| Test clusters; change their name, label and colour | ✓ | ✓ | × | × |
+| Server settings | ✓ | ✓ | × | × |
+| Change the group allowlist, or the primary kubeconfig and context | ✓ | × | × | × |
+| AI settings, usage limits and stored conversations | ✓ | ✓ | × | × |
+| Audit log and statistics | ✓ | ✓ | × | × |
+| Backup status and run a bucket backup now | ✓ | ✓ | × | × |
+| Export, check or restore a backup | ✓ | × | × | × |
+| Act in protected namespaces (the cluster's RBAC still applies) | ✓ | ✓ | × | × |
+| Use the assistant (default allowed groups) | ✓ | × | ✓ | × |
+
+| Role | Binds | What it can do | Given by |
+|---|---|---|---|
+| `none` | nothing | Names the account but gives no access. | k9w:admin, k9w:app-admin |
+| `viewer` | ClusterRole view | get, list and watch most objects. No Secrets, no changes. | k9w:admin, k9w:app-admin |
+| `editor` | ClusterRoles view and k9w-edit | view, plus create, delete, deletecollection, patch, update on workloads, pods (logs, exec, port forward), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation. | k9w:admin |
+| `admin` | all namespaces: cluster-admin; namespaces: ClusterRole admin | All namespaces: everything. A namespace: everything in it, Secrets and roles included. | k9w:admin |
+| `custom` | the group's own bindings | Whatever the cluster's bindings for that group allow; k9w does not know. | k9w:admin |
+
 - **New rows have no namespace (assess-1 D3).** A row can say "no namespace yet" (`"none": true`): it names the account but gives nothing. The migration below makes viewer and editor rows like that, and the admin console starts a new row so. Choosing "all namespaces" is warned about: it includes `kube-system` and the other system namespaces, and an editor there is close to cluster-admin. That is not a boundary against the account, though: an `admin` row on all namespaces gives cluster-admin RBAC on that cluster (the primary one included), and with it an account can defeat protect indirectly, for example with a privileged or `hostPath` pod, or by creating or changing an admission webhook. Give such rows only to people you would give cluster-admin.
 - **Enforced by the cluster.** k9w impersonates a role group, and the cluster's RBAC does the rest. A role on all namespaces becomes `k9w:viewer`, `k9w:editor` or `k9w:admin`. A role in namespaces becomes one group per namespace, `k9w:ns:<namespace>:<role>`, with the namespace checked as a DNS-1123 label; the prefix `k9w:ns:` is reserved, so no group, allowlist entry or account can carry it. The ClusterRole `k9w-impersonator` pins the `groups` it may impersonate with `resourceNames`. A user who is a viewer in `team-a` therefore cannot read `team-b` even if the web page is modified: the API server refuses it.
 - **The manifest is generated from the table.** `GET /api/admin/clusters/{id}/rbac.yaml` (and the Add dialog's) holds a `ClusterRoleBinding` for each cluster-wide role in use and a `RoleBinding` in each listed namespace (`view` for viewers, `view` plus the Secret-free `k9w-edit` for editors, the built-in `admin` role in the namespace for admins). k9w holds no credential that may create RBAC on a remote cluster, so an administrator applies it. When a change makes the manifest differ from the last applied one, Admin > Clusters shows "RBAC manifest out of date" with the manifest, the `kubectl apply -f` instruction and an `Applied` button (`cluster_rbac_applied` in the audit log). Until it is applied the cluster does not know the new bindings: a role that is added or raised does not work yet, while a removed entry stops working at once because k9w stops impersonating for it. `kubectl apply` does not delete the bindings of removed entries; they carry the label `app.kubernetes.io/managed-by: k9w-access` so they can be found and deleted.

@@ -543,6 +543,16 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
     // No member, new or old, for k9w:admin; for a group it may change, k9w:admin cannot be ticked.
     await page.goto(`${BASE}/ns/_/admin/users`);
     const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
+    // i: what the own group can do, and what it is refused.
+    await grp("k9w:app-admin").click();
+    await page.keyboard.press("i");
+    await expect(page.getByRole("dialog")).toContainText("Roles: k9w:app-admin");
+    await expect(page.getByRole("list", { name: "Cannot" })).toContainText("Give editor, admin or custom access");
+    await shot(page, "roles-app-admin");
+    await page.keyboard.press("3");
+    await expect(page.getByRole("dialog")).toContainText("Export, check or restore a backup");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(grp("k9w:admin").getByRole("button", { name: "add member", exact: true })).toBeDisabled();
     await grp("k9w:admin").click();
     await page.keyboard.press("m");

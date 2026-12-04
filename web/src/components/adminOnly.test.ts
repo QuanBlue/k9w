@@ -6,6 +6,7 @@ import { AccessDialog } from "./AccessDialog";
 import { ClusterDialog } from "./ClusterDialog";
 import { MembersDialog } from "./GroupDialogs";
 import { PrimaryDialog } from "./PrimaryDialog";
+import { RoleInfoDialog } from "./RoleInfoDialog";
 
 vi.mock("./Dialogs", () => ({
   Modal: (p: { children: unknown }) => p.children,
@@ -103,5 +104,27 @@ describe("a new user from the members dialog", () => {
     expect(textOf(root)).toContain("only members of k9w:admin can change it");
     key(root);
     expect(onNewUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("the role info dialog", () => {
+  const props = { groups: ["k9w:admin", "k9w:app-admin"], clusters: [cluster], onClose() {} };
+  const detail = { name: "k9w:app-admin", builtin: true, members: [], bindings: [] };
+
+  it("lists what a k9w:app-admin is refused, its rows now and the warnings that apply", () => {
+    const root = mount(RoleInfoDialog, { ...props, group: "k9w:app-admin", details: [detail] });
+    const text = textOf(root);
+    expect(text).toContain("Give editor, admin or custom access, to anyone, in any namespace");
+    expect(text).toContain("prod: no access");
+    expect(text).toContain("No binding (this group, now)");
+    expect(text).toContain("no cluster (this group, now)");
+  });
+  it("turns to the roles and the comparison with 2 and 3", () => {
+    const root = mount(RoleInfoDialog, { ...props, group: "k9w:admin", details: [] });
+    const key = (k: string) => findAll(root, "div").find((d) => d.props.onKeyDown)!.props.onKeyDown({ key: k, preventDefault() {}, stopPropagation() {} });
+    key("2");
+    expect(textOf(root)).toContain("ClusterRoles view and k9w-edit");
+    key("3");
+    expect(textOf(root)).toContain("Export, check or restore a backup✓×××");
   });
 });

@@ -163,6 +163,8 @@ export function MembersDialog(props: {
   onNewUser?: () => void;
   /** Why no user can be made for this group; empty: one can. */
   newUserOff?: string;
+  /** Shows what the group can do (button and the i key). */
+  onInfo?: () => void;
   onSave: (names: string[]) => void;
   onCancel: () => void;
 }): JSX.Element {
@@ -187,7 +189,7 @@ export function MembersDialog(props: {
   }
   return (
     <>
-    <Modal title={`Add members to ${props.group}`} onCancel={guard.request} foot={<Hints items={[["tab", "next"], ["a", "new user"], ["esc", "cancel"]]} />}>
+    <Modal title={`Add members to ${props.group}`} onCancel={guard.request} foot={<Hints items={[["tab", "next"], ["a", "new user"], ["i", "group info"], ["esc", "cancel"]]} />}>
       <form
         class="auth-form acct-form"
         onSubmit={(e) => {
@@ -195,13 +197,19 @@ export function MembersDialog(props: {
           if (picked().size > 0) props.onSave(others().filter((u) => picked().has(u.username)).map((u) => u.username));
         }}
         onKeyDown={(e) => {
-          // "a" as in the users list; a text field keeps its letters.
-          if (e.key !== "a" || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).matches?.(TYPING)) return;
+          // "a" and "i" as in the users list; a text field keeps its letters.
+          if ((e.key !== "a" && e.key !== "i") || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).matches?.(TYPING)) return;
           e.preventDefault();
           e.stopPropagation();
-          if (canCreate()) props.onNewUser!();
+          if (e.key === "i") props.onInfo?.();
+          else if (canCreate()) props.onNewUser!();
         }}
       >
+        <Show when={props.onInfo}>
+          <button type="button" class="linklike acct-info" onClick={() => props.onInfo!()}>
+            ⓘ What {props.group} can do (i)
+          </button>
+        </Show>
         <Show when={others().length === 0}>
           <p class="acct-hint">Every other user is a member already.</p>
         </Show>

@@ -9,6 +9,9 @@ change flags, chart values or the API.
 
 ### Added
 
+- Admin > Users: `i` (or `ⓘ Roles`) shows what a group can and cannot do, its access per cluster,
+  what the STATUS and ACCESS warnings mean, the access-table roles and a comparison of the four
+  built-in groups. The user and add-members dialogs offer it beside each group.
 - Admin > Users: the "Add members" dialog of a group can make a new user (`<New user>`, or `a`).
   The add-user dialog opens with the group ticked, the enrollment link is shown once, and the
   members dialog then lists the new account as added.

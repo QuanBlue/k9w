@@ -33,6 +33,8 @@ export function UserDialog(props: {
   locked?: readonly string[];
   initial: readonly string[];
   existing: readonly string[];
+  /** Shows what a group can do (the button beside it, and i on its box). */
+  onInfo?: (group: string) => void;
   onSave: (name: string, groups: string[]) => void;
   onCancel: () => void;
 }): JSX.Element {
@@ -62,6 +64,14 @@ export function UserDialog(props: {
           e.preventDefault();
           if (valid()) props.onSave(name(), props.groups.filter((g) => picked().has(g)));
         }}
+        onKeyDown={(e) => {
+          if (e.key !== "i" || e.ctrlKey || e.metaKey || e.altKey) return;
+          const g = (e.target as HTMLElement).dataset?.group;
+          if (!g || !props.onInfo) return;
+          e.preventDefault();
+          e.stopPropagation();
+          props.onInfo(g);
+        }}
       >
         <Show when={adding}>
           <label for="acct-name">Username</label>
@@ -83,19 +93,27 @@ export function UserDialog(props: {
           <legend>Groups</legend>
           <For each={props.groups}>
             {(g, i) => (
-              <label class="check">
-                <input
-                  ref={(el) => i() === props.groups.findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
-                  type="checkbox"
-                  checked={picked().has(g)}
-                  disabled={props.locked?.includes(g)}
-                  onChange={(e) => toggle(g, e.currentTarget.checked)}
-                />
-                <span class="acct-group">{g}</span>
-                <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
-                  <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:admin can give it" : GROUP_NOTES[g]}</span>
+              <div class="acct-row">
+                <label class="check">
+                  <input
+                    ref={(el) => i() === props.groups.findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
+                    type="checkbox"
+                    data-group={g}
+                    checked={picked().has(g)}
+                    disabled={props.locked?.includes(g)}
+                    onChange={(e) => toggle(g, e.currentTarget.checked)}
+                  />
+                  <span class="acct-group">{g}</span>
+                  <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
+                    <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:admin can give it" : GROUP_NOTES[g]}</span>
+                  </Show>
+                </label>
+                <Show when={props.onInfo}>
+                  <button type="button" class="linklike acct-info" aria-label={`About ${g}`} title="What this group can do (i)" onClick={() => props.onInfo!(g)}>
+                    ⓘ
+                  </button>
                 </Show>
-              </label>
+              </div>
             )}
           </For>
         </fieldset>

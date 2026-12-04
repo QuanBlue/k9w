@@ -74,6 +74,7 @@ export type Action =
   | "jumpOwner"
   | "xray"
   | "userAdd"
+  | "roleInfo"
   | "clusterAdd"
   | "clusterEdit"
   | "clusterAccess"
@@ -373,6 +374,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["-"], action: "memberRemove", help: "Remove from group", ctx: "users", group: "resource", hint: true },
   { keys: ["D"], action: "groupDelete", help: "Delete group", ctx: "users", group: "resource", hint: true },
   { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource", hint: true },
+  { keys: ["i"], action: "roleInfo", help: "What a group can do", ctx: "users", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
   // Pulses dashboard (:pulses); the arrows and j k come from the nav context

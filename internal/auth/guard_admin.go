@@ -14,9 +14,10 @@ import (
 // user in k9w:admin and keeping the enrollment link, by adding the group to a
 // user, or by taking over an existing member (new password, new second factor).
 
-// ClusterRights reads who holds cluster-admin rights, once, and answers for any
-// account: name and groups are the account's (name "" asks about the groups
-// alone). It must answer true when it cannot tell.
+// ClusterRights reads who holds rights that only AdminGroup may hand out (see
+// clusters.Registry.AdminRights), once, and answers for any account: name and
+// groups are the account's (name "" asks about the groups alone). It must
+// answer true when it cannot tell.
 type ClusterRights func(ctx context.Context) func(name string, groups []string) bool
 
 // SetClusterRights gives the service the access tables of the clusters. Call it
@@ -24,7 +25,7 @@ type ClusterRights func(ctx context.Context) func(name string, groups []string) 
 func (s *Service) SetClusterRights(fn ClusterRights) { s.clusterRights = fn }
 
 // IsClusterAdmin reports whether the session's account is in AdminGroup, the
-// only group that may touch accounts with cluster-admin rights.
+// only group that may touch accounts with such rights.
 func IsClusterAdmin(sess Session) bool { return slices.Contains(sess.Groups, AdminGroup) }
 
 // outcomeOf is the outcome and detail of an admin change in the audit log: a
@@ -40,7 +41,7 @@ func outcomeOf(err error) (audit.Outcome, string) {
 	return audit.Failure, ""
 }
 
-// clusterRightsCheck answers whether an account has cluster-admin rights:
+// clusterRightsCheck answers whether an account has such rights:
 // AdminGroup itself, whatever the tables say, or what the tables give.
 func (s *Service) clusterRightsCheck(ctx context.Context) func(string, []string) bool {
 	var tables func(string, []string) bool
@@ -53,7 +54,7 @@ func (s *Service) clusterRightsCheck(ctx context.Context) func(string, []string)
 }
 
 // guardAccount returns ErrClusterAdminRequired when sess is not in AdminGroup
-// and the account name has cluster-admin rights with any of the group sets (as
+// and the account name has such rights with any of the group sets (as
 // it is, or as it would become).
 func (s *Service) guardAccount(ctx context.Context, sess Session, name string, groupSets ...[]string) error {
 	if IsClusterAdmin(sess) {

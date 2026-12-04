@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
 import { errorText, type AdminCluster, type ClusterTest } from "../api";
 import { emptyForm, formOf, formProblems, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
+import { CONNECTION_ADMIN_ONLY } from "../access";
 import { parseKubeconfig } from "../kubeconfig";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -30,6 +31,8 @@ const KEEP = "unchanged, leave empty to keep";
 export function ClusterDialog(props: {
   /** The cluster being edited; absent: add one. */
   cluster?: AdminCluster;
+  /** The caller is not in k9w:admin: on an edit only the name can change. */
+  restricted?: boolean;
   /** Runs the connection test with the form's credentials. Throws the API error. */
   onTest: (f: ClusterForm) => Promise<ClusterTest>;
   /** Saves; null when it is done (the caller closes the dialog). */
@@ -182,6 +185,8 @@ export function ClusterDialog(props: {
             <div class="cl-hint">{edit ? "who may use this cluster is set with the access action (x) of its row" : "a new cluster is open to administrators only: set who may use it with the access action (x) after adding it"}</div>
           </div>
 
+          {/* Everything the cluster is connected with: off as one for a k9w:app-admin. */}
+          <fieldset class="cl-conn" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
           <span class="cl-label" id="cl-auth-label">
             Credentials
           </span>
@@ -365,7 +370,14 @@ export function ClusterDialog(props: {
             </Show>
             <Err field="insecure" />
           </div>
+          </fieldset>
         </div>
+
+        <Show when={props.restricted}>
+          <div class="cl-hint" role="note" aria-label="Connection for k9w:admin only">
+            {CONNECTION_ADMIN_ONLY}
+          </div>
+        </Show>
 
         <Show when={test()}>
           {(t) => (

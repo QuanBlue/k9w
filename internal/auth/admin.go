@@ -36,7 +36,7 @@ var (
 	errNothingToChange = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "nothing to change"}
 	// ErrClusterAdminRequired refuses an account change that only a member of
 	// AdminGroup may make (see guardAccount).
-	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change an account that has, or would get, cluster-admin rights"}
+	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change an account that has, or would get, editor, admin or custom rights on a cluster"}
 )
 
 func invalid(code, msg string) *Error {
@@ -61,7 +61,7 @@ type AdminUser struct {
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
 	Self bool `json:"self,omitempty"`
-	// Locked: the account has cluster-admin rights and the caller is not in
+	// Locked: the account has editor, admin or custom rights (or AdminGroup) and the caller is not in
 	// AdminGroup, so every change of it is refused (only in the list).
 	Locked bool `json:"locked,omitempty"`
 }
@@ -95,7 +95,7 @@ func adminUser(u store.User, self string) AdminUser {
 //
 // An admin cannot change their own account here, which also means the caller,
 // an enabled admin, always remains: no change can leave the server without one.
-// An account with cluster-admin rights can be created or changed only by a
+// An account with editor, admin or custom rights can be created or changed only by a
 // member of AdminGroup (guardAccount), so a k9w:app-admin can remove neither
 // those rights nor their last holder.
 func (s *Service) AdminHandler() http.Handler {
@@ -373,7 +373,7 @@ func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Sessio
 			action = audit.UserDisable
 		}
 	}
-	u, err := s.patch(r, sess, name, req)
+	u, secured, link, err := s.patch(r, sess, name, req)
 	s.adminRecord(r, sess, action, name, err)
 	if err != nil {
 		return err
@@ -381,24 +381,38 @@ func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Sessio
 	if req.Disabled != nil && *req.Disabled {
 		s.accountEnded(r.Context(), name)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": adminUser(u, sess.Username)})
+	out := map[string]any{"user": adminUser(u, sess.Username)}
+	if secured {
+		if p := s.promotedDone(r, sess, name, link); len(p) > 0 {
+			out["promoted"] = p
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
-func (s *Service) patch(r *http.Request, sess Session, name string, req patchRequest) (store.User, error) {
+// patch also reports whether the account gained rights and was secured for it
+// (securePromoted), with its new link if it needed one.
+func (s *Service) patch(r *http.Request, sess Session, name string, req patchRequest) (_ store.User, secured bool, link *enrollLinkOut, err error) {
 	if name == sess.Username {
-		return store.User{}, errSelfChange
+		return store.User{}, false, nil, errSelfChange
 	}
+	var promotes func(string, []string, []string) bool
 	if req.Groups != nil {
 		// Checked and written under the lock of the groups API, so that a
 		// group deleted meanwhile is not given.
 		s.groupsMu.Lock()
 		defer s.groupsMu.Unlock()
 		if err := s.checkGroups(req.Groups); err != nil {
-			return store.User{}, err
+			return store.User{}, false, nil, err
 		}
+		promotes = s.promotes(r.Context())
 	}
-	return s.guardedUpdate(r, sess, name, func(u *store.User) {
+	var linkErr error
+	u, err := s.guardedUpdate(r, sess, name, func(u *store.User) {
+		// The write may be retried: start over.
+		secured, link, linkErr = false, nil, nil
+		before := u.Groups
 		end := false
 		if req.Groups != nil && !slices.Equal(u.Groups, req.Groups) {
 			// Watches are keyed by identity: a new set of groups needs a new session.
@@ -412,7 +426,16 @@ func (s *Service) patch(r *http.Request, sess Session, name string, req patchReq
 		if end {
 			u.SessionEpoch++
 		}
+		if promotes != nil && promotes(name, before, u.Groups) {
+			secured = true
+			link, linkErr = s.securePromoted(u)
+		}
 	})
+	if err == nil && linkErr != nil {
+		s.log.Error("admin: making an enrollment link", "err", linkErr)
+		err = ErrUnavailable
+	}
+	return u, secured, link, err
 }
 
 func (s *Service) adminDelete(w http.ResponseWriter, r *http.Request, sess Session) error {

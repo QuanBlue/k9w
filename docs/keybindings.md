@@ -421,7 +421,9 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 
 Every change needs a two-factor verification from the last 5 minutes; k9w asks for it when it is older. Your own account, marked `(*)`, cannot be changed here.
 
-**Cluster administrators are for `k9w:admin` only.** For a `k9w:app-admin` who is not in `k9w:admin`, an account or a group with cluster-admin rights is read-only: its row buttons are off (the tooltip says why), its keys answer with the reason, its groups cannot be ticked in the add and edit dialogs, and a line above the table lists them. `n` (new group) and `D` on such a group answer with the reason. In Clusters, the Access dialog shows the rows that grant cluster-admin rights read-only and does not save a change that adds one; a cluster with edited rows of that kind cannot be deleted. In Server settings the group allowlist is read-only. Which ones they are is in [security.md](security.md#who-may-change-a-cluster-administrator).
+**Cluster rights are for `k9w:admin` only.** For a `k9w:app-admin` who is not in `k9w:admin`, an account or a group with `editor`, `admin` or `custom` rights on a cluster is read-only: its row buttons are off (the tooltip says why), its keys answer with the reason, its groups cannot be ticked in the add and edit dialogs, and a line above the table lists them. `n` (new group) and `D` on such a group answer with the reason. In Clusters, `a` (add) is off, `e` changes only the display name of a remote cluster and shows the primary cluster's connection read-only, the Access dialog shows rows other than `viewer` read-only and does not save a change that adds one, and a cluster with edited rows of that kind cannot be deleted. In Server settings the group allowlist is read-only. The rules are in [security.md](security.md#who-may-change-a-cluster-administrator).
+
+**New links after a change that gives rights.** When a change of groups or of an access table gives an account `editor`, `admin` or `custom` rights (or `k9w:admin`), its sessions end. If it had not finished enrolling, or had a link or temporary password pending, the old one stops working and k9w shows a new link, once, to hand over (one dialog per account).
 
 ### Clusters (`:admin clusters`, section 6)
 
@@ -429,7 +431,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 
 | Key | Action |
 |---|---|
-| `a` | Add a cluster: the form below |
+| `a` | Add a cluster: the form below (`k9w:admin` only) |
 | `e` | Edit the cluster (credentials stay unless you fill them). On the primary cluster: its kubeconfig path and context, saved as settings (summary, restart, confirm within 60 s or roll back); in a cluster it says that k9w uses its in-cluster service account and the Helm chart owns it |
 | `t` | Test the connection of the cluster (the primary included): version, whether the credentials can impersonate, warnings |
 | `x` | Access: who may use the cluster, with which role and in which namespaces (the dialog below). The primary cluster has one too |

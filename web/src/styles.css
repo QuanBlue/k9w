@@ -3321,8 +3321,14 @@ button.link:hover {
   gap: 10px 2ch;
   align-items: start;
 }
+/* The connection fields as one fieldset, so they can be turned off together; its children stay in the grid. */
+.cl-conn {
+  display: contents;
+}
 .cl-grid > label,
-.cl-grid > .cl-label {
+.cl-grid > .cl-label,
+.cl-conn > label,
+.cl-conn > .cl-label {
   margin-top: 0;
   padding-top: 4px;
   color: var(--info-label);

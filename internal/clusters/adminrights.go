@@ -4,22 +4,18 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// systemNamespace is the namespace in which an editor or admin role is as good
-// as cluster admin: its service accounts run the cluster.
-const systemNamespace = "kube-system"
-
 // AdminRights reads the access tables once and answers whether an account (its
 // name and its own groups; name "" asks about the groups alone) has, on any
-// cluster, rights that amount to cluster admin: the admin or editor role on all
-// namespaces (a new pod anywhere can take any service account), either role in
-// kube-system, or a custom row, whose RBAC bindings k9w does not know. When the
-// tables cannot be read, every account counts. It decides who may change the
-// account (auth.SetClusterRights), not what the account may do.
+// cluster, rights that only k9w:admin may hand out (assess-1 D4): the editor or
+// admin role in any namespace (a new pod can take any service account of its
+// namespace, and k9w does not know what those may do), or a custom row, whose
+// RBAC bindings k9w does not know. When the tables cannot be read, every account
+// counts. It decides who may change the account (auth.SetClusterRights), not
+// what the account may do.
 func (r *Registry) AdminRights(ctx context.Context) func(username string, member []string) bool {
 	r.wmu.Lock()
 	err := r.freshLocked(ctx)
@@ -48,25 +44,15 @@ func (r *Registry) AdminRights(ctx context.Context) func(username string, member
 
 // ErrAdminRows refuses a change that only a cluster administrator may make
 // (Spec.KeepAdminRows).
-var ErrAdminRows = errors.New("clusters: this changes an access row that grants cluster-admin rights")
+var ErrAdminRows = errors.New("clusters: this changes an access row with the editor, admin or custom role")
 
-// rowGrantsAdmin reports whether an access row gives rights that amount to
-// cluster admin, whoever it names (see AdminRights).
-func rowGrantsAdmin(e AccessEntry) bool {
-	if e.None {
-		return false
-	}
-	switch e.Role {
-	case RoleCustom:
-		return true
-	case RoleEditor, RoleAdmin:
-		return len(e.Namespaces) == 0 || slices.Contains(e.Namespaces, systemNamespace)
-	}
-	return false
-}
+// rowGrantsAdmin reports whether only a cluster administrator may add, change
+// or remove an access row, whoever it names: every row but a viewer's and one
+// that gives nothing ("none"). See AdminRights.
+func rowGrantsAdmin(e AccessEntry) bool { return !e.None && e.Role != RoleViewer }
 
-// sameAdminRows reports whether two tables have the same rows that grant
-// cluster-admin rights, the implicit k9w:admin row included: lowering or
+// sameAdminRows reports whether two tables have the same rows that only a
+// cluster administrator may change, the implicit k9w:admin row included: lowering or
 // removing a row that restricts k9w:admin brings that row back, so it counts. A
 // nil table is the table of a cluster nobody has edited.
 func sameAdminRows(a, b []AccessEntry) bool {
@@ -83,16 +69,13 @@ func sameAdminRows(a, b []AccessEntry) bool {
 	return slices.EqualFunc(rows(a), rows(b), entryEqual)
 }
 
-// adminGrant reports whether a grant amounts to cluster admin (see AdminRights).
+// adminGrant reports whether a grant holds more than viewer roles (see AdminRights).
 func adminGrant(g Grant) bool {
 	return slices.ContainsFunc(g.Groups, func(name string) bool {
-		switch name {
-		case roleGroup(RoleViewer):
-			return false
-		case kube.NSGroup(systemNamespace, RoleEditor), kube.NSGroup(systemNamespace, RoleAdmin):
-			return true
+		if _, role, ok := kube.ParseNSGroup(name); ok {
+			return role != RoleViewer
 		}
 		// k9w:admin, k9w:editor and custom groups.
-		return !strings.HasPrefix(name, kube.NSGroupPrefix)
+		return name != roleGroup(RoleViewer)
 	})
 }

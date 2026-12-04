@@ -24,36 +24,36 @@ func (s *Service) GroupPolicy() *GroupPolicy { return s.groups }
 // API does for PATCH users: every user whose groups change gets a new session
 // epoch. All users are checked before any is changed. It records user_groups
 // for each user it changes; the caller records nothing for the call itself.
-func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, add, remove []string) error {
+func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, add, remove []string) (promoted []PromotedLink, err error) {
 	if !slices.Contains(s.groups.Allowed(), group) {
-		return errGroupNotFound
+		return nil, errGroupNotFound
 	}
 	if len(add) == 0 && len(remove) == 0 {
-		return errNothingToChange
+		return nil, errNothingToChange
 	}
 	all := slices.Concat(add, remove)
 	for _, n := range all {
 		if n == sess.Username {
-			return errSelfChange
+			return nil, errSelfChange
 		}
 	}
 	for _, n := range remove {
 		if slices.Contains(add, n) {
-			return invalid("bad_request", fmt.Sprintf("%s is both added and removed", n))
+			return nil, invalid("bad_request", fmt.Sprintf("%s is both added and removed", n))
 		}
 	}
 	// Check everything first, so that a bad name changes nothing.
 	for _, n := range all {
 		if store.ValidateUsername(n) != nil {
-			return errUserNotFound
+			return nil, errUserNotFound
 		}
 		u, err := s.users.Get(r.Context(), n)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return errUserNotFound
+			return nil, errUserNotFound
 		case err != nil:
 			s.log.Error("admin: reading user", "err", err)
-			return ErrUnavailable
+			return nil, ErrUnavailable
 		}
 		after := slices.DeleteFunc(slices.Clone(u.Groups), func(g string) bool { return g == group })
 		if slices.Contains(add, n) {
@@ -61,15 +61,21 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 		}
 		if err := s.guardAccount(r.Context(), sess, n, u.Groups, after); err != nil {
 			s.adminRecord(r, sess, audit.UserGroups, n, err)
-			return err
+			return nil, err
 		}
 		if slices.Contains(remove, n) && slices.Contains(u.Groups, group) && len(u.Groups) == 1 {
-			return errLastGroup
+			return nil, errLastGroup
 		}
 	}
+	promotes := s.promotes(r.Context())
 	apply := func(name string, adding bool) error {
-		changed, last := false, false
+		changed, last, secured := false, false, false
+		var link *enrollLinkOut
+		var linkErr error
 		_, err := s.guardedUpdate(r, sess, name, func(u *store.User) {
+			// The write may be retried: start over.
+			secured, link, linkErr = false, nil, nil
+			before := u.Groups
 			switch {
 			case adding && !slices.Contains(u.Groups, group):
 				u.Groups = append(slices.Clone(u.Groups), group)
@@ -87,26 +93,37 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 				// Watches are keyed by identity: new groups need a new session.
 				u.SessionEpoch++
 			}
+			if changed && promotes(name, before, u.Groups) {
+				secured = true
+				link, linkErr = s.securePromoted(u)
+			}
 		})
+		if err == nil && linkErr != nil {
+			s.log.Error("admin: making an enrollment link", "err", linkErr)
+			err = ErrUnavailable
+		}
 		if err == nil && last {
 			err = errLastGroup
 		}
 		if changed || err != nil {
 			s.adminRecord(r, sess, audit.UserGroups, name, err)
 		}
+		if err == nil && secured {
+			promoted = append(promoted, s.promotedDone(r, sess, name, link)...)
+		}
 		return err
 	}
 	for _, n := range add {
 		if err := apply(n, true); err != nil {
-			return err
+			return promoted, err
 		}
 	}
 	for _, n := range remove {
 		if err := apply(n, false); err != nil {
-			return err
+			return promoted, err
 		}
 	}
-	return nil
+	return promoted, nil
 }
 
 // RecordGroup writes a group_create or group_delete audit event.

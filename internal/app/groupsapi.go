@@ -632,7 +632,7 @@ func (g *groupsAPI) members(w http.ResponseWriter, r *http.Request, sess auth.Se
 		return err
 	}
 	unlock := g.lock()
-	err := g.svc.SetGroupMembers(r, sess, name, req.Add, req.Remove)
+	promoted, err := g.svc.SetGroupMembers(r, sess, name, req.Add, req.Remove)
 	unlock()
 	if err != nil {
 		return err
@@ -641,6 +641,10 @@ func (g *groupsAPI) members(w http.ResponseWriter, r *http.Request, sess auth.Se
 	if err != nil {
 		return err
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{"group": v})
+	out := map[string]any{"group": v}
+	if len(promoted) > 0 {
+		out["promoted"] = promoted
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }

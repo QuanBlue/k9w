@@ -9,6 +9,7 @@ import {
   ADMIN_GROUP,
   ApiError,
   CLUSTER_ADMIN_ONLY,
+  type PromotedLink,
   createGroup,
   createUser,
   deleteGroup,
@@ -32,7 +33,7 @@ import {
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
-import { EnrollLinkDialog, UserDialog } from "../components/AccountDialogs";
+import { EnrollLinkDialog, PromotedLinksDialog, UserDialog } from "../components/AccountDialogs";
 import { RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
@@ -97,6 +98,7 @@ export function passkeyHostLine(s: SignInStatus | null): string {
 }
 
 type Dlg =
+  | { k: "promoted"; links: PromotedLink[] }
   | { k: "add"; initial: string[] }
   | { k: "groups"; u: AdminUser }
   | { k: "group" }
@@ -280,6 +282,13 @@ export function UsersView(): JSX.Element {
       env.flash(adminError(what, e), "err");
     }
     load(false);
+  }
+
+  /** change() for a change of groups: shows the new links of the accounts it gave rights to. */
+  async function changeGroups(what: string, fn: () => Promise<{ promoted?: PromotedLink[] }>, done: string) {
+    let links: PromotedLink[] | undefined;
+    await change(what, async () => (links = (await fn()).promoted), done);
+    if (links?.length) setDlg({ k: "promoted", links });
   }
 
   /** The selected user, unless it is the caller's own account. */
@@ -604,7 +613,7 @@ export function UsersView(): JSX.Element {
             </Show>
             <Show when={anyLocked()}>
               <div class="us-reach" role="note" aria-label="Cluster administrators">
-                <b>k9w:admin only:</b> accounts and groups with cluster-admin rights ({lockedGroups().join(", ")}) are read-only for you.
+                <b>k9w:admin only:</b> accounts and groups with editor, admin or custom rights on a cluster ({lockedGroups().join(", ")}) are read-only for you.
               </div>
             </Show>
             <Show when={reachLine()}>
@@ -652,7 +661,7 @@ export function UsersView(): JSX.Element {
               onCancel={close}
               onSave={(name, gs) => {
                 close();
-                void change("edit groups", () => patchUser(name, { groups: gs }), `${name}: groups ${gs.join(", ")}; their sessions ended`);
+                void changeGroups("edit groups", () => patchUser(name, { groups: gs }), `${name}: groups ${gs.join(", ")}; their sessions ended`);
               }}
             />
           ) : d.k === "group" ? (
@@ -679,7 +688,7 @@ export function UsersView(): JSX.Element {
               onCancel={close}
               onSave={(names) => {
                 close();
-                void change("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
+                void changeGroups("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
               }}
             />
           ) : d.k === "confirm" ? (
@@ -695,6 +704,8 @@ export function UsersView(): JSX.Element {
                 void d.run();
               }}
             />
+          ) : d.k === "promoted" ? (
+            <PromotedLinksDialog links={d.links} onClose={close} />
           ) : (
             <EnrollLinkDialog user={d.user} url={d.link.url} expiresAt={d.link.expiresAt} created={d.created} onClose={close} />
           )

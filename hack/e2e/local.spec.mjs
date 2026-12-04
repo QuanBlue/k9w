@@ -387,6 +387,14 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Save>" }).click();
   await expect(flash()).toContainText(`${fresh.name}: groups k9w:editor, k9w:viewer`);
+  // The account gained rights before it enrolled: the first link is dead, here is the one to hand over.
+  await expect(dialog()).toContainText(`New password link for ${fresh.name}`);
+  await expect(dialog()).toContainText("gained rights");
+  const oldLink = fresh.link;
+  fresh.link = (await page.locator(".acct-password").innerText()).trim();
+  expect(fresh.link).not.toBe(oldLink);
+  await dialog().getByRole("button", { name: "<Done>" }).click();
+  await expect(dialog()).toHaveCount(0);
   // The tree lists a user under each of its groups.
   await expect(row(page, fresh.name)).toHaveCount(2);
   await page.keyboard.press("Escape");
@@ -503,7 +511,28 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
     const grab = await api(page, "PUT", "/api/admin/clusters/default", { access: [...access, { subject: "user", name: app.name, role: "admin", namespaces: [] }] });
     expect(grab.status).toBe(403);
     expect(grab.body.error.code).toBe("cluster_admin_required");
+    // Nor an editor row in one namespace, a new cluster, or another identity for the primary one.
+    for (const [method, path, body] of [
+      ["PUT", "/api/admin/clusters/default", { access: [...access, { subject: "user", name: viewer.name, role: "editor", namespaces: [NS] }] }],
+      ["POST", "/api/admin/clusters", { id: "e2e-sneak", kubeconfig: "apiVersion: v1" }],
+      ["PUT", "/api/admin/settings", { values: { context: "e2e-sneak" } }],
+    ]) {
+      const r = await api(page, method, path, body);
+      expect(r.status, `${method} ${path}`).toBe(403);
+      expect(r.body.error.code).toBe("cluster_admin_required");
+    }
     await page.goto(`${BASE}/ns/_/admin/clusters`);
+    await expect(page.getByRole("button", { name: "add cluster" })).toBeDisabled();
+    await row(page, "default (primary)").click();
+    await page.keyboard.press("a");
+    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin can add a cluster");
+    await page.keyboard.press("e");
+    await expect(page.getByRole("note", { name: "Connection for k9w:admin only" })).toBeVisible();
+    await expect(page.locator("#pc-kubeconfig")).toBeDisabled();
+    await expect(page.locator("#pc-context")).toBeDisabled();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "<Save>" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await row(page, "default (primary)").click();
     await page.keyboard.press("x");
     await expect(page.getByRole("note", { name: "Rows for k9w:admin only" })).toContainText("k9w:admin");

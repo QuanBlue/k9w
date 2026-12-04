@@ -581,15 +581,15 @@ export interface AdminUser {
   suspectPasskeys?: number;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
-  /** Has cluster-admin rights and the caller is not in k9w:admin: the API refuses every change. */
+  /** Has editor, admin or custom rights (or k9w:admin) and the caller is not in k9w:admin: the API refuses every change. */
   locked?: boolean;
 }
 
 export const ADMIN_GROUP = "k9w:admin";
 /** Administers k9w without Kubernetes rights of its own (assess-1 D4): those come from the access tables. */
 export const APP_ADMIN_GROUP = "k9w:app-admin";
-/** Why a k9w:app-admin cannot change an account or a group with cluster-admin rights. */
-export const CLUSTER_ADMIN_ONLY = "it has cluster-admin rights: only members of k9w:admin can change it";
+/** Why a k9w:app-admin cannot change an account or a group with editor, admin or custom rights. */
+export const CLUSTER_ADMIN_ONLY = "it has editor, admin or custom rights on a cluster: only members of k9w:admin can change it";
 export const isAdmin = (me: Me) => me.mode === "local" && (me.groups.includes(ADMIN_GROUP) || me.groups.includes(APP_ADMIN_GROUP));
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
@@ -631,6 +631,17 @@ export interface PasskeyHosts {
   stranded: string[] | null;
 }
 
+/**
+ * An account that gained rights: its sessions ended, and a link or password it could still be
+ * taken with was replaced by this link (the only copy). failed: reset it by hand.
+ */
+export interface PromotedLink {
+  username: string;
+  url?: string;
+  expiresAt?: string;
+  failed?: boolean;
+}
+
 /** A one-time link with which its owner chooses a password. */
 export interface EnrollLink {
   url: string;
@@ -644,7 +655,7 @@ export const listUsers = (o: { background?: boolean } = {}) =>
 export const createUser = (username: string, groups: string[]) =>
   request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
-  request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
+  request<{ user: AdminUser; promoted?: PromotedLink[] }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
 /** reset-password answers with the only copy of the new enrollment link. */
 export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions" | "unlock") =>
@@ -680,7 +691,7 @@ export const createGroup = (name: string, role: string, namespaces: string[]) =>
   request<AdminGroup>("/api/admin/groups", { method: "POST", body: { name, role, namespaces } });
 export const deleteGroup = (name: string) => request<object>(groupPath(name), { method: "DELETE" });
 export const groupMembers = (name: string, change: { add?: string[]; remove?: string[] }) =>
-  request<{ group: AdminGroup }>(`${groupPath(name)}/members`, { method: "POST", body: change });
+  request<{ group: AdminGroup; promoted?: PromotedLink[] }>(`${groupPath(name)}/members`, { method: "POST", body: change });
 
 // ---- audit log (admin console) ----
 
@@ -861,10 +872,10 @@ const clusterPath = (id: string) => `/api/admin/clusters/${encodeURIComponent(id
 
 export const listAdminClusters = (o: { background?: boolean } = {}) =>
   request<{ clusters: AdminCluster[]; writable: boolean; storeProblem?: string }>("/api/admin/clusters", o);
-export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster }>("/api/admin/clusters", { method: "POST", body });
+export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster; promoted?: PromotedLink[] }>("/api/admin/clusters", { method: "POST", body });
 export const updateCluster = (id: string, body: ClusterBody) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body });
 /** Saves the access table of a cluster (the primary one is "default"); step-up needed. */
-export const putClusterAccess = (id: string, access: AccessEntry[]) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body: { access } });
+export const putClusterAccess = (id: string, access: AccessEntry[]) => request<{ cluster: AdminCluster; promoted?: PromotedLink[] }>(clusterPath(id), { method: "PUT", body: { access } });
 /** Says the RBAC manifest of the cluster, as it is now, was applied. */
 export const markRbacApplied = (id: string) => request<{ cluster: AdminCluster }>(`${clusterPath(id)}/rbac-applied`, { method: "POST", body: {} });
 export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });

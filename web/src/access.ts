@@ -100,16 +100,18 @@ export function effective(table: readonly AccessEntry[] | undefined): AccessEntr
 export const allNamespacesRow = (e: AccessEntry): boolean =>
   !e.none && e.namespaces.length === 0 && e.role !== "custom" && !(isAdminRow(e) && e.role === "admin");
 
-/** A row that gives cluster-admin rights (the server's rule): custom, or editor or admin on all namespaces or kube-system. */
-export const grantsClusterAdmin = (e: AccessEntry): boolean =>
-  !e.none && (e.role === "custom" || ((e.role === "editor" || e.role === "admin") && (e.namespaces.length === 0 || e.namespaces.includes("kube-system"))));
+/** A row only a k9w:admin may add, change or remove (the server's rule): every row but a viewer's and one that gives nothing ("none"). */
+export const grantsClusterAdmin = (e: AccessEntry): boolean => !e.none && e.role !== "viewer";
 
 /** The rows of a table, the implicit k9w:admin row included, that only a k9w:admin may add, change or remove, as one comparable text. */
 export const adminRows = (table: readonly AccessEntry[] | undefined): string =>
   [...new Set(effective(table).filter(grantsClusterAdmin).map((e) => JSON.stringify([e.subject, e.name, e.role, [...e.namespaces].sort()])))].sort().join();
 
 /** Why a k9w:app-admin cannot make such a change. */
-export const ADMIN_ROWS_ONLY = "Only members of k9w:admin can add, change or remove a row that grants cluster-admin rights (admin or editor on all namespaces or kube-system, or a custom group).";
+export const ADMIN_ROWS_ONLY = "Only members of k9w:admin can add, change or remove a row with the editor, admin or custom role.";
+
+/** Why a k9w:app-admin cannot add a cluster or change what it connects with. */
+export const CONNECTION_ADMIN_ONLY = "Only members of k9w:admin can add a cluster or change its kubeconfig, server or credentials.";
 
 /** The ACCESS cell of the clusters table: "3 entries", "admins only". */
 export function accessCell(c: Pick<AdminCluster, "access">): string {

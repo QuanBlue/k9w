@@ -1,6 +1,7 @@
 // Dialogs of the account administration (:users). The enrollment link lives in component
 // memory only and is dropped when its dialog closes. (:passwd: ChangePasswordDialog.tsx.)
 
+import type { PromotedLink } from "../api";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -119,8 +120,36 @@ export function UserDialog(props: {
   );
 }
 
+/** The new links of the accounts a change gave rights to, one dialog after another. */
+export function PromotedLinksDialog(props: { links: PromotedLink[]; onClose: () => void }): JSX.Element {
+  const [at, setAt] = createSignal(0);
+  const next = () => (at() + 1 < props.links.length ? setAt(at() + 1) : props.onClose());
+  return (
+    <Show when={props.links[at()]} keyed>
+      {(l) =>
+        l.url ? (
+          <EnrollLinkDialog user={l.username} url={l.url} expiresAt={l.expiresAt!} created={false} promoted onClose={next} />
+        ) : (
+          <Modal title={`${l.username} gained rights`} onCancel={next}>
+            <div class="auth-form acct-form">
+              <p class="confirm-msg" role="alert">
+                <b>{l.username}</b> could not be signed out and given a new link. Reset their password (p) now.
+              </p>
+              <div class="row">
+                <button type="button" class="btn btn-dim" ref={(el) => queueMicrotask(() => el.focus())} onClick={next}>
+                  &lt;Done&gt;
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )
+      }
+    </Show>
+  );
+}
+
 /** Shows an enrollment link the server made, once, with a copy button. */
-export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: string; created: boolean; onClose: () => void }): JSX.Element {
+export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: string; created: boolean; promoted?: boolean; onClose: () => void }): JSX.Element {
   let ok!: HTMLButtonElement;
   let code!: HTMLElement;
   const [copied, setCopied] = createSignal("");
@@ -141,6 +170,11 @@ export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: 
   return (
     <Modal title={props.created ? `User ${props.user} created` : `New password link for ${props.user}`} onCancel={props.onClose}>
       <div class="auth-form acct-form">
+        <Show when={props.promoted}>
+          <p class="confirm-msg" role="note">
+            <b>{props.user}</b> gained rights, so their sessions ended and the link or password they had no longer works.
+          </p>
+        </Show>
         <p class="confirm-msg">
           Give this link to <b>{props.user}</b> over a safe channel. It is shown <b>only now</b>: whoever opens it first chooses the password.
         </p>

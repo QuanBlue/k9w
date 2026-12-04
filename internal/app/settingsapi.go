@@ -139,6 +139,18 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 var errSettingsGroupsAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
 	Message: "only members of " + auth.AdminGroup + " can change the group allowlist: a group in it can have an access row that grants cluster-admin rights"}
 
+// connectionKeys are the settings that say as what k9w acts on the primary
+// cluster, and so what everyone it impersonates there can be.
+var connectionKeys = []string{"kubeconfig", "context"}
+
+var errSettingsConnectionAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can change the kubeconfig and context of the primary cluster"}
+
+// denied records a settings change refused to a caller outside k9w:admin.
+func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) {
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(keys, ","), Outcome: audit.Denied, Detail: "reason=" + auth.ErrClusterAdminRequired.Code})
+}
+
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
@@ -207,6 +219,20 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	if len(req.Values) == 0 {
 		return errNothingToChange
 	}
+	// Any write of them counts, a reset or the value they have now included: a
+	// web value overrides the flags from then on.
+	if !auth.IsClusterAdmin(sess) {
+		var conn []string
+		for _, k := range connectionKeys {
+			if _, ok := req.Values[k]; ok {
+				conn = append(conn, k)
+			}
+		}
+		if len(conn) > 0 {
+			s.denied(r, sess, conn)
+			return errSettingsConnectionAdmin
+		}
+	}
 	st := s.sup.Store()
 	f, err := st.Load()
 	if err != nil {
@@ -264,7 +290,7 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	// A group added to the allowlist can bring back a custom access row, and
 	// one taken out loses its rows.
 	if slices.Contains(changed, "groups") && !auth.IsClusterAdmin(sess) {
-		s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Denied, Detail: "reason=" + errSettingsGroupsAdmin.Code})
+		s.denied(r, sess, changed)
 		return errSettingsGroupsAdmin
 	}
 	if err := s.preCheck(r.Context(), ncfg, changed, next); err != nil {
@@ -334,6 +360,11 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	}
 	if s.sup == nil {
 		return errSettingsUnavailable
+	}
+	// Confirming keeps the connection as it was changed: k9w:admin's call.
+	if p := s.sup.Pending(); p != nil && !auth.IsClusterAdmin(sess) && slices.ContainsFunc(p.Keys, func(k string) bool { return slices.Contains(connectionKeys, k) }) {
+		s.denied(r, sess, p.Keys)
+		return errSettingsConnectionAdmin
 	}
 	keys, err := s.sup.Store().Confirm(s.now())
 	switch {

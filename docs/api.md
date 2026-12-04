@@ -364,8 +364,9 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 
 **Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, cluster-admin rights, nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` lists the allowlisted groups that carry such rights (empty for `k9w:admin`). The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
 
-The same answer, from a caller outside `k9w:admin`, for: `POST` or `PUT /api/admin/clusters...` whose table adds, changes or removes a row that grants cluster-admin rights; `DELETE /api/admin/clusters/{id}` when the table's rows of that kind are not those of a new cluster; `POST /api/admin/groups`; `DELETE /api/admin/groups/{name}` of a group with such a row; and `PUT /api/admin/settings` that changes `groups`.
-| GET | `/api/admin/signin` | | `{delayed: [{username, until?, addresses, devices, overCap, capUntil?, failures}], unknownNames, cap, capPer, untrustedProxy?: {peer, first, last, count}}`: the accounts that wait now, how many names that are not accounts wait, and a peer that sent forwarding headers without being a trusted proxy (last 24 hours) |
+The same answer, from a caller outside `k9w:admin`, for: `POST /api/admin/clusters`; `PUT /api/admin/clusters/{id}` with a kubeconfig, server, credential or TLS field, or whose table adds, changes or removes a row with the `editor`, `admin` or `custom` role; `DELETE /api/admin/clusters/{id}` when the table's rows of that kind are not those of a new cluster; `POST /api/admin/groups`; `DELETE /api/admin/groups/{name}` of a group with such a row; `PUT /api/admin/settings` that names `kubeconfig` or `context` (any value, `null` included) or changes `groups`; and `POST /api/admin/settings/confirm` of a pending change of `kubeconfig` or `context`.
+
+**Accounts that gain rights.** `PATCH /api/admin/users/{name}`, `POST /api/admin/groups/{name}/members`, `POST /api/admin/clusters` and `PUT /api/admin/clusters/{id}` end the sessions of an account the change gives such rights, and drop its pending enrollment link or temporary password. For each account that had not finished enrolling, or had one of those pending, the answer carries `promoted: [{username, url, expiresAt}]` with a new one-time link (the only copy); `{username, failed: true}` means that could not be done and the password has to be reset. The field is left out when it is empty.
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
@@ -1135,6 +1136,8 @@ in order:
   or by 10 or more and more than tenfold; such a card also has `typeName`), `expires` (RFC 3339).
   A card is also checked against the write gate's protected namespaces and objects: one the gate
   would refuse for this person comes with `executable` false and the gate's message in `blocked`.
+  The same when the permission check fails or cannot be made (for a Helm rollback it asks for
+  every write the rollback makes): `blocked` is then `could not check permission, try again`.
 - Consecutive `text` events are merged and sent at most every 50 ms; any other event
   flushes the text before it, so the order is kept.
 - The turn is a stream under the message `id`. `close` (or `unsub`) with that id stops the

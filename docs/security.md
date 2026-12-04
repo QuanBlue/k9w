@@ -818,6 +818,28 @@ cosign verify-blob "k9w-$version.tgz" --bundle "k9w-$version.tgz.sigstore.json" 
 
 The identity names `release.yml`, not `image.yml`. The signature covers the packaged chart only: pin the image it runs with `image.digest` after [verifying it](#verify-the-image).
 
+## Verify the program
+
+Releases after 0.1.0 attach the `k9w` program as archives, an SPDX SBOM per platform (`k9w_<version>_<os>_<arch>.spdx.json`, the Go modules in the binary), `SHA256SUMS` over all of them, and `SHA256SUMS.sigstore.json`: a keyless cosign signature of the checksums made by [release.yml](../.github/workflows/release.yml) on the version tag. Verify the signature first, then the checksum of what you downloaded:
+
+```sh
+version=<version>   # without the v
+gh release download "v$version" --repo QuanBlue/k9w --pattern 'k9w_*' --pattern 'SHA256SUMS*'
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/QuanBlue/k9w/.github/workflows/release.yml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+  sha256sum -c SHA256SUMS
+```
+
+Each archive and SBOM also has SLSA build provenance, signed by GitHub for the same workflow and tag:
+
+```sh
+gh attestation verify "k9w_${version}_linux_amd64.tar.gz" --repo QuanBlue/k9w \
+  --signer-workflow QuanBlue/k9w/.github/workflows/release.yml --source-ref "refs/tags/v$version"
+```
+
+The programs carry no Apple or Microsoft code signature. What a valid signature says, and does not say, is the same as for [the image](#verify-the-image).
+
 ## Backups
 
 `k9w backup` and `k9w restore` ([ADR 0016](decisions/0016-backup-restore.md), [deploy.md](deploy.md#backup-and-restore)).

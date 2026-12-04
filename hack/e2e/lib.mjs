@@ -385,7 +385,8 @@ export async function exerciseSplitter(page, { handle, pane, key, grows, reopen,
   await expect(h).toHaveAttribute("aria-orientation", "vertical");
   expect(await stored()).toBeNull();
   const w0 = await width();
-  expect(Math.abs(Number(await h.getAttribute("aria-valuenow")) - w0)).toBeLessThanOrEqual(2);
+  // The divider learns of a resized pane on the next frame.
+  await expect.poll(async () => Math.abs(Number(await h.getAttribute("aria-valuenow")) - w0)).toBeLessThanOrEqual(2);
 
   const drag = async (dx) => {
     const b = await h.boundingBox();

@@ -181,7 +181,26 @@ type writeEnv struct {
 	s    *Server
 	api  *writeAPI
 	rec  *audit.Recorder
-	logs *bytes.Buffer
+	logs *logBuffer
+}
+
+// logBuffer holds the server's log. A hijacked connection (a WebSocket) can
+// still log while the test reads: httptest.Server.Close does not wait for it.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // newWriteEnv starts a local-mode server (or dev mode) with the given flags.
@@ -229,7 +248,7 @@ func newEnvWith(t *testing.T, apiURL string, dev bool, wa Authenticator, change 
 	hub := ws.NewHub(ws.ClientSource(f), ws.HubOptions{})
 	t.Cleanup(hub.Close)
 	rec := &audit.Recorder{}
-	logs := &bytes.Buffer{}
+	logs := &logBuffer{}
 	o.Kube, o.Auth, o.Hub, o.Audit = f, a, hub, rec
 	o.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	if change != nil {

@@ -7,8 +7,20 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Releases attach the `k9w` program for Linux, macOS and Windows (amd64 and arm64), so that
+  `k9w port-forward` can be used without building from source: archives, `SHA256SUMS` with a
+  cosign signature (keyless), an SPDX SBOM per platform and build provenance
+  ([download and verify](README.md#download-the-k9w-program)). The TCP port forward dialog
+  links to the releases page. `make dist` builds the archives locally.
+
 ### Fixed
 
+- The divider next to the assistant could report the wrong width to screen readers
+  (`aria-valuenow`) when it appeared before the panel had loaded.
+- The `in=` count of a port forward (its audit line and `:pf`) could miss the last bytes sent to
+  the pod, even read `0`, when the pod answered and the forward ended right away.
 - Keys typed right after opening a dialog for the first time (bulk delete, set image, drain, port
   forward and others, which are loaded on first use) acted on the list behind it: `3` Enter could
   switch namespace and open a row, and the dialog then came up empty. They are now held and typed

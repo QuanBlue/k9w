@@ -26,7 +26,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean
+.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean dist cross
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -37,6 +37,12 @@ web: ## Install frontend deps (npm ci) and build web/dist
 build: web ## Build the static binary with the frontend embedded: bin/k9w
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/k9w ./cmd/k9w
 	@ls -l bin/k9w
+
+dist: web ## Release archives of the k9w program (6 platforms) and SHA256SUMS in dist/
+	VERSION="$(VERSION)" LDFLAGS="$(LDFLAGS)" EPOCH="$(EPOCH)" bash hack/dist.sh
+
+cross: ## Check that k9w compiles for every release platform
+	bash hack/dist.sh --check
 
 dev: ## Run the Go server (dev mode) and Vite together; Ctrl-C stops both
 	@test -d web/node_modules || (cd web && npm ci)
@@ -98,4 +104,4 @@ kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M
 	mv deploy/kustomize/base/install.yaml.tmp deploy/kustomize/base/install.yaml
 
 clean: ## Remove build output
-	rm -rf bin coverage.out coverage.html
+	rm -rf bin dist coverage.out coverage.html

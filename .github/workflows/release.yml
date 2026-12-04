@@ -1,11 +1,25 @@
 name: release
 
 # Creates the GitHub release of a tag v1.2.3: the notes are the version's section of
-# CHANGELOG.md, and the packaged Helm chart is attached with its cosign signature (keyless).
+# CHANGELOG.md; attached are the packaged Helm chart with its cosign signature (keyless), and
+# the k9w program for linux, darwin and windows (amd64, arm64) with an SBOM each, SHA256SUMS,
+# its cosign signature and build provenance.
 # Only image.yml calls this, after ci, e2e and the image of the same tag; it has no trigger of
-# its own. Verification: docs/security.md#verify-the-chart.
+# its own. Verification: docs/security.md#verify-the-chart and #verify-the-program.
+# The build runs npm and Go code of dependencies, so it has its own job without write access
+# or a signing identity; the release job only handles the files.
 on:
   workflow_call:
+    inputs: # the values the image was built with
+      version:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      date:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,12 +29,58 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45 # six platforms without a build cache
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No caches: what is published is built from the sources and the pinned modules.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        id: syft
+        with:
+          syft-version: v1.57.2 # renovate: datasource=github-releases depName=anchore/syft
+      - name: Build the archives, SBOMs and SHA256SUMS
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          DATE: ${{ inputs.date }}
+        run: make dist VERSION="$VERSION" COMMIT="$COMMIT" DATE="$DATE"
+      - name: Smoke test (the linux/amd64 archive runs and prints its version)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/smoke"
+          tar -xzf "dist/k9w_${VERSION#v}_linux_amd64.tar.gz" -C "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/k9w" version | grep -F "k9w $VERSION "
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
+    needs: binaries
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # create the release and upload the chart
+      contents: write # create the release and upload its files
       id-token: write # keyless signing: an OIDC token that names this workflow and tag
+      attestations: write # store the build provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +102,21 @@ jobs:
           for chart in "$RUNNER_TEMP"/chart/*.tgz; do
             cosign sign-blob --yes --bundle "$chart.sigstore.json" "$chart"
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+      # One signature covers every archive and SBOM through their checksums.
+      - name: Check and sign SHA256SUMS (cosign keyless)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          sha256sum --check --strict SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      - name: Attest the build provenance of the archives and SBOMs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/dist/SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,5 +125,6 @@ jobs:
           # v1.2.3-rc.1 and the like are pre-releases.
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/chart/*.tgz "$RUNNER_TEMP"/chart/*.tgz.sigstore.json \
+            "$RUNNER_TEMP"/dist/k9w_* "$RUNNER_TEMP"/dist/SHA256SUMS "$RUNNER_TEMP"/dist/SHA256SUMS.sigstore.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "k9w $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

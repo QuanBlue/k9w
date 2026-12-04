@@ -75,7 +75,8 @@ async function reopenPanel() {
   await page.reload();
   await loaded(page);
   await page.keyboard.press("a");
-  await expect(U.dock).toBeVisible();
+  // Not just the dock: the "Loading the assistant" placeholder has its class too.
+  await expect(U.input).toBeVisible();
 }
 
 /** A proposal card is on screen and the keyboard is on the panel (not in its input). */
@@ -1368,18 +1369,32 @@ test("every pop-up: a dimmed backdrop (not the prompts), a click outside closes 
 test("the divider between the view and the panel: drag, reload, double click; the width is kept", async () => {
   test.setTimeout(180_000);
   await page.evaluate(() => localStorage.removeItem("k9w.aiDockWidth"));
-  await openPanel();
-  await exerciseSplitter(page, {
-    handle: ".split > .splitter",
-    pane: ".ai-dock-panel",
-    key: "k9w.aiDockWidth",
-    grows: -1,
-    reopen: reopenPanel,
-    name: "ai",
+  // The assistant's chunk arrives late, so the divider is always there before the panel,
+  // next to the placeholder: it must follow the panel that replaces it.
+  const chunk = /\/assets\/Host-[^/]*\.(js|css)$/;
+  let delayed = 0;
+  await page.route(chunk, async (route) => {
+    delayed++;
+    await new Promise((done) => setTimeout(done, 500));
+    await route.continue();
   });
-  // The view keeps its minimum width.
-  const view = await page.locator(".view-slot").boundingBox();
-  expect(view.width).toBeGreaterThan(250);
+  try {
+    await openPanel();
+    expect(delayed).toBeGreaterThan(0);
+    await exerciseSplitter(page, {
+      handle: ".split > .splitter",
+      pane: ".ai-dock-panel",
+      key: "k9w.aiDockWidth",
+      grows: -1,
+      reopen: reopenPanel,
+      name: "ai",
+    });
+    // The view keeps its minimum width.
+    const view = await page.locator(".view-slot").boundingBox();
+    expect(view.width).toBeGreaterThan(250);
+  } finally {
+    await page.unroute(chunk);
+  }
 });
 
 test("@ mentions: kinds, then the objects of a kind; the token is a chip; the question carries the mention", async () => {

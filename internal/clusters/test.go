@@ -123,7 +123,7 @@ func checkImpersonation(ctx context.Context, cs kubernetes.Interface, installUse
 		}
 		can = false
 	}
-	if !ask("the extra "+kube.UserExtraKey, authv1.ResourceAttributes{Verb: "impersonate", Resource: "userextras", Subresource: kube.UserExtraKey}) {
+	if !ask("the extra "+kube.UserExtraKey, authv1.ResourceAttributes{Verb: "impersonate", Group: "authentication.k8s.io", Resource: "userextras", Subresource: kube.UserExtraKey}) {
 		if can {
 			warnings = append(warnings, who+" may not impersonate the extra "+kube.UserExtraKey+" (the k9w username); users get errors on this cluster until the manifest is applied")
 		}

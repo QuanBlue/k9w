@@ -29,7 +29,9 @@ export function PrimaryDialog(props: {
   const [problem, setProblem] = createSignal("");
   let first: HTMLInputElement | undefined;
   let close: HTMLButtonElement | undefined;
-  onMount(() => (first ?? close)?.focus());
+  let cancel: HTMLButtonElement | undefined;
+  // A disabled field takes no focus: the dialog's keys need it inside.
+  onMount(() => (props.restricted ? (cancel ?? close) : (first ?? close))?.focus());
 
   const from = (s?: SettingInfo) => (s ? `from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : s.source === "flag" ? "a flag" : "this page"}` : "");
 
@@ -128,7 +130,7 @@ export function PrimaryDialog(props: {
             <button type="submit" class="btn" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
               &lt;Save&gt;
             </button>
-            <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+            <button ref={cancel} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
               &lt;Cancel&gt;
             </button>
           </div>

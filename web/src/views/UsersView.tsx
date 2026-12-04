@@ -625,7 +625,7 @@ export function UsersView(): JSX.Element {
           <>
             <p class="set-keyhint">? keys</p>
             <div class="role-hint">
-              <button type="button" class="linklike" title="What each group and role can do (i)" onClick={showRoles}>
+              <button type="button" tabindex="-1" class="linklike" title="What each group and role can do (i)" onClick={showRoles}>
                 ⓘ Roles (i)
               </button>
             </div>

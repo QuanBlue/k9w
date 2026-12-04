@@ -522,10 +522,10 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
       expect(r.body.error.code).toBe("cluster_admin_required");
     }
     await page.goto(`${BASE}/ns/_/admin/clusters`);
-    await expect(page.getByRole("button", { name: "add cluster" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "add cluster (a)" })).toBeDisabled();
     await row(page, "default (primary)").click();
     await page.keyboard.press("a");
-    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin can add a cluster");
+    await expect(page.locator(".flash").first()).toContainText("Only members of k9w:admin can add a cluster");
     await page.keyboard.press("e");
     await expect(page.getByRole("note", { name: "Connection for k9w:admin only" })).toBeVisible();
     await expect(page.locator("#pc-kubeconfig")).toBeDisabled();
@@ -553,8 +553,8 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
     await expect(page.getByRole("dialog")).toContainText("Export, check or restore a backup");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(grp("k9w:admin").getByRole("button", { name: "add member", exact: true })).toBeDisabled();
     await grp("k9w:admin").click();
+    await expect(grp("k9w:admin").getByRole("button", { name: "add member", exact: true })).toBeDisabled();
     await page.keyboard.press("m");
     await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
     await expect(page.getByRole("dialog")).toHaveCount(0);

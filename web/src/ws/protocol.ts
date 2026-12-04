@@ -17,6 +17,8 @@ export interface Row {
   parent?: string;
   /** What a sort compares instead of the cell text, by column index (a tree row's cell may carry a fold mark). */
   sortText?: Record<number, string>;
+  /** The uid of the controlling owner (Job rows only). */
+  ctl?: string;
 }
 
 export interface SubMsg {

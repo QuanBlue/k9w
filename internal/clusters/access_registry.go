@@ -349,7 +349,7 @@ func (r *Registry) accessFromSpec(spec Spec) (table []AccessEntry, given bool, e
 // else to change here (its credentials are k9w's own).
 func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, error) {
 	other := spec.DisplayName != "" || spec.Kubeconfig != "" || spec.Context != "" || spec.Server != "" || spec.CAData != "" ||
-		spec.Token != "" || spec.ClientCert != "" || spec.ClientKey != "" || spec.Insecure != nil
+		spec.Token != "" || spec.ClientCert != "" || spec.ClientKey != "" || spec.Insecure != nil || spec.Label != nil || spec.Color != nil
 	if other {
 		return AdminInfo{}, invalid("id", "the primary cluster has only its access table to change here")
 	}

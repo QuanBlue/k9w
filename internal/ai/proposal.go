@@ -84,12 +84,68 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 	if card.Blocked == "" && s.opt.ReadOnly {
 		card.Blocked = "this server is read-only; apply the change by hand"
 	}
+	if card.Blocked == "" {
+		card.Blocked = s.denied(ctx, id, card)
+	}
 	if sys := systemTarget(card); sys != "" {
 		card.Warnings = append(card.Warnings, sys)
 		card.TypeName = true
 	}
 	card.Executable = card.Blocked == ""
 	return card, ""
+}
+
+// denied says why the person's own rights refuse the write of a card, or "".
+// A question that gets no answer denies nothing: the API server judges the
+// write itself when it is made.
+func (s *Service) denied(ctx context.Context, id kube.Identity, c Card) string {
+	if s.opt.Can == nil {
+		return ""
+	}
+	for _, a := range writeAccess(c) {
+		ok, err := s.opt.Can(ctx, id, a)
+		if err != nil {
+			s.log.Warn("assistant: could not check the person's rights for a proposal", "err", err)
+			return ""
+		}
+		if ok {
+			continue
+		}
+		what := a.Resource
+		if a.Subresource != "" {
+			what += "/" + a.Subresource
+		}
+		where := "at cluster scope"
+		if a.Namespace != "" {
+			where = "in namespace " + a.Namespace
+		}
+		return fmt.Sprintf("not allowed: your Kubernetes permissions do not let you %s %s %s", a.Verb, what, where)
+	}
+	return ""
+}
+
+// writeAccess is what the write endpoint of a card asks of the API server (the
+// verbs of internal/kube Scale, Restart, Apply, Delete and HelmRollback; a
+// rollback also writes the objects of the release, which it checks itself).
+func writeAccess(c Card) []kube.Access {
+	if c.Kind == ActionHelmRollback {
+		return []kube.Access{
+			{Verb: "create", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
+			{Verb: "update", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
+		}
+	}
+	gvr, err := kube.ParseGVR(c.GVR)
+	if err != nil {
+		return nil
+	}
+	a := kube.Access{Verb: "patch", Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource, Namespace: c.Namespace, Name: c.Name}
+	switch c.Kind {
+	case ActionScale:
+		a.Subresource = "scale"
+	case ActionDelete:
+		a.Verb = "delete"
+	}
+	return []kube.Access{a}
 }
 
 // systemTarget is the warning of a card that changes a system namespace

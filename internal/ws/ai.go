@@ -46,7 +46,7 @@ func (c *conn) ai(m ClientMsg) {
 	st.ai = true
 	c.mu.Lock()
 	for _, other := range c.streams {
-		if other.ai {
+		if other.ai && !other.aiDone {
 			c.mu.Unlock()
 			st.cancel()
 			c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "busy", "an assistant turn is already running on this connection"))
@@ -103,6 +103,13 @@ func (o *aiOut) emit(ev ai.Event) bool {
 	}
 	if !o.flushLocked() {
 		return false
+	}
+	if ev.Ev == ai.EvDone {
+		// The turn is over (it is saved and counted before this event). The browser may ask the
+		// next question as soon as it reads the frame, before Turn has returned here.
+		o.c.mu.Lock()
+		o.st.aiDone = true
+		o.c.mu.Unlock()
 	}
 	return o.c.sendStream(o.st, outFrame{b: aiFrame(o.st.id, ev)})
 }

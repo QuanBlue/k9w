@@ -199,6 +199,8 @@ type wireRow struct {
 	NS    string            `json:"ns"`
 	Name  string            `json:"name"`
 	Cells []json.RawMessage `json:"cells"`
+	// Ctl is the UID of the row's controlling owner (Jobs only).
+	Ctl string `json:"ctl,omitempty"`
 }
 
 // entry is one encoded row as kept in a watch's table.
@@ -225,7 +227,7 @@ func encodeRow(r *kube.Row) (entry, error) {
 	if cells == nil {
 		cells = []json.RawMessage{}
 	}
-	b, err := json.Marshal(wireRow{UID: m.UID, NS: m.Namespace, Name: m.Name, Cells: cells})
+	b, err := json.Marshal(wireRow{UID: m.UID, NS: m.Namespace, Name: m.Name, Cells: cells, Ctl: r.Controller})
 	if err != nil {
 		return entry{}, err
 	}

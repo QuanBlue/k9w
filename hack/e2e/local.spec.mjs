@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { atList, ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -127,6 +128,19 @@ test("the viewer sees the RBAC 403 for Secrets inside the frame", async () => {
   await expect(page.locator(".frame .banner.err")).toContainText("secrets");
 });
 
+test("the viewer's xray names the Secret a deployment uses, which it may not read", async () => {
+  applyNavFixtures();
+  await page.goto(`${BASE}/ns/${NAV}/deployments/nav-web/xray`);
+  await expect(title(page)).toContainText(`XRay(${NAV}/nav-web)`);
+  await expect(rows(page).filter({ hasText: "nav-secret" })).toContainText("Secret");
+  await expect(rows(page).filter({ hasText: "Container" })).toContainText("main");
+  const tree = await api(page, "GET", `/api/xray/apps/v1/deployments/${NAV}/nav-web`);
+  expect(tree.status).toBe(200);
+  expect(JSON.stringify(tree.body)).not.toContain(NAV_SECRET);
+  expect((await api(page, "GET", `/api/object/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(403);
+  expect((await api(page, "GET", `/api/xray/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(400);
+});
+
 test("the viewer's shell is refused by RBAC, clearly", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
@@ -137,6 +151,25 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   await expect(page.locator(".flash-err")).toContainText(/403/);
   await expect(page.locator(".flash-err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+});
+
+test(":can-i: the viewer's own rights, one check, and no other account's", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "can-i");
+  await expect(title(page)).toContainText(`CanI(${NS})`);
+  await expect(page).toHaveURL(`${BASE}/ns/${NS}/can-i`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name} in namespace ${NS}`);
+  await expect(page.locator(".cani-note")).toContainText("This server is read-only");
+  expect(await names(page)).toContain("pods");
+  await command(page, "can-i get pods");
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get pods in ${NS}`);
+  await command(page, "can-i delete pods");
+  await expect(page.locator(".flash").first()).toContainText(`no - you: delete pods in ${NS}`);
+  const other = await api(page, "GET", `/api/cani?namespace=${NS}&user=${admin.name}`);
+  expect(other.status).toBe(403);
+  expect(other.body.error.code).toBe("admin_required");
 });
 
 test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {
@@ -214,6 +247,26 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+  await signOut();
+});
+
+test("admin: :can-i --as shows what the viewer's account may do", async () => {
+  await totpLogin(admin);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, `can-i ${NS} --as ${viewer.name}`);
+  await expect(title(page)).toContainText(`CanI(${viewer.name}@${NS})`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name}`);
+  await command(page, `can-i get secrets -n ${NS} --as ${viewer.name}`);
+  await expect(page.locator(".flash").first()).toContainText(`no - ${viewer.name}: get secrets`);
+  await command(page, `can-i get secrets -n ${NS}`);
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get secrets`);
+  await command(page, `can-i --as nobody-here`);
+  await expect(page.locator(".frame .banner.err")).toContainText("no such account");
+  // The next sign-in returns to the page left; leave the pods list.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
   await signOut();
 });
 

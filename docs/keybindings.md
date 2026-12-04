@@ -18,6 +18,7 @@ Keys are read on the whole page, so a mouse click (on a row, the header, the bre
 
 1. The help overlay, the step-up dialog, the command bar or the filter box, if one is open (`Esc` in the filter box also clears the filter).
 2. An active filter or search in the current view. (A list keeps its filter when you open one of its objects, and has it again when you come back.)
+   In a list with [marked rows](#marking-rows-and-bulk-actions), after the filter: the marks.
 3. Otherwise one level of the navigation stack shown in the breadcrumbs: containers to pods, pods of a deployment to deployments, logs or describe to the list, a namespace's pods to the namespaces list.
 
 A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s. There `Esc` has nothing to go back to: the view stays and the status line says so. The browser's Back button still returns to the previous view.
@@ -82,7 +83,24 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `s` | Shell (pods and containers); needs the server flag, see below |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
+| `Shift-j` | Jump to the owner of the row (see [Related objects](#related-objects); not in containers or Helm releases) |
+| `Shift-x` | XRay of a pod, workload, Job, CronJob or Service (see [Related objects](#related-objects)) |
+| `Space` `Ctrl-Space` `Ctrl-a` `Ctrl-\` | [Mark rows](#marking-rows-and-bulk-actions) (resource lists; not containers or Helm releases) |
 | `a` | Assistant panel, when the server has it on (see [Assistant](#assistant-a-ai)) |
+
+### Marking rows and bulk actions
+
+| Key | Action |
+|---|---|
+| `Space` | Mark or unmark the row under the cursor |
+| `Ctrl-Space` | Mark every row from the last marked one to the cursor |
+| `Ctrl-a` | Mark every row shown (with a filter on, those that match). k9s uses `Ctrl-a` for aliases |
+| `Ctrl-\` | Clear the marks (`Esc` does too, once no filter is set) |
+| `Ctrl-click` `Shift-click` | The mouse: mark a row, or a range |
+
+The title says how many rows are marked. A mark stays while you filter or sort, and goes when the object is gone or you leave the list. With marks on, these keys act on **all marked rows**, not on the cursor row: `Ctrl-d` delete, `Ctrl-k` kill (pods), `s` scale (one count for all), `r` restart, and on nodes `c` cordon and `u` uncordon. `e`, `d`, `y`, `l` still open the cursor row. Drain, set image, CronJob trigger and suspend act on one object only: they say so while rows are marked.
+
+The dialog gives the number of objects and the namespaces with their counts, lists them, and says how many of them the filter hides. Delete and kill always ask you to type the number of objects; the others do for more than 5 objects, or when one is in a `kube-*` or `openshift-*` namespace or in a protected namespace. Each object is then written by itself, one after the other, with the same checks and its own audit line as a single action; the dialog shows how each went. A refused row does not stop the others; a refused two-factor verification or an ended session does. `<Stop>`, `Esc` or a click outside stops before the next object. Rows that succeeded are unmarked; the others stay marked.
 
 ### Filters
 
@@ -126,6 +144,8 @@ Bookmarks are kept in this browser only (local storage, one list per k9w address
 | Services | Pods selected by the service |
 | Nodes | Pods scheduled on the node |
 | Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs | Pods selected by the object's selector |
+| CronJobs | The Jobs it controls (then `Enter` for a Job's pods) |
+| CustomResourceDefinitions | The objects it defines, in the namespace you last used (`Esc` returns; `d` and `y` describe the definition) |
 | Roles, ClusterRoles | The rules of the role (`d` and `y` still describe it and show its YAML) |
 | Anything else | Describe |
 
@@ -134,6 +154,23 @@ Bookmarks are kept in this browser only (local storage, one list per k9w address
 The rules view (`:rbac`, `Enter` on a Role or ClusterRole, `r` on a RoleBinding or ClusterRoleBinding, which opens the role its `roleRef` names) is the k9s Rbac table: one row per resource and API group with the columns `NAME`, `APIGROUP`, `GET`, `LIST`, `WATCH`, `CREATE`, `PATCH`, `UPDATE`, `DELETE`, `DEL-LIST` (the `deletecollection` verb), `EXTRAS` and `RESOURCE-NAMES`. A green `✓` means the role allows the verb, a red `×` that it does not. The verb `*` marks every column and is listed in `EXTRAS`; other verbs (`bind`, `escalate`, `impersonate`, `use`, `approve`, `sign`...) appear in `EXTRAS`. A subresource such as `pods/exec` shows as `exec`; non-resource URLs (`/healthz`) come last. Rules with the same resource and group merge; a rule limited by `resourceNames` stays on its own row, with the names in `RESOURCE-NAMES`. Rows are sorted by group (core first), then resource. The role is read with your own identity, so a protected namespace or a role you may not read shows the usual error. The table follows changes to the role. `/` filters, `d` and `y` describe the role, `Esc` goes back.
 
 A service without a selector, or a workload with an empty selector, shows a message instead of a list. `Esc` returns to where you came from, with the cursor on the row you left.
+
+### Related objects
+
+`Shift-j` goes from a row to its controlling owner (without a controller, its first owner): the owner's list opens with the cursor on it, so pod, ReplicaSet, Deployment are two presses, and `Esc` walks back. A row without an owner says so. The owner is read from the object's `ownerReferences`; what you may not list shows the usual refusal.
+
+`Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service opens its XRay, the k9s `:xray` tree: Deployment, ReplicaSets, pods, containers (CronJob, Jobs, pods; a Service, the pods it selects), and under each pod the ServiceAccount, ConfigMaps, Secrets and PersistentVolumeClaims its spec names. A workload without pods shows what its template names; old ReplicaSets without pods are counted on one line. `:xray <resource> [namespace|all]` (for example `:xray deploy`) shows every object of a resource.
+
+| Key | Action |
+|---|---|
+| `Enter` | A pod: its containers. A container: its logs. Anything else: describe |
+| `d` `y` | Describe, YAML of the object on the line |
+| `l` `p` | Logs, previous logs of the pod or container |
+| `s` | Shell (needs the server flag) |
+| `/` | Filter lines (substring, `!` inverts; matching lines only, without their parents) |
+| `Esc` | Back |
+
+The XRay is read-only and is read again every few seconds. It is read with your own identity: a list you may not read is a line saying "no access", protected namespaces are left out, and the ConfigMaps, Secrets, claims and accounts are shown by name only and never read. The tree keeps its order (no sorting), and is cut at 200 roots or 3000 lines with a notice.
 
 ### Namespace shortcuts
 
@@ -248,6 +285,16 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 
 `Shift-f` on a pod, a container or a service opens a dialog like the one of k9s: choose a declared port, or type another (for a service, one of its ports; k9w picks a ready pod behind it). With login on it needs a TOTP code from the last 15 minutes. The result shows the link, with `<Open>` (a new tab), `<Copy>` and `<Close>`.
 
+The dialog's `Type` field chooses between `HTTP` (that link) and `TCP`, for databases and other protocols a browser cannot speak. A TCP forward shows a command and the link; run the command on your own computer and paste the link at its prompt:
+
+```
+k9w port-forward --local-port 5432
+```
+
+It listens on `127.0.0.1` only (`--address ::1` for IPv6), carries every local connection to the pod port through k9w, and exits when the forward ends. `K9W_PF_LINK` or `--link-file` give the link without a prompt, `--ca-file` trusts a private certificate authority. The link is never taken as an argument, which other users of the machine could read.
+
+The command is the `k9w` program itself. Releases ship no binaries yet, so build it on your computer, from a checkout of the repository (`go build ./cmd/k9w`) or with `go install github.com/QuanBlue/k9w/cmd/k9w@<version>` for a version that has it.
+
 | Key | In the dialog |
 |---|---|
 | `Tab` `Shift-Tab` | Next or previous field or button |
@@ -255,7 +302,7 @@ Needs `--feature-port-forward` on the server. Without it `Shift-f` does nothing,
 | `←` `→` | Move between the buttons of the result |
 | `Esc`, a click outside | Close |
 
-`:pf` lists your active forwards of every cluster with pod, port, service, idle time, bytes in and out, and age.
+`:pf` lists your active forwards of every cluster with pod, port, service, type (`http` or `tcp`), idle time, bytes in and out, and age.
 
 | Key | In `:pf` |
 |---|---|
@@ -309,6 +356,9 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
 | `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |
 | `:rbac <namespace>/<role>` | The rules of a namespaced Role |
+| `:can-i` `[namespace]` (`:cani`) | What you may do in a namespace: the resource and verb table of [RBAC rules](#rbac-rules), cluster-wide grants included. `:ns` and the number keys of namespaces switch it |
+| `:can-i <verb> <resource> [name]` | One check, answered `yes` or `no` in the status line, e.g. `:can-i delete deploy -n team`; `-n all` asks about all namespaces |
+| `:can-i ... --as <user>` | The same about another k9w account (members of `k9w:admin` or `k9w:app-admin`) |
 | `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
 | `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |
@@ -381,6 +431,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `e` | Edit the cluster (credentials stay unless you fill them). On the primary cluster: its kubeconfig path and context, saved as settings (summary, restart, confirm within 60 s or roll back); in a cluster it says that k9w uses its in-cluster service account and the Helm chart owns it |
 | `t` | Test the connection of the cluster (the primary included): version, whether the credentials can impersonate, warnings |
 | `x` | Access: who may use the cluster, with which role and in which namespaces (the dialog below). The primary cluster has one too |
+| `m` | Mark: a short label (at most 16 of `A-Z a-z 0-9 . _ -` and space) and a colour (red, orange, yellow, green, blue, magenta) shown in the header while the cluster is open, a colour also as a stripe over the header. The primary cluster has one too. A step-up; audit `cluster_update` |
 | `y` | RBAC YAML: the manifest to apply on the cluster (built from its access table; the generic one in the Add dialog), in a dialog with `Copy` and `Download`. When it is out of date the dialog says so, repeats the `kubectl apply -f` command and has an `Applied` button that records it (a step-up). The Add dialog has the same `RBAC YAML` button |
 | `Ctrl-d` | Delete (type the id to confirm); users with the cluster open get `Unknown cluster` |
 | `r` | Read the clusters and their status again |
@@ -388,6 +439,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
 The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
+
 
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
@@ -540,7 +592,7 @@ These keys work only when the server allows them: `--read-only=false` for edit, 
 | Key | Where | Action |
 |---|---|---|
 | `e` | Any list, describe, YAML | Edit the object's YAML (see [Editor](#editor)) |
-| `Ctrl-d` | Any list | Delete. The dialog asks you to type the object name; `<Delete>` stays disabled until it matches |
+| `Ctrl-d` | Any list | Delete. The dialog asks you to type the object name; `<Delete>` stays disabled until it matches. `Propagation` chooses what happens to the objects it owns: Background (default), Foreground or Orphan. With [marked rows](#marking-rows-and-bulk-actions) it deletes them all |
 | `Ctrl-k` | Pods | Kill: force delete with grace period 0. Stronger warning, typed name |
 | `s` | Lists of resources with a scale subresource (deployments, statefulsets, replicasets, custom resources that declare one) | Scale. The dialog shows the current replica count |
 | `r` | Deployments, statefulsets, daemonsets | Rollout restart, after a confirmation |
@@ -709,6 +761,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 |---|---|
 | `w` toggles wide columns | k9s uses `Ctrl-w`, which browsers reserve for closing the tab |
 | `:q` does not quit | A web page cannot close its own tab; k9w says so and points at `:logout` |
+| `Ctrl-a` marks every row shown | k9s opens the aliases view; k9w has no aliases view, and `:` suggests resource names |
 | `:ctx` switches among the clusters an admin added in the console | k9s switches among the contexts of a kubeconfig on your machine; k9w serves the clusters its admins configured, and each browser tab can show another (`/c/<id>/...`) |
 | Keys `2`-`9` are your recently visited namespaces | There is no configuration file for favourites; the list is kept in the browser |
 | Logs and describe are plain scrolling views, not a pager or terminal | They are virtualized lists, which keeps the page light. xterm.js is loaded only for the shell |

@@ -41,7 +41,12 @@ type Options struct {
 	// would be refused with, or "". A card whose write it refuses is shown as
 	// blocked. nil checks nothing.
 	Protect func(id kube.Identity, gvr kube.GVR, ns, name string) string
-	Audit   audit.Auditor
+	// Can asks the API server, as id, whether it may do a (a
+	// SelfSubjectAccessReview). A card whose write it denies is shown as not
+	// allowed; the write itself is refused by the API server whatever the card
+	// says. nil asks nothing.
+	Can   func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error)
+	Audit audit.Auditor
 	// Stats counts turns, tool calls and proposal decisions for the Statistics
 	// page; nil counts nothing.
 	Stats  *stats.Collector

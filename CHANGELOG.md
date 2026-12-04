@@ -24,6 +24,54 @@ change flags, chart values or the API.
   row, or change the group allowlist. App admins keep viewer roles and editor or admin roles in
   namespaces other than `kube-system`. `k9w cluster access` on the host is not limited.
 - Fixed a data race in the `exec.start` audit record of a shell that ends as it opens.
+### Advanced tools (assess-1 WP12)
+
+- TCP port forwarding: the port-forward dialog has a `Type` field, and a TCP forward is used with
+  the new `k9w port-forward` command, which listens on a loopback port of your computer and tunnels
+  every connection through k9w. Same gates, limits, audit (`proto=tcp`) and ends as an HTTP
+  forward. `:pf` has a new `TYPE` column. A proxy in front of k9w must pass WebSockets and the
+  `Authorization` header on `/_pf/_tcp`.
+- `:can-i` (`:cani`): what you may do in a namespace, or one check
+  (`:can-i delete pods`). Administrators can add `--as <user>` for another k9w account
+  (`GET /api/cani`, new audit action `access_check`).
+### Assistant over the socket
+
+- A question sent right after the answer's end no longer fails with "an assistant turn is
+  already running on this connection".
+
+### Sign-in
+
+- Over plain `http://`, WebKit browsers (Safari) refuse the session cookie. The sign-in screen
+  now says so instead of coming back empty; use `https`, Chrome or Firefox.
+
+### Clusters
+
+- An administrator can give each cluster, the primary one included, a short label and a colour
+  (Admin > Clusters, `m`): the header shows them, so that production does not look like a lab
+  cluster.
+
+### Assistant
+
+- A proposal card for a change your Kubernetes permissions do not allow says **not allowed** and
+  cannot be confirmed (it used to ask for a step-up and then answer `403`).
+
+### Backups
+
+- The default STS endpoint of a web identity is `sts.<region>.amazonaws.com.cn` in the AWS China
+  regions (it was the global domain, which does not exist there).
+
+### Helm chart
+
+- New values `execMaxLifetime`, `maxShellsPerUser`, `streamRecheckInterval` (the flags of the
+  stream limits), `extraEnv`, `extraVolumes`, `extraVolumeMounts`,
+  `serviceAccount.name` (run as an existing account) and `terminationGracePeriodSeconds`.
+  `resources` is checked for typos; requests and limits can still be changed or removed.
+- **Upgrade note:** the chart now refuses a `backup.objectStorage.webIdentity.audience` that an
+  API server accepts (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's, or empty).
+  Use the audience of your cloud's identity provider (`sts.amazonaws.com`).
+- The docs and install notes said the AI provider is unreachable without
+  `networkPolicy.ai.enabled`. On the default values it is reachable on 443: the API server rule
+  allows any address until `networkPolicy.apiServer.cidrs` is set.
 
 ### Security: passwords, sessions and passkeys
 
@@ -96,6 +144,26 @@ change flags, chart values or the API.
 - `Shift-c` and `Shift-m` sort pods and nodes by CPU and memory.
 - `Shift-l` on a pod follows the logs of all its containers, each line prefixed with the container
   name. The logs container picker offers it too.
+### Bulk actions
+
+- Resource lists mark rows with `Space` (`Ctrl-Space` a range, `Ctrl-a` all shown, `Ctrl-\`
+  clears; also `Ctrl-click` and `Shift-click`). `Ctrl-d`, `Ctrl-k`, `s`, `r` and, on nodes,
+  `c` `u` then act on every marked row. The confirm dialog names the count and the namespaces
+  and asks for the typed count; each object is one ordinary write with the usual checks and its
+  own audit line, and the dialog shows how each went.
+- Delete offers the propagation choice: Background (default), Foreground or Orphan. The API
+  takes `propagationPolicy` on `DELETE /api/object/...`.
+- `/api/me` names the protected namespaces to administrators.
+### Navigation between related objects (assessment 1, k9s-ux-5, k9s-ux-6)
+
+- `Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service,
+  or `:xray <resource> [namespace|all]`, shows the k9s XRay tree down to the containers, with
+  the ServiceAccount, ConfigMaps, Secrets and claims each pod names. It is read-only, read with
+  your own permissions, leaves protected namespaces out, and never reads the referenced objects.
+  New read endpoint: `GET /api/xray/...`.
+- `Shift-j` jumps from a row to its controlling owner.
+- `Enter` on a CustomResourceDefinition lists its objects, and on a CronJob the Jobs it
+  controls (both opened Describe before; `d` still describes).
 
 ### Security and UX (web)
 

@@ -31,7 +31,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 ## Why k9w
 
-- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
+- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-j` to the owner, `shift-x` for the XRay of a workload. New to the keys? Click the key hints, the toolbar and the column headers.
 - **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor (TOTP or passkey) required. Every risky capability is opt-in and enforced by the server.
 - **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
@@ -60,6 +60,8 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- `:can-i`: what you, or for administrators another account, may do in a namespace
+- Raw TCP port forwarding with `k9w port-forward`, for databases and other protocols
 - Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox ([details](docs/security.md#port-forwarding)).
 - The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
@@ -114,7 +116,7 @@ Open `http://127.0.0.1:8080`. Another kubeconfig needs `=`: `--dev-kubeconfig=/p
 
 ### 2. Container image, with login (local mode)
 
-Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
+Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. Open it in Chrome or Firefox: Safari and other WebKit browsers refuse the sign-in cookie over plain http. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
 
 ```sh
 mkdir -p ~/.config/k9w

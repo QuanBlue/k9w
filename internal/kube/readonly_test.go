@@ -37,7 +37,7 @@ func TestReadOnlyClientRefusesEverythingButGET(t *testing.T) {
 			_, err := ro.Apply(ctx, cm, "d", "a", []byte(`{"kind":"ConfigMap","apiVersion":"v1","metadata":{"name":"a"}}`), false)
 			return err
 		},
-		"delete":  func() error { return ro.Delete(ctx, cm, "d", "a", nil) },
+		"delete":  func() error { return ro.Delete(ctx, cm, "d", "a", nil, "") },
 		"scale":   func() error { _, err := ro.Scale(ctx, deploy, "d", "a", 3); return err },
 		"restart": func() error { return ro.Restart(ctx, deploy, "d", "a", time.Now()) },
 		"exec": func() error {

@@ -14,3 +14,6 @@ export function isResourceName(s: string): boolean {
 
 /** The route resource of the Pulses dashboard: /ns/<namespace>/pulses (not a Kubernetes resource). */
 export const PULSES_RES = "pulses";
+
+/** The route resource of the xray of every object of a resource: /ns/<namespace>/k9w-xray/<resource>. */
+export const XRAY_RES = "k9w-xray";

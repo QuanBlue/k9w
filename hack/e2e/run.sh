@@ -288,7 +288,7 @@ rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev
 
 # Values the specs put in Secrets and YAML. The server output (logs and audit
 # lines) must never contain them.
-LEAKS=(e2e-fake-pw-7Qx9Zr ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker e2e-helm-pw- ZTJlLWhlbG0tcHct)
+LEAKS=(e2e-fake-pw-7Qx9Zr e2e-nav-secret-Tq8Wm ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker e2e-helm-pw- ZTJlLWhlbG0tcHct)
 scan_log() { # file
   local hit=0
   for v in "${LEAKS[@]}"; do

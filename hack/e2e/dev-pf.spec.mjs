@@ -1,6 +1,9 @@
 // Port forwarding in dev mode with a separate origin
 // (--port-forward-origin=http://localhost:<port>, the app on 127.0.0.1): a
 // Service forward, the containers view, the two hosts kept apart, and :pf.
+import { spawn } from "node:child_process";
+import { connect } from "node:net";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { BASE, command, expectClean, loaded, ORIGIN, PREFIX, rows, selectRow, title, trackCsp, watch, xshot } from "./lib.mjs";
 
@@ -90,6 +93,62 @@ test(":pf shows the Service of a forward and Delete stops it", async () => {
   await page.keyboard.press("Enter");
   await expect(rows(page)).toHaveCount(0);
   expect((await fetch(link)).status).toBe(404);
+});
+
+/** One connection to the local port of k9w port-forward: what comes back for text. */
+const exchange = (port, text) =>
+  new Promise((resolve, reject) => {
+    let got = "";
+    const c = connect(port, "127.0.0.1", () => c.write(text));
+    c.setTimeout(20_000, () => c.destroy(new Error(`timed out after ${got}`)));
+    c.on("data", (d) => (got += d));
+    c.on("close", () => resolve(got));
+    c.on("error", reject);
+  });
+
+test("a TCP forward is used with k9w port-forward and ends with :pf", async () => {
+  await page.goto(`${BASE}/ns/${PFNS}/services`);
+  await loaded(page);
+  await selectRow(page, "pf-web");
+  await page.keyboard.press("Shift+F");
+  await expect(dialog().locator("#pf-port")).toHaveValue("80");
+  await dialog().locator("#pf-type").selectOption("tcp");
+  await dialog().getByRole("button", { name: "<OK>" }).click();
+  await expect(dialog().getByLabel("Port forward command")).toHaveValue("k9w port-forward --local-port 8080");
+  const tcpLink = await dialog().getByLabel("Port forward link").inputValue();
+  await expect(dialog().getByRole("link", { name: "<Open>" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // The link of a tunnel opens nothing in a browser.
+  expect((await fetch(tcpLink)).status).toBe(404);
+
+  const bin = process.env.E2E_BIN ?? fileURLToPath(new URL("../../bin/k9w", import.meta.url));
+  const cli = spawn(bin, ["port-forward"], { env: { ...process.env, K9W_PF_LINK: tcpLink } });
+  let out = "";
+  let err = "";
+  cli.stdout.on("data", (d) => (out += d));
+  cli.stderr.on("data", (d) => (err += d));
+  const exited = new Promise((r) => cli.on("exit", r));
+  try {
+    await expect.poll(() => /Forwarding from 127\.0\.0\.1:(\d+)/.exec(out)?.[1], { message: () => err }).toBeTruthy();
+    const port = Number(/Forwarding from 127\.0\.0\.1:(\d+)/.exec(out)[1]);
+    expect(await exchange(port, "GET / HTTP/1.0\r\n\r\n")).toContain("200 OK");
+
+    await command(page, "pf");
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText("tcp");
+    await rows(page).first().click();
+    await page.keyboard.press("Delete");
+    await expect(page.getByRole("dialog").filter({ hasText: "Stop port forward" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(rows(page)).toHaveCount(0);
+    // The next connection learns that the forward ended, and the command stops.
+    await exchange(port, "GET / HTTP/1.0\r\n\r\n").catch(() => "");
+    expect(await exited).toBe(1);
+    expect(err).toContain("has ended");
+    expect(out + err).not.toContain(tcpLink);
+  } finally {
+    cli.kill();
+  }
 });
 
 test("no console errors and no CSP violations in k9w", async () => {

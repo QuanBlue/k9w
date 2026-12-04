@@ -24,6 +24,8 @@ export interface VirtualTableProps {
   cellClass?: (col: string, text: string) => string | undefined;
   /** Buttons shown on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
+  /** Rows can be marked for a bulk action: a click with ctrl or shift marks. */
+  markable?: boolean;
 }
 
 export function VirtualTable(props: VirtualTableProps): JSX.Element {
@@ -146,6 +148,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       role="grid"
       tabindex="0"
       aria-label={props.label}
+      aria-multiselectable={props.markable || undefined}
       aria-rowcount={m.keys().length + 1}
       aria-colcount={shown().length}
       aria-activedescendant={m.selectedKey() !== undefined ? rowId(m.selectedKey()!) : undefined}
@@ -195,11 +198,19 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                 <div
                   role="row"
                   id={rowId(k)}
-                  class={`tr ${state()}${m.isSelected(k) ? " sel" : ""}${hl() ? ` hl-${hl()}` : ""}`}
+                  class={`tr ${state()}${m.isSelected(k) ? " sel" : ""}${hl() ? ` hl-${hl()}` : ""}${m.isMarked(k) ? " mk" : ""}`}
+                  data-marked={m.isMarked(k) ? "" : undefined}
+                  aria-description={m.isMarked(k) ? "marked" : undefined}
                   aria-selected={m.isSelected(k)}
                   aria-rowindex={win().first + i() + 2}
                   data-key={k}
-                  onClick={() => m.select(win().first + i())}
+                  onMouseDown={(e) => props.markable && (e.shiftKey || e.ctrlKey || e.metaKey) && e.preventDefault()}
+                  onClick={(e) => {
+                    m.select(win().first + i());
+                    if (!props.markable) return;
+                    if (e.shiftKey) m.markRange();
+                    else if (e.ctrlKey || e.metaKey) m.toggleMark(k);
+                  }}
                   onDblClick={() => props.onActivate?.(k)}
                 >
                   <For each={shown()}>

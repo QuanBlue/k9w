@@ -206,6 +206,10 @@ var (
 	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
 	// newer file, too large).
 	BackupPreview = Action{"backup_preview"}
+	// AccessCheck is an administrator asking what another account may do
+	// (can-i; Resource "users", Name the account). Asking about oneself is
+	// not recorded.
+	AccessCheck = Action{"access_check"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -218,7 +222,7 @@ func Actions() []string {
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
-		BackupUpload, BackupBucketPreview}
+		BackupUpload, BackupBucketPreview, AccessCheck}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

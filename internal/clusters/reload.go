@@ -166,6 +166,7 @@ func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
 	for _, e := range added {
 		r.startEntry(e)
 	}
+	r.setLooks(snap)
 	return r.applyPrimaryLocked(ctx, snap)
 }
 

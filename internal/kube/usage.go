@@ -82,6 +82,17 @@ type nodeObject struct {
 	} `json:"status"`
 }
 
+// jobObject is the metadata of a Job row, owners included.
+type jobObject struct {
+	Metadata struct {
+		ObjectMeta
+		OwnerReferences []struct {
+			UID        string `json:"uid"`
+			Controller bool   `json:"controller"`
+		} `json:"ownerReferences"`
+	} `json:"metadata"`
+}
+
 // object is an embedded object that reduces itself into a Row.
 type object interface {
 	reduce(r *Row)
@@ -121,6 +132,15 @@ func ClaimNamespace(obj map[string]any) string {
 	cr, _ := spec["claimRef"].(map[string]any)
 	ns, _ := cr["namespace"].(string)
 	return ns
+}
+
+func (o *jobObject) reduce(r *Row) {
+	r.Object.Metadata = o.Metadata.ObjectMeta
+	for _, ref := range o.Metadata.OwnerReferences {
+		if ref.Controller {
+			r.Controller = ref.UID
+		}
+	}
 }
 
 func (o *nodeObject) reduce(r *Row) {

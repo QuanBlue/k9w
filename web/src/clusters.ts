@@ -109,6 +109,23 @@ export function matchClusters(list: readonly ClusterInfo[], q: string): ClusterI
   return list.filter((c) => fuzzy(c.id, q) || fuzzy(c.displayName, q) || fuzzy(c.server, q));
 }
 
+// ---- the label and colour of the header ----
+
+/** The colours a cluster may have ("" none); the server accepts no other. */
+export const LOOK_COLORS = ["", "red", "orange", "yellow", "green", "blue", "magenta"] as const;
+
+export interface Look {
+  label: string;
+  color: string;
+}
+
+/** What the server would refuse in a label, or "". */
+export const labelProblem = (label: string): string =>
+  /^[A-Za-z0-9._ -]{0,16}$/.test(label) ? "" : "at most 16 of the characters A-Z, a-z, 0-9, space, '.', '_' and '-'";
+
+/** The class of a colour name; a name this page does not know gives none. */
+export const lookClass = (color: string | undefined): string => (color && (LOOK_COLORS as readonly string[]).includes(color) ? `look-${color}` : "");
+
 // ---- the add / edit form ----
 
 export type AuthMode = "kubeconfig" | "token" | "clientCert";

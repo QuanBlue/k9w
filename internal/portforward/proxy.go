@@ -190,25 +190,18 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusNotFound, goneText)
 		return
 	}
+	if r.URL.EscapedPath() == TunnelPath {
+		m.serveTunnel(w, r)
+		return
+	}
 	token, rest, slash := strings.Cut(rest, "/")
-	f, err := m.lookup(r.Context(), token)
-	if err != nil {
-		m.o.Logger.Warn("port forward check failed", "err", err)
-		answer(w, http.StatusServiceUnavailable, uncheckedText)
+	f, ok := m.open(w, r, token)
+	if !ok {
 		return
 	}
-	if f == nil {
-		answer(w, http.StatusNotFound, goneText)
-		return
-	}
-	if err := m.admit(r.Context(), f); err != nil {
-		var ended *Ended
-		if errors.As(err, &ended) {
-			answer(w, http.StatusNotFound, goneText)
-			return
-		}
-		m.o.Logger.Warn("port forward check failed", "id", f.id, "err", err)
-		answer(w, http.StatusServiceUnavailable, uncheckedText)
+	if f.spec.Target.TCP {
+		// The link of a tunnel never shows the pod's pages in a browser.
+		answer(w, http.StatusNotFound, "This port forward is a TCP tunnel: use it with k9w port-forward.\n")
 		return
 	}
 	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {

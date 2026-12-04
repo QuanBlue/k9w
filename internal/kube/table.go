@@ -46,6 +46,9 @@ type Row struct {
 	// ClaimNamespace is the namespace of the claim a PersistentVolume is bound
 	// to ("" for other rows): the volume is hidden where that namespace is.
 	ClaimNamespace string `json:"-"`
+	// Controller is the UID of the controlling owner, set for Jobs only (the
+	// Jobs of a CronJob are a view of their own).
+	Controller string `json:"-"`
 }
 
 // Meta returns the row's object metadata.
@@ -99,6 +102,12 @@ func decodeTable(dec *json.Decoder, gvr GVR) (*Table, error) {
 		return toTable(&t), nil
 	case PVsGVR:
 		var t objTable[pvObject]
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
+		}
+		return toTable(&t), nil
+	case jobsGVR:
+		var t objTable[jobObject]
 		if err := dec.Decode(&t); err != nil {
 			return nil, err
 		}
@@ -218,6 +227,8 @@ func (w *Watcher) decode() (rawEvent, error) {
 		return decodeEvent(w.dec, reduceRows[nodeObject])
 	case PVsGVR:
 		return decodeEvent(w.dec, reduceRows[pvObject])
+	case jobsGVR:
+		return decodeEvent(w.dec, reduceRows[jobObject])
 	}
 	return decodeEvent(w.dec, func(r []Row) []Row { return r })
 }

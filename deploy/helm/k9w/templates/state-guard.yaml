@@ -31,7 +31,7 @@ spec:
     # k9w's own writes are never judged.
     - name: not-k9w
       expression: >-
-        request.userInfo.username != "system:serviceaccount:" + request.namespace + ":{{ include "k9w.fullname" . }}"
+        request.userInfo.username != "system:serviceaccount:" + request.namespace + ":{{ include "k9w.serviceAccountName" . }}"
   validations:
     - expression: >-
         request.operation != "UPDATE"

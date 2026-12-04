@@ -5,6 +5,7 @@
 import { auditQueryString } from "./adminAudit";
 import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
+import type { XTree } from "./xray";
 import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 import { createSignal } from "solid-js";
@@ -39,6 +40,8 @@ export interface Me {
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
+  /** Protected namespaces of this cluster, told to administrators only (the bulk confirm asks more for them). */
+  protectedNamespaces?: string[];
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
   /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
@@ -329,6 +332,10 @@ export const getObjectJson = <T = unknown>(path: string, o: { background?: boole
   request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
 
+/** The xray of one object, or without a name of every object of r in ns ("_all": in all). */
+export const getXRay = (r: { group: string; version: string; resource: string }, ns: string, name: string | undefined, o: { background?: boolean } = {}) =>
+  request<XTree>(`/api/xray/${[r.group || "_", r.version, r.resource, ns, ...(name ? [name] : [])].map(encodeURIComponent).join("/")}`, o);
+
 // ---- writes (D.2) ----
 
 /** A POST action of D.3 (cordon, drain, undo, image, trigger ...) on an object path. */
@@ -340,8 +347,14 @@ export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/ob
 export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
 export const applyYaml = (path: string, yaml: string, force = false, headers?: Record<string, string>) =>
   request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml }, headers });
-export const deleteObject = (path: string, kill = false, headers?: Record<string, string>) =>
-  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {}, headers });
+/** What happens to the objects the deleted one owns; Background is the default. */
+export type Propagation = "Background" | "Foreground" | "Orphan";
+export const deleteObject = (path: string, kill = false, headers?: Record<string, string>, propagation?: Propagation) =>
+  request<object>(`/api/object/${path}`, {
+    method: "DELETE",
+    body: kill ? { gracePeriodSeconds: 0, force: true } : propagation && propagation !== "Background" ? { propagationPolicy: propagation } : {},
+    headers,
+  });
 export const scaleObject = (path: string, replicas: number, headers?: Record<string, string>) =>
   request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas }, headers });
 export const restartObject = (path: string, headers?: Record<string, string>) =>
@@ -387,6 +400,8 @@ export interface PortForward {
   port: number;
   /** The Service the pod was chosen from. */
   service?: string;
+  /** A raw TCP tunnel for k9w port-forward, not an HTTP link. */
+  tcp?: boolean;
   createdAt: string;
   expiresAt: string;
   lastActiveAt: string;
@@ -395,12 +410,35 @@ export interface PortForward {
 }
 
 /** A forward to a pod, or to a ready pod behind a Service (needs a step-up). */
-export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number }) =>
+export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number; tcp?: boolean }) =>
   request<PortForward>("/api/portforward", { method: "POST", body: q });
 /** The caller's own forwards, on every cluster. */
 export const listPortForwards = (o: { background?: boolean } = {}) =>
   request<{ forwards: PortForward[]; limit: number; idleTimeoutSeconds: number }>("/api/portforward", o);
 export const stopPortForward = (id: string) => request<object>(`/api/portforward/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
+
+// ---- can-i ----
+
+export interface CanIRules {
+  user: string;
+  namespace: string;
+  cluster: string;
+  noAccess?: boolean;
+  reason?: string;
+  resourceRules: { verbs: string[]; apiGroups?: string[]; resources?: string[]; resourceNames?: string[] }[];
+  nonResourceRules: { verbs: string[]; nonResourceURLs?: string[] }[];
+  incomplete?: boolean;
+  readOnly?: boolean;
+}
+
+export const getCanIRules = (namespace: string, user?: string) =>
+  request<CanIRules>(`/api/cani?${new URLSearchParams({ namespace, ...(user ? { user } : {}) }).toString()}`);
+
+export const getCanI = (q: { namespace: string; verb: string; group: string; resource: string; name?: string; user?: string }) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+  return request<{ user: string; allowed: boolean; reason?: string }>(`/api/cani?${p.toString()}`);
+};
 
 // ---- auth (B.2) ----
 
@@ -747,6 +785,9 @@ export type ClusterStatus = "ok" | "unreachable" | "unknown";
 
 /** A cluster the signed-in user may use (GET /api/clusters): no credential or auth detail. */
 export interface ClusterInfo {
+  /** What an administrator gave the cluster to tell it apart in the header. */
+  label?: string;
+  color?: string;
   id: string;
   displayName: string;
   server: string;
@@ -800,6 +841,8 @@ export interface ClusterBody {
   clientKey?: string;
   allowedGroups?: string[];
   access?: AccessEntry[];
+  label?: string;
+  color?: string;
   insecure?: boolean;
   force?: boolean;
 }

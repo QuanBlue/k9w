@@ -5,7 +5,7 @@ import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "soli
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
-import { statusLabel } from "../clusters";
+import { lookClass, statusLabel } from "../clusters";
 import { Logo } from "./Logo";
 import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
@@ -125,13 +125,20 @@ export function Header(props: HeaderProps): JSX.Element {
     onCleanup(() => clearInterval(t));
   });
   return (
-    <header class="header">
+    <header class={`header ${lookClass(props.cluster?.color)}`}>
       <dl class="info" aria-label="Cluster info">
         {/* The name of the selected cluster: for the primary one, its kubeconfig context ("in-cluster" inside a pod). */}
         <dt>Context:</dt>
         <dd>
           {clusterName()}
           {access()}
+          {/* The administrator's mark of this cluster: a "prod" does not look like the lab. */}
+          <Show when={props.cluster?.label || lookClass(props.cluster?.color)}>
+            {" "}
+            <span class="cl-mark" title="Set by an administrator in Admin > Clusters">
+              {visible(props.cluster?.label || props.cluster?.color || "")}
+            </span>
+          </Show>
         </dd>
         <dt>Cluster:</dt>
         <dd>

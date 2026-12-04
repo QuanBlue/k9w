@@ -33,6 +33,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
+| GET | `/api/xray/{group}/{version}/{resource}/{ns}[/{name}]` | related-objects tree of one object, or of every object of the resource in `ns` (`_all`: all namespaces). Resources: pods, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs (else `400`). `{"nodes":[{kind, group?, version?, resource?, ns?, name, status?, children?}], "truncated"?}`; referenced ConfigMaps, Secrets, claims and accounts are names from the pod spec and are not read; a related list the user may not read is a node of kind `Note`; protected namespaces are refused in the path and left out of `_all` |
 | PUT | `/api/object/...` | replace the object with the edited YAML (field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
@@ -127,6 +128,8 @@ See `docs/decisions/0001-contract-clarifications.md`.
   may carry `type`. Clients ignore fields they do not know.
 - `rows[].cells` are the Table API cell values, unchanged, in the same order as `cols`.
   `ns` is `""` for cluster-scoped objects.
+- Rows of `batch/v1/jobs` carry `ctl`, the UID of their controlling owner, when they have one (the
+  Jobs of a CronJob).
 - `rows.more` is `true` while further pages of the initial list follow. It is `false` or
   absent on the last page. A list with no objects still sends one `rows` frame with
   `"rows":[]`.
@@ -865,7 +868,7 @@ been applied.
 | Action | Request | Flag |
 |---|---|---|
 | Edit (apply YAML) | `PUT /api/object/{g}/{v}/{r}/{ns}/{name}` body `{"yaml":"..."}` | `readOnly=false` |
-| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool}` | `readOnly=false` |
+| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool,"propagationPolicy"?:"Background"\|"Foreground"\|"Orphan"}` | `readOnly=false` |
 | Kill (force delete) | `DELETE /api/object/...` body `{"gracePeriodSeconds":0,"force":true}` | `readOnly=false` |
 | Scale | `POST /api/scale/{g}/{v}/{r}/{ns}/{name}` body `{"replicas":n}` | `readOnly=false` |
 | Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
@@ -884,6 +887,14 @@ been applied.
 - **Secrets and masking.** YAML containing a masked value (`********`) is refused with
   `400 masked_values`, so a masked view can never overwrite real data. To edit a Secret
   the client first fetches it with `reveal=true` (needs `secretReveal`).
+- **Delete** propagation is `Background` unless `propagationPolicy` says otherwise (any other
+  value is `400 bad_request`); a value other than the default is on the audit line
+  (`propagation=Orphan`). A delete that carries an assistant proposal must not set it.
+- **Bulk actions** have no endpoint: the browser sends one request above per marked row, one
+  after the other, so each passes every gate and writes its own audit line.
+- `/api/me` has `protectedNamespaces` for members of `k9w:admin` or `k9w:app-admin` (and in
+  dev mode) on the cluster k9w runs in, so the bulk confirm can ask more for them. Nobody else
+  is told the names.
 - **Reveal** answers with `Cache-Control: no-store`, is never cached by the client beyond
   the open view, and its values are never logged; the audit line names the Secret only.
 - **Scale** applies to resources with a `scale` subresource (deployments, statefulsets,
@@ -1553,6 +1564,8 @@ namespace-scoped roles. `server` is returned to admins only; for everyone else i
 ]}
 ```
 
+`label` and `color` are there when an administrator gave the cluster one (G.3).
+
 `status` is `ok`, `unreachable` or `unknown` (not checked yet). It is the result of a cached health
 check (`/readyz` with k9w's own credentials, at most every 30 s per cluster, in the background), not
 a live call per request. `version` is the API server version when known. No credential, CA or
@@ -1576,7 +1589,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a two-factor step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
 | `GET /api/admin/clusters/{id}/rbac.yaml` | the same, built from the cluster's access table (G.5; the cluster id in a comment); also for `default`; `404 unknown_cluster` |
-| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`). Not counted by the rate limit when it carries only `access` |
+| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`), and `label`/`color` in a request of their own. Not counted by the rate limit when it carries only `access`, or only `label`/`color` |
 | `POST /api/admin/clusters/{id}/rbac-applied` | body `{}`: records the cluster's current RBAC manifest as applied (`rbacStale` becomes false). Needs a step-up. Audit `cluster_rbac_applied` |
 
 ```jsonc
@@ -1591,6 +1604,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
  "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // G.5; absent: admins only. PUT: absent keeps
+ "label":"PROD", "color":"red",  // shown in the header. label: at most 16 of A-Z a-z 0-9 . _ - and space;
+                                // color: red, orange, yellow, green, blue or magenta; "" removes; absent keeps
  "allowedGroups":["k9w:ops"],    // the old form of access, still read: each group becomes an entry (G.5). Not together with "access"
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails
@@ -1842,7 +1857,7 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
 
 CSRF token and `Origin`, the feature flag, a step-up (not in dev mode), protected namespaces, then Kubernetes as the user.
 
-Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
+Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `"tcp":true` makes a TCP forward (I.6) in place of an HTTP link. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
 
 `201`:
 
@@ -1853,7 +1868,7 @@ Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx
  "lastActiveAt":"2026-12-01T10:00:00Z","bytesIn":0,"bytesOut":0}
 ```
 
-`service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
+`tcp` is `true` on a TCP forward. `service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
 
 | Status | Code | When |
 |---|---|---|
@@ -1881,7 +1896,30 @@ Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `4
 
 ### I.5 Audit
 
-Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `proto=tcp` for a TCP forward and `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+
+### I.6 The TCP tunnel: `<base>/_pf/_tcp`
+
+For `k9w port-forward`. The forward's token (the path segment of `url`) is sent as `Authorization: Bearer <token>`, never in the path. A request with an `Origin` header is refused (`403`): the tunnel is not for browsers. No session, cookie or CSRF check, as for I.4, and the same checks of the forward run before every connection. With `--port-forward-origin` it answers on that host only.
+
+| Request | Answer |
+|---|---|
+| `GET` without an upgrade | `204`: the token is that of a live TCP forward. Opens nothing |
+| `GET` with a WebSocket upgrade, subprotocol `k9w.tcp.v1` | One connection to the pod port: binary messages carry its bytes in both directions |
+
+Errors are `text/plain`, before the upgrade: `404` unknown or ended forward; `409` an HTTP forward; `502` the pod port cannot be reached; `503` 16 connections of this forward are open on this replica, or the checks could not be made. The server closes with `1000` when the pod ends the connection and `1008` (reason `port forward ended: <end>`) when the forward does. There is no half-close: when either side closes, the connection is over.
+
+## Appendix K. can-i
+
+`GET /api/cani`, for a signed-in session; read only, nothing is stored in the cluster. The cluster is chosen as for every cluster API (G.1).
+
+| Query | Answer |
+|---|---|
+| `namespace=<ns>` | `{user, namespace, cluster, resourceRules, nonResourceRules, incomplete?, readOnly?, noAccess?, reason?}`: a `SelfSubjectRulesReview` made with the account's impersonated identity. Cluster-wide grants are included |
+| `namespace=<ns>&verb=<v>&resource=<r>[/<sub>][&group=][&name=]` | `{user, namespace, cluster, allowed, reason?}`: a `SelfSubjectAccessReview`. An empty `namespace` asks about all namespaces |
+| `&user=<name>` | About another account (members of `k9w:admin` or `k9w:app-admin`; `403 admin_required` otherwise). k9w computes that account's groups from the cluster's access table and asks with them |
+
+`allowed` is `false`, with a `reason`, when Kubernetes allows what k9w itself refuses: a protected namespace, roles, bindings and admission objects under namespace protection, a change on a read-only server, the shell or port forwarding while off. The rules of the first form are Kubernetes' own; `readOnly`, `noAccess` and `reason` say what k9w adds. Errors: `400 bad_request`, `403 namespace_protected` (a namespace protected from the caller), `404 not_found` (no such account). Audit: only a question about another account, `access_check` (resource `users`, name the account, namespace).
 
 ## Appendix J. Backups to object storage
 

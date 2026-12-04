@@ -13,6 +13,29 @@
 {{- end -}}
 
 {{/*
+The ServiceAccount the pod runs as and the roles are bound to: serviceAccount.name
+(an existing one) or the one the chart creates. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.serviceAccountName" -}}
+{{- $sa := .Values.serviceAccount | default dict -}}
+{{- $name := $sa.name | default "" -}}
+{{- if $name -}}
+{{- if eq $name "default" -}}
+{{- fail "serviceAccount.name: not \"default\": every pod of the namespace without an account of its own would get k9w's rights" -}}
+{{- end -}}
+{{- if eq $name (printf "%s-volstats" (include "k9w.fullname" .)) -}}
+{{- fail "serviceAccount.name: that is the ServiceAccount of the volume statistics" -}}
+{{- end -}}
+{{- if $sa.annotations -}}
+{{- fail "serviceAccount.annotations: the chart does not touch an existing account (serviceAccount.name); annotate it yourself" -}}
+{{- end -}}
+{{- $name -}}
+{{- else -}}
+{{- include "k9w.fullname" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The user k9w impersonates for every account (--install-name): one release per
 namespace, so the namespace names the install.
 */}}
@@ -163,6 +186,9 @@ NetworkPolicy).
 {{- $port := 443 -}}
 {{- if eq $u.scheme "http" }}{{ $port = 80 }}{{ end -}}
 {{- with regexFind ":[0-9]+$" $u.host }}{{ $port = trimPrefix ":" . | atoi }}{{ end -}}
+{{- if $role -}}
+{{- include "k9w.checkAudience" (($ob.webIdentity).audience | default "sts.amazonaws.com") -}}
+{{- end -}}
 {{- $_ := set $r "on" true -}}
 {{- $_ := set $r "webIdentity" (not (empty $role)) -}}
 {{- $_ := set $r "port" $port -}}
@@ -174,6 +200,19 @@ NetworkPolicy).
 {{- if and (($ob.webIdentity).stsCaConfigMap) (not $role) }}{{ fail "backup.objectStorage.webIdentity.stsCaConfigMap needs webIdentity.roleArn: it is the CA of the STS endpoint (caConfigMap is the storage's)" }}{{ end -}}
 {{- end -}}
 {{- toJson $r -}}
+{{- end -}}
+
+{{- /*
+Fails for an audience of the web identity token that an API server accepts: the token goes
+to the STS endpoint, and with such an audience it would work there as k9w's ServiceAccount.
+These are the default audiences of common distributions; a cluster with its own
+--api-audiences cannot be recognised here. Takes the audience.
+*/ -}}
+{{- define "k9w.checkAudience" -}}
+{{- $a := . | toString | trim | lower -}}
+{{- if or (not $a) (has $a (list "api" "kubernetes" "k3s" "rke2")) (regexMatch "^(https?://)?kubernetes(\\.default(\\.svc(\\.[a-z0-9.-]+)?)?)?\\.?(:[0-9]+)?(/.*)?$" $a) (hasPrefix "https://container.googleapis.com/" $a) -}}
+{{- fail (printf "backup.objectStorage.webIdentity.audience %q is an audience of the Kubernetes API server (or empty): whoever receives the token at the STS endpoint could use it against the cluster as k9w. Use the audience of the identity provider registered with your cloud (sts.amazonaws.com on AWS)" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{- /*

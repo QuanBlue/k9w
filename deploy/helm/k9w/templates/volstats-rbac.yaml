@@ -75,6 +75,6 @@ roleRef:
   name: {{ $fullname }}-volstats-token
 subjects:
   - kind: ServiceAccount
-    name: {{ $fullname }}
+    name: {{ include "k9w.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
